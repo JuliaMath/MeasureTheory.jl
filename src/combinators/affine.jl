@@ -42,8 +42,8 @@ Base.size(f::AffineTransform{(:μ, :λ)}) = size(f.λ)
 Base.size(f::AffineTransform{(:σ,)}) = size(f.σ)
 Base.size(f::AffineTransform{(:λ,)}) = size(f.λ)
 
-LinearAlgebra.rank(f::AffineTransform{(:σ,)})    = rank(f.σ)
-LinearAlgebra.rank(f::AffineTransform{(:λ,)})    = rank(f.λ)
+LinearAlgebra.rank(f::AffineTransform{(:σ,)}) = rank(f.σ)
+LinearAlgebra.rank(f::AffineTransform{(:λ,)}) = rank(f.λ)
 LinearAlgebra.rank(f::AffineTransform{(:μ, :σ)}) = rank(f.σ)
 LinearAlgebra.rank(f::AffineTransform{(:μ, :λ)}) = rank(f.λ)
 
@@ -315,9 +315,9 @@ end
 
 supportdim(nt::NamedTuple{(:μ, :σ),T}) where {T} = colsize(nt.σ)
 supportdim(nt::NamedTuple{(:μ, :λ),T}) where {T} = rowsize(nt.λ)
-supportdim(nt::NamedTuple{(:σ,),T}) where {T}    = colsize(nt.σ)
-supportdim(nt::NamedTuple{(:λ,),T}) where {T}    = rowsize(nt.λ)
-supportdim(nt::NamedTuple{(:μ,),T}) where {T}    = size(nt.μ)
+supportdim(nt::NamedTuple{(:σ,),T}) where {T} = colsize(nt.σ)
+supportdim(nt::NamedTuple{(:λ,),T}) where {T} = rowsize(nt.λ)
+supportdim(nt::NamedTuple{(:μ,),T}) where {T} = size(nt.μ)
 
 function Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::AffinePushfwd) where {T}
     z = rand(rng, T, parent(d))

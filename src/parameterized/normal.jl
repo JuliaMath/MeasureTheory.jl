@@ -66,7 +66,7 @@ Normal(μ::M, σ::S) where {M,S} = Normal((μ = μ, σ = σ))::Normal{(:μ, :σ)
     std   => σ
     sigma => σ
     var   => σ²
-    ϕ     => σ²
+    ϕ    => σ²
 ]
 
 # It's often useful to be able to map into the parameter space for a given

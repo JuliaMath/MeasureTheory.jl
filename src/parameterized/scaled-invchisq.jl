@@ -19,7 +19,7 @@ function MeasureBase.proxy(d::ScaledInvChiSq{(:ν, :s²)})
     s² = pars.s²
     α = halfν
     β = halfν * s²
-    return Dists.InverseGamma(α, β)
+    return Dists.InverseGamma(α, β; check_args = false)
 end
 
 MeasureBase.logdensity_def(d::ScaledInvChiSq{(:ν, :s²)}, x) = logdensityof(proxy(d), x)

@@ -20,9 +20,10 @@ addlogjac(::TV.NoLogJac, Δℓ) = TV.NoLogJac()
 
 using MappedArrays
 
-bounds(t::TV.ShiftedExp{true}) = (t.shift, TV.∞)
-bounds(t::TV.ShiftedExp{false}) = (-TV.∞, t.shift)
-bounds(t::TV.ScaledShiftedLogistic) = (t.shift, t.scale + t.shift)
+# Note: ShiftedExp and ScaledShiftedLogistic are not available in current TransformVariables
+# bounds(t::TV.ShiftedExp{true}) = (t.shift, TV.∞)
+# bounds(t::TV.ShiftedExp{false}) = (-TV.∞, t.shift)
+# bounds(t::TV.ScaledShiftedLogistic) = (t.shift, t.scale + t.shift)
 bounds(::TV.Identity) = (-TV.∞, TV.∞)
 
 const OrderedΔx = -8.0

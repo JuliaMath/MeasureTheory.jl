@@ -24,7 +24,6 @@ function logdensity_def(d::BetaPrime{(:α, :β)}, x::Real)
     return x < 0 ? oftype(z, -Inf) : z
 end
 
-
 function zval(::Type{<:BetaPrime}, x::Real)
     y = max(x, 0)
     z = y / (1 + y)
@@ -35,7 +34,6 @@ end
 function xval(::Type{<:BetaPrime}, z::Real)
     return z / (1 - z)
 end
-
 
 MeasureBase.basemeasure(d::BetaPrime{(:α, :β)}) = LebesgueBase()
 
