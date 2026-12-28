@@ -26,7 +26,7 @@ end
     s = float(loggamma(d.n + 1))
     @inbounds for j in Base.OneTo(min(length(x), length(p)))
         xj = _nonneg(x[j])
-        s += xlogy(xj, p[j]) - loggamma(xj + 1)
+        s += _xlogy(xj, p[j]) - loggamma(xj + 1)
     end
     return s
 end

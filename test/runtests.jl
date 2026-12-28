@@ -931,4 +931,25 @@ end
         @test isfinite(logdensity_rel(pf, Uniform(), 0.5))
         @test smf(AffinePushfwd((σ = -2.0,), 3 * Normal()), 0.0) ≈ 1.5
     end
+
+    @testset "No shadowed MeasureBase bindings and @parameterized constructors" begin
+        shadowed = Symbol[]
+        for s in names(MeasureTheory; all = true)
+            s in (:MeasureTheory, :eval, :include) && continue
+            startswith(String(s), "#") && continue
+            if isdefined(MeasureBase, s) &&
+               getfield(MeasureTheory, s) !== getfield(MeasureBase, s)
+                push!(shadowed, s)
+            end
+        end
+        @test isempty(shadowed)
+
+        @test Normal(1.0, 2.0) == Normal(μ = 1.0, σ = 2.0)
+        @test Laplace(1.0, 2.0) == Laplace(μ = 1.0, σ = 2.0)
+        @test Uniform(1.0, 2.0) == Uniform(a = 1.0, b = 2.0)
+        @test Gumbel(1.0, 2.0) == Gumbel(μ = 1.0, β = 2.0)
+        @test Gamma(2.0, 3.0) == Gamma(k = 2.0, σ = 3.0)
+        @test Poisson(3.0) == Poisson(λ = 3.0)
+        @test Bernoulli(0.3) == Bernoulli(p = 0.3)
+    end
 end

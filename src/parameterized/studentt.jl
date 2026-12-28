@@ -41,7 +41,7 @@ StudentT(ν, μ, σ) = StudentT((ν = ν, μ = μ, σ = σ))
 
 @inline function logdensity_def(d::StudentT{(:ν,),Tuple{T}}, x::Number) where {T<:Number}
     ν = d.ν
-    return xlog1py((ν + 1) / (-2), x^2 / ν)
+    return _xlog1py((ν + 1) / (-2), x^2 / ν)
 end
 
 @inline function logdensity_def(d::StudentT{(:ν,)}, x)

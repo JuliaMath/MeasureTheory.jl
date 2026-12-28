@@ -23,7 +23,7 @@ export Normal, HalfNormal
 #
 #    Normal(μ, σ) = Normal((μ=μ, σ=σ))
 #
-@parameterized Normal()
+@parameterized Normal(μ, σ)
 
 mean(::Normal{()}) = 0.0
 std(::Normal{()}) = 1.0
@@ -57,8 +57,6 @@ insupportof(d::Normal) = _isfinite_real
 @kwstruct Normal(μ, λ)
 
 paramsof(::Type{N}) where {N<:Normal} = ()
-
-Normal(μ::M, σ::S) where {M,S} = Normal((μ = μ, σ = σ))::Normal{(:μ, :σ),Tuple{M,S}}
 
 # Normal(nt::NamedTuple{N,Tuple{Vararg{AbstractArray}}}) where {N} = MvNormal(nt)
 

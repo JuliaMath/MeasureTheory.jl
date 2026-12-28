@@ -25,7 +25,7 @@ Dirichlet(k::Integer, α) = Dirichlet(Fill(α, k))
 
 @inline function logdensity_def(d::Dirichlet{(:α,)}, x)
     sum(zip(d.α, x)) do (αj, xj)
-        xlogy(αj - 1, _pos(xj))
+        _xlogy(αj - 1, _pos(xj))
     end
 end
 

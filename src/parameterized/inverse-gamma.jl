@@ -20,7 +20,7 @@ basemeasure(::InverseGamma) = LebesgueBase()
     α = μ.shape
     xinv = inv(_pos(x))
 
-    -loggamma(α) + xlogy(α + 1, xinv) - xinv
+    -loggamma(α) + _xlogy(α + 1, xinv) - xinv
 end
 
 function Base.rand(rng::AbstractRNG, T::Type, μ::InverseGamma{(:shape,)})

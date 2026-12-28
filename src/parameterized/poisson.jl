@@ -4,12 +4,10 @@ export Poisson
 import Base
 using SpecialFunctions: loggamma
 
-@parameterized Poisson()
+@parameterized Poisson(λ)
 
 @kwstruct Poisson()
 @kwstruct Poisson(λ)
-
-Poisson(λ) = Poisson((λ = λ,))
 
 MeasureBase.mspace_flatsize(::Type{<:Poisson}) = ()
 MeasureBase.mspace_elsize(::Type{<:Poisson}) = ()
@@ -24,7 +22,7 @@ end
 @inline function logdensity_def(d::Poisson{(:λ,)}, y)
     _y = _nonneg(y)
     λ = d.λ
-    return xlogy(_y, λ) - λ - loggamma(1 + _y)
+    return _xlogy(_y, λ) - λ - loggamma(1 + _y)
 end
 
 @kwstruct Poisson(logλ)

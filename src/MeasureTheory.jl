@@ -85,7 +85,7 @@ export insupportof
 using MeasureBase: Returns
 import MeasureBase: proxy, @useproxy
 import MeasureBase: basemeasure_depth
-using MeasureBase: LebesgueBase
+using MeasureBase: LebesgueBase, logtwo, logπ, log2π, invπ
 using ConstantRNGs
 
 import DensityInterface: logdensityof
@@ -96,17 +96,17 @@ using DensityInterface
 using ForwardDiff
 using ForwardDiff: Dual
 
-xlogx(x::Number) = LogExpFunctions.xlogx(x)
-xlogx(x) = x * log(x)
+_xlogx(x::Number) = LogExpFunctions.xlogx(x)
+_xlogx(x) = x * log(x)
 
-xlogy(x::Number, y::Number) = LogExpFunctions.xlogy(x, y)
-xlogy(x, y) = x * log(y)
+_xlogy(x::Number, y::Number) = LogExpFunctions.xlogy(x, y)
+_xlogy(x, y) = x * log(y)
 
-xlog1py(x::Number, y::Number) = LogExpFunctions.xlog1py(x, y)
-xlog1py(x, y) = x * log(1 + y)
+_xlog1py(x::Number, y::Number) = LogExpFunctions.xlog1py(x, y)
+_xlog1py(x, y) = x * log(1 + y)
 
-log1pexp(x::Real) = LogExpFunctions.log1pexp(x)
-log1pexp(x) = log(1 + exp(x))
+_log1pexp(x::Real) = LogExpFunctions.log1pexp(x)
+_log1pexp(x) = log(1 + exp(x))
 
 using MeasureBase: Φ, Φinv
 as(args...; kwargs...) = TV.as(args...; kwargs...)

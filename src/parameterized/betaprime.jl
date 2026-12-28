@@ -19,7 +19,7 @@ function logdensity_def(d::BetaPrime{(:α, :β)}, x::Real)
     α = d.α
     β = d.β
     _x = _pos(x)
-    return xlogy(α - 1, _x) - (α + β) * log1p(_x) - logbeta(α, β)
+    return _xlogy(α - 1, _x) - (α + β) * log1p(_x) - logbeta(α, β)
 end
 
 function zval(::Type{<:BetaPrime}, x::Real)

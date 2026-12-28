@@ -9,7 +9,7 @@ This is the most common kind of measure in `MeasureTheory.jl`, used to describe 
 Start with `@parameterized` and `@kwstruct` (from `KeywordCalls.jl`):
 
 ```julia
-@parameterized Normal()
+@parameterized Normal(μ, σ)
 @kwstruct Normal()
 @kwstruct Normal(μ, σ)
 ```
@@ -44,7 +44,7 @@ Note that `MeasureBase` evaluates `logdensity_def` before applying the `insuppor
 ```julia
 @inline function logdensity_def(d::Beta{(:α, :β)}, x)
     _x = _unit(x)
-    return xlogy(d.α - 1, _x) + xlog1py(d.β - 1, -_x)
+    return _xlogy(d.α - 1, _x) + _xlog1py(d.β - 1, -_x)
 end
 
 @inline function MeasureBase.basemeasure(d::Beta{(:α, :β)})

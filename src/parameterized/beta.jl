@@ -17,7 +17,7 @@ import StatsFuns
 
 @inline function logdensity_def(d::Beta{(:α, :β),Tuple{A,B}}, x::X) where {A,B,X}
     _x = _unit(x)
-    return xlogy(d.α - 1, _x) + xlog1py(d.β - 1, -_x)
+    return _xlogy(d.α - 1, _x) + _xlog1py(d.β - 1, -_x)
 end
 
 @inline function MeasureBase.basemeasure(d::Beta{(:α, :β)})

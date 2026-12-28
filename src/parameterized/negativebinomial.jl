@@ -26,7 +26,7 @@ NegativeBinomial(n) = NegativeBinomial(n, 0.5)
 @inline function logdensity_def(d::NegativeBinomial{(:r, :p)}, y)
     (r, p) = (d.r, d.p)
     _y = _nonneg(y)
-    return -log(_y + r) - logbeta(r, _y + 1) + xlogy(_y, p) + xlog1py(r, -p)
+    return -log(_y + r) - logbeta(r, _y + 1) + _xlogy(_y, p) + _xlog1py(r, -p)
 end
 
 proxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, d.p)
@@ -37,7 +37,7 @@ proxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, d.p)
 @inline function logdensity_def(d::NegativeBinomial{(:r, :logitp)}, y)
     (r, logitp) = (d.r, d.logitp)
     _y = _nonneg(y)
-    return -log(_y + r) - logbeta(r, _y + 1) - _y * log1pexp(-logitp) - r * log1pexp(logitp)
+    return -log(_y + r) - logbeta(r, _y + 1) - _y * _log1pexp(-logitp) - r * _log1pexp(logitp)
 end
 
 proxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d.r, logistic(d.logitp))
@@ -50,7 +50,7 @@ proxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d.r, logistic
 @inline function logdensity_def(d::NegativeBinomial{(:r, :λ)}, y)
     (r, λ) = (d.r, d.λ)
     _y = _nonneg(y)
-    return -log(_y + r) - logbeta(r, _y + 1) + xlogy(_y, λ) + xlogx(r) - xlogy(_y + r, r + λ)
+    return -log(_y + r) - logbeta(r, _y + 1) + _xlogy(_y, λ) + _xlogx(r) - _xlogy(_y + r, r + λ)
 end
 
 function proxy(d::NegativeBinomial{(:r, :λ)})
@@ -73,7 +73,7 @@ end
     (r, logλ) = (d.r, d.logλ)
     _y = _nonneg(y)
     λ = exp(logλ)
-    return -log(_y + r) - logbeta(r, _y + 1) + _y * logλ + xlogx(r) - xlogy(_y + r, r + λ)
+    return -log(_y + r) - logbeta(r, _y + 1) + _y * logλ + _xlogx(r) - _xlogy(_y + r, r + λ)
 end
 
 function proxy(d::NegativeBinomial{(:r, :logλ)})

@@ -2,7 +2,7 @@
 
 export Gumbel
 
-@parameterized Gumbel()
+@parameterized Gumbel(μ, β)
 
 basemeasure(::Gumbel{()}) = LebesgueBase()
 

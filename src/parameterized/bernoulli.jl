@@ -3,15 +3,13 @@
 export Bernoulli
 import Base
 
-@parameterized Bernoulli()
+@parameterized Bernoulli(p)
 
 @kwstruct Bernoulli()
 
 @kwstruct Bernoulli(p)
 
 @kwstruct Bernoulli(logitp)
-
-Bernoulli(p) = Bernoulli((p = p,))
 
 MeasureBase.mspace_flatsize(::Type{<:Bernoulli}) = ()
 MeasureBase.mspace_elsize(::Type{<:Bernoulli}) = ()
@@ -34,7 +32,7 @@ end
 
 @inline function logdensity_def(d::Bernoulli{(:logitp,)}, y)
     x = d.logitp
-    return y == true ? -log1pexp(-x) : -log1pexp(x)
+    return y == true ? -_log1pexp(-x) : -_log1pexp(x)
 end
 
 Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{()}) = rand(rng, T) < one(T) / 2

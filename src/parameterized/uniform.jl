@@ -3,7 +3,7 @@
 
 export Uniform
 
-@parameterized Uniform()
+@parameterized Uniform(a, b)
 @kwstruct Uniform()
 @kwstruct Uniform(a, b)
 
@@ -25,8 +25,6 @@ Base.rand(rng::AbstractRNG, T::Type, μ::Uniform{()}) = rand(rng, T)
 
 ###############################################################################
 # Uniform
-
-Uniform(a, b) = Uniform((a = a, b = b))
 
 proxy(d::Uniform{(:a, :b)}) = affine((μ = d.a, σ = d.b - d.a), Uniform())
 @useproxy Uniform{(:a, :b)}

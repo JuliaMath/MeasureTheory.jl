@@ -3,7 +3,7 @@
 
 export Laplace
 
-@parameterized Laplace()
+@parameterized Laplace(μ, σ)
 
 @kwstruct Laplace()
 @kwstruct Laplace(μ)
@@ -28,8 +28,6 @@ insupportof(::Laplace, x) = _isfinite_real(x)
 @inline function logdensity_def(d::Laplace{()}, x)
     return -abs(x)
 end
-
-Laplace(μ, σ) = Laplace((μ = μ, σ = σ))
 
 basemeasure(::Laplace{()}) = WeightedMeasure(static(-logtwo), LebesgueBase())
 

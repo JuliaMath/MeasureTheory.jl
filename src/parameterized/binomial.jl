@@ -40,7 +40,7 @@ end
 @inline function logdensity_def(d::Binomial{(:n, :p)}, y)
     (n, p) = (d.n, d.p)
     _y = _clamp_count(y, n)
-    return -log1p(n) - logbeta(n - _y + 1, _y + 1) + xlogy(_y, p) + xlog1py(n - _y, -p)
+    return -log1p(n) - logbeta(n - _y + 1, _y + 1) + _xlogy(_y, p) + _xlog1py(n - _y, -p)
 end
 
 function Base.rand(
@@ -58,7 +58,7 @@ end
     n = d.n
     x = d.logitp
     _y = _clamp_count(y, n)
-    return -log1p(n) - logbeta(n - _y + 1, _y + 1) - _y * log1pexp(-x) - (n - _y) * log1pexp(x)
+    return -log1p(n) - logbeta(n - _y + 1, _y + 1) - _y * _log1pexp(-x) - (n - _y) * _log1pexp(x)
 end
 
 function Base.rand(
@@ -76,7 +76,7 @@ end
     n = d.n
     z = d.probitp
     _y = _clamp_count(y, n)
-    return -log1p(n) - logbeta(n - _y + 1, _y + 1) + xlogy(_y, Φ(z)) + xlogy(n - _y, Φ(-z))
+    return -log1p(n) - logbeta(n - _y + 1, _y + 1) + _xlogy(_y, Φ(z)) + _xlogy(n - _y, Φ(-z))
 end
 
 function Base.rand(

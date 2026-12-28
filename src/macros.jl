@@ -39,7 +39,7 @@ macro capture(template, ex, action)
     capture(template, ex, action) |> esc
 end
 
-function _parameterized(__module__, expr)
+function _parameterized_macro(__module__, expr)
     @capture $μ($(p...)) expr begin
         μ = esc(μ)
 
@@ -83,7 +83,7 @@ Normal(μ,σ) = Normal((μ=μ, σ=σ))
 See [KeywordCalls.jl](https://github.com/cscherrer/KeywordCalls.jl) for details on `@kwstruct`.
 """
 macro parameterized(expr)
-    _parameterized(__module__, expr)
+    _parameterized_macro(__module__, expr)
 end
 
 """
@@ -96,10 +96,10 @@ creates `HalfNormal()`, and
 creates `HalfStudentT(ν)`.
 """
 macro half(ex)
-    _half(__module__, ex)
+    _half_macro(__module__, ex)
 end
 
-function _half(__module__, ex)
+function _half_macro(__module__, ex)
     @match ex begin
         :($dist) => begin
             halfdist = esc(Symbol(:Half, dist))

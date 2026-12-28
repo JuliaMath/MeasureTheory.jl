@@ -3,7 +3,7 @@
 
 export Gamma
 
-@parameterized Gamma()
+@parameterized Gamma(k, σ)
 
 MeasureBase.mspace_flatsize(::Type{<:Gamma}) = ()
 MeasureBase.mspace_elsize(::Type{<:Gamma}) = ()
@@ -25,7 +25,7 @@ rand(rng::AbstractRNG, T::Type, d::Gamma{(:k,)}) = _dist_rand(rng, T, Dists.Gamm
 
 @inline function logdensity_def(d::Gamma{(:k,)}, x)
     _x = _pos(x)
-    return xlogy(d.k - 1, _x) - _x
+    return _xlogy(d.k - 1, _x) - _x
 end
 
 function basemeasure(d::Gamma{(:k,)})
@@ -42,8 +42,6 @@ var(d::Gamma{(:k,)}) = d.k
 std(d::Gamma{(:k,)}) = sqrt(d.k)
 
 @kwstruct Gamma(k, σ)
-
-Gamma(k, σ) = Gamma((k = k, σ = σ))
 
 @useproxy Gamma{(:k, :σ)}
 function proxy(d::Gamma{(:k, :σ)})

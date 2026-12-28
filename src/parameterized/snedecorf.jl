@@ -11,7 +11,7 @@ export SnedecorF
     ν1, ν2 = d.ν1, d.ν2
     _y = _pos(y)
     ν1ν2 = ν1 / ν2
-    val = (xlogy(ν1, ν1ν2) + xlogy(ν1 - 2, _y) - xlogy(ν1 + ν2, 1 + ν1ν2 * _y)) / 2
+    val = (_xlogy(ν1, ν1ν2) + _xlogy(ν1 - 2, _y) - _xlogy(ν1 + ν2, 1 + ν1ν2 * _y)) / 2
     return val
 end
 

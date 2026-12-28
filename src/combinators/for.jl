@@ -185,10 +185,10 @@ end
         return :(d)
     end
     sing = Base.issingletontype(B) ? True() : False()
-    :(_basemeasure(d, B, $sing))
+    :(_for_basemeasure_impl(d, B, $sing))
 end
 
-@inline function _basemeasure(
+@inline function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{<:WeightedMeasure{StaticFloat64{0.0},B}},
     ::True,
@@ -197,7 +197,7 @@ end
     instance(B)^dim
 end
 
-@inline function _basemeasure(
+@inline function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{<:WeightedMeasure{StaticFloat64{N},B}},
     ::True,
@@ -206,7 +206,7 @@ end
     weightedmeasure(static(N) * prod(dim), instance(B)^dim)
 end
 
-@inline function _basemeasure(
+@inline function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{<:WeightedMeasure{StaticFloat64{N},B}},
     ::False,
@@ -217,11 +217,11 @@ end
     weightedmeasure(static(N) * prod(dim), base)
 end
 
-@inline function _basemeasure(d::For{T,F,I}, ::Type{B}, ::True) where {T,F,I,B}
+@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::True) where {T,F,I,B}
     instance(B)^size(first(d.inds))
 end
 
-@inline function _basemeasure(
+@inline function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{B},
     ::False,
@@ -230,11 +230,11 @@ end
     For{B}(f, d.inds)
 end
 
-@inline function _basemeasure(d::For{T,F,I}, ::Type{B}, ::False) where {T,F,I,B}
+@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::False) where {T,F,I,B}
     MeasureBase.productmeasure(basemeasure.(marginals(d)))
 end
 
-function _basemeasure(
+function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{B},
     ::True,
@@ -242,7 +242,7 @@ function _basemeasure(
     return instance(B)^minimum(length, d.inds)
 end
 
-function _basemeasure(
+function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{B},
     ::False,
