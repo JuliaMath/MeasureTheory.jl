@@ -4,10 +4,34 @@ struct IfElseMeasure{B,T,F} <: AbstractMeasure
     f::F
 end
 
-function MeasureBase.mspace_flatsize(::Type{IfElseMeasure{B,T,F}}) where {B,T,F}
+function MeasureBase.mspace_flatsize(::Type{<:IfElseMeasure{B,T,F}}) where {B,T,F}
     st = MeasureBase.mspace_flatsize(T)
     sf = MeasureBase.mspace_flatsize(F)
-    st === sf ? st : MeasureBase.NoMSpaceElementSize{IfElseMeasure{B,T,F}}()
+    st isa Tuple && st === sf ? st : MeasureBase.NoMSpaceElementSize{IfElseMeasure{B,T,F}}()
+end
+
+function MeasureBase.mspace_elsize(::Type{<:IfElseMeasure{B,T,F}}) where {B,T,F}
+    st = MeasureBase.mspace_elsize(T)
+    sf = MeasureBase.mspace_elsize(F)
+    st isa Tuple && st === sf ? st : MeasureBase.NoMSpaceElementSize{IfElseMeasure{B,T,F}}()
+end
+
+function MeasureBase.mspace_ndims(::Type{<:IfElseMeasure{B,T,F}}) where {B,T,F}
+    nt = MeasureBase.mspace_ndims(T)
+    nf = MeasureBase.mspace_ndims(F)
+    nt isa Integer && nt === nf ? nt : MeasureBase.NoMSpaceElementSize{IfElseMeasure{B,T,F}}()
+end
+
+function MeasureBase.mspace_flatsize(d::IfElseMeasure)
+    st = MeasureBase.mspace_flatsize(d.t)
+    sf = MeasureBase.mspace_flatsize(d.f)
+    st isa Tuple && st == sf ? st : MeasureBase.NoMSpaceElementSize{typeof(d)}()
+end
+
+function MeasureBase.mspace_elsize(d::IfElseMeasure)
+    st = MeasureBase.mspace_elsize(d.t)
+    sf = MeasureBase.mspace_elsize(d.f)
+    st isa Tuple && st == sf ? st : MeasureBase.NoMSpaceElementSize{typeof(d)}()
 end
 
 function proxy(d::IfElseMeasure)
@@ -24,7 +48,8 @@ end
 end
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, m::IfElseMeasure)
-    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), m)
+    T = MeasureBase.get_precision(ctx)
+    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, m))
 end
 
 IfElse.ifelse(b::Bernoulli, t, f) = IfElseMeasure(b, t, f)

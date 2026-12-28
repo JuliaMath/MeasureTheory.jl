@@ -9,7 +9,6 @@ using FillArrays
 
 using MeasureTheory
 using MeasureBase.Interface
-using MeasureTheory: kernel
 using Aqua
 using IfElse
 using JET
@@ -451,7 +450,7 @@ end
     end
 
     @testset "Cauchy" begin
-        @test_broken repro(Cauchy, (:μ, :σ))
+        @test repro(Cauchy, (:μ, :σ))
     end
 
     @testset "Dirichlet" begin
@@ -471,7 +470,7 @@ end
     end
 
     @testset "Laplace" begin
-        @test_broken repro(Laplace, (:μ, :σ))
+        @test repro(Laplace, (:μ, :σ))
     end
 
     @testset "LKJCholesky" begin
@@ -506,7 +505,7 @@ end
     end
 
     @testset "StudentT" begin
-        @test_broken repro(StudentT, (:ν, :μ))
+        @test repro(StudentT, (:ν, :μ))
     end
 
     @testset "Uniform" begin
@@ -752,5 +751,183 @@ end
 @testset "more interface tests" begin
     for μ in smf_measures
         test_interface(μ)
+    end
+end
+
+@testset "Review regression tests" begin
+    FD = MeasureTheory.ForwardDiff
+
+    @testset "ScaleFree, InverseGamma, ScaledInvChiSq, NormalInvChiSq, Multinomial" begin
+        @test massof(ScaleFree()) == Inf
+        @test densityof(ScaleFree(), 2.0) ≈ 0.5
+        @test logdensityof(ScaleFree(), -1.0) == -Inf
+        @test logdensityof(ScaleFree(), 0.0) == -Inf
+        @test logdensityof(ScaleFree(), Inf) == -Inf
+
+        @test massof(InverseGamma(2.0)) == 1.0
+        @test as(InverseGamma(2.0)) == TV.asℝ₊
+        @test logdensityof(InverseGamma(2.0), 1.5) ≈
+              logdensityof(MeasureTheory.Dists.InverseGamma(2.0, 1.0), 1.5)
+        @test logdensityof(InverseGamma(2.0, 3.0), 1.5) ≈
+              logdensityof(MeasureTheory.Dists.InverseGamma(2.0, 3.0), 1.5)
+
+        @test logdensityof(ScaledInvChiSq(4.0, 2.0), 1.7) ≈
+              logdensityof(MeasureTheory.Dists.InverseGamma(2.0, 4.0), 1.7)
+
+        for κ in (0.5, 2.0, 7.0)
+            d_nic = NormalInvChiSq(1.5, 4.0, κ, 5.0)
+            pt = (μ = 1.2, σ = 1.8)
+            @test logdensityof(d_nic, pt) ≈
+                  logdensityof(ScaledInvChiSq(5.0, 4.0), pt.σ^2) +
+                  log(2 * pt.σ) +
+                  logdensityof(Normal(1.5, pt.σ / sqrt(κ)), pt.μ)
+            expected_t = StudentT(5.0, 1.5, sqrt(4.0 * (1 + inv(κ))))
+            @test MeasureBase.mbind(Normal, d_nic) == expected_t
+            @test (d_nic ▷ Normal) == expected_t
+            @test pushfwd(Normal, d_nic) == expected_t
+        end
+
+        d_mn = Multinomial(10, [0.2, 0.3, 0.5])
+        @test massof(d_mn) == 1.0
+        @test logdensityof(d_mn, [2, 3, 5]) ≈
+              logdensityof(MeasureTheory.Dists.Multinomial(10, [0.2, 0.3, 0.5]), [2, 3, 5])
+        @test logdensityof(Multinomial(10, [0.5, 0.5, 0.0]), [5, 5, 0]) ≈
+              logdensityof(MeasureTheory.Dists.Multinomial(10, [0.5, 0.5, 0.0]), [5, 5, 0])
+        @test logdensityof(d_mn, [5, 5, 1]) == -Inf
+        @test logdensityof(d_mn, [5, -1, 6]) == -Inf
+        @test_throws ArgumentError logdensityof(d_mn, [5, 5])
+        @test !insupportof(d_mn, [5, 5])
+        @test !insupportof(d_mn, 10)
+    end
+
+    @testset "LogExpFunctions integer, zero-prob, and ForwardDiff Dual" begin
+        @test isfinite(logdensityof(NegativeBinomial(r = 5, λ = 2.0), 3))
+        @test isfinite(FD.derivative(r -> logdensityof(NegativeBinomial(; r, λ = 2.0), 3), 5.0))
+        @test logdensityof(Binomial(10, 0.0), 0) == 0.0
+        @test logdensityof(Binomial(10, 1.0), 10) == 0.0
+        @test logdensityof(Beta(1, 2), 0.0) ≈ log(2.0)
+        @test isfinite(FD.derivative(x -> logdensityof(Bernoulli(logitp = x), false), 800.0))
+        @test FD.derivative(s -> logdensity_rel(Normal(1.0, s), Normal(1.0, 3.0), 2.0), 3.0) ≈ -8 / 27
+    end
+
+    @testset "Branch-free out-of-support safety and ±Inf" begin
+        for μ in (
+            Gamma(2.0),
+            Gamma(μ = 2.0, ϕ = 0.5),
+            BetaPrime(2.0, 3.0),
+            InverseGamma(2.0),
+            SnedecorF(3.0, 5.0),
+            ScaledInvChiSq(2.0, 3.0),
+        )
+            @test logdensityof(μ, -1.0) == -Inf
+            @test logdensityof(μ, 0.0) == -Inf
+            @test logdensityof(μ, Inf) == -Inf
+            @test logdensityof(μ, -Inf) == -Inf
+        end
+
+        @test logdensityof(Beta(2.0, 3.0), -0.5) == -Inf
+        @test logdensityof(Beta(2.0, 3.0), 1.5) == -Inf
+        @test logdensityof(Dirichlet([2.0, 3.0]), [-0.5, 1.5]) == -Inf
+        @test logdensityof(Poisson(3.0), -2) == -Inf
+        @test logdensityof(Binomial(10, 0.3), -2) == -Inf
+        @test logdensityof(Binomial(10, 0.3), 12) == -Inf
+        @test logdensityof(BetaBinomial(10, 2.0, 3.0), -2) == -Inf
+        @test logdensityof(NegativeBinomial(5.0, 0.2), -2) == -Inf
+
+        for μ in (Normal(), Cauchy(), Laplace(), Gumbel(), StudentT(3.0))
+            @test logdensityof(μ, Inf) == -Inf
+            @test logdensityof(μ, -Inf) == -Inf
+        end
+        @test logdensityof(Exponential(), -1.0) == -Inf
+        @test logdensityof(Exponential(), Inf) == -Inf
+
+        mix = IfElse.ifelse(Bernoulli(0.5), Gamma(2.0), Normal())
+        @test logdensityof(mix, -1.0) ≈ log(0.5) + logdensityof(Normal(), -1.0)
+
+        vmix = IfElse.ifelse(Bernoulli(0.4), MvNormal(μ = zeros(2)), MvNormal(μ = ones(2)))
+        test_interface(vmix)
+
+        @test isfinite(logdensityof(LKJCholesky(3, 2.0), Diagonal(ones(3))))
+        @test logdensityof(LKJCholesky(3, 2.0), Diagonal([1.0, -1.0, 1.0])) == -Inf
+    end
+
+    @testset "Multivariate AffinePushfwd/MvNormal moments, rand!, and Sorted" begin
+        d_rect = MvNormal(σ = [1.0 0.0; 0.0 1.0; 1.0 1.0])
+        @test var(d_rect) ≈ [1.0, 1.0, 2.0]
+        @test std(d_rect) ≈ [1.0, 1.0, sqrt(2.0)]
+
+        L = [1.0 -1.0; 0.0 1.0]
+        @test var(MvNormal(σ = L)) ≈ [2.0, 1.0]
+        @test var(MvNormal(λ = L)) ≈ [2.0, 1.0]
+        @test cov(MvNormal(σ = L)) ≈ L * L'
+
+        buf = zeros(2)
+        @test rand!(AffinePushfwd((σ = L,), Normal()^2), buf) === buf
+
+        s = Sorted(Normal(), 3)
+        test_interface(s)
+        @test issorted(rand(s))
+
+        for tr in (TV.asℝ, TV.asℝ₊, TV.as𝕀, as(Real, 2.0, 5.0))
+            ord = Ordered(tr, 4)
+            z = randn(4)
+            y = TV.transform(ord, z)
+            @test issorted(y)
+            @test TV.inverse(ord, y) ≈ z
+        end
+
+        @test !insupportof(Gamma(), 0.0)
+        @test !insupportof(Gamma(1.0), 0.0)
+
+        kh = kernel(HalfNormal; σ = abs)
+        @test kh(-3.0) == HalfNormal(3.0)
+    end
+
+    @testset "For non-singleton roots, empty For, bounds check, and batched logdensities" begin
+        d_dirac = For(3) do j
+            Dirac(j)
+        end
+        test_interface(d_dirac)
+
+        d_dir = For(2) do j
+            Dirichlet(Fill(float(j + 1), 3))
+        end
+        test_interface(d_dir)
+
+        d_empty = For(0) do j
+            Normal(σ = j)
+        end
+        @test basemeasure_depth(d_empty) == 2
+        @test logdensityof(d_empty, Float64[]) == 0.0
+
+        d_norm = For(3) do j
+            Normal(σ = j)
+        end
+        @test_throws ArgumentError logdensity_def(d_norm, [1.0, 2.0])
+        X = randn(3, 4)
+        @test size(logdensities(d_norm, X)) == (4,)
+    end
+
+    @testset "Bernoulli edge cases, Float32 GenContext, and Pushforward rootmeasure" begin
+        b = Bernoulli(0.3)
+        @test invsmf(b, -1.0, 0.7) == 0
+        @test invsmf(b, 2.0, -0.1) == 1
+        @test logdensityof(Bernoulli(logitp = Inf), false) == -Inf
+        @test logdensityof(Bernoulli(logitp = Inf), true) == 0.0
+        test_interface(Bernoulli(0.0))
+        test_interface(Binomial(10, 1.0))
+
+        ctx32 = MeasureBase.GenContext{Float32}()
+        @test rand(ctx32, Normal(2.0, 3.0)) isa Float32
+        @test eltype(rand(ctx32, Normal(2.0, 3.0)^3)) === Float32
+        @test rand(ctx32, Gamma(2.0, 3.0)) isa Float32
+        nic32 = rand(ctx32, NormalInvChiSq(0.0, 1.0, 1.0, 2.0))
+        @test nic32.μ isa Float32 && nic32.σ isa Float32
+        @test rand(ctx32, Pushforward(as𝕀, Normal())) isa Float32
+
+        pf = Pushforward(as𝕀, Normal())
+        @test rootmeasure(pf) == MeasureBase.LebesgueBase()
+        @test isfinite(logdensity_rel(pf, Uniform(), 0.5))
+        @test smf(AffinePushfwd((σ = -2.0,), 3 * Normal()), 0.0) ≈ 1.5
     end
 end

@@ -39,8 +39,28 @@ end
     end
 end
 
-in𝕀(x) = static(0.0) ≤ x ≤ static(1.0)
-inℝ₊(x) = static(0.0) ≤ x
+in𝕀(x) = x isa Real && static(0.0) ≤ x ≤ static(1.0)
+inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
+
+@inline _isfinite_real(x) = x isa Real && isfinite(x)
+@inline _ispos_real(x) = x isa Real && zero(x) < x < Inf
+@inline _isnonneg_real(x) = x isa Real && zero(x) ≤ x < Inf
+@inline _isnonneg_int(x) = x isa Real && isfinite(x) && isinteger(x) && x ≥ 0
+
+@inline _pos(x::Real) = ifelse(x > zero(x) && isfinite(x), x, one(x))
+@inline _pos(x) = x
+
+@inline _nonneg(x::Real) = ifelse(x ≥ zero(x) && isfinite(x), x, zero(x))
+@inline _nonneg(x) = x
+
+@inline _unit(x::Real) = isfinite(x) ? clamp(x, zero(x), one(x)) : zero(x)
+@inline _unit(x) = x
+
+@inline _finite(x::Real) = isfinite(x) ? x : zero(x)
+@inline _finite(x) = x
+
+@inline _clamp_count(y::Real, n::Real) = isfinite(y) ? clamp(y, zero(y), oftype(y, n)) : zero(y)
+@inline _clamp_count(y, n) = y
 
 _eltype(T) = eltype(T)
 
@@ -135,4 +155,11 @@ end
 end
 @inline function _dist_rand(rng::AbstractRNG, ::Type, dist)
     rand(MeasureBase.GenContext{Float64}(rng), MeasureBase.asmeasure(dist))
+end
+
+@inline _convert_realtype(::Type{T}, x) where {T<:AbstractFloat} = MeasureBase.convert_realtype(T, x)
+@inline _convert_realtype(::Type, x) = x
+@inline _convert_realtype(::Type{T}, C::Cholesky{T}) where {T<:AbstractFloat} = C
+@inline function _convert_realtype(::Type{T}, C::Cholesky{<:AbstractFloat}) where {T<:AbstractFloat}
+    Cholesky(T.(getfield(C, :factors)), getfield(C, :uplo), getfield(C, :info))
 end

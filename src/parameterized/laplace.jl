@@ -13,6 +13,7 @@ export Laplace
 @kwstruct Laplace(μ, λ)
 
 MeasureBase.mspace_flatsize(::Type{<:Laplace}) = ()
+MeasureBase.mspace_elsize(::Type{<:Laplace}) = ()
 massof(::Laplace) = static(1.0)
 
 for N in AFFINEPARS
@@ -22,7 +23,7 @@ for N in AFFINEPARS
     end
 end
 
-insupportof(::Laplace, x) = true
+insupportof(::Laplace, x) = _isfinite_real(x)
 
 @inline function logdensity_def(d::Laplace{()}, x)
     return -abs(x)

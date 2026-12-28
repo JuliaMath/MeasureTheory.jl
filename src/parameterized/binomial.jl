@@ -9,10 +9,12 @@ probit(p) = Φinv(p)
 @parameterized Binomial(n, p)
 
 MeasureBase.mspace_flatsize(::Type{<:Binomial}) = ()
+MeasureBase.mspace_elsize(::Type{<:Binomial}) = ()
 massof(::Binomial) = static(1.0)
 basemeasure(d::Binomial) = CountingBase()
 
 testvalue(::Type{T}, ::Binomial) where {T} = 0
+testvalue(::Type{T}, d::Binomial{(:n, :p)}) where {T} = d.p == 1 ? d.n : 0
 
 @kwstruct Binomial()
 
@@ -21,7 +23,7 @@ testvalue(::Type{T}, ::Binomial) where {T} = 0
 end
 
 @inline function insupportof(d::Binomial{()}, x)
-    x ∈ (0, 1)
+    _isnonneg_int(x) && x ≤ 1
 end
 
 Base.rand(rng::AbstractRNG, ::Type{T}, ::Binomial{()}) where {T} = Int(rand(rng, Bool))
@@ -32,12 +34,13 @@ Binomial(n) = Binomial(n, 0.5)
 @kwstruct Binomial(n, p)
 
 @inline function insupportof(d::Binomial, x)
-    isinteger(x) && 0 ≤ x ≤ d.n
+    _isnonneg_int(x) && x ≤ d.n
 end
 
 @inline function logdensity_def(d::Binomial{(:n, :p)}, y)
     (n, p) = (d.n, d.p)
-    return -log1p(n) - logbeta(n - y + 1, y + 1) + xlogy(y, p) + xlog1py(n - y, -p)
+    _y = _clamp_count(y, n)
+    return -log1p(n) - logbeta(n - _y + 1, _y + 1) + xlogy(_y, p) + xlog1py(n - _y, -p)
 end
 
 function Base.rand(
@@ -54,7 +57,8 @@ end
 @inline function logdensity_def(d::Binomial{(:n, :logitp)}, y)
     n = d.n
     x = d.logitp
-    return -log1p(n) - logbeta(n - y + 1, y + 1) + y * x - n * log1pexp(x)
+    _y = _clamp_count(y, n)
+    return -log1p(n) - logbeta(n - _y + 1, _y + 1) - _y * log1pexp(-x) - (n - _y) * log1pexp(x)
 end
 
 function Base.rand(
@@ -71,7 +75,8 @@ end
 @inline function logdensity_def(d::Binomial{(:n, :probitp)}, y)
     n = d.n
     z = d.probitp
-    return -log1p(n) - logbeta(n - y + 1, y + 1) + xlogy(y, Φ(z)) + xlogy(n - y, Φ(-z))
+    _y = _clamp_count(y, n)
+    return -log1p(n) - logbeta(n - _y + 1, _y + 1) + xlogy(_y, Φ(z)) + xlogy(n - _y, Φ(-z))
 end
 
 function Base.rand(

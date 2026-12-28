@@ -205,7 +205,11 @@ end
     d::AffinePushfwd,
     y,
 ) where {S<:MeasureBase.StdMeasure}
-    MeasureBase.transport_to_std(S, parent(d), inverse(getfield(d, :f))(y))
+    z = MeasureBase.transport_to_std(S, parent(d), inverse(getfield(d, :f))(y))
+    if y isa AbstractArray && !insupportof(d, y)
+        return fill(oftype(float(eltype(z)), NaN), size(z))
+    end
+    return z
 end
 @inline function MeasureBase.transport_from_std(
     ::Type{S},
@@ -219,6 +223,12 @@ end
     ::Type{<:AffinePushfwd{N,M,T}},
 ) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
     MeasureBase.mspace_flatsize(M)
+end
+
+@inline function MeasureBase.mspace_elsize(
+    ::Type{<:AffinePushfwd{N,M,T}},
+) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
+    MeasureBase.mspace_elsize(M)
 end
 
 @inline function MeasureBase.mspace_ndims(
@@ -242,7 +252,7 @@ end
 @inline function testvalue(::Type{T}, d::AffinePushfwd) where {T}
     f = getfield(d, :f)
     z = testvalue(T, parent(d))
-    return f(z)
+    return _convert_realtype(T, f(z))
 end
 
 AffinePushfwd(nt::NamedTuple, μ::AbstractMeasure) = affine(nt, μ)
@@ -361,9 +371,8 @@ function Random.rand!(
     rng::Random.AbstractRNG,
     d::AffinePushfwd,
     x::AbstractVector{T},
-    z = Vector{T}(undef, size(getfield(d, :f), 2)),
 ) where {T}
-    rand!(rng, parent(d), z)
+    z = T <: AbstractFloat ? rand(MeasureBase.GenContext{T}(rng), parent(d)) : rand(rng, parent(d))
     f = getfield(d, :f)
     apply!(x, f, z)
     return x
@@ -391,7 +400,8 @@ function Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::AffinePushfwd) where {
 end
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::AffinePushfwd)
-    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
+    T = MeasureBase.get_precision(ctx)
+    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
 @inline function insupportof(d::AffinePushfwd, x)
@@ -407,19 +417,19 @@ end
     std(parent(d))
 end
 
-@inline function std(d::AffinePushfwd{(:μ, :σ)})
+@inline function std(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M}
     abs(d.σ) * std(parent(d))
 end
 
-@inline function std(d::AffinePushfwd{(:σ,)})
+@inline function std(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M}
     abs(d.σ) * std(parent(d))
 end
 
-@inline function std(d::AffinePushfwd{(:λ,)})
+@inline function std(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M}
     std(parent(d)) / abs(d.λ)
 end
 
-@inline function std(d::AffinePushfwd{(:μ, :λ)})
+@inline function std(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M}
     std(parent(d)) / abs(d.λ)
 end
 
@@ -427,20 +437,55 @@ end
     var(parent(d))
 end
 
-@inline function var(d::AffinePushfwd{(:μ, :σ)})
+@inline function var(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M}
     d.σ^2 * var(parent(d))
 end
 
-@inline function var(d::AffinePushfwd{(:σ,)})
+@inline function var(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M}
     d.σ^2 * var(parent(d))
 end
 
-@inline function var(d::AffinePushfwd{(:λ,)})
+@inline function var(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M}
     var(parent(d)) / d.λ^2
 end
 
-@inline function var(d::AffinePushfwd{(:μ, :λ)})
+@inline function var(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M}
     var(parent(d)) / d.λ^2
+end
+
+function cov(d::AffinePushfwd{(:μ,),M,<:Tuple{AbstractVector}}) where {M}
+    cov(parent(d))
+end
+
+function cov(
+    d::AffinePushfwd{N,M,T},
+) where {N,M,T<:Union{Tuple{AbstractMatrix},Tuple{AbstractVector,AbstractMatrix}}}
+    C = cov(parent(d))
+    if N === (:σ,) || N === (:μ, :σ)
+        return d.σ * C * d.σ'
+    else
+        A = d.λ \ Matrix{eltype(C)}(I, size(d.λ, 1), size(d.λ, 1))
+        return A * C * A'
+    end
+end
+
+function cov(
+    d::AffinePushfwd{N,M,T},
+) where {N,M,F<:Factorization,T<:Union{Tuple{F},Tuple{AbstractVector,F}}}
+    C = cov(parent(d))
+    A = d.λ \ Matrix{eltype(C)}(I, size(d.λ, 1), size(d.λ, 1))
+    return A * C * A'
+end
+
+function var(
+    d::AffinePushfwd{N,M,T},
+) where {N,M,T<:Union{Tuple{AbstractMatrix},Tuple{AbstractVector,AbstractMatrix},Tuple{Factorization},Tuple{AbstractVector,Factorization}}}
+    diag(cov(d))
+end
+
+@inline function _flip_smf(parent_d, p)
+    m = dynamic(massof(parent_d))
+    m isa Real && isfinite(m) ? m - p : one(p) - p
 end
 
 ###############################################################################
@@ -454,25 +499,25 @@ end
 @inline function smf(d::AffinePushfwd{(:μ, :σ)}, x)
     f = getfield(d, :f)
     p = smf(parent(d), inverse(f)(x))
-    d.σ > 0 ? p : one(p) - p
+    d.σ > 0 ? p : _flip_smf(parent(d), p)
 end
 
 @inline function smf(d::AffinePushfwd{(:σ,)}, x)
     f = getfield(d, :f)
     p = smf(parent(d), inverse(f)(x))
-    d.σ > 0 ? p : one(p) - p
+    d.σ > 0 ? p : _flip_smf(parent(d), p)
 end
 
 @inline function smf(d::AffinePushfwd{(:λ,)}, x)
     f = getfield(d, :f)
     p = smf(parent(d), inverse(f)(x))
-    d.λ > 0 ? p : one(p) - p
+    d.λ > 0 ? p : _flip_smf(parent(d), p)
 end
 
 @inline function smf(d::AffinePushfwd{(:μ, :λ)}, x)
     f = getfield(d, :f)
     p = smf(parent(d), inverse(f)(x))
-    d.λ > 0 ? p : one(p) - p
+    d.λ > 0 ? p : _flip_smf(parent(d), p)
 end
 
 ###############################################################################
@@ -484,25 +529,25 @@ end
 end
 
 @inline function invsmf(d::AffinePushfwd{(:μ, :σ)}, p)
-    p = d.σ > 0 ? p : one(p) - p
+    p = d.σ > 0 ? p : _flip_smf(parent(d), p)
     f = getfield(d, :f)
     f(invsmf(parent(d), p))
 end
 
 @inline function invsmf(d::AffinePushfwd{(:σ,)}, p)
-    p = d.σ > 0 ? p : one(p) - p
+    p = d.σ > 0 ? p : _flip_smf(parent(d), p)
     f = getfield(d, :f)
     f(invsmf(parent(d), p))
 end
 
 @inline function invsmf(d::AffinePushfwd{(:λ,)}, p)
-    p = d.λ > 0 ? p : one(p) - p
+    p = d.λ > 0 ? p : _flip_smf(parent(d), p)
     f = getfield(d, :f)
     f(invsmf(parent(d), p))
 end
 
 @inline function invsmf(d::AffinePushfwd{(:μ, :λ)}, p)
-    p = d.λ > 0 ? p : one(p) - p
+    p = d.λ > 0 ? p : _flip_smf(parent(d), p)
     f = getfield(d, :f)
     f(invsmf(parent(d), p))
 end

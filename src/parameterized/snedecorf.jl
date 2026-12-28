@@ -9,8 +9,9 @@ export SnedecorF
 
 @inline function logdensity_def(d::SnedecorF{(:ν1, :ν2)}, y)
     ν1, ν2 = d.ν1, d.ν2
+    _y = _pos(y)
     ν1ν2 = ν1 / ν2
-    val = (xlogy(ν1, ν1ν2) + xlogy(ν1 - 2, y) - xlogy(ν1 + ν2, 1 + ν1ν2 * y)) / 2
+    val = (xlogy(ν1, ν1ν2) + xlogy(ν1 - 2, _y) - xlogy(ν1 + ν2, 1 + ν1ν2 * _y)) / 2
     return val
 end
 
@@ -20,13 +21,14 @@ end
 end
 
 MeasureBase.mspace_flatsize(::Type{<:SnedecorF}) = ()
+MeasureBase.mspace_elsize(::Type{<:SnedecorF}) = ()
 massof(::SnedecorF) = static(1.0)
 
 Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _dist_rand(rng, T, proxy(d))
 
 proxy(d::SnedecorF{(:ν1, :ν2)}) = Dists.FDist(d.ν1, d.ν2)
 
-insupportof(::SnedecorF, x) = x > 0
+insupportof(::SnedecorF, x) = _ispos_real(x)
 
 # cdf(d::SnedecorF, x) = StatsFuns.fdistcdf(d.ν1, d.ν2, x)
 # ccdf(d::SnedecorF, x) = StatsFuns.fdistccdf(d.ν1, d.ν2, x)

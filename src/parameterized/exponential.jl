@@ -6,8 +6,9 @@ export Exponential
 @parameterized Exponential(β)
 
 MeasureBase.mspace_flatsize(::Type{<:Exponential}) = ()
+MeasureBase.mspace_elsize(::Type{<:Exponential}) = ()
 massof(::Exponential) = static(1.0)
-insupportof(::Exponential, x) = x ≥ 0
+insupportof(::Exponential, x) = _isnonneg_real(x)
 basemeasure(::Exponential) = LebesgueBase()
 
 @kwstruct Exponential()

@@ -13,6 +13,7 @@ basemeasure(::Gumbel{()}) = LebesgueBase()
 @kwstruct Gumbel(μ, β)
 
 MeasureBase.mspace_flatsize(::Type{<:Gumbel}) = ()
+MeasureBase.mspace_elsize(::Type{<:Gumbel}) = ()
 massof(::Gumbel) = static(1.0)
 
 # map affine names to those more common for Gumbel
@@ -26,7 +27,8 @@ for N in [(:μ,), (:σ,), (:μ, :σ)]
 end
 
 @inline function logdensity_def(d::Gumbel{()}, x)
-    return -exp(-x) - x
+    _x = _finite(x)
+    return -exp(-_x) - _x
 end
 
 import Base
@@ -38,6 +40,6 @@ end
 
 Base.rand(rng::AbstractRNG, ::Type{T}, d::Gumbel) where {T} = rand(rng, T, proxy(d))
 
-insupportof(::Gumbel, x) = true
+insupportof(::Gumbel, x) = _isfinite_real(x)
 
 proxy(::Gumbel{()}) = Dists.Gumbel()

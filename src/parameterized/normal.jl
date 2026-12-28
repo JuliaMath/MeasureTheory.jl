@@ -34,6 +34,7 @@ var(d::Normal) = var(proxy(d))
 
 massof(::Normal) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:Normal}) = ()
+MeasureBase.mspace_elsize(::Type{<:Normal}) = ()
 
 for N in AFFINEPARS
     @eval begin
@@ -42,9 +43,9 @@ for N in AFFINEPARS
     end
 end
 
-insupportof(d::Normal, x) = True()
+insupportof(d::Normal, x) = _isfinite_real(x)
 
-insupportof(d::Normal) = Returns(True())
+insupportof(d::Normal) = _isfinite_real
 
 @inline logdensity_def(d::Normal{()}, x) = muladd(x, x, log2π) / (-2);
 @inline basemeasure(::Normal{()}) = LebesgueBase()
@@ -214,7 +215,7 @@ function MeasureBase.logdensity_rel_def(p::Normal, q::Normal, x)
     # We'll write the difference of squares as sqdiff, then divide that by 2 at
     # the end
 
-    if σp == σq
+    if σp === σq
         return (2x - μq - μp) * (μp - μq) / (2 * σp^2)
     else
         zp = (x - μp) / σp

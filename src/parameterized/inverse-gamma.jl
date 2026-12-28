@@ -10,15 +10,17 @@ export InverseGamma
 @kwstruct InverseGamma(shape, σ)
 
 MeasureBase.mspace_flatsize(::Type{<:InverseGamma}) = ()
-insupportof(::InverseGamma{(:shape,)}, x) = x > 0
+MeasureBase.mspace_elsize(::Type{<:InverseGamma}) = ()
+massof(::InverseGamma) = static(1.0)
+insupportof(::InverseGamma{(:shape,)}, x) = _ispos_real(x)
 
 basemeasure(::InverseGamma) = LebesgueBase()
 
 @inline function logdensity_def(μ::InverseGamma{(:shape,)}, x)
     α = μ.shape
-    xinv = 1 / x
+    xinv = inv(_pos(x))
 
-    α - loggamma(α) + xlogy(α + 1, xinv) - xinv
+    -loggamma(α) + xlogy(α + 1, xinv) - xinv
 end
 
 function Base.rand(rng::AbstractRNG, T::Type, μ::InverseGamma{(:shape,)})

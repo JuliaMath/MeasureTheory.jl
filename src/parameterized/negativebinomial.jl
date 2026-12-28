@@ -6,8 +6,9 @@ import Base
 @parameterized NegativeBinomial(r, p)
 
 MeasureBase.mspace_flatsize(::Type{<:NegativeBinomial}) = ()
+MeasureBase.mspace_elsize(::Type{<:NegativeBinomial}) = ()
 massof(::NegativeBinomial) = static(1.0)
-insupportof(::NegativeBinomial, x) = isinteger(x) && x ≥ 0
+insupportof(::NegativeBinomial, x) = _isnonneg_int(x)
 
 basemeasure(::NegativeBinomial) = CountingBase()
 
@@ -24,7 +25,8 @@ NegativeBinomial(n) = NegativeBinomial(n, 0.5)
 
 @inline function logdensity_def(d::NegativeBinomial{(:r, :p)}, y)
     (r, p) = (d.r, d.p)
-    return -log(y + r) - logbeta(r, y + 1) + xlogy(y, p) + xlog1py(r, -p)
+    _y = _nonneg(y)
+    return -log(_y + r) - logbeta(r, _y + 1) + xlogy(_y, p) + xlog1py(r, -p)
 end
 
 proxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, d.p)
@@ -34,7 +36,8 @@ proxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, d.p)
 
 @inline function logdensity_def(d::NegativeBinomial{(:r, :logitp)}, y)
     (r, logitp) = (d.r, d.logitp)
-    return -log(y + r) - logbeta(r, y + 1) - y * log1pexp(-logitp) - r * log1pexp(logitp)
+    _y = _nonneg(y)
+    return -log(_y + r) - logbeta(r, _y + 1) - _y * log1pexp(-logitp) - r * log1pexp(logitp)
 end
 
 proxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d.r, logistic(d.logitp))
@@ -46,7 +49,8 @@ proxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d.r, logistic
 
 @inline function logdensity_def(d::NegativeBinomial{(:r, :λ)}, y)
     (r, λ) = (d.r, d.λ)
-    return -log(y + r) - logbeta(r, y + 1) + xlogy(y, λ) + xlogx(r) - xlogy(y + r, r + λ)
+    _y = _nonneg(y)
+    return -log(_y + r) - logbeta(r, _y + 1) + xlogy(_y, λ) + xlogx(r) - xlogy(_y + r, r + λ)
 end
 
 function proxy(d::NegativeBinomial{(:r, :λ)})
@@ -67,8 +71,9 @@ end
 
 @inline function logdensity_def(d::NegativeBinomial{(:r, :logλ)}, y)
     (r, logλ) = (d.r, d.logλ)
+    _y = _nonneg(y)
     λ = exp(logλ)
-    return -log(y + r) - logbeta(r, y + 1) + y * logλ + xlogx(r) - xlogy(y + r, r + λ)
+    return -log(_y + r) - logbeta(r, _y + 1) + _y * logλ + xlogx(r) - xlogy(_y + r, r + λ)
 end
 
 function proxy(d::NegativeBinomial{(:r, :logλ)})

@@ -16,7 +16,8 @@ import StatsFuns
 ]
 
 @inline function logdensity_def(d::Beta{(:α, :β),Tuple{A,B}}, x::X) where {A,B,X}
-    return xlogy(d.α - 1, x) + xlog1py(d.β - 1, -x)
+    _x = _unit(x)
+    return xlogy(d.α - 1, _x) + xlog1py(d.β - 1, -_x)
 end
 
 @inline function MeasureBase.basemeasure(d::Beta{(:α, :β)})
@@ -25,6 +26,7 @@ end
 end
 
 MeasureBase.mspace_flatsize(::Type{<:Beta}) = ()
+MeasureBase.mspace_elsize(::Type{<:Beta}) = ()
 massof(::Beta) = static(1.0)
 
 Base.rand(rng::AbstractRNG, T::Type, μ::Beta) = _dist_rand(rng, T, Dists.Beta(μ.α, μ.β))

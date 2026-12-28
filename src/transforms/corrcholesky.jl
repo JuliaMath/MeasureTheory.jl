@@ -42,6 +42,10 @@ function TV.inverse_at!(x::AbstractVector, index, t::CorrCholesky, U::UpperTrian
     return TV.inverse_at!(x, index, CorrCholeskyUpper(t.n), U)
 end
 
+function TV.inverse_at!(x::AbstractVector, index, t::CorrCholesky, D::Diagonal)
+    return TV.inverse_at!(x, index, CorrCholeskyUpper(t.n), UpperTriangular(D))
+end
+
 function TV.inverse_at!(x::AbstractVector, index, t::CorrCholesky, C::Cholesky)
     return TV.inverse_at!(x, index, t, C.UL)
 end

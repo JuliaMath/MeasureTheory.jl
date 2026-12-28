@@ -95,6 +95,9 @@ asparams(::Type{<:Bernoulli}, ::StaticSymbol{:logitp}) = asℝ
 asparams(::Type{<:Beta}, ::StaticSymbol{:α}) = asℝ₊
 asparams(::Type{<:Beta}, ::StaticSymbol{:β}) = asℝ₊
 
+asparams(::Type{<:BetaPrime}, ::StaticSymbol{:α}) = asℝ₊
+asparams(::Type{<:BetaPrime}, ::StaticSymbol{:β}) = asℝ₊
+
 asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:α}) = asℝ₊
 asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:β}) = asℝ₊
 
@@ -102,10 +105,30 @@ asparams(::Type{<:Binomial}, ::StaticSymbol{:p}) = as𝕀
 asparams(::Type{<:Binomial}, ::StaticSymbol{:logitp}) = asℝ
 asparams(::Type{<:Binomial}, ::StaticSymbol{:probitp}) = asℝ
 
+asparams(::Type{<:Cauchy}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:Cauchy}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Cauchy}, ::StaticSymbol{:λ}) = asℝ₊
+
 asparams(::Type{<:Exponential}, ::StaticSymbol{:β}) = asℝ₊
 asparams(::Type{<:Exponential}, ::StaticSymbol{:logβ}) = asℝ
 asparams(::Type{<:Exponential}, ::StaticSymbol{:λ}) = asℝ₊
 asparams(::Type{<:Exponential}, ::StaticSymbol{:logλ}) = asℝ
+
+asparams(::Type{<:Gamma}, ::StaticSymbol{:k}) = asℝ₊
+asparams(::Type{<:Gamma}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Gamma}, ::StaticSymbol{:λ}) = asℝ₊
+asparams(::Type{<:Gamma}, ::StaticSymbol{:μ}) = asℝ₊
+asparams(::Type{<:Gamma}, ::StaticSymbol{:ϕ}) = asℝ₊
+
+asparams(::Type{<:Gumbel}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:Gumbel}, ::StaticSymbol{:β}) = asℝ₊
+
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:shape}) = asℝ₊
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:σ}) = asℝ₊
+
+asparams(::Type{<:Laplace}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:Laplace}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Laplace}, ::StaticSymbol{:λ}) = asℝ₊
 
 asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:η}) = asℝ₊
 asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:logη}) = asℝ
@@ -118,17 +141,29 @@ asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:logλ}) = asℝ
 
 asparams(::Type{<:Normal}, ::StaticSymbol{:μ}) = asℝ
 asparams(::Type{<:Normal}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Normal}, ::StaticSymbol{:λ}) = asℝ₊
 asparams(::Type{<:Normal}, ::StaticSymbol{:σ²}) = asℝ₊
 asparams(::Type{<:Normal}, ::StaticSymbol{:τ}) = asℝ₊
-asparams(::Type{<:Normal}, ::StaticSymbol{:logτ}) = asℝ
+asparams(::Type{<:Normal}, ::StaticSymbol{:logσ}) = asℝ
+
+asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:σ²}) = asℝ₊
+asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:κ}) = asℝ₊
+asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
 
 asparams(::Type{<:Poisson}, ::StaticSymbol{:λ}) = asℝ₊
 asparams(::Type{<:Poisson}, ::StaticSymbol{:logλ}) = asℝ
+
+asparams(::Type{<:ScaledInvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(::Type{<:ScaledInvChiSq}, ::StaticSymbol{:s²}) = asℝ₊
 
 asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν1}) = asℝ₊
 asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν2}) = asℝ₊
 
 asparams(::Type{<:StudentT}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(::Type{<:StudentT}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:StudentT}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:StudentT}, ::StaticSymbol{:λ}) = asℝ₊
 
 function as(d::PowerMeasure)
     as(Array, as(d.parent), length.(d.axes)...)
@@ -163,13 +198,18 @@ function as(d::ProductMeasure{<:Base.Generator})
 end
 
 as(::Beta) = as𝕀
+as(::BetaPrime) = asℝ₊
 as(::Cauchy) = asℝ
 as(d::Dirichlet{(:α,)}) = TV.UnitSimplex(length(d.α))
 as(::Exponential) = asℝ₊
 as(::Gamma) = asℝ₊
 as(::Gumbel) = asℝ
+as(::InverseGamma) = asℝ₊
 # as(::InverseGaussian) = asℝ₊
 as(::Laplace) = asℝ
+as(::ScaleFree) = asℝ₊
+as(::ScaledInvChiSq) = asℝ₊
+as(::NormalInvChiSq) = as((μ = asℝ, σ = asℝ₊))
 as(d::MvNormal{(:μ,)}) = as(Array, length(d.μ))
 
 as(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky} = as(Array, size(d.Σ, 1))
@@ -195,3 +235,4 @@ as(::Normal) = asℝ
 as(::SnedecorF) = asℝ₊
 as(::StudentT) = asℝ
 as(::Uniform{()}) = as𝕀
+as(d::Uniform{(:a, :b)}) = as(Real, d.a, d.b)

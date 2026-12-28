@@ -11,6 +11,7 @@ export Uniform
 # Standard Uniform
 
 MeasureBase.mspace_flatsize(::Type{<:Uniform}) = ()
+MeasureBase.mspace_elsize(::Type{<:Uniform}) = ()
 massof(::Uniform) = static(1.0)
 
 insupportof(::Uniform{()}) = in𝕀

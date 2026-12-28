@@ -1,6 +1,6 @@
 export AbstractTransitionKernel,
     GenericTransitionKernel, TypedTransitionKernel, ParameterizedTransitionKernel
-export kleisli
+export kernel, kleisli
 
 abstract type AbstractTransitionKernel <: Function end
 
@@ -123,7 +123,13 @@ function _kernel(f::F, ::Type{M}, ::Type{NT}) where {M,F,N,NT<:NamedTuple{N}}
     ParameterizedTransitionKernel(M, values ∘ f, NamedTuple{N}(maps))
 end
 
+function _kernel(f::F, ::Type{M}, ::Type) where {M,F}
+    TypedTransitionKernel(M, f)
+end
+
 kernel(f::F; kwargs...) where {F<:Function} = kernel(f, NamedTuple(kwargs))
+
+kernel(m::F, nt::NamedTuple) where {F<:Function} = ParameterizedTransitionKernel(m, identity, nt)
 
 function kernel(f::F, ::NamedTuple{()}) where {F<:Function}
     T = Core.Compiler.return_type(f, Tuple{Any})

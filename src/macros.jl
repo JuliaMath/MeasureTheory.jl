@@ -51,7 +51,8 @@ function _parameterized(__module__, expr)
             end
 
             @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::$μ)
-                rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
+                T = MeasureBase.get_precision(ctx)
+                _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
             end
         end
 

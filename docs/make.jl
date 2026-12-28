@@ -25,7 +25,7 @@ makedocs(;
     warnonly = [:missing_docs, :cross_references],
     format = Documenter.HTML(;
         prettyurls = get(ENV, "CI", "false") == "true",
-        canonical = "https://cscherrer.github.io/MeasureTheory.jl",
+        canonical = "https://JuliaMath.github.io/MeasureTheory.jl/stable/",
         assets = String[],
         size_threshold = 512 * 1024,
     ),

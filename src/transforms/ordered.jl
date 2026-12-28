@@ -20,11 +20,30 @@ addlogjac(::TV.NoLogJac, Δℓ) = TV.NoLogJac()
 
 using MappedArrays
 
-# Note: ShiftedExp and ScaledShiftedLogistic are not available in current TransformVariables
-# bounds(t::TV.ShiftedExp{true}) = (t.shift, TV.∞)
-# bounds(t::TV.ShiftedExp{false}) = (-TV.∞, t.shift)
-# bounds(t::TV.ScaledShiftedLogistic) = (t.shift, t.scale + t.shift)
 bounds(::TV.Identity) = (-TV.∞, TV.∞)
+bounds(::TV.TVExp) = (0.0, TV.∞)
+bounds(::TV.TVLogistic) = (0.0, 1.0)
+
+_shift_bound(s, ::TV.Infinity{pos}) where {pos} = TV.Infinity{pos}()
+_shift_bound(s, x::Real) = x + s
+
+_scale_bound(c, ::TV.Infinity{pos}) where {pos} = TV.Infinity{pos == (c > 0)}()
+_scale_bound(c, x::Real) = c * x
+
+_neg_bound(::TV.Infinity{pos}) where {pos} = TV.Infinity{!pos}()
+_neg_bound(x::Real) = -x
+
+_apply_bound(t::TV.TVShift, (lo, hi)) = (_shift_bound(t.shift, lo), _shift_bound(t.shift, hi))
+function _apply_bound(t::TV.TVScale, (lo, hi))
+    a, b = _scale_bound(t.scale, lo), _scale_bound(t.scale, hi)
+    return t.scale ≥ 0 ? (a, b) : (b, a)
+end
+_apply_bound(::TV.TVNeg, (lo, hi)) = (_neg_bound(hi), _neg_bound(lo))
+
+function bounds(t::TV.CompositeScalarTransform)
+    ts = t.transforms
+    return foldr(_apply_bound, Base.front(ts); init = bounds(last(ts)))
+end
 
 const OrderedΔx = -8.0
 
@@ -73,16 +92,24 @@ struct Sorted{M} <: AbstractMeasure
     n::Int
 end
 
-logdensity_def(s::Sorted, x) = logdensity_def(s.μ^s.n, x)
+logdensity_def(s::Sorted, x) = logdensity_def(s.μ^s.n, x) + loggamma(s.n + 1)
+basemeasure(s::Sorted) = basemeasure(s.μ)^s.n
+massof(s::Sorted) = massof(s.μ)^s.n
+function insupportof(s::Sorted, x)
+    x isa AbstractVector && length(x) == s.n && issorted(x) && all(insupportof(s.μ), x)
+end
+testvalue(::Type{T}, s::Sorted) where {T} = fill(testvalue(T, s.μ), s.n)
 
-xform(s::Sorted) = Ordered(xform(s.μ), s.n)
+as(s::Sorted) = Ordered(as(s.μ), s.n)
 
 MeasureBase.mspace_ndims(::Type{<:Sorted}) = 1
 MeasureBase.mspace_flatsize(d::Sorted) = (d.n,)
 MeasureBase.mspace_elsize(d::Sorted) = (d.n,)
 
 function Random.rand!(rng::AbstractRNG, d::Sorted, x::AbstractArray)
-    rand!(rng, d.μ^d.n, x)
+    for i in eachindex(x)
+        x[i] = rand(rng, d.μ)
+    end
     sort!(x)
     return x
 end
@@ -90,13 +117,14 @@ end
 Random.rand!(d::Sorted, x::AbstractArray) = rand!(Random.default_rng(), d, x)
 
 function Base.rand(rng::AbstractRNG, T::Type, d::Sorted)
-    elT = typeof(rand(rng, T, d.μ))
-    x = Vector{elT}(undef, d.n)
-    rand!(rng, d, x)
+    x = [rand(rng, T, d.μ) for _ in 1:d.n]
+    sort!(x)
+    return x
 end
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::Sorted)
-    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
+    T = MeasureBase.get_precision(ctx)
+    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
 # logdensity_def(d, rand(d))

@@ -1,6 +1,5 @@
 module MeasureTheory
 
-using Compat
 using Random
 
 using MeasureBase
@@ -14,7 +13,6 @@ import Base
 
 export TV
 export transform
-export For
 
 export AbstractMeasure
 export Dirac
@@ -26,16 +24,12 @@ export Likelihood
 export testvalue
 export basekernel
 
-using Infinities
 using KeywordCalls
 using ConstructionBase
-using Accessors
-# using StatsFuns
 using SpecialFunctions
-using ConcreteStructs
 
 import LogExpFunctions
-import NamedTupleTools
+using LogExpFunctions: logistic
 import InverseFunctions: inverse
 export inverse
 
@@ -64,8 +58,8 @@ import MeasureBase:
 using MeasureBase: BoundedInts, CountingBase, GenContext, get_rng, get_precision
 using MeasureBase: weightedmeasure, restrict
 
-import Statistics: mean, var, std
-export mean, var, std
+import Statistics: mean, var, std, cov
+export mean, var, std, cov
 
 import MeasureBase: likelihoodof
 export likelihoodof
@@ -83,15 +77,10 @@ using Reexport
 import IfElse
 using IfElse
 
-using Tricks: static_hasmethod
-
 using Static
 
 export as
-export AffinePushfwd
-export AffineTransform
 export insupportof
-export For
 
 using MeasureBase: Returns
 import MeasureBase: proxy, @useproxy
@@ -107,16 +96,16 @@ using DensityInterface
 using ForwardDiff
 using ForwardDiff: Dual
 
-xlogx(x::AbstractFloat) = LogExpFunctions.xlogx(x)
-xlogx(x, y) = x * log(x)
+xlogx(x::Number) = LogExpFunctions.xlogx(x)
+xlogx(x) = x * log(x)
 
-xlogy(x::AbstractFloat, y::AbstractFloat) = LogExpFunctions.xlogy(x, y)
+xlogy(x::Number, y::Number) = LogExpFunctions.xlogy(x, y)
 xlogy(x, y) = x * log(y)
 
-xlog1py(x::AbstractFloat, y::AbstractFloat) = LogExpFunctions.xlog1py(x, y)
+xlog1py(x::Number, y::Number) = LogExpFunctions.xlog1py(x, y)
 xlog1py(x, y) = x * log(1 + y)
 
-log1pexp(x::AbstractFloat) = LogExpFunctions.log1pexp(x)
+log1pexp(x::Real) = LogExpFunctions.log1pexp(x)
 log1pexp(x) = log(1 + exp(x))
 
 using MeasureBase: Φ, Φinv

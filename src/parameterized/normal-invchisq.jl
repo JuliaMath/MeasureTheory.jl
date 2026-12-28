@@ -34,14 +34,15 @@ function Base.rand(
 end
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::NormalInvChiSq)
-    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
+    T = MeasureBase.get_precision(ctx)
+    MeasureBase.convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
 function MeasureBase.insupportof(
     d::NormalInvChiSq,
     x::NamedTuple{(:μ, :σ),Tuple{M,S}},
 ) where {M<:Real,S<:Real}
-    x.σ > 0
+    isfinite(x.μ) && _ispos_real(x.σ)
 end
 MeasureBase.insupportof(::NormalInvChiSq, ::Any) = false
 
@@ -53,11 +54,13 @@ function MeasureBase.logdensity_def(
     (μ₀, σ²₀, κ₀, ν₀) = paramsof(d)
 
     (μ, σ) = x
-    σ² = σ^2
+    _σ = _pos(σ)
+    σ² = _σ^2
 
-    # TODO: Check the (μ,σ²) parameterization of a Normal, maybe change to that to avoid the sqrt.
-    logdensity_def(ScaledInvChiSq(ν₀, σ²₀), σ²) +
-    logdensity_def(Normal((μ = μ₀, σ² = σ² / κ₀)), μ)
+    logdensityof(ScaledInvChiSq(ν₀, σ²₀), σ²) +
+    logtwo +
+    log(_σ) +
+    logdensityof(Normal((μ = μ₀, σ² = σ² / κ₀)), μ)
 end
 
 function MeasureBase.batched_logdensityof_impl(
@@ -86,8 +89,12 @@ function Base.rand(
     return (; μ, σ)
 end
 
-function MeasureBase.pushfwd(::Type{Normal}, dist::NormalInvChiSq{(:μ, :σ², :κ, :ν)})
+function MeasureBase.mbind(::Type{Normal}, dist::NormalInvChiSq{(:μ, :σ², :κ, :ν)})
     (μ, σ², κ, ν) = paramsof(dist)
     σ = sqrt(σ² * (1 + inv(κ)))
     return StudentT(ν, μ, σ)
+end
+
+function MeasureBase.pushfwd(::Type{Normal}, dist::NormalInvChiSq{(:μ, :σ², :κ, :ν)})
+    return MeasureBase.mbind(Normal, dist)
 end

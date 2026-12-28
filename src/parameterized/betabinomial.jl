@@ -7,6 +7,7 @@ using SpecialFunctions
 @parameterized BetaBinomial(n, α, β)
 
 MeasureBase.mspace_flatsize(::Type{<:BetaBinomial}) = ()
+MeasureBase.mspace_elsize(::Type{<:BetaBinomial}) = ()
 massof(::BetaBinomial) = static(1.0)
 basemeasure(d::BetaBinomial) = CountingBase()
 
@@ -20,13 +21,14 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, d::BetaBinomial{(:n, :α, :β)})
 end
 
 @inline function insupportof(d::BetaBinomial, x)
-    isinteger(x) && 0 ≤ x ≤ d.n
+    _isnonneg_int(x) && x ≤ d.n
 end
 
 @inline function logdensity_def(d::BetaBinomial{(:n, :α, :β)}, y)
     (n, α, β) = (d.n, d.α, d.β)
-    logbinom = -log1p(n) - logbeta(y + 1, n - y + 1)
-    lognum = logbeta(y + α, n - y + β)
+    _y = _clamp_count(y, n)
+    logbinom = -log1p(n) - logbeta(_y + 1, n - _y + 1)
+    lognum = logbeta(_y + α, n - _y + β)
     logdenom = logbeta(α, β)
     return logbinom + lognum - logdenom
 end

@@ -74,6 +74,20 @@ end
 end
 
 @inline function logdensity_def(
+    pf::Pushforward{F,LebesgueBase,False},
+    y,
+) where {F<:CallableTransform}
+    return 0.0
+end
+
+@inline function logdensity_def(
+    pf::Pushforward{F,<:MeasureBase.PowerMeasure{LebesgueBase},False},
+    y,
+) where {F<:CallableTransform}
+    return 0.0
+end
+
+@inline function logdensity_def(
     pf::Pushforward{F,M,False},
     y,
 ) where {F<:CallableTransform,M}
@@ -98,16 +112,18 @@ Base.rand(rng::AbstractRNG, T::Type, ν::Pushforward) = ν.f(rand(rng, T, ν.μ)
 Base.rand(rng::AbstractRNG, T::Type, μ::Pullback) = _inv(μ.f)(rand(rng, T, μ.ν))
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, ν::Pushforward)
-    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), ν)
+    T = MeasureBase.get_precision(ctx)
+    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, ν))
 end
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, μ::Pullback)
-    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), μ)
+    T = MeasureBase.get_precision(ctx)
+    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, μ))
 end
 
-testvalue(::Type{T}, ν::Pushforward) where {T} = ν.f(testvalue(T, ν.μ))
+testvalue(::Type{T}, ν::Pushforward) where {T} = _convert_realtype(T, ν.f(testvalue(T, ν.μ)))
 
-testvalue(::Type{T}, μ::Pullback) where {T} = _inv(μ.f)(testvalue(T, μ.ν))
+testvalue(::Type{T}, μ::Pullback) where {T} = _convert_realtype(T, _inv(μ.f)(testvalue(T, μ.ν)))
 
 basemeasure(μ::Pullback) = Pullback(μ.f, basemeasure(μ.ν), False())
 
@@ -115,7 +131,7 @@ basemeasure(ν::Pushforward) = Pushforward(ν.f, basemeasure(ν.μ), False())
 
 as(ν::Pushforward) = ν.f ∘ as(ν.μ)
 
-as(μ::Pullback) = TV.inverse(μ.f) ∘ μ.ν
+as(μ::Pullback) = _inv(μ.f) ∘ as(μ.ν)
 
 as(::Lebesgue) = asℝ
 
@@ -127,14 +143,24 @@ _as_affine(x::Real) = asℝ
 _as_affine(x::AbstractArray) = as(Vector, size(x, 1))
 
 function basemeasure(
-    ::Pushforward{TV.CallableTransform{T},Lebesgue{typeof(ℝ)}},
+    ::Pushforward{TV.CallableTransform{T},Lebesgue{typeof(ℝ)},False},
 ) where {T<:TV.ScalarTransform}
     Lebesgue(ℝ)
 end
 function basemeasure(
-    ::Pullback{TV.CallableTransform{T},Lebesgue{typeof(ℝ)}},
+    ::Pullback{TV.CallableTransform{T},Lebesgue{typeof(ℝ)},False},
 ) where {T<:TV.ScalarTransform}
     Lebesgue(ℝ)
+end
+function basemeasure(
+    ::Pushforward{TV.CallableTransform{T},LebesgueBase,False},
+) where {T<:TV.ScalarTransform}
+    LebesgueBase()
+end
+function basemeasure(
+    ::Pullback{TV.CallableTransform{T},LebesgueBase,False},
+) where {T<:TV.ScalarTransform}
+    LebesgueBase()
 end
 # t = as𝕀
 # μ = Normal()

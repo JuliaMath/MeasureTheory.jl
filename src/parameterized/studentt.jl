@@ -60,8 +60,8 @@ Base.rand(rng::AbstractRNG, T::Type, μ::StudentT{(:ν,)}) = _dist_rand(rng, T, 
 
 HalfStudentT(ν, σ) = HalfStudentT((ν = ν, σ = σ))
 
-insupportof(::StudentT, x) = true
-insupportof(::StudentT) = Returns(true)
+insupportof(::StudentT, x) = _isfinite_real(x)
+insupportof(::StudentT) = _isfinite_real
 
 proxy(d::StudentT{(:ν,)}) = Dists.TDist(d.ν)
 
@@ -73,3 +73,4 @@ invsmf(d::StudentT{(:ν,)}, p) = quantile(proxy(d), p)
 
 massof(::StudentT) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:StudentT}) = ()
+MeasureBase.mspace_elsize(::Type{<:StudentT}) = ()

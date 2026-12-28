@@ -17,6 +17,7 @@ logdensity_def(d::Cauchy, x) = logdensity_def(proxy(d), x)
 basemeasure(d::Cauchy) = WeightedMeasure(static(-logπ), LebesgueBase())
 massof(::Cauchy) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:Cauchy}) = ()
+MeasureBase.mspace_elsize(::Type{<:Cauchy}) = ()
 
 # @affinepars Cauchy
 
@@ -44,7 +45,7 @@ HalfCauchy(σ) = HalfCauchy(σ = σ)
 
 Base.rand(::ConstantRNG, ::Type{T}, μ::Half{<:Cauchy}) where {T} = one(T)
 
-insupportof(::Cauchy, x) = true
+insupportof(::Cauchy, x) = _isfinite_real(x)
 
 function smf(::Cauchy{()}, x)
     invπ * atan(x) + 0.5

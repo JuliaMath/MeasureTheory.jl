@@ -6,24 +6,26 @@ export Gamma
 @parameterized Gamma()
 
 MeasureBase.mspace_flatsize(::Type{<:Gamma}) = ()
+MeasureBase.mspace_elsize(::Type{<:Gamma}) = ()
 massof(::Gamma) = static(1.0)
 
 @kwstruct Gamma()
 
 proxy(::Gamma{()}) = Exponential()
 
+@inline logdensity_def(::Gamma{()}, x) = -_pos(x)
+@inline basemeasure(::Gamma{()}) = LebesgueBase()
 rand(rng::AbstractRNG, T::Type, ::Gamma{()}) = rand(rng, T, Exponential())
-
-@useproxy Gamma{()}
 
 @kwstruct Gamma(k)
 
 Gamma(k) = Gamma((k = k,))
 
-rand(rng::AbstractRNG, T::Type, d::Gamma{(:k,)}) = T(_dist_rand(rng, T, Dists.Gamma(d.k)))
+rand(rng::AbstractRNG, T::Type, d::Gamma{(:k,)}) = _dist_rand(rng, T, Dists.Gamma(d.k))
 
 @inline function logdensity_def(d::Gamma{(:k,)}, x)
-    return xlogy(d.k - 1, x) - x
+    _x = _pos(x)
+    return xlogy(d.k - 1, _x) - _x
 end
 
 function basemeasure(d::Gamma{(:k,)})
@@ -59,7 +61,7 @@ function proxy(d::Gamma{(:k, :λ)})
     affine((λ = d.λ,), Gamma((k = d.k,)))
 end
 
-insupportof(::Gamma, x) = x > 0
+insupportof(::Gamma, x) = _ispos_real(x)
 
 @kwstruct Gamma(μ, ϕ)
 
@@ -72,8 +74,9 @@ var(d::Gamma{(:μ, :ϕ)}) = d.ϕ * d.μ^2
 std(d::Gamma{(:μ, :ϕ)}) = sqrt(d.ϕ) * d.μ
 
 @inline function logdensity_def(d::Gamma{(:μ, :ϕ)}, x)
-    x_μ = x / d.μ
-    inv(d.ϕ) * (log(x_μ) - x_μ) - log(x)
+    _x = _pos(x)
+    x_μ = _x / d.μ
+    inv(d.ϕ) * (log(x_μ) - x_μ) - log(_x)
 end
 
 function basemeasure(d::Gamma{(:μ, :ϕ)})

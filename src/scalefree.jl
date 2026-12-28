@@ -3,18 +3,12 @@ using MeasureBase: LebesgueBase
 struct ScaleFree <: AbstractMeasure end
 
 MeasureBase.mspace_flatsize(::Type{ScaleFree}) = ()
+MeasureBase.mspace_elsize(::Type{ScaleFree}) = ()
+MeasureBase.massof(::ScaleFree) = static(Inf)
 
-MeasureBase.insupportof(::ScaleFree, x) = x > zero(x)
+MeasureBase.insupportof(::ScaleFree, x) = _ispos_real(x)
 
-@inline MeasureBase.logdensity_def(::ScaleFree, x) = inv(x)
+@inline MeasureBase.logdensity_def(::ScaleFree, x) = -log(_pos(x))
 @inline MeasureBase.basemeasure(::ScaleFree) = LebesgueBase()
 
-MeasureBase.testvalue(::Type{T}, d::ScaleFree) where {T} = one(T)
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::ScaleFree) where {T}
-    one(T)
-end
-
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::ScaleFree)
-    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
-end
+MeasureBase.testvalue(::Type{T}, ::ScaleFree) where {T} = one(T)

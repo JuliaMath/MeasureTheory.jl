@@ -58,13 +58,21 @@ as(d::For) = as(Array, as(first(marginals(d))), size(first(d.inds))...)
 #     tailcall_iter(f, eachindex(x))
 # end
 
+@inline function _check_for_length(ind, x)
+    length(ind) == length(x) ||
+        throw(ArgumentError("Variate doesn't match the structure of the marginals of a product measure"))
+    return nothing
+end
+
 @inline function logdensity_def(
     d::For{T,F,I},
     x::AbstractVector{X};
 ) where {X,T,F,I<:Tuple{<:AbstractVector}}
     ind = only(d.inds)
-    sum(eachindex(x)) do j
-        i = getindex(ind, j)
+    _check_for_length(ind, x)
+    isempty(ind) && return zero(float(X))
+    sum(eachindex(ind, x)) do j
+        i = @inbounds ind[j]
         @inbounds logdensity_def(d.f(i), x[j])
     end
 end
@@ -74,6 +82,8 @@ end
     x::AbstractVector{X};
 ) where {X,T,F,I<:Tuple{<:AbstractUnitRange}}
     ind = only(d.inds)
+    _check_for_length(ind, x)
+    isempty(ind) && return zero(float(X))
     Δj = firstindex(x) - first(ind)
     sum(ind) do j
         @inbounds logdensity_def(d.f(j), x[j+Δj])
@@ -81,9 +91,9 @@ end
 end
 
 function logdensity_def(d::For, x::AbstractVector)
+    _check_for_length(first(d.inds), x)
+    isempty(x) && return zero(float(eltype(x)))
     get_i(j) = map(Base.Fix2(getindex, j), d.inds)
-    # get_i(j) =  (getindex(ind, j) for ind in d.inds)
-    # get_i(j) =  tuple((getindex(ind, j) for ind in d.inds)...)
     sum(eachindex(x)) do j
         i = get_i(j)
         @inbounds logdensity_def(d.f(i...), x[j])
@@ -109,16 +119,71 @@ function marginals(d::For{T,F,I}) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
     Iterators.map(d.f, d.inds...)
 end
 
-@inline function basemeasure_depth(d::For)
-    static(1) + basemeasure_depth(basemeasure(d.f(map(first, d.inds)...)))
+@inline function MeasureBase.mspace_elsize(
+    d::For{T,F,I},
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    size(first(d.inds))
 end
 
-@inline function basemeasure(d::For)
-    B = typeof(basemeasure(d.f(map(first, d.inds)...)))
+@inline function MeasureBase.mspace_flatsize(
+    d::For{T,F,I},
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    msz = MeasureBase.mspace_flatsize(T)
+    msz isa Tuple ? (msz..., size(first(d.inds))...) : MeasureBase.NoMSpaceElementSize{typeof(d)}()
+end
+
+@inline function MeasureBase.mspace_ndims(
+    ::Type{<:For{T,F,I}},
+) where {T,F,N,I<:Tuple{AbstractArray{<:Any,N},Vararg{AbstractArray}}}
+    nd = MeasureBase.mspace_ndims(T)
+    nd isa Integer ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
+end
+
+@inline function MeasureBase.stream_ndims(
+    ::Type{<:For{T,F,I}},
+) where {T,F,N,I<:Tuple{AbstractArray{<:Any,N},Vararg{AbstractArray}}}
+    nd = MeasureBase.stream_ndims(T)
+    nd isa Integer ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
+end
+
+@inline function MeasureBase.logdensityof_impl(
+    d::For{T,F,I},
+    x::AbstractArray{<:Number},
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), x)
+end
+
+@inline function MeasureBase.batched_logdensityof_impl(
+    d::For{T,F,I},
+    X::AbstractArray,
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.batched_logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), X)
+end
+
+@inline function _for_type_depth(::Type{T}) where {T}
+    B = Core.Compiler.return_type(basemeasure, Tuple{T})
+    (B === T || B === Union{} || !isconcretetype(B)) && return static(0)
+    static(1) + _for_type_depth(B)
+end
+
+@inline function basemeasure_depth(d::For{T}) where {T}
+    any(isempty, d.inds) && return _for_type_depth(T)
+    basemeasure_depth(d.f(map(first, d.inds)...))
+end
+
+@inline function basemeasure(d::For{T}) where {T}
+    B = if any(isempty, d.inds)
+        Core.Compiler.return_type(basemeasure, Tuple{T})
+    else
+        typeof(basemeasure(d.f(map(first, d.inds)...)))
+    end
     _for_basemeasure(d, B)
 end
 
-@generated function _for_basemeasure(d::For, ::Type{B}) where {B}
+@generated function _for_basemeasure(d::For{T}, ::Type{B}) where {T,B}
+    if B === T
+        return :(d)
+    end
     sing = Base.issingletontype(B) ? True() : False()
     :(_basemeasure(d, B, $sing))
 end

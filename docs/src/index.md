@@ -20,6 +20,6 @@ To install `MeasureTheory.jl`, open the Julia Pkg REPL (by typing `]` in the sta
 pkg> add MeasureTheory
 ```
 
-To get an idea of the possibilities offered by this package, go to the [documentation](https://cscherrer.github.io/MeasureTheory.jl/stable).
+To get an idea of the possibilities offered by this package, go to the [documentation](https://JuliaMath.github.io/MeasureTheory.jl/stable).
 
 To know more about the underlying theory and its applications to probabilistic programming, check out our [JuliaCon 2021 submission](https://arxiv.org/abs/2110.00602).

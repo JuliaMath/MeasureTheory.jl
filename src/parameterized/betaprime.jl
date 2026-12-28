@@ -3,8 +3,6 @@
 
 export BetaPrime
 
-import StatsFuns
-
 @parameterized BetaPrime(α, β)
 
 @kwstruct BetaPrime(α, β)
@@ -20,16 +18,14 @@ import StatsFuns
 function logdensity_def(d::BetaPrime{(:α, :β)}, x::Real)
     α = d.α
     β = d.β
-    _x = max(0, x)
-    z = xlogy(α - 1, _x) - (α + β) * log1p(_x) - logbeta(α, β)
-    return x < 0 ? oftype(z, -Inf) : z
+    _x = _pos(x)
+    return xlogy(α - 1, _x) - (α + β) * log1p(_x) - logbeta(α, β)
 end
 
 function zval(::Type{<:BetaPrime}, x::Real)
     y = max(x, 0)
     z = y / (1 + y)
-    # map `Inf` to `Inf` (otherwise it returns `NaN`)
-    return isinf(x) && x > 0 ? oftype(z, Inf) : z
+    return isinf(x) && x > 0 ? one(z) : z
 end
 
 function xval(::Type{<:BetaPrime}, z::Real)
@@ -37,6 +33,7 @@ function xval(::Type{<:BetaPrime}, z::Real)
 end
 
 MeasureBase.mspace_flatsize(::Type{<:BetaPrime}) = ()
+MeasureBase.mspace_elsize(::Type{<:BetaPrime}) = ()
 massof(::BetaPrime) = static(1.0)
 
 MeasureBase.basemeasure(d::BetaPrime{(:α, :β)}) = LebesgueBase()
@@ -45,7 +42,7 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, μ::BetaPrime) where {T}
     rand(rng, T, Gamma(μ.α)) / rand(rng, T, Gamma(μ.β))
 end
 
-insupportof(::BetaPrime, x) = x > 0
+insupportof(::BetaPrime, x) = _ispos_real(x)
 
 function smf(d::BetaPrime{(:α, :β)}, x::Real)
     smf(Beta(d.α, d.β), zval(BetaPrime, x))

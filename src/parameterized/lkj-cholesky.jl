@@ -57,7 +57,7 @@ logdensity_def(d::LKJCholesky, C::Cholesky) = logdensity_def(d, C.UL)
     c = d.k + 2(η - 1)
     n = size(L, 1)
     s = sum(1:n) do i
-        (c - i) * @inbounds log(L[i, i])
+        (c - i) * @inbounds log(_pos(L[i, i]))
     end
     return s
 end
@@ -69,7 +69,7 @@ end
     c = d.k + 2 * expm1(d.logη)
     n = size(L, 1)
     s = sum(1:n) do i
-        (c - i) * @inbounds log(L[i, i])
+        (c - i) * @inbounds log(_pos(L[i, i]))
     end
     return s
 end
@@ -91,8 +91,14 @@ end
 
 massof(::LKJCholesky) = static(1.0)
 
-# TODO: Fix this
-insupportof(::LKJCholesky, x) = true
+insupportof(d::LKJCholesky, C::Cholesky) = size(C, 1) == d.k && insupportof(d, C.UL)
+function insupportof(
+    d::LKJCholesky,
+    L::Union{LinearAlgebra.AbstractTriangular,Diagonal},
+)
+    size(L) == (d.k, d.k) && all(i -> _ispos_real(@inbounds L[i, i]), 1:d.k)
+end
+insupportof(::LKJCholesky, ::Any) = false
 
 # Note (from @sethaxen): this can be done without the cholesky decomposition, by randomly
 # sampling the canonical partial correlations, as in the LKJ paper, and then
