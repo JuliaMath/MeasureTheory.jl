@@ -20,12 +20,14 @@ pages = [
 makedocs(;
     modules = [MeasureBase, MeasureTheory],
     authors = "Chad Scherrer <chad.scherrer@gmail.com> and contributors",
-    repo = "https://github.com/JuliaMath/MeasureTheory.jl/blob/{commit}{path}#L{line}",
     sitename = "MeasureTheory.jl",
+    doctest = false,
+    warnonly = [:missing_docs, :cross_references],
     format = Documenter.HTML(;
         prettyurls = get(ENV, "CI", "false") == "true",
         canonical = "https://cscherrer.github.io/MeasureTheory.jl",
         assets = String[],
+        size_threshold = 512 * 1024,
     ),
     pages = pages,
 )

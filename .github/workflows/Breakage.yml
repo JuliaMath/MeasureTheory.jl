@@ -5,8 +5,9 @@ name: Breakage
 
 # read-only repo token
 # no access to secrets
+# Disabled on pull_request while matrix.pkg is empty
 on:
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   break:
