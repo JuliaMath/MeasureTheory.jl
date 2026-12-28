@@ -16,13 +16,18 @@ end
 
 function Pretty.tile(f::AffineTransform)
     result = Pretty.literal("AffineTransform")
-    result *= Pretty.literal(sprint(show, params(f); context = :compact => true))
+    result *= Pretty.literal(sprint(show, paramsof(f); context = :compact => true))
     result
 end
 
 Base.show(io::IO, f::AffineTransform) = Pretty.pprint(io, f)
 
-params(f::AffineTransform) = getfield(f, :par)
+Base.:(==)(a::AffineTransform, b::AffineTransform) = getfield(a, :par) == getfield(b, :par)
+function Base.isequal(a::AffineTransform, b::AffineTransform)
+    isequal(getfield(a, :par), getfield(b, :par))
+end
+
+paramsof(f::AffineTransform) = getfield(f, :par)
 
 @inline Base.getproperty(d::AffineTransform, s::Symbol) = getfield(getfield(d, :par), s)
 
@@ -42,6 +47,7 @@ Base.size(f::AffineTransform{(:μ, :λ)}) = size(f.λ)
 Base.size(f::AffineTransform{(:σ,)}) = size(f.σ)
 Base.size(f::AffineTransform{(:λ,)}) = size(f.λ)
 
+LinearAlgebra.rank(f::AffineTransform{(:μ,)}) = length(f.μ)
 LinearAlgebra.rank(f::AffineTransform{(:σ,)}) = rank(f.σ)
 LinearAlgebra.rank(f::AffineTransform{(:λ,)}) = rank(f.λ)
 LinearAlgebra.rank(f::AffineTransform{(:μ, :σ)}) = rank(f.σ)
@@ -138,20 +144,31 @@ struct OrthoLebesgue{N,T} <: PrimitiveMeasure
     OrthoLebesgue(nt::NamedTuple{N,T}) where {N,T} = new{N,T}(nt)
 end
 
-params(d::OrthoLebesgue) = getfield(d, :par)
+Base.:(==)(a::OrthoLebesgue, b::OrthoLebesgue) = getfield(a, :par) == getfield(b, :par)
+function Base.isequal(a::OrthoLebesgue, b::OrthoLebesgue)
+    isequal(getfield(a, :par), getfield(b, :par))
+end
 
-Base.getproperty(d::OrthoLebesgue, s::Symbol) = getproperty(params(d), s)
-Base.propertynames(d::OrthoLebesgue) = propertynames(params(d))
+paramsof(d::OrthoLebesgue) = getfield(d, :par)
 
-testvalue(d::OrthoLebesgue{(:μ, :σ)}) = d.μ
-testvalue(d::OrthoLebesgue{(:μ, :λ)}) = d.μ
-testvalue(d::OrthoLebesgue{(:μ,)}) = d.μ
+Base.getproperty(d::OrthoLebesgue, s::Symbol) = getproperty(paramsof(d), s)
+Base.propertynames(d::OrthoLebesgue) = propertynames(paramsof(d))
 
-testvalue(d::OrthoLebesgue{(:σ,)}) = zeros(size(d.σ, 1))
-testvalue(d::OrthoLebesgue{(:λ,)}) = zeros(size(d.λ, 2))
+MeasureBase.mspace_ndims(::Type{<:OrthoLebesgue}) = 1
+MeasureBase.mspace_flatsize(d::OrthoLebesgue) = size(testvalue(d))
+MeasureBase.mspace_elsize(d::OrthoLebesgue) = MeasureBase.mspace_flatsize(d)
+MeasureBase.getdof(d::OrthoLebesgue) = rank(AffineTransform(paramsof(d)))
+massof(::OrthoLebesgue) = static(Inf)
 
-function insupport(d::OrthoLebesgue, x)
-    f = AffineTransform(params(d))
+testvalue(::Type{T}, d::OrthoLebesgue{(:μ, :σ)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
+testvalue(::Type{T}, d::OrthoLebesgue{(:μ, :λ)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
+testvalue(::Type{T}, d::OrthoLebesgue{(:μ,)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
+
+testvalue(::Type{T}, d::OrthoLebesgue{(:σ,)}) where {T} = zeros(T, size(d.σ, 1))
+testvalue(::Type{T}, d::OrthoLebesgue{(:λ,)}) where {T} = zeros(T, size(d.λ, 2))
+
+function insupportof(d::OrthoLebesgue, x)
+    f = AffineTransform(paramsof(d))
     finv = inverse(f)
     z = finv(x)
     f(z) ≈ x
@@ -166,19 +183,65 @@ struct AffinePushfwd{N,M,T} <: MeasureBase.AbstractPushforward
     parent::M
 end
 
+function Base.:(==)(a::AffinePushfwd, b::AffinePushfwd)
+    getfield(a, :f) == getfield(b, :f) && getfield(a, :parent) == getfield(b, :parent)
+end
+function Base.isequal(a::AffinePushfwd, b::AffinePushfwd)
+    isequal(getfield(a, :f), getfield(b, :f)) &&
+        isequal(getfield(a, :parent), getfield(b, :parent))
+end
+
 function Pretty.tile(d::AffinePushfwd)
-    pars = Pretty.literal(sprint(show, params(d.f); context = :compact => true))
+    pars = Pretty.literal(sprint(show, paramsof(d.f); context = :compact => true))
 
     Pretty.list_layout([pars, Pretty.tile(d.parent)]; prefix = :AffinePushfwd)
 end
 
-@inline MeasureBase.transport_origin(d::AffinePushfwd) = d.parent
-@inline MeasureBase.to_origin(d::AffinePushfwd, y) = inverse(getfield(d, :f))(y)
-@inline MeasureBase.from_origin(d::AffinePushfwd, x) = getfield(d, :f)(x)
+@inline function MeasureBase.preferred_stdmeasure(::Type{<:AffinePushfwd{N,M}}) where {N,M}
+    MeasureBase.preferred_stdmeasure(M)
+end
+@inline function MeasureBase.transport_to_std(
+    ::Type{S},
+    d::AffinePushfwd,
+    y,
+) where {S<:MeasureBase.StdMeasure}
+    MeasureBase.transport_to_std(S, parent(d), inverse(getfield(d, :f))(y))
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{S},
+    d::AffinePushfwd,
+    z,
+) where {S<:MeasureBase.StdMeasure}
+    getfield(d, :f)(MeasureBase.transport_from_std(S, parent(d), z))
+end
 
-@inline function testvalue(d::AffinePushfwd)
+@inline function MeasureBase.mspace_flatsize(
+    ::Type{<:AffinePushfwd{N,M,T}},
+) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
+    MeasureBase.mspace_flatsize(M)
+end
+
+@inline function MeasureBase.mspace_ndims(
+    ::Type{<:AffinePushfwd{N,M,T}},
+) where {N,M,T<:Union{Tuple{AbstractArray},Tuple{AbstractArray,AbstractArray}}}
+    1
+end
+
+@inline function MeasureBase.mspace_flatsize(
+    d::AffinePushfwd{N,M,T},
+) where {N,M,T<:Union{Tuple{AbstractArray},Tuple{AbstractArray,AbstractArray}}}
+    size(d)
+end
+
+@inline function MeasureBase.mspace_elsize(
+    d::AffinePushfwd{N,M,T},
+) where {N,M,T<:Union{Tuple{AbstractArray},Tuple{AbstractArray,AbstractArray}}}
+    size(d)
+end
+
+@inline function testvalue(::Type{T}, d::AffinePushfwd) where {T}
     f = getfield(d, :f)
-    z = testvalue(parent(d))
+    z = testvalue(T, parent(d))
     return f(z)
 end
 
@@ -188,9 +251,9 @@ AffinePushfwd(nt::NamedTuple) = affine(nt)
 
 Base.parent(d::AffinePushfwd) = getfield(d, :parent)
 
-function params(μ::AffinePushfwd)
+function paramsof(μ::AffinePushfwd)
     nt1 = getfield(getfield(μ, :f), :par)
-    nt2 = params(parent(μ))
+    nt2 = paramsof(parent(μ))
     return merge(nt1, nt2)
 end
 
@@ -266,19 +329,19 @@ end
 # # end
 
 @inline function basemeasure(d::AffinePushfwd{N,M,Tuple{A}}) where {N,M,A<:AbstractArray}
-    weightedmeasure(-logjac(d), OrthoLebesgue(params(d)))
+    weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
 end
 
 @inline function basemeasure(
     d::MeasureTheory.AffinePushfwd{N,L,Tuple{A}},
 ) where {N,L<:MeasureBase.Lebesgue,A<:AbstractArray}
-    weightedmeasure(-logjac(d), OrthoLebesgue(params(d)))
+    weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
 end
 
 @inline function basemeasure(
     d::AffinePushfwd{N,M,Tuple{A1,A2}},
 ) where {N,M,A1<:AbstractArray,A2<:AbstractArray}
-    weightedmeasure(-logjac(d), OrthoLebesgue(params(d)))
+    weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
 end
 
 @inline basemeasure(d::AffinePushfwd) = affine(getfield(d, :f), basemeasure(d.parent))
@@ -319,18 +382,20 @@ supportdim(nt::NamedTuple{(:σ,),T}) where {T} = colsize(nt.σ)
 supportdim(nt::NamedTuple{(:λ,),T}) where {T} = rowsize(nt.λ)
 supportdim(nt::NamedTuple{(:μ,),T}) where {T} = size(nt.μ)
 
+Random.rand!(d::AffinePushfwd, x::AbstractVector) = rand!(Random.default_rng(), d, x)
+
 function Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::AffinePushfwd) where {T}
     z = rand(rng, T, parent(d))
     f = getfield(d, :f)
     return f(z)
 end
 
-@inline function insupport(d::AffinePushfwd, x)
-    insupport(d.parent, inverse(d.f)(x))
+@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::AffinePushfwd)
+    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
 end
 
-@inline function MeasureBase.smf(d::AffinePushfwd, x)
-    smf(parent(d), inverse(d.f)(x))
+@inline function insupportof(d::AffinePushfwd, x)
+    insupportof(d.parent, inverse(d.f)(x))
 end
 
 @inline function mean(d::AffinePushfwd)
@@ -343,19 +408,19 @@ end
 end
 
 @inline function std(d::AffinePushfwd{(:μ, :σ)})
-    d.σ * std(parent(d))
+    abs(d.σ) * std(parent(d))
 end
 
 @inline function std(d::AffinePushfwd{(:σ,)})
-    d.σ * std(parent(d))
+    abs(d.σ) * std(parent(d))
 end
 
 @inline function std(d::AffinePushfwd{(:λ,)})
-    std(parent(d)) / d.λ
+    std(parent(d)) / abs(d.λ)
 end
 
 @inline function std(d::AffinePushfwd{(:μ, :λ)})
-    std(parent(d)) / d.λ
+    std(parent(d)) / abs(d.λ)
 end
 
 @inline function var(d::AffinePushfwd{(:μ,)})

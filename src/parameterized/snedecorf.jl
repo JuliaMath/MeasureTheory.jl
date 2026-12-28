@@ -19,11 +19,14 @@ end
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = rand(rng, proxy(d))
+MeasureBase.mspace_flatsize(::Type{<:SnedecorF}) = ()
+massof(::SnedecorF) = static(1.0)
+
+Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _dist_rand(rng, T, proxy(d))
 
 proxy(d::SnedecorF{(:ν1, :ν2)}) = Dists.FDist(d.ν1, d.ν2)
 
-insupport(::SnedecorF, x) = x > 0
+insupportof(::SnedecorF, x) = x > 0
 
 # cdf(d::SnedecorF, x) = StatsFuns.fdistcdf(d.ν1, d.ν2, x)
 # ccdf(d::SnedecorF, x) = StatsFuns.fdistccdf(d.ν1, d.ν2, x)

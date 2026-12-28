@@ -5,7 +5,9 @@ export Exponential
 
 @parameterized Exponential(β)
 
-insupport(::Exponential, x) = x ≥ 0
+MeasureBase.mspace_flatsize(::Type{<:Exponential}) = ()
+massof(::Exponential) = static(1.0)
+insupportof(::Exponential, x) = x ≥ 0
 basemeasure(::Exponential) = LebesgueBase()
 
 @kwstruct Exponential()
@@ -79,6 +81,26 @@ end
 end
 
 proxy(d::Exponential{(:logλ,)}) = Dists.Exponential(exp(-d.logλ))
+
+mean(::Exponential{()}) = 1.0
+var(::Exponential{()}) = 1.0
+std(::Exponential{()}) = 1.0
+
+mean(d::Exponential{(:β,)}) = d.β
+var(d::Exponential{(:β,)}) = d.β^2
+std(d::Exponential{(:β,)}) = d.β
+
+mean(d::Exponential{(:logβ,)}) = exp(d.logβ)
+var(d::Exponential{(:logβ,)}) = exp(2 * d.logβ)
+std(d::Exponential{(:logβ,)}) = exp(d.logβ)
+
+mean(d::Exponential{(:λ,)}) = inv(d.λ)
+var(d::Exponential{(:λ,)}) = inv(d.λ^2)
+std(d::Exponential{(:λ,)}) = inv(d.λ)
+
+mean(d::Exponential{(:logλ,)}) = exp(-d.logλ)
+var(d::Exponential{(:logλ,)}) = exp(-2 * d.logλ)
+std(d::Exponential{(:logλ,)}) = exp(-d.logλ)
 
 smf(::Exponential{()}, x) = smf(StdExponential(), x)
 

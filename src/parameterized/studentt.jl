@@ -16,7 +16,7 @@ using Statistics: quantile
 for N in AFFINEPARS
     @eval begin
         function proxy(d::StudentT{(:ν, $N...)})
-            affine(NamedTuple{$N}(params(d)), StudentT((ν = d.ν,)))
+            affine(NamedTuple{$N}(paramsof(d)), StudentT((ν = d.ν,)))
         end
     end
 end
@@ -54,14 +54,14 @@ end
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::StudentT{(:ν,)}) = rand(rng, Dists.TDist(μ.ν))
+Base.rand(rng::AbstractRNG, T::Type, μ::StudentT{(:ν,)}) = _dist_rand(rng, T, Dists.TDist(μ.ν))
 
 @half StudentT
 
 HalfStudentT(ν, σ) = HalfStudentT((ν = ν, σ = σ))
 
-insupport(::StudentT, x) = true
-insupport(::StudentT) = Returns(true)
+insupportof(::StudentT, x) = true
+insupportof(::StudentT) = Returns(true)
 
 proxy(d::StudentT{(:ν,)}) = Dists.TDist(d.ν)
 
@@ -71,4 +71,5 @@ invsmf(d::StudentT, p) = invsmf(proxy(d), p)
 smf(d::StudentT{(:ν,)}, x) = Dists.cdf(proxy(d), x)
 invsmf(d::StudentT{(:ν,)}, p) = quantile(proxy(d), p)
 
-massof(::StudentT) = 1
+massof(::StudentT) = static(1.0)
+MeasureBase.mspace_flatsize(::Type{<:StudentT}) = ()

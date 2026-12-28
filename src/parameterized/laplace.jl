@@ -12,14 +12,17 @@ export Laplace
 @kwstruct Laplace(λ)
 @kwstruct Laplace(μ, λ)
 
+MeasureBase.mspace_flatsize(::Type{<:Laplace}) = ()
+massof(::Laplace) = static(1.0)
+
 for N in AFFINEPARS
     @eval begin
-        proxy(d::Laplace{$N}) = affine(params(d), Laplace())
+        proxy(d::Laplace{$N}) = affine(paramsof(d), Laplace())
         @useproxy Laplace{$N}
     end
 end
 
-insupport(::Laplace, x) = true
+insupportof(::Laplace, x) = true
 
 @inline function logdensity_def(d::Laplace{()}, x)
     return -abs(x)

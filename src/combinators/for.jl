@@ -109,10 +109,18 @@ function marginals(d::For{T,F,I}) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
     Iterators.map(d.f, d.inds...)
 end
 
-function basemeasure(d::For{T,F,I}) where {T,F,I}
+@inline function basemeasure_depth(d::For)
+    static(1) + basemeasure_depth(basemeasure(d.f(map(first, d.inds)...)))
+end
+
+@inline function basemeasure(d::For)
     B = typeof(basemeasure(d.f(map(first, d.inds)...)))
-    sing = static(Base.issingletontype(B))
-    _basemeasure(d, B, sing)
+    _for_basemeasure(d, B)
+end
+
+@generated function _for_basemeasure(d::For, ::Type{B}) where {B}
+    sing = Base.issingletontype(B) ? True() : False()
+    :(_basemeasure(d, B, $sing))
 end
 
 @inline function _basemeasure(
@@ -260,13 +268,13 @@ julia> For(eachrow(rand(4,2))) do x Normal(x[1], x[2]) end |> marginals |> colle
 
 """
 @inline For{T}(f, inds...) where {T} = For{T}(f, inds)
-@inline For{T}(f, n::Integer) where {T} = For{T}(f, static(1):n)
+@inline For{T}(f, n::Integer) where {T} = For{T}(f, Base.OneTo(n))
 @inline function For{T}(f, inds::Integer...) where {T}
     For{T}(i -> f(Tuple(i)...), Base.CartesianIndices(inds))
 end
 
 @inline For(f, inds...) = For(f, inds)
-@inline For(f, n::Integer) = For(f, static(1):n)
+@inline For(f, n::Integer) = For(f, Base.OneTo(n))
 @inline For(f, inds::Integer...) = For(i -> f(Tuple(i)...), Base.CartesianIndices(inds))
 # For(f, inds::Base.Generator) = productmeasure(mymap(f, inds))
 
@@ -278,6 +286,4 @@ function Random.rand!(rng::AbstractRNG, d::For{T,F,I}, x) where {T,F,I}
     return x
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::For{M,F,I}) where {T,M,F,I}
-    MeasureBase._rand_product(rng, T, marginals(d), M)
-end
+Random.rand!(d::For, x) = rand!(Random.default_rng(), d, x)

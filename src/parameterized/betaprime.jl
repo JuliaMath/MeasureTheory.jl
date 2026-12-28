@@ -13,6 +13,7 @@ import StatsFuns
     a => α
     alpha => α
     b => β
+    beta => β
     betaPrime => β
 ]
 
@@ -35,13 +36,16 @@ function xval(::Type{<:BetaPrime}, z::Real)
     return z / (1 - z)
 end
 
+MeasureBase.mspace_flatsize(::Type{<:BetaPrime}) = ()
+massof(::BetaPrime) = static(1.0)
+
 MeasureBase.basemeasure(d::BetaPrime{(:α, :β)}) = LebesgueBase()
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, μ::BetaPrime) where {T}
     rand(rng, T, Gamma(μ.α)) / rand(rng, T, Gamma(μ.β))
 end
 
-insupport(::BetaPrime, x) = x > 0
+insupportof(::BetaPrime, x) = x > 0
 
 function smf(d::BetaPrime{(:α, :β)}, x::Real)
     smf(Beta(d.α, d.β), zval(BetaPrime, x))

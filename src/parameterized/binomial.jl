@@ -8,9 +8,11 @@ probit(p) = Φinv(p)
 
 @parameterized Binomial(n, p)
 
+MeasureBase.mspace_flatsize(::Type{<:Binomial}) = ()
+massof(::Binomial) = static(1.0)
 basemeasure(d::Binomial) = CountingBase()
 
-testvalue(::Binomial) = 0
+testvalue(::Type{T}, ::Binomial) where {T} = 0
 
 @kwstruct Binomial()
 
@@ -18,20 +20,18 @@ testvalue(::Binomial) = 0
     return -logtwo
 end
 
-@inline function insupport(d::Binomial{()}, x)
+@inline function insupportof(d::Binomial{()}, x)
     x ∈ (0, 1)
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::Binomial{(:n, :p)}) where {T}
-    rand(rng, T, Dists.Binomial(d.n, d.p))
-end
+Base.rand(rng::AbstractRNG, ::Type{T}, ::Binomial{()}) where {T} = Int(rand(rng, Bool))
 
 Binomial(n) = Binomial(n, 0.5)
 
 ###############################################################################
 @kwstruct Binomial(n, p)
 
-@inline function insupport(d::Binomial, x)
+@inline function insupportof(d::Binomial, x)
     isinteger(x) && 0 ≤ x ≤ d.n
 end
 
@@ -42,10 +42,10 @@ end
 
 function Base.rand(
     rng::AbstractRNG,
-    ::Type,
-    d::Binomial{(:n, :p),Tuple{I,A}},
-) where {I<:Integer,A}
-    rand(rng, Dists.Binomial(d.n, d.p))
+    ::Type{T},
+    d::Binomial{(:n, :p)},
+) where {T}
+    _dist_rand(rng, T, Dists.Binomial(d.n, d.p))
 end
 
 ###############################################################################
@@ -59,10 +59,10 @@ end
 
 function Base.rand(
     rng::AbstractRNG,
-    ::Type,
-    d::Binomial{(:n, :logitp),Tuple{I,A}},
-) where {I<:Integer,A}
-    rand(rng, Dists.Binomial(d.n, logistic(d.logitp)))
+    ::Type{T},
+    d::Binomial{(:n, :logitp)},
+) where {T}
+    _dist_rand(rng, T, Dists.Binomial(d.n, logistic(d.logitp)))
 end
 
 ###############################################################################
@@ -76,10 +76,10 @@ end
 
 function Base.rand(
     rng::AbstractRNG,
-    ::Type,
-    d::Binomial{(:n, :probitp),Tuple{I,A}},
-) where {I<:Integer,A}
-    rand(rng, Dists.Binomial(d.n, Φ(d.probitp)))
+    ::Type{T},
+    d::Binomial{(:n, :probitp)},
+) where {T}
+    _dist_rand(rng, T, Dists.Binomial(d.n, Φ(d.probitp)))
 end
 
 proxy(d::Binomial{(:n, :p),Tuple{I,A}}) where {I<:Integer,A} = Dists.Binomial(d.n, d.p)

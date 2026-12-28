@@ -65,9 +65,7 @@ end
 
 # Adapted from https://github.com/JuliaArrays/MappedArrays.jl/blob/46bf47f3388d011419fe43404214c1b7a44a49cc/src/MappedArrays.jl#L229
 function func_string(f, types)
-    ft = typeof(f)
-    mt = ft.name.mt
-    name = string(mt.name)
+    name = string(nameof(f))
     if startswith(name, '#')
         # This is an anonymous function. See if it can be printed nicely
         lwrds = code_lowered(f, types)
@@ -130,4 +128,11 @@ macro smfAD(M)
             Dual{TAG}(smf(μ, val), Δ * densityof(μ, val))
         end
     end
+end
+
+@inline function _dist_rand(rng::AbstractRNG, ::Type{T}, dist) where {T<:AbstractFloat}
+    rand(MeasureBase.GenContext{T}(rng), MeasureBase.asmeasure(dist))
+end
+@inline function _dist_rand(rng::AbstractRNG, ::Type, dist)
+    rand(MeasureBase.GenContext{Float64}(rng), MeasureBase.asmeasure(dist))
 end

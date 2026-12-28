@@ -9,7 +9,8 @@ export InverseGamma
 
 @kwstruct InverseGamma(shape, σ)
 
-insupport(::InverseGamma, x::Real) = x > 0
+MeasureBase.mspace_flatsize(::Type{<:InverseGamma}) = ()
+insupportof(::InverseGamma{(:shape,)}, x) = x > 0
 
 basemeasure(::InverseGamma) = LebesgueBase()
 
@@ -21,7 +22,7 @@ basemeasure(::InverseGamma) = LebesgueBase()
 end
 
 function Base.rand(rng::AbstractRNG, T::Type, μ::InverseGamma{(:shape,)})
-    rand(rng, Dists.InverseGamma(μ.shape, one(μ.shape)))
+    _dist_rand(rng, T, Dists.InverseGamma(μ.shape, one(μ.shape)))
 end
 
 InverseGamma(shape, σ) = InverseGamma((shape = shape, σ = σ))

@@ -19,9 +19,8 @@ export For
 export AbstractMeasure
 export Dirac
 export Lebesgue
-export ℝ, ℝ₊, 𝕀
+export ℝ
 export ⊙
-export SpikeMixture
 export TrivialMeasure
 export Likelihood
 export testvalue
@@ -40,30 +39,36 @@ import NamedTupleTools
 import InverseFunctions: inverse
 export inverse
 
-import MeasureBase: insupport, instance, marginals
+import MeasureBase: insupportof, instance, marginals
 import MeasureBase:
     testvalue,
     logdensity_def,
-    density_def,
+    logdensity_rel_def,
     basemeasure,
-    kernel,
-    params,
+    paramsof,
     paramnames,
     ∫,
     𝒹,
     ∫exp,
     smf,
     invsmf,
-    massof
-using MeasureBase: BoundedInts, BoundedReals, CountingBase, IntegerDomain, IntegerNumbers
+    massof,
+    mspace_flatsize,
+    mspace_elsize,
+    mspace_ndims,
+    rand_impl,
+    batched_logdensityof_impl,
+    preferred_stdmeasure,
+    transport_to_std,
+    transport_from_std
+using MeasureBase: BoundedInts, CountingBase, GenContext, get_rng, get_precision
 using MeasureBase: weightedmeasure, restrict
-using MeasureBase: AbstractTransitionKernel
 
 import Statistics: mean, var, std
+export mean, var, std
 
 import MeasureBase: likelihoodof
 export likelihoodof
-export log_likelihood_ratio
 
 using StaticArraysCore
 
@@ -85,10 +90,9 @@ using Static
 export as
 export AffinePushfwd
 export AffineTransform
-export insupport
+export insupportof
 export For
 
-using MeasureBase: kernel
 using MeasureBase: Returns
 import MeasureBase: proxy, @useproxy
 import MeasureBase: basemeasure_depth
@@ -121,6 +125,7 @@ as(args...; kwargs...) = TV.as(args...; kwargs...)
 include("consts.jl")
 include("utils.jl")
 include("const.jl")
+include("kernel.jl")
 include("combinators/for.jl")
 
 include("macros.jl")

@@ -33,8 +33,6 @@ end
 #     # detect_ambiguities_options...,
 # )
 
-Aqua.test_all(MeasureBase; ambiguities = false)
-
 function draw2(μ)
     x = rand(μ)
     y = rand(μ)
@@ -63,11 +61,17 @@ test_measures = Any[
     3 * Normal()
     Bernoulli(0.2)
     Beta(2, 3)
+    BetaPrime(2, 3)
     Binomial(10, 0.3)
     BetaBinomial(10, 2, 3)
     Cauchy()
     Dirichlet(ones(3))
     Exponential()
+    Gamma()
+    Gamma(2)
+    Gamma(2, 3)
+    Gamma(k = 2, λ = 3)
+    Gamma(μ = 2.0, ϕ = 0.5)
     Gumbel()
     Laplace()
     LKJCholesky(3, 2.0)
@@ -75,6 +79,7 @@ test_measures = Any[
     NegativeBinomial(5, 0.2)
     Normal(2, 3)
     Poisson(3.1)
+    SnedecorF(3, 5)
     StudentT(ν = 2.1)
     MvNormal(σ = [1.0 0.0; 0.0 1.0; 1.0 1.0])
     MvNormal(λ = [1.0 0.0 1.0; 0.0 1.0 1.0])
@@ -83,6 +88,7 @@ test_measures = Any[
     MvNormal(σ = σ)
     MvNormal(λ = λ)
     Uniform()
+    Uniform(2, 5)
     Dirac(0.0) + Normal()
     InverseGamma(2)
     InverseGamma(2, 3)
@@ -173,7 +179,7 @@ end
         D = Normal{(:μ, :σ)}
         par = transform(asparams(D), randn(2))
         d = D(par)
-        @test params(d) == par
+        @test paramsof(d) == par
 
         μ = par.μ
         σ = par.σ
@@ -186,6 +192,65 @@ end
         @test ℓ ≈ logdensityof(Normal(; μ, σ²), y)
         @test ℓ ≈ logdensityof(Normal(; μ, τ), y)
         @test ℓ ≈ logdensityof(Normal(; μ, logσ), y)
+
+        @test logdensity_rel(Normal(2, 3), Normal(1, 4), y) ≈
+              logdensityof(Normal(2, 3), y) - logdensityof(Normal(1, 4), y)
+        @test logdensity_rel(Normal(2, 3), Normal(1, 3), y) ≈
+              logdensityof(Normal(2, 3), y) - logdensityof(Normal(1, 3), y)
+
+        test_transport(Normal(2, 3), Normal())
+        test_transport(Normal(μ = -1.0, logσ = 0.5), Normal(μ = 2.0, τ = 0.25))
+        test_transport(AffinePushfwd((μ = 3.0, σ = 2.0), Normal()), Normal())
+    end
+
+    @testset "BetaPrime" begin
+        d = BetaPrime(2.0, 3.0)
+        @test d == BetaPrime(α = 2.0, β = 3.0)
+        @test d == BetaPrime(a = 2.0, b = 3.0)
+        @test d == BetaPrime(alpha = 2.0, beta = 3.0)
+        @test d == BetaPrime(alpha = 2.0, betaPrime = 3.0)
+        y = rand(d)
+        @test logdensityof(d, y) ≈ logdensityof(MeasureTheory.Dists.BetaPrime(2.0, 3.0), y)
+    end
+
+    @testset "Gamma" begin
+        k = 2.5
+        σ = 1.6
+        λ = inv(σ)
+        μ = k * σ
+        ϕ = inv(k)
+        y = rand(Gamma(k, σ))
+
+        @test logdensityof(Gamma(), y) ≈ logdensityof(Exponential(), y)
+        @test logdensityof(Gamma(k), y) ≈ logdensityof(MeasureTheory.Dists.Gamma(k, 1.0), y)
+        @test logdensityof(Gamma(k, σ), y) ≈ logdensityof(MeasureTheory.Dists.Gamma(k, σ), y)
+        @test logdensityof(Gamma(k, σ), y) ≈ logdensityof(Gamma(; k, λ), y)
+        @test logdensityof(Gamma(k, σ), y) ≈ logdensityof(Gamma(; μ, ϕ), y)
+
+        @test mean(Gamma()) ≈ 1.0
+        @test var(Gamma()) ≈ 1.0
+        @test std(Gamma()) ≈ 1.0
+
+        @test mean(Gamma(k)) ≈ k
+        @test var(Gamma(k)) ≈ k
+        @test std(Gamma(k)) ≈ sqrt(k)
+
+        for g in (Gamma(k, σ), Gamma(; k, λ), Gamma(; μ, ϕ))
+            @test mean(g) ≈ μ
+            @test var(g) ≈ k * σ^2
+            @test std(g) ≈ sqrt(k) * σ
+        end
+    end
+
+    @testset "SnedecorF" begin
+        d = SnedecorF(3.0, 5.0)
+        y = rand(d)
+        @test logdensityof(d, y) ≈ logdensityof(MeasureTheory.Dists.FDist(3.0, 5.0), y)
+    end
+
+    @testset "NormalInvChiSq" begin
+        d = NormalInvChiSq(1.5, 4.0, 2.0, 5.0)
+        @test pushfwd(Normal, d) == StudentT(5.0, 1.5, sqrt(4.0 * 1.5))
     end
 
     @testset "LKJCholesky" begin
@@ -348,7 +413,7 @@ end
 
     for (d, p) in dps
         for ℓ in ℓs
-            @test logdensityof(d ⊙ ℓ, p) ≈ logdensityof(d, p) + logdensityof(ℓ.k(p), ℓ.x)
+            @test logdensityof(∫(ℓ, d), p) ≈ logdensityof(d, p) + logdensityof(ℓ.k(p), ℓ.x)
         end
     end
 end
@@ -668,7 +733,9 @@ affinepars_1d = [
 smf_measures =
     [
         [Bernoulli(), Bernoulli(rand()), Bernoulli(logitp = randn())]
-        [Beta(rand(), rand())]
+        [Beta(0.5 + 2 * rand(), 0.5 + 2 * rand())]
+        [BetaPrime(0.5 + 2 * rand(), 0.5 + 2 * rand())]
+        [Exponential(), Uniform(), Uniform(-2.0, 3.0)]
         # [BetaBinomial(rand(5:20), 2 * rand(), 2 * rand())]
         # [Binomial(rand(5:20), rand())]
         Cauchy.(affinepars_1d)

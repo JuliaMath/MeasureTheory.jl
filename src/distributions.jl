@@ -11,15 +11,10 @@ const Dists = Distributions
     error("Not implemented:\nas($d)")
 end
 
-using TransformVariables: ShiftedExp, ScaledShiftedLogistic
-
 function asTransform(supp::Dists.RealInterval)
-    (lb, ub) = (supp.lb, supp.ub)
-
-    (lb, ub) == (-Inf, Inf) && (return asℝ)
-    isinf(ub) && return ShiftedExp(true, lb)
-    isinf(lb) && return ShiftedExp(false, lb)
-    return ScaledShiftedLogistic(ub - lb, lb)
+    lo = isinf(supp.lb) ? -TV.∞ : supp.lb
+    hi = isinf(supp.ub) ? TV.∞ : supp.ub
+    return as(Real, lo, hi)
 end
 
 as(μ::AbstractMeasure, _data::NamedTuple) = as(μ)

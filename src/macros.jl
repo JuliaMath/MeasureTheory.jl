@@ -49,26 +49,10 @@ function _parameterized(__module__, expr)
 
                 $μ{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple} = new{N,T}(nt)
             end
-        end
 
-        if !isempty(p)
-            # e.g. Normal(μ,σ) = Normal((μ=μ, σ=σ))
-            pnames = QuoteNode.(p)
-            push!(q.args, :($μ($(p...)) = $μ(NamedTuple{($(pnames...),)}(($(p...),)))))
-        end
-
-        return q
-    end
-
-    @capture $μ($(p...)) expr begin
-        μ = esc(μ)
-
-        q = quote
-            struct $μ{N,T} <: MeasureBase.ParameterizedMeasure{N}
-                par::NamedTuple{N,T}
+            @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::$μ)
+                rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
             end
-
-            $μ{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple} = new{N,T}(nt)
         end
 
         if !isempty(p)

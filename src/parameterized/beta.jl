@@ -24,10 +24,13 @@ end
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::Beta) = rand(rng, Dists.Beta(μ.α, μ.β))
+MeasureBase.mspace_flatsize(::Type{<:Beta}) = ()
+massof(::Beta) = static(1.0)
 
-insupport(::Beta, x) = in𝕀(x)
-insupport(::Beta) = in𝕀
+Base.rand(rng::AbstractRNG, T::Type, μ::Beta) = _dist_rand(rng, T, Dists.Beta(μ.α, μ.β))
+
+insupportof(::Beta, x) = in𝕀(x)
+insupportof(::Beta) = in𝕀
 
 function smf(d::Beta{(:α, :β)}, x::Real)
     StatsFuns.betacdf(d.α, d.β, x)

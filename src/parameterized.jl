@@ -61,7 +61,7 @@ function asparams(::Type{M}, constraints::NamedTuple{N}) where {N,M<:Parameteriz
     # @show constraints
     # @show transforms
     # Make sure we end up with a consistent ordering
-    ordered_transforms = params(C(merge(t1, t2)))
+    ordered_transforms = paramsof(C(merge(t1, t2)))
     return as(ordered_transforms)
 end
 

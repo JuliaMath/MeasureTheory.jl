@@ -6,9 +6,11 @@ using SpecialFunctions
 
 @parameterized BetaBinomial(n, α, β)
 
+MeasureBase.mspace_flatsize(::Type{<:BetaBinomial}) = ()
+massof(::BetaBinomial) = static(1.0)
 basemeasure(d::BetaBinomial) = CountingBase()
 
-testvalue(::BetaBinomial) = 0
+testvalue(::Type{T}, ::BetaBinomial) where {T} = 0
 
 @kwstruct BetaBinomial(n, α, β)
 
@@ -17,7 +19,7 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, d::BetaBinomial{(:n, :α, :β)})
     return rand(rng, T, Binomial(d.n, k))
 end
 
-@inline function insupport(d::BetaBinomial, x)
+@inline function insupportof(d::BetaBinomial, x)
     isinteger(x) && 0 ≤ x ≤ d.n
 end
 

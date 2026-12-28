@@ -89,8 +89,10 @@ end
     WeightedMeasure(Dists.lkj_logc0(d.k, η), base)
 end
 
+massof(::LKJCholesky) = static(1.0)
+
 # TODO: Fix this
-insupport(::LKJCholesky, x) = true
+insupportof(::LKJCholesky, x) = true
 
 # Note (from @sethaxen): this can be done without the cholesky decomposition, by randomly
 # sampling the canonical partial correlations, as in the LKJ paper, and then
@@ -98,17 +100,19 @@ insupport(::LKJCholesky, x) = true
 # implements* this. But that can be for a future PR. 
 #
 # * https://github.com/stan-dev/math/blob/develop/stan/math/prim/prob/lkj_corr_cholesky_rng.hpp
-function Base.rand(rng::AbstractRNG, ::Type, d::LKJCholesky{(:k, :η)})
-    return cholesky(Positive, rand(rng, Dists.LKJ(d.k, d.η)))
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::LKJCholesky{(:k, :η)}) where {T}
+    rng isa ConstantRNG && return testvalue(T, d)
+    return cholesky(Positive, _dist_rand(rng, T, Dists.LKJ(d.k, d.η)))
 end;
 
-function testvalue(d::LKJCholesky)
+function testvalue(::Type{T}, d::LKJCholesky) where {T}
     t = CorrCholesky(d.k)
-    return TV.transform(t, zeros(TV.dimension(t)))
+    return TV.transform(t, zeros(float(T), TV.dimension(t)))
 end
 
-function Base.rand(rng::AbstractRNG, ::Type, d::LKJCholesky{(:k, :logη)})
-    return cholesky(Positive, rand(rng, Dists.LKJ(d.k, exp(d.logη))))
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::LKJCholesky{(:k, :logη)}) where {T}
+    rng isa ConstantRNG && return testvalue(T, d)
+    return cholesky(Positive, _dist_rand(rng, T, Dists.LKJ(d.k, exp(d.logη))))
 end;
 
 ConstructionBase.constructorof(::Type{L}) where {L<:LKJCholesky} = LKJCholesky

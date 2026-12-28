@@ -27,19 +27,24 @@ export Normal, HalfNormal
 
 mean(::Normal{()}) = 0.0
 std(::Normal{()}) = 1.0
+var(::Normal{()}) = 1.0
+mean(d::Normal) = mean(proxy(d))
+std(d::Normal) = std(proxy(d))
+var(d::Normal) = var(proxy(d))
 
 massof(::Normal) = static(1.0)
+MeasureBase.mspace_flatsize(::Type{<:Normal}) = ()
 
 for N in AFFINEPARS
     @eval begin
-        proxy(d::Normal{$N,T}) where {T} = affine(params(d), Normal())
+        proxy(d::Normal{$N,T}) where {T} = affine(paramsof(d), Normal())
         @useproxy Normal{$N,T} where {T}
     end
 end
 
-insupport(d::Normal, x) = True()
+insupportof(d::Normal, x) = True()
 
-insupport(d::Normal) = Returns(True())
+insupportof(d::Normal) = Returns(True())
 
 @inline logdensity_def(d::Normal{()}, x) = muladd(x, x, log2π) / (-2);
 @inline basemeasure(::Normal{()}) = LebesgueBase()
@@ -50,7 +55,7 @@ insupport(d::Normal) = Returns(True())
 @kwstruct Normal(λ)
 @kwstruct Normal(μ, λ)
 
-params(::Type{N}) where {N<:Normal} = ()
+paramsof(::Type{N}) where {N<:Normal} = ()
 
 Normal(μ::M, σ::S) where {M,S} = Normal((μ = μ, σ = σ))::Normal{(:μ, :σ),Tuple{M,S}}
 
@@ -182,7 +187,23 @@ function basemeasure(d::Normal{(:μ, :logσ)})
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-function logdensity_def(p::Normal, q::Normal, x)
+mean(::Normal{(:σ²,)}) = 0.0
+std(d::Normal{(:σ²,)}) = sqrt(d.σ²)
+var(d::Normal{(:σ²,)}) = d.σ²
+
+mean(::Normal{(:τ,)}) = 0.0
+std(d::Normal{(:τ,)}) = inv(sqrt(d.τ))
+var(d::Normal{(:τ,)}) = inv(d.τ)
+
+mean(d::Normal{(:μ, :logσ)}) = d.μ
+std(d::Normal{(:μ, :logσ)}) = exp(d.logσ)
+var(d::Normal{(:μ, :logσ)}) = exp(2 * d.logσ)
+
+Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:σ²,)}) where {T} = sqrt(d.σ²) * randn(rng, T)
+Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:τ,)}) where {T} = randn(rng, T) / sqrt(d.τ)
+Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:μ, :logσ)}) where {T} = d.μ + exp(d.logσ) * randn(rng, T)
+
+function MeasureBase.logdensity_rel_def(p::Normal, q::Normal, x)
     μp = mean(p)
     σp = std(p)
     μq = mean(q)
@@ -202,10 +223,12 @@ function logdensity_def(p::Normal, q::Normal, x)
     end
 end
 
-MeasureBase.transport_origin(::Normal) = StdNormal()
+MeasureBase.preferred_stdmeasure(::Type{<:Normal}) = StdNormal
 
-MeasureBase.to_origin(::Normal{()}, y) = y
-MeasureBase.from_origin(::Normal{()}, x) = x
+MeasureBase.transport_to_std(::Type{StdNormal}, ::Normal{()}, x) = float(x)
+MeasureBase.transport_from_std(::Type{StdNormal}, ::Normal{()}, z) = float(z)
+MeasureBase.transport_to_std(::Type{StdNormal}, d::Normal, x) = float((x - mean(d)) / std(d))
+MeasureBase.transport_from_std(::Type{StdNormal}, d::Normal, z) = float(muladd(std(d), z, mean(d)))
 
 MeasureBase.smf(::Normal{()}, x) = Φ(x)
 MeasureBase.invsmf(::Normal{()}, p) = Φinv(p)

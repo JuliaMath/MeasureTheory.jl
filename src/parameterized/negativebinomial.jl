@@ -5,14 +5,16 @@ import Base
 
 @parameterized NegativeBinomial(r, p)
 
-insupport(::NegativeBinomial, x) = isinteger(x) && x ≥ 0
+MeasureBase.mspace_flatsize(::Type{<:NegativeBinomial}) = ()
+massof(::NegativeBinomial) = static(1.0)
+insupportof(::NegativeBinomial, x) = isinteger(x) && x ≥ 0
 
 basemeasure(::NegativeBinomial) = CountingBase()
 
-testvalue(::NegativeBinomial) = 0
+testvalue(::Type{T}, ::NegativeBinomial) where {T} = 0
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::NegativeBinomial) where {T}
-    rand(rng, proxy(d))
+    _dist_rand(rng, T, proxy(d))
 end
 
 ###############################################################################
@@ -35,7 +37,7 @@ proxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, d.p)
     return -log(y + r) - logbeta(r, y + 1) - y * log1pexp(-logitp) - r * log1pexp(logitp)
 end
 
-proxy(d::NegativeBinomial{(:n, :logitp)}) = Dists.NegativeBinomial(d.n, logistic(d.logitp))
+proxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d.r, logistic(d.logitp))
 
 ###############################################################################
 @kwstruct NegativeBinomial(r, λ)

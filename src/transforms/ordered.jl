@@ -77,17 +77,26 @@ logdensity_def(s::Sorted, x) = logdensity_def(s.μ^s.n, x)
 
 xform(s::Sorted) = Ordered(xform(s.μ), s.n)
 
+MeasureBase.mspace_ndims(::Type{<:Sorted}) = 1
+MeasureBase.mspace_flatsize(d::Sorted) = (d.n,)
+MeasureBase.mspace_elsize(d::Sorted) = (d.n,)
+
 function Random.rand!(rng::AbstractRNG, d::Sorted, x::AbstractArray)
     rand!(rng, d.μ^d.n, x)
     sort!(x)
     return x
 end
 
+Random.rand!(d::Sorted, x::AbstractArray) = rand!(Random.default_rng(), d, x)
+
 function Base.rand(rng::AbstractRNG, T::Type, d::Sorted)
-    # TODO: Use `gentype` for this
     elT = typeof(rand(rng, T, d.μ))
     x = Vector{elT}(undef, d.n)
     rand!(rng, d, x)
+end
+
+@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::Sorted)
+    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
 end
 
 # logdensity_def(d, rand(d))
