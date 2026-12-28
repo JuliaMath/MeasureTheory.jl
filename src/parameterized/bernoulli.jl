@@ -66,14 +66,15 @@ function invsmf(b::Bernoulli, p)
 end
 
 function invsmf(b::Bernoulli, a, Δp)
+    p0 = densityof(b, false)
     if a < zero(a)
-        return invsmf(b, Δp)
+        return Δp ≤ p0 ? 0 : 1
     elseif a < one(a)
-        iszero(Δp) && return invsmf(b, densityof(b, false))
+        iszero(Δp) && return iszero(p0) ? 1 : 0
         return Δp > zero(Δp) ? 1 : 0
     else
-        p1 = densityof(b, true)
-        return -Δp ≥ p1 ? 0 : 1
+        iszero(Δp) && return iszero(densityof(b, true)) ? 0 : 1
+        return Δp ≤ p0 - one(p0) ? 0 : 1
     end
 end
 

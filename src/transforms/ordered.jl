@@ -23,6 +23,15 @@ using MappedArrays
 bounds(::TV.Identity) = (-TV.∞, TV.∞)
 bounds(::TV.TVExp) = (0.0, TV.∞)
 bounds(::TV.TVLogistic) = (0.0, 1.0)
+@static if isdefined(TV, :TVSoftPlus)
+    bounds(::TV.TVSoftPlus) = (0.0, TV.∞)
+end
+@static if isdefined(TV, :TVCauchy)
+    bounds(::TV.TVCauchy) = (0.0, 1.0)
+end
+@static if isdefined(TV, :TVInterval)
+    bounds(t::TV.TVInterval) = (t.left, t.right)
+end
 
 _shift_bound(s, ::TV.Infinity{pos}) where {pos} = TV.Infinity{pos}()
 _shift_bound(s, x::Real) = x + s
@@ -69,7 +78,8 @@ function TV.transform_with(flag::TV.LogJacFlag, t::Ordered, x, index::T) where {
     return (y, ℓ, index)
 end
 
-TV.inverse_eltype(t::Ordered, y::AbstractVector) = eltype(y)
+TV.inverse_eltype(t::Ordered, ::Type{T}) where {T<:AbstractVector} = float(eltype(T))
+TV.inverse_eltype(t::Ordered, y::AbstractVector) = float(eltype(y))
 
 Ordered(n::Int) = Ordered(asℝ, n)
 

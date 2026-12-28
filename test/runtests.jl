@@ -429,7 +429,7 @@ end
 
     function repro(D, args, nt = NamedTuple())
         t = asparams(D{args}, nt)
-        d = D(transform(t, randn(t.dimension)))
+        d = D(transform(t, randn(TV.dimension(t))))
         r(d) = rand(Random.MersenneTwister(1), d)
         logdensity_def(d, r(d)) == logdensity_def(d, r(d))
     end
@@ -912,6 +912,7 @@ end
         b = Bernoulli(0.3)
         @test invsmf(b, -1.0, 0.7) == 0
         @test invsmf(b, 2.0, -0.1) == 1
+        test_smf(Bernoulli(0.107152))
         @test logdensityof(Bernoulli(logitp = Inf), false) == -Inf
         @test logdensityof(Bernoulli(logitp = Inf), true) == 0.0
         test_interface(Bernoulli(0.0))
