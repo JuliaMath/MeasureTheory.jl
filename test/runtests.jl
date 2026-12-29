@@ -1028,7 +1028,7 @@ end
 
 @testset "PR #274 review Part 2" begin
     # 11. Full-rank MvNormal / AffinePushfwd uses PowerMeasure{LebesgueBase} rootmeasure;
-    #     lower-dimensional embeddings use OrthoLebesgue with proper subspace checks.
+    #     lower-dimensional embeddings use SubspaceLebesgue with proper subspace checks.
     @test rootmeasure(MvNormal(μ = zeros(2))) == MeasureBase.LebesgueBase()^2
     @test rootmeasure(MvNormal(σ = LowerTriangular([2.0 0.0; 1.0 3.0]))) == MeasureBase.LebesgueBase()^2
     @test rootmeasure(MvNormal(Σ = cholesky(Symmetric([4.0 1.0; 1.0 2.0])))) == MeasureBase.LebesgueBase()^2
@@ -1040,7 +1040,7 @@ end
     d_mix_mv = IfElse.ifelse(Bernoulli(0.3), d_mv1, d_mv2)
     @test isfinite(logdensityof(d_mix_mv, x2))
 
-    # Subspace OrthoLebesgue: mutually singular lines reject logdensity_rel, same subspace succeeds
+    # Subspace SubspaceLebesgue: mutually singular lines reject logdensity_rel, same subspace succeeds
     sub_x1 = MvNormal(σ = reshape([1.0, 0.0], 2, 1))
     sub_x2 = MvNormal(σ = reshape([2.0, 0.0], 2, 1))
     sub_y1 = MvNormal(σ = reshape([0.0, 1.0], 2, 1))
@@ -1052,14 +1052,14 @@ end
           logdensityof(sub_x1, [1.5, 0.0]) - logdensityof(sub_x2, [1.5, 0.0])
     @test_throws ArgumentError logdensity_rel(sub_x1, sub_y1, [0.0, 0.0])
 
-    # Scale-aware tolerance on shifted OrthoLebesgue at x == zeros(m)
+    # Scale-aware tolerance on shifted SubspaceLebesgue at x == zeros(m)
     sub_shifted = MvNormal(μ = [3.0, 0.0], σ = reshape([1.0, 0.0], 2, 1))
     @test insupportof(sub_shifted, [0.0, 0.0])
     @test insupportof(basemeasure(sub_shifted), [0.0, 0.0])
 
     # Discrete parent under vector AffinePushfwd keeps discrete base measure (no bogus -logjac)
     d_disc_aff = AffinePushfwd((μ = [1, 2],), Poisson(2.0)^2)
-    @test !(rootmeasure(d_disc_aff) isa MeasureTheory.OrthoLebesgue)
+    @test !(rootmeasure(d_disc_aff) isa MeasureTheory.SubspaceLebesgue)
 
     # Non-injective wide σ, rank-deficient tall σ, and mismatched parent dimensions throw on basemeasure
     d_wide = AffinePushfwd((σ = [1.0 0.0 1.0; 0.0 1.0 1.0],), Normal()^3)
@@ -1102,6 +1102,83 @@ end
     @test logdensityof(d_af_lu_σ, [0.8, -0.2]) ≈ logdensityof(d_af_mat_σ, [0.8, -0.2])
     @test length(rand(d_af_lu_σ)) == 2
     @test MeasureTheory.solve(lu(ones(1, 1)), [3.0]) ≈ [3.0]
+
+    @testset "AffinePushfwd batched kernels, getdof, Adapt, and SubspaceLebesgue (#279)" begin
+        @test Base.isdeprecated(MeasureTheory, :OrthoLebesgue)
+
+        μ2 = [0.5, -1.2]
+        L2 = LowerTriangular([2.0 0.0; -0.6 1.5])
+        U2 = UpperTriangular([1.5 0.4; 0.0 0.8])
+        d_σ = AffinePushfwd((μ = μ2, σ = L2), Normal()^2)
+        d_λ = AffinePushfwd((μ = μ2, λ = U2), Normal()^2)
+        d_s = AffinePushfwd((μ = μ2, σ = 2.5), Normal()^2)
+        d_chol = AffinePushfwd((μ = μ2, σ = cholesky(Symmetric(Matrix(L2 * L2')))), Normal()^2)
+        d_lu = AffinePushfwd((μ = μ2, σ = lu(Matrix(L2))), Normal()^2)
+
+        for d_af in (d_σ, d_λ, d_s, d_chol, d_lu)
+            @test getdof(d_af) == 2
+            @test MeasureBase.fast_dof(d_af) == 2
+            @test MeasureBase.gettransform(d_af) == d_af.f
+            test_interface(d_af)
+            test_transport(d_af, Normal()^2)
+
+            Y_mat = randn(2, 5)
+            @test logdensities(d_af, Y_mat) ≈ [logdensityof(d_af, Y_mat[:, j]) for j in 1:5]
+            Y_3d = randn(2, 3, 4)
+            @test logdensities(d_af, Y_3d) ≈ [logdensityof(d_af, Y_3d[:, i, j]) for i in 1:3, j in 1:4]
+
+            Z_std = randn(2, 4)
+            Y_from = MeasureBase.batched_transport_from_std(MeasureBase.StdNormal, d_af, Z_std)
+            @test size(Y_from) == (2, 4)
+            @test MeasureBase.batched_transport_to_std(MeasureBase.StdNormal, d_af, Y_from) ≈ Z_std
+
+            B32 = MeasureBase.batched_rand_impl(MeasureBase.GenContext{Float32}(), d_af, (3, 2))
+            @test size(B32) == (2, 3, 2)
+            @test eltype(B32) === Float32
+        end
+
+        # Adapt support
+        d_f32 = MeasureBase.Adapt.adapt(Array{Float32}, AffinePushfwd((μ = [1.0, 2.0], σ = [2.0 0.0; 0.5 1.5]), Normal()^2))
+        @test eltype(d_f32.μ) === Float32 && eltype(d_f32.σ) === Float32
+
+        # Non-injective wide AffinePushfwd reports NoDOF
+        @test getdof(d_wide) isa MeasureBase.NoDOF
+        @test MeasureBase.fast_dof(d_wide) isa MeasureBase.NoDOF
+        @test_throws ArgumentError logdensities(d_wide, randn(2, 3))
+
+        # Multi-step basemeasure parent (Cauchy()^2) does not double-count base logweights
+        d_cauchy2 = AffinePushfwd((μ = [1.0, -0.5], σ = Diagonal([2.0, 3.0])), Cauchy()^2)
+        Yc = [1.5 -0.2 0.0; 0.4 -2.0 1.1]
+        expected_c = [
+            logdensityof(Cauchy(1.0, 2.0), Yc[1, j]) + logdensityof(Cauchy(-0.5, 3.0), Yc[2, j])
+            for j in 1:3
+        ]
+        @test [logdensityof(d_cauchy2, Yc[:, j]) for j in 1:3] ≈ expected_c
+        @test logdensities(d_cauchy2, Yc) ≈ expected_c
+
+        # Tall rectangular subspace embedding batched logdensities & transport masking
+        A_sub = [1.0 0.0; 0.0 2.0; 1.0 -1.0]
+        μ_sub = [0.5, -0.5, 1.0]
+        d_sub = AffinePushfwd((μ = μ_sub, σ = A_sub), Normal()^2)
+        @test rootmeasure(d_sub) isa MeasureTheory.SubspaceLebesgue
+        @test getdof(d_sub) == 2
+        @test MeasureBase.fast_dof(d_sub) == 2
+        z1, z2 = [0.3, -0.7], [-1.1, 0.4]
+        y_on1 = d_sub.f(z1)
+        y_off = y_on1 .+ [0.0, 0.0, 0.25]
+        y_on2 = d_sub.f(z2)
+        Y_sub = hcat(y_on1, y_off, y_on2)
+        lds_sub = logdensities(d_sub, Y_sub)
+        @test lds_sub[1] ≈ logdensityof(d_sub, y_on1)
+        @test lds_sub[2] == -Inf
+        @test lds_sub[3] ≈ logdensityof(d_sub, y_on2)
+        lds_root = logdensities(rootmeasure(d_sub), Y_sub)
+        @test lds_root == [0.0, -Inf, 0.0]
+        U_sub = MeasureBase.batched_transport_to_std(MeasureBase.StdNormal, d_sub, Y_sub)
+        @test U_sub[:, 1] ≈ z1
+        @test all(isnan, U_sub[:, 2])
+        @test U_sub[:, 3] ≈ z2
+    end
 
     # 13. pushfwd / pullbck VectorTransform root-measure collapse
     pf_arr = pushfwd(tvtransform(as(Array, as𝕀, 3)), Normal()^3)

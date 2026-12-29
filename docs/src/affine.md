@@ -116,3 +116,11 @@ struct AffinePushfwd{N,M,T} <: MeasureBase.AbstractPushforward
     parent::M
 end
 ```
+
+### Relationship to `MeasureBase` and `AffineMaps.jl`
+
+`MeasureBase.jl` provides a package extension for `AffineMaps.jl` (`pushfwd(::AbstractAffineMap, μ)`). `MeasureTheory`'s `AffinePushfwd` complements it with features tailored to parameterized probability distributions (such as `Normal`, `Cauchy`, `StudentT`, `Laplace`, and `MvNormal`):
+
+- **Direct `(μ, σ)` and `(μ, λ)` parameterizations**: Supports both scale (`σ`, e.g. lower Cholesky factor) and precision (`λ`, e.g. upper Cholesky precision factor), as well as `Cholesky` and `LU` `Factorization`s directly, without materializing explicit matrix inverses.
+- **Lower-dimensional affine subspace embeddings**: Full-column-rank tall rectangular transforms ``f : \mathbb{R}^n \to \mathbb{R}^m`` (``m > n``) automatically adapt their root measure to `SubspaceLebesgue` (intrinsic ``n``-dimensional Euclidean volume on the image subspace), enabling support checks and Radon-Nikodym relative densities (`logdensity_rel`) between measures supported on the same affine subspace.
+- **Batched evaluation and `MeasureBase` traits**: `AffinePushfwd` implements `getdof`, `fast_dof`, `Adapt`, and bulk batched kernels (`logdensities`, batched `rand(d^dims)`, and batched `transport_to`).
