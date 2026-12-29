@@ -30,6 +30,7 @@ using SpecialFunctions
 
 import LogExpFunctions
 using LogExpFunctions: logistic
+import ChangesOfVariables
 import InverseFunctions
 using InverseFunctions: inverse
 export inverse
