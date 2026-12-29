@@ -17,6 +17,7 @@ function TV.transform_with(flag::TV.LogJac, t::AsConst, x, index)
     return (t.value, 0.0, index)
 end
 
+TV.inverse_eltype(t::AsConst, ::Type{<:AbstractVector}) = Any
 TV.inverse_eltype(t::AsConst, x::AbstractVector) = Any
 
 function TV.inverse_at!(x::AbstractVector, index, t::AsConst, y::AbstractVector)

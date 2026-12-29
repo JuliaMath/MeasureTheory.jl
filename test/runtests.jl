@@ -174,6 +174,11 @@ end
         sample1 = rand(MersenneTwister(123), Poisson(; logλ = log(100)))
         sample2 = rand(MersenneTwister(123), Poisson(; λ = 100))
         @test sample1 == sample2
+        @test invsmf(Poisson(3), 0.5) == 3
+        @test invsmf(Poisson(), 0.5) == 1
+        @test smf(Poisson(3), 3) ≈ MeasureTheory.Dists.cdf(MeasureTheory.Dists.Poisson(3), 3)
+        @test smf(Poisson(logλ = log(3.0)), 2) ≈ smf(Poisson(3.0), 2)
+        @test TV.inverse_eltype(MeasureTheory.asConst(10), Vector{Float64}) === Any
     end
 
     @testset "Normal" begin
@@ -202,6 +207,8 @@ end
         test_transport(Normal(2, 3), Normal())
         test_transport(Normal(μ = -1.0, logσ = 0.5), Normal(μ = 2.0, τ = 0.25))
         test_transport(AffinePushfwd((μ = 3.0, σ = 2.0), Normal()), Normal())
+        test_transport(For(j -> Normal(j, 2.0), 1:3), Normal()^3)
+        test_transport(For((i, j) -> Normal(i + j, 0.5), 2, 3), Normal()^(2, 3))
     end
 
     @testset "BetaPrime" begin

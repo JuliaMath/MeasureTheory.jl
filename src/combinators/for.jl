@@ -160,6 +160,29 @@ end
     MeasureBase.batched_logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), X)
 end
 
+@inline function MeasureBase.preferred_stdmeasure(
+    ::Type{<:For{T,F,I}},
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    isconcretetype(T) ? MeasureBase.preferred_stdmeasure(T) :
+    MeasureBase.NoStdTransport{For{T,F,I}}
+end
+
+@inline function MeasureBase.transport_to_std(
+    ::Type{S},
+    d::For{T,F,I},
+    x::AbstractArray,
+) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.transport_to_std(S, MeasureBase.ProductMeasure(marginals(d)), x)
+end
+
+@inline function MeasureBase.transport_from_std(
+    ::Type{S},
+    d::For{T,F,I},
+    z::AbstractVector,
+) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.transport_from_std(S, MeasureBase.ProductMeasure(marginals(d)), z)
+end
+
 @inline function _for_type_depth(::Type{T}) where {T}
     B = Core.Compiler.return_type(basemeasure, Tuple{T})
     (B === T || B === Union{} || !isconcretetype(B)) && return static(0)

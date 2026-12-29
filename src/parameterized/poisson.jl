@@ -49,3 +49,6 @@ end
 distproxy(::Poisson{()}) = Dists.Poisson(1.0)
 distproxy(d::Poisson{(:λ,)}) = Dists.Poisson(d.λ)
 distproxy(d::Poisson{(:logλ,)}) = Dists.Poisson(exp(d.logλ))
+
+MeasureBase.smf(d::Poisson, x) = Dists.cdf(distproxy(d), x)
+MeasureBase.invsmf(d::Poisson, p) = Statistics.quantile(distproxy(d), p)
