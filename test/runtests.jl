@@ -11,11 +11,15 @@ using MeasureTheory
 using MeasureBase.Interface
 using Aqua
 using IfElse
+using ForwardDiff
 # using JET
 
 @testset "Code quality (Aqua.jl)" begin
     Aqua.test_all(MeasureTheory, ambiguities = false)
-    Aqua.test_ambiguities([MeasureTheory])
+    ext = Base.get_extension(MeasureTheory, :MeasureTheoryForwardDiffExt)
+    @test ext isa Module
+    @test !isdefined(MeasureTheory, :ForwardDiff)
+    Aqua.test_ambiguities([MeasureTheory, ext])
 end
 
 # @testset "Code linting (JET.jl)" begin
@@ -829,7 +833,7 @@ end
         MeasureTheory.StatsFuns,
         MeasureTheory.StaticArraysCore,
         MeasureTheory.MLStyle,
-        MeasureTheory.ForwardDiff,
+        ForwardDiff,
     ]
     shadowed = Tuple{Symbol,Symbol}[]
     for m in checked_modules, s in names(MeasureTheory; all = true)
@@ -1036,7 +1040,7 @@ end
     # 14. Extreme floats, Multinomial testvalue with zero-prob category, For array-variate, discrete neg-scale smf
     @test logdensityof(Exponential(logλ = 1000.0), 0.0) == 1000.0
     @test logdensityof(Exponential(logβ = -1000.0), 0.0) == 1000.0
-    @test MeasureTheory.ForwardDiff.derivative(x -> logdensity_def(Exponential(logλ = 2.0), x), 0.0) ≈ -exp(2.0)
+    @test ForwardDiff.derivative(x -> logdensity_def(Exponential(logλ = 2.0), x), 0.0) ≈ -exp(2.0)
     @test logdensityof(Poisson(logλ = -Inf), 0) == 0.0
     @test logdensityof(Poisson(logλ = -Inf), 1) == -Inf
     @test logdensity_def(Normal(σ² = 1e308), 2e154) ≈ -2.0

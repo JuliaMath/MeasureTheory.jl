@@ -245,8 +245,3 @@ MeasureBase.invsmf(d::Normal{(:τ,)}, p) = Φinv(p) / sqrt(d.τ)
 
 MeasureBase.smf(d::Normal{(:μ, :logσ)}, x) = Φ((x - d.μ) * exp(-d.logσ))
 MeasureBase.invsmf(d::Normal{(:μ, :logσ)}, p) = muladd(exp(d.logσ), Φinv(p), d.μ)
-
-@smfAD Normal{()}
-@smfAD Normal{(:σ²,)}
-@smfAD Normal{(:τ,)}
-@smfAD Normal{(:μ, :logσ)}
