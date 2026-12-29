@@ -79,14 +79,14 @@ as(d::LKJCholesky) = CorrCholesky(d.k)
 
 @inline function MeasureBase.basemeasure(d::LKJCholesky{(:k, :η)})
     t = as(d)
-    base = Pushforward(t, LebesgueBase()^TV.dimension(t), False())
+    base = pushfwd(tvtransform(t), LebesgueBase()^TV.dimension(t), MeasureBase.PushfwdRootMeasure())
     WeightedMeasure(Dists.lkj_logc0(d.k, d.η), base)
 end
 
 @inline function MeasureBase.basemeasure(d::LKJCholesky{(:k, :logη)})
     t = as(d)
     η = exp(d.logη)
-    base = Pushforward(t, LebesgueBase()^TV.dimension(t), False())
+    base = pushfwd(tvtransform(t), LebesgueBase()^TV.dimension(t), MeasureBase.PushfwdRootMeasure())
     WeightedMeasure(Dists.lkj_logc0(d.k, η), base)
 end
 

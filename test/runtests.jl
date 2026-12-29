@@ -82,9 +82,10 @@ test_measures = Any[
     HalfNormal(2.0)
     HalfCauchy(2.0)
     HalfStudentT(3.0, 2.0)
-    Pushforward(TV.asℝ₊, Normal())
-    Pushforward(TV.as𝕀, Normal())
-    Pullback(TV.asℝ, Normal())
+    pushfwd(tvtransform(TV.asℝ₊), Normal())
+    pushfwd(tvtransform(TV.as𝕀), Normal())
+    pullbck(tvtransform(TV.asℝ), Normal())
+    pushfwd(tvtransform(TV.UnitSimplex(3)), Normal()^2)
     Laplace()
     LKJCholesky(3, 2.0)
     Multinomial(n = 10, p = [0.2, 0.3, 0.5])
@@ -397,18 +398,55 @@ end
 
 @testset "Transforms" begin
     t = as𝕀
-    @testset "Pushforward" begin
+    @testset "pushfwd with tvtransform" begin
         μ = Normal()
-        ν = Pushforward(t, μ)
+        ν = pushfwd(tvtransform(t), μ)
+        @test ν isa PushforwardMeasure
+        @test ν == (tvtransform(t) ⋄ μ)
+        @test as(ν) == t
         x = rand(μ)
-        @test logdensity_def(μ, x) ≈ logdensity_def(Pushforward(TV.inverse(t), ν), x)
+        @test logdensity_def(μ, x) ≈ logdensity_def(pushfwd(tvtransform(TV.inverse(t)), ν), x)
+        test_transport(ν, μ)
+        test_transport(pushfwd(tvtransform(TV.asℝ₊), Normal()), Normal())
+        test_transport(pushfwd(tvtransform(Ordered(3)), Normal()^3), Normal()^3)
+        @test isnan(transport_to(Normal(), pushfwd(tvtransform(TV.asℝ₊), Normal()))(-1.0))
     end
 
-    @testset "Pullback" begin
+    @testset "pullbck with tvtransform" begin
         ν = Uniform()
-        μ = Pullback(t, ν)
+        μ = pullbck(tvtransform(t), ν)
+        @test μ isa PushforwardMeasure
+        @test μ == (ν ⊙ tvtransform(t))
+        @test as(μ) == TV.asℝ
         y = rand(ν)
-        @test logdensity_def(ν, y) ≈ logdensity_def(Pullback(TV.inverse(t), μ), y)
+        @test logdensity_def(ν, y) ≈ logdensity_def(pullbck(tvtransform(TV.inverse(t)), μ), y)
+
+        d_dir = Dirichlet([2.0, 3.0, 4.0])
+        pb_dir = pullbck(tvtransform(as(d_dir)), d_dir)
+        @test rootmeasure(pb_dir) == MeasureBase.LebesgueBase()^2
+        z_dir = [0.2, -0.4]
+        y_dir, lj_dir = TV.transform_and_logjac(as(d_dir), z_dir)
+        @test logdensityof(pb_dir, z_dir) ≈ logdensityof(d_dir, y_dir) + lj_dir
+
+        pf_simp = pushfwd(tvtransform(as(d_dir)), Normal()^2)
+        @test rootmeasure(pf_simp) == Lebesgue(MeasureBase.StdSimplex(3))
+        @test logdensity_rel(pf_simp, d_dir, y_dir) ≈ logdensityof(pf_simp, y_dir) - logdensityof(d_dir, y_dir)
+
+        rt_dir = pushfwd(tvtransform(as(d_dir)), pb_dir)
+        @test rootmeasure(rt_dir) == Lebesgue(MeasureBase.StdSimplex(3))
+        @test logdensityof(rt_dir, y_dir) ≈ logdensityof(d_dir, y_dir)
+
+        pb_non_simplex = pullbck(tvtransform(as(d_dir)), Normal()^3)
+        @test pb_non_simplex.style isa MeasureBase.PushfwdRootMeasure
+    end
+
+    @testset "Pushforward and Pullback deprecations" begin
+        @test (@test_deprecated Pushforward(TV.asℝ₊, Normal())) == pushfwd(tvtransform(TV.asℝ₊), Normal())
+        @test (@test_deprecated Pushforward(TV.asℝ₊, MeasureBase.LebesgueBase(), MeasureTheory.Static.False())) ==
+              pushfwd(tvtransform(TV.asℝ₊), MeasureBase.LebesgueBase(), MeasureBase.PushfwdRootMeasure())
+        @test (@test_deprecated Pullback(TV.as𝕀, Uniform())) == pullbck(tvtransform(TV.as𝕀), Uniform())
+        @test (@test_deprecated Pullback(TV.as𝕀, MeasureBase.LebesgueBase(), false)) ==
+              pullbck(tvtransform(TV.as𝕀), MeasureBase.LebesgueBase(), MeasureBase.PushfwdRootMeasure())
     end
 end
 
@@ -820,6 +858,7 @@ end
         MeasureTheory.LinearAlgebra,
         MeasureTheory.SpecialFunctions,
         MeasureTheory.LogExpFunctions,
+        MeasureTheory.ChangesOfVariables,
         MeasureTheory.IfElse,
         MeasureTheory.KeywordCalls,
         MeasureTheory.Static,
@@ -972,8 +1011,8 @@ end
     @test logdensityof(f_het, [0.5, -0.5]) ≈ logdensityof(Normal(), 0.5) + logdensityof(Normal(0.0, 2.0), -0.5)
     @test_throws ArgumentError HalfNormal(2.0, 3.0)
 
-    # 8. Pushforward out-of-support safety and CorrCholesky round-trip
-    pf_pos = Pushforward(TV.asℝ₊, Normal())
+    # 8. pushfwd(tvtransform(...)) out-of-support safety and CorrCholesky round-trip
+    pf_pos = pushfwd(tvtransform(TV.asℝ₊), Normal())
     @test !insupportof(pf_pos, -1.0)
     @test logdensityof(pf_pos, -1.0) == -Inf
     @test logdensityof(IfElse.ifelse(Bernoulli(0.5), pf_pos, Normal()), -1.0) ≈
@@ -1064,13 +1103,13 @@ end
     @test length(rand(d_af_lu_σ)) == 2
     @test MeasureTheory.solve(lu(ones(1, 1)), [3.0]) ≈ [3.0]
 
-    # 13. Pushforward / Pullback VectorTransform root-measure collapse
-    pf_arr = Pushforward(as(Array, as𝕀, 3), Normal()^3)
+    # 13. pushfwd / pullbck VectorTransform root-measure collapse
+    pf_arr = pushfwd(tvtransform(as(Array, as𝕀, 3)), Normal()^3)
     @test rootmeasure(pf_arr) == MeasureBase.LebesgueBase()^3
     y_u3 = [0.25, 0.5, 0.75]
     @test logdensity_rel(pf_arr, Uniform()^3, y_u3) ≈ logdensityof(pf_arr, y_u3)
 
-    pf_ord = Pushforward(Ordered(3), Normal()^3)
+    pf_ord = pushfwd(tvtransform(Ordered(3)), Normal()^3)
     @test rootmeasure(pf_ord) == MeasureBase.LebesgueBase()^3
     y_ord = [-1.0, 0.2, 1.5]
     @test isfinite(logdensity_rel(pf_ord, Sorted(Normal(), 3), y_ord))

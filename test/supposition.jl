@@ -39,7 +39,7 @@ using LinearAlgebra
                 HalfNormal(a),
                 HalfCauchy(a),
                 HalfStudentT(a, b),
-                Pushforward(TV.asℝ₊, Normal()),
+                pushfwd(tvtransform(TV.asℝ₊), Normal()),
             )
             all(measures) do μ
                 ℓ = logdensityof(μ, x)
@@ -83,8 +83,8 @@ using LinearAlgebra
                 Beta(α, β),
                 Uniform(),
                 Uniform(a, a + s),
-                Pushforward(TV.as𝕀, Normal()),
-                Pullback(TV.asℝ, Normal()),
+                pushfwd(tvtransform(TV.as𝕀), Normal()),
+                pullbck(tvtransform(TV.asℝ), Normal()),
                 IfElse.ifelse(Bernoulli(0.5), Gamma(α), Normal(a, s)),
             )
             all(measures) do μ
@@ -216,8 +216,8 @@ using LinearAlgebra
                 d_lkj,
                 NormalInvChiSq(0.0, 1.0, 1.0, 2.0),
                 Sorted(Normal(), 3),
-                Pushforward(TV.as𝕀, Normal()),
-                Pullback(TV.asℝ, Normal()),
+                pushfwd(tvtransform(TV.as𝕀), Normal()),
+                pullbck(tvtransform(TV.asℝ), Normal()),
             )
             wrong_type_ok = all(all_families) do m
                 !insupportof(m, nothing) &&
@@ -883,8 +883,8 @@ using LinearAlgebra
                 y, lj = TV.transform_and_logjac(tr, z)
                 z_back = TV.inverse(tr, y)
                 lj_ad = log(abs(ForwardDiff.derivative(t -> TV.transform(tr, t), z)))
-                pb = Pullback(tr, d)
-                pf = Pushforward(tr, Normal())
+                pb = pullbck(tvtransform(tr), d)
+                pf = pushfwd(tvtransform(tr), Normal())
                 insupportof(d, y) &&
                     isapprox(z_back, z; rtol = 1e-6, atol = 1e-6) &&
                     isapprox(lj, lj_ad; rtol = 1e-7, atol = 1e-7) &&
@@ -1379,7 +1379,7 @@ using LinearAlgebra
         )
             ctx32 = MeasureBase.GenContext{Float32}(Random.Xoshiro(seed))
             nic32 = rand(ctx32, NormalInvChiSq(μ, σ, 1.0, 2.0))
-            pf = Pushforward(as𝕀, Normal(μ, σ))
+            pf = pushfwd(tvtransform(as𝕀), Normal(μ, σ))
 
             all_f32_ms = (
                 Normal(μ, σ),
@@ -1468,9 +1468,9 @@ using LinearAlgebra
                     atol = 1e-8,
                 )
 
-            # Vector Pushforward rootmeasure collapse
-            pf_u2 = Pushforward(as(Array, as𝕀, 2), Normal()^2)
-            pf_o2 = Pushforward(Ordered(2), Normal()^2)
+            # Vector pushfwd rootmeasure collapse
+            pf_u2 = pushfwd(tvtransform(as(Array, as𝕀, 2)), Normal()^2)
+            pf_o2 = pushfwd(tvtransform(Ordered(2)), Normal()^2)
             vec_pf_ok =
                 rootmeasure(pf_u2) == MeasureBase.LebesgueBase()^2 &&
                 rootmeasure(pf_o2) == MeasureBase.LebesgueBase()^2 &&
