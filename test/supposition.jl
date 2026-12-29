@@ -1361,6 +1361,7 @@ using LinearAlgebra
         test_interface(For(j -> Dirac(j), 3))
         test_interface(For(j -> Dirichlet(Fill(float(j + 1), 3)), 2))
         test_interface(IfElse.ifelse(Bernoulli(0.4), MvNormal(μ = zeros(2)), MvNormal(μ = ones(2))))
+        test_interface(IfElse.ifelse(Bernoulli(0.4), MvNormal(μ = zeros(2)), Normal()^2))
         test_interface(Sorted(Normal(), 3))
 
         @check max_examples = 100 db = false function float32_gencontext_and_pushforward_root(
@@ -1400,6 +1401,82 @@ using LinearAlgebra
                 nic32.σ isa Float32 &&
                 rootmeasure(pf) == MeasureBase.LebesgueBase() &&
                 isfinite(logdensity_rel(pf, Uniform(), u))
+        end
+
+        @check max_examples = 100 db = false function subspace_factorization_vec_pushforward_and_discrete_neg_smf(
+            μ1 = loc_f64,
+            μ2 = loc_f64,
+            a11 = nz_f64,
+            a21 = loc_f64,
+            a22 = nz_f64,
+            t_coord = loc_f64,
+            off_delta = nz_f64,
+            n_bin = Data.Integers(1, 12),
+            p_bin = unit_closed,
+            u_bin = unit_closed,
+        )
+            μv = [μ1, μ2]
+            L = [a11 0.0; a21 a22]
+            Σ = Symmetric(L * L')
+            d_tri = MvNormal(μ = μv, σ = LowerTriangular(L))
+            d_dense = MvNormal(μ = μv, σ = L)
+            d_chol_af = AffinePushfwd((μ = μv, σ = cholesky(Σ)), Normal()^2)
+            d_lu_af = AffinePushfwd((μ = μv, σ = lu(L)), Normal()^2)
+            xv = [t_coord, -0.5 * t_coord]
+
+            fullrank_ok =
+                rootmeasure(d_tri) == MeasureBase.LebesgueBase()^2 &&
+                rootmeasure(d_chol_af) == MeasureBase.LebesgueBase()^2 &&
+                isapprox(
+                    logdensity_rel(d_tri, Normal()^2, xv),
+                    logdensityof(d_tri, xv) - logdensityof(Normal()^2, xv);
+                    rtol = 1e-8,
+                    atol = 1e-8,
+                ) &&
+                isapprox(
+                    logdensity_rel(d_dense, Normal()^2, xv),
+                    logdensityof(d_dense, xv) - logdensityof(Normal()^2, xv);
+                    rtol = 1e-8,
+                    atol = 1e-8,
+                ) &&
+                isapprox(logdensityof(d_chol_af, xv), logdensityof(d_tri, xv); rtol = 1e-8, atol = 1e-8) &&
+                isapprox(logdensityof(d_lu_af, xv), logdensityof(d_tri, xv); rtol = 1e-8, atol = 1e-8) &&
+                isapprox(cov(d_chol_af), Matrix(Σ); rtol = 1e-8, atol = 1e-8) &&
+                isapprox(cov(d_lu_af), Matrix(Σ); rtol = 1e-8, atol = 1e-8)
+
+            # 1D line subspace embedded in ℝ²
+            dir_v = [a11, a21]
+            sub1 = MvNormal(μ = μv, σ = reshape(dir_v, 2, 1))
+            sub2 = MvNormal(μ = μv, σ = reshape(2.0 .* dir_v, 2, 1))
+            pt_on = μv .+ t_coord .* dir_v
+            pt_off = pt_on .+ off_delta .* [-a21, a11]
+            sub_ok =
+                insupportof(sub1, pt_on) &&
+                !insupportof(sub1, pt_off) &&
+                logdensityof(sub1, pt_off) == -Inf &&
+                isapprox(
+                    logdensity_rel(sub1, sub2, pt_on),
+                    logdensityof(sub1, pt_on) - logdensityof(sub2, pt_on);
+                    rtol = 1e-8,
+                    atol = 1e-8,
+                )
+
+            # Vector Pushforward rootmeasure collapse
+            pf_u2 = Pushforward(as(Array, as𝕀, 2), Normal()^2)
+            pf_o2 = Pushforward(Ordered(2), Normal()^2)
+            vec_pf_ok =
+                rootmeasure(pf_u2) == MeasureBase.LebesgueBase()^2 &&
+                rootmeasure(pf_o2) == MeasureBase.LebesgueBase()^2 &&
+                isapprox(logdensity_rel(pf_u2, Uniform()^2, [0.3, 0.7]), logdensityof(pf_u2, [0.3, 0.7]); rtol = 1e-10)
+
+            # Discrete negative-scale AffinePushfwd smf/invsmf Galois connection
+            d_neg_disc = AffinePushfwd((μ = μ1, σ = -a11), Binomial(n_bin, p_bin))
+            q_neg = invsmf(d_neg_disc, u_bin)
+            disc_neg_ok =
+                insupportof(d_neg_disc, q_neg) &&
+                smf(d_neg_disc, q_neg) ≥ u_bin - 16 * eps(Float64)
+
+            fullrank_ok && sub_ok && vec_pf_ok && disc_neg_ok
         end
     end
 end

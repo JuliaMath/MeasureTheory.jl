@@ -2,7 +2,7 @@ using LinearAlgebra
 
 function solve(A::Union{AbstractMatrix,Factorization}, y::AbstractArray)
     (m, n) = size(A)
-    n == 1 && return [dot(A, y) / sum(a -> a^2, A)]
+    n == 1 && A isa AbstractMatrix && return [dot(A, y) / sum(a -> a^2, A)]
     return A \ y
 end
 
@@ -148,14 +148,14 @@ function getL(C::Cholesky)
     Cfactors = getfield(C, :factors)
     Cuplo    = getfield(C, :uplo)
 
-    LowerTriangular(Cuplo === 'L' ? Cfactors : Cfactors')
+    LowerTriangular(Cuplo === 'L' ? Cfactors : copy(Cfactors'))
 end
 
 function getU(C::Cholesky)
     Cfactors = getfield(C, :factors)
     Cuplo    = getfield(C, :uplo)
 
-    UpperTriangular(Cuplo === 'U' ? Cfactors : Cfactors')
+    UpperTriangular(Cuplo === 'U' ? Cfactors : copy(Cfactors'))
 end
 
 const Triangular = Union{L,U} where {L<:LowerTriangular,U<:UpperTriangular}

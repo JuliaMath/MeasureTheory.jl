@@ -46,6 +46,22 @@ supportdim(nt::NamedTuple{(:μ, :Λ)}) = size(nt.Λ, 1)
 
 @useproxy MvNormal
 
+MeasureBase.preferred_stdmeasure(::Type{<:MvNormal}) = MeasureBase.StdNormal
+@inline function MeasureBase.transport_to_std(
+    ::Type{S},
+    d::MvNormal,
+    y,
+) where {S<:MeasureBase.StdMeasure}
+    MeasureBase.transport_to_std(S, proxy(d), y)
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{S},
+    d::MvNormal,
+    z,
+) where {S<:MeasureBase.StdMeasure}
+    MeasureBase.transport_from_std(S, proxy(d), z)
+end
+
 for N in [(:Σ,), (:μ, :Σ), (:Λ,), (:μ, :Λ)]
     @eval MeasureBase.basemeasure_depth(d::MvNormal{$N}) = static(2)
 end

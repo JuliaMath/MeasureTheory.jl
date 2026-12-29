@@ -121,6 +121,19 @@ function MeasureBase.smf(μ::Binomial{(:n, :p)}, k)
     return csmf(Beta(α, β), μ.p)
 end
 
+function _tail_smf(μ::Binomial{(:n, :p)}, k)
+    T = float(promote_type(typeof(μ.p), typeof(k)))
+    isnan(k) && return T(NaN)
+    k < 0 && return one(T)
+    k ≥ μ.n && return zero(T)
+
+    fk = floor(k)
+    α = fk + 1
+    β = μ.n - fk
+
+    return smf(Beta(α, β), μ.p)
+end
+
 MeasureBase.smf(d::Binomial, k) = Dists.cdf(distproxy(d), k)
 
 _binomial_n(::Binomial{()}) = 1

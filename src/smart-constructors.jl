@@ -40,7 +40,7 @@ function affine(
 ) where {
     N,
     L<:Union{LebesgueBase,Lebesgue{RealValues}},
-    T<:Union{Tuple{Number},Tuple{Number,Number},Tuple{AbstractArray,Number}},
+    T,
 }
-    weightedmeasure(-length(μ) * logjac(f), μ)
+    _affine_power_lebesgue_base(f, μ)
 end

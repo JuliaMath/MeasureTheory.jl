@@ -292,7 +292,7 @@ as(d::AffinePushfwd) = _as_affine(_firstval(d))
 
 _firstval(d::AffinePushfwd) = first(values(getfield(getfield(d, :f), :par)))
 _as_affine(x::Real) = asℝ
-_as_affine(x::AbstractArray) = as(Vector, size(x, 1))
+_as_affine(x::Union{AbstractArray,Factorization}) = as(Vector, size(x, 1))
 
 function MeasureBase.basemeasure(
     ::Pushforward{TV.CallableTransform{T},Lebesgue{typeof(ℝ)},False},
@@ -313,6 +313,26 @@ function MeasureBase.basemeasure(
     ::Pullback{TV.CallableTransform{T},LebesgueBase,False},
 ) where {T<:TV.ScalarTransform}
     LebesgueBase()
+end
+function MeasureBase.basemeasure(
+    pf::Pushforward{TV.CallableTransform{T},<:MeasureBase.PowerMeasure{LebesgueBase},False},
+) where {T<:TV.ArrayTransformation{<:TV.ScalarTransform}}
+    LebesgueBase()^pf.f.x.dims
+end
+function MeasureBase.basemeasure(
+    pb::Pullback{TV.CallableTransform{T},<:MeasureBase.PowerMeasure{LebesgueBase},False},
+) where {T<:TV.ArrayTransformation{<:TV.ScalarTransform}}
+    LebesgueBase()^pb.f.x.dims
+end
+function MeasureBase.basemeasure(
+    pf::Pushforward{TV.CallableTransform{T},<:MeasureBase.PowerMeasure{Lebesgue{typeof(ℝ)}},False},
+) where {T<:TV.ArrayTransformation{<:TV.ScalarTransform}}
+    Lebesgue(ℝ)^pf.f.x.dims
+end
+function MeasureBase.basemeasure(
+    pb::Pullback{TV.CallableTransform{T},<:MeasureBase.PowerMeasure{Lebesgue{typeof(ℝ)}},False},
+) where {T<:TV.ArrayTransformation{<:TV.ScalarTransform}}
+    Lebesgue(ℝ)^pb.f.x.dims
 end
 # t = as𝕀
 # μ = Normal()
