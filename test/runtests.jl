@@ -80,6 +80,8 @@ test_measures = Any[
     Poisson(3.1)
     SnedecorF(3, 5)
     StudentT(ν = 2.1)
+    MvNormal(μ = zeros(3))
+    MvNormal(μ = ones(3), σ = σ)
     MvNormal(σ = [1.0 0.0; 0.0 1.0; 1.0 1.0])
     MvNormal(λ = [1.0 0.0 1.0; 0.0 1.0 1.0])
     MvNormal(Σ = Σ)

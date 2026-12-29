@@ -299,18 +299,24 @@ end
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
+@inline function _sub_mapped(x::AbstractArray, μ::AbstractArray)
+    T = typeof(zero(eltype(x)) - zero(eltype(μ)))
+    data = (x, μ)
+    MappedArrays.ReadonlyMultiMappedArray{T,ndims(x),typeof(data),typeof(-)}(-, data)
+end
+
 @inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:μ,)}, x::AbstractArray)
-    z = mappedarray(-, x, d.μ)
+    z = _sub_mapped(x, d.μ)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
 @inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:μ, :σ)}, x::AbstractArray)
-    z = d.σ \ mappedarray(-, x, d.μ)
+    z = d.σ \ _sub_mapped(x, d.μ)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
 @inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:μ, :λ)}, x::AbstractArray)
-    z = d.λ * mappedarray(-, x, d.μ)
+    z = d.λ * _sub_mapped(x, d.μ)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 

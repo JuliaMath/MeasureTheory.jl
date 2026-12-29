@@ -64,7 +64,9 @@ function TV.transform_with(flag::TV.LogJacFlag, t::Ordered, x, index::T) where {
 
     (lo, hi) = bounds(transformation)
 
-    x = mappedarray(xj -> xj + OrderedΔx, x)
+    f_shift = Base.Fix2(+, OrderedΔx)
+    Tx = typeof(zero(eltype(x)) + OrderedΔx)
+    x = MappedArrays.ReadonlyMappedArray{Tx,ndims(x),typeof(x),typeof(f_shift)}(f_shift, x)
 
     @inbounds (y[1], ℓ, _) = TV.transform_with(flag, as(Real, lo, hi), x, index)
     index += 1

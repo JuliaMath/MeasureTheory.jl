@@ -16,6 +16,12 @@ end
     nt isa Integer && nt === nf ? nt : MeasureBase.NoMSpaceElementSize{IfElseMeasure{B,T,F}}()
 end
 
+@inline function MeasureBase.stream_ndims(::Type{<:IfElseMeasure{B,T,F}}) where {B,T,F}
+    nt = MeasureBase.stream_ndims(T)
+    nf = MeasureBase.stream_ndims(F)
+    nt isa Integer && nt === nf ? nt : MeasureBase.NoMSpaceElementSize{IfElseMeasure{B,T,F}}()
+end
+
 @inline function MeasureBase.mspace_flatsize(d::IfElseMeasure)
     st = MeasureBase.mspace_flatsize(d.t)
     sf = MeasureBase.mspace_flatsize(d.f)
@@ -68,7 +74,7 @@ end
     p = mean(d.b)
     rt = rootmeasure(MeasureBase.localmeasure(d.t, x))
     rf = rootmeasure(MeasureBase.localmeasure(d.f, x))
-    J = rt === rf ? rt : MeasureBase._measure_join((rt, rf))
+    J = MeasureBase._measure_join((rt, rf))
     ℓt = _ifelse_branch_logd(log(p), d.t, J, rt, x)
     ℓf = _ifelse_branch_logd(log1p(-p), d.f, J, rf, x)
     return LogExpFunctions.logaddexp(ℓt, ℓf)
