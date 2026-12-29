@@ -97,18 +97,12 @@ end
 
 _eltype(T) = eltype(T)
 
-function _eltype(g::Base.Generator{I}) where {I}
-    Core.Compiler.return_type(g.f, Tuple{_eltype(I)})
-end
+@inline _call_gen(f, x) = f(x)
 
-function _eltype(
-    ::Type{Base.Generator{I,ComposedFunction{Outer,Inner}}},
-) where {Outer,Inner,I}
-    _eltype(Base.Generator{_eltype(Base.Generator{I,Inner}),Outer})
-end
+_eltype(g::Base.Generator) = _eltype(typeof(g))
 
-function _eltype(::Type{Base.Generator{I,F}}) where {F<:Function,I}
-    Core.Compiler.return_type((f, x) -> f(x), Tuple{F,_eltype(I)})
+function _eltype(::Type{Base.Generator{I,F}}) where {I,F}
+    Core.Compiler.return_type(_call_gen, Tuple{F,_eltype(I)})
 end
 
 function _eltype(::Type{Z}) where {Z<:Iterators.Zip}
