@@ -50,10 +50,10 @@ function MeasureBase.smf(b::Bernoulli, x)
     return p0
 end
 
-mean(::Bernoulli{()}) = 0.5
-mean(d::Bernoulli{(:p,)}) = d.p
-mean(d::Bernoulli{(:logitp,)}) = logistic(d.logitp)
-function var(d::Bernoulli)
+Statistics.mean(::Bernoulli{()}) = 0.5
+Statistics.mean(d::Bernoulli{(:p,)}) = d.p
+Statistics.mean(d::Bernoulli{(:logitp,)}) = logistic(d.logitp)
+function Statistics.var(d::Bernoulli)
     p = mean(d)
     p * (one(p) - p)
 end

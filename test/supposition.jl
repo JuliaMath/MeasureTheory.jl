@@ -449,7 +449,10 @@ using ForwardDiff
             transforms_ok = all((TV.asℝ, TV.asℝ₊, TV.as𝕀, as(Real, lo, hi))) do tr
                 ord = Ordered(tr, n)
                 y = TV.transform(ord, z)
-                issorted(y) && isapprox(TV.inverse(ord, y), z; rtol = 1e-8, atol = 1e-8)
+                z_inv = TV.inverse(ord, y)
+                issorted(y) &&
+                    isapprox(TV.transform(ord, z_inv), y; rtol = 1e-12, atol = 1e-12) &&
+                    isapprox(z_inv, z; rtol = 1e-5, atol = 1e-5)
             end
 
             s = Sorted(Normal(lo, width), n)

@@ -30,7 +30,8 @@ using SpecialFunctions
 
 import LogExpFunctions
 using LogExpFunctions: logistic
-import InverseFunctions: inverse
+import InverseFunctions
+using InverseFunctions: inverse
 export inverse
 
 using MeasureBase:
@@ -65,7 +66,8 @@ using MeasureBase:
     weightedmeasure,
     restrict
 
-import Statistics: mean, var, std, cov
+import Statistics
+using Statistics: mean, var, std, cov
 export mean, var, std, cov
 
 using MeasureBase: likelihoodof
@@ -76,8 +78,6 @@ using StaticArraysCore
 import PrettyPrinting
 
 const Pretty = PrettyPrinting
-
-import Base: rand
 
 using Reexport
 @reexport using MeasureBase
@@ -93,9 +93,6 @@ using MeasureBase:
     Returns, proxy, @useproxy, basemeasure_depth, LebesgueBase, logtwo, logπ, log2π, invπ
 using ConstantRNGs
 
-import DensityInterface: logdensityof
-import DensityInterface: densityof
-import DensityInterface: DensityKind
 using DensityInterface
 
 using ForwardDiff

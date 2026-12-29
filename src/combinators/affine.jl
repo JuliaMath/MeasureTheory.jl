@@ -33,13 +33,11 @@ MeasureBase.paramsof(f::AffineTransform) = getfield(f, :par)
 
 Base.propertynames(d::AffineTransform{N}) where {N} = N
 
-import InverseFunctions: inverse
-
-@inline inverse(f::AffineTransform{(:μ, :σ)}) = AffineTransform((μ = -(f.σ \ f.μ), λ = f.σ))
-@inline inverse(f::AffineTransform{(:μ, :λ)}) = AffineTransform((μ = -f.λ * f.μ, σ = f.λ))
-@inline inverse(f::AffineTransform{(:σ,)}) = AffineTransform((λ = f.σ,))
-@inline inverse(f::AffineTransform{(:λ,)}) = AffineTransform((σ = f.λ,))
-@inline inverse(f::AffineTransform{(:μ,)}) = AffineTransform((μ = -f.μ,))
+@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :σ)}) = AffineTransform((μ = -(f.σ \ f.μ), λ = f.σ))
+@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :λ)}) = AffineTransform((μ = -f.λ * f.μ, σ = f.λ))
+@inline InverseFunctions.inverse(f::AffineTransform{(:σ,)}) = AffineTransform((λ = f.σ,))
+@inline InverseFunctions.inverse(f::AffineTransform{(:λ,)}) = AffineTransform((σ = f.λ,))
+@inline InverseFunctions.inverse(f::AffineTransform{(:μ,)}) = AffineTransform((μ = -f.μ,))
 
 # `size(f) == (m,n)` means `f : ℝⁿ → ℝᵐ`  
 Base.size(f::AffineTransform{(:μ, :σ)}) = size(f.σ)
@@ -414,56 +412,56 @@ end
     insupportof(d.parent, inverse(d.f)(x))
 end
 
-@inline function mean(d::AffinePushfwd)
+@inline function Statistics.mean(d::AffinePushfwd)
     f = getfield(d, :f)
     f(mean(parent(d)))
 end
 
-@inline function std(d::AffinePushfwd{(:μ,)})
+@inline function Statistics.std(d::AffinePushfwd{(:μ,)})
     std(parent(d))
 end
 
-@inline function std(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M}
+@inline function Statistics.std(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M}
     abs(d.σ) * std(parent(d))
 end
 
-@inline function std(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M}
+@inline function Statistics.std(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M}
     abs(d.σ) * std(parent(d))
 end
 
-@inline function std(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M}
+@inline function Statistics.std(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M}
     std(parent(d)) / abs(d.λ)
 end
 
-@inline function std(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M}
+@inline function Statistics.std(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M}
     std(parent(d)) / abs(d.λ)
 end
 
-@inline function var(d::AffinePushfwd{(:μ,)})
+@inline function Statistics.var(d::AffinePushfwd{(:μ,)})
     var(parent(d))
 end
 
-@inline function var(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M}
+@inline function Statistics.var(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M}
     d.σ^2 * var(parent(d))
 end
 
-@inline function var(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M}
+@inline function Statistics.var(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M}
     d.σ^2 * var(parent(d))
 end
 
-@inline function var(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M}
+@inline function Statistics.var(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M}
     var(parent(d)) / d.λ^2
 end
 
-@inline function var(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M}
+@inline function Statistics.var(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M}
     var(parent(d)) / d.λ^2
 end
 
-function cov(d::AffinePushfwd{(:μ,),M,<:Tuple{AbstractVector}}) where {M}
+function Statistics.cov(d::AffinePushfwd{(:μ,),M,<:Tuple{AbstractVector}}) where {M}
     cov(parent(d))
 end
 
-function cov(
+function Statistics.cov(
     d::AffinePushfwd{N,M,T},
 ) where {N,M,T<:Union{Tuple{AbstractMatrix},Tuple{AbstractVector,AbstractMatrix}}}
     C = cov(parent(d))
@@ -475,7 +473,7 @@ function cov(
     end
 end
 
-function cov(
+function Statistics.cov(
     d::AffinePushfwd{N,M,T},
 ) where {N,M,F<:Factorization,T<:Union{Tuple{F},Tuple{AbstractVector,F}}}
     C = cov(parent(d))
@@ -488,7 +486,7 @@ function cov(
     end
 end
 
-function var(
+function Statistics.var(
     d::AffinePushfwd{N,M,T},
 ) where {N,M,T<:Union{Tuple{AbstractMatrix},Tuple{AbstractVector,AbstractMatrix},Tuple{Factorization},Tuple{AbstractVector,Factorization}}}
     diag(cov(d))

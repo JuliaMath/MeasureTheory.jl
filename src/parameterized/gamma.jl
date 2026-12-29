@@ -35,13 +35,13 @@ function MeasureBase.basemeasure(d::Gamma{(:k,)})
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-mean(d::Gamma) = mean(proxy(d))
-var(d::Gamma) = var(proxy(d))
-std(d::Gamma) = std(proxy(d))
+Statistics.mean(d::Gamma) = mean(proxy(d))
+Statistics.var(d::Gamma) = var(proxy(d))
+Statistics.std(d::Gamma) = std(proxy(d))
 
-mean(d::Gamma{(:k,)}) = d.k
-var(d::Gamma{(:k,)}) = d.k
-std(d::Gamma{(:k,)}) = sqrt(d.k)
+Statistics.mean(d::Gamma{(:k,)}) = d.k
+Statistics.var(d::Gamma{(:k,)}) = d.k
+Statistics.std(d::Gamma{(:k,)}) = sqrt(d.k)
 
 @kwstruct Gamma(k, σ)
 
@@ -69,9 +69,9 @@ function Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:μ, :ϕ)})
     rand(rng, T, Gamma((k = inv(d.ϕ), σ = d.μ * d.ϕ)))
 end
 
-mean(d::Gamma{(:μ, :ϕ)}) = d.μ
-var(d::Gamma{(:μ, :ϕ)}) = d.ϕ * d.μ^2
-std(d::Gamma{(:μ, :ϕ)}) = sqrt(d.ϕ) * d.μ
+Statistics.mean(d::Gamma{(:μ, :ϕ)}) = d.μ
+Statistics.var(d::Gamma{(:μ, :ϕ)}) = d.ϕ * d.μ^2
+Statistics.std(d::Gamma{(:μ, :ϕ)}) = sqrt(d.ϕ) * d.μ
 
 @inline function MeasureBase.logdensity_def(d::Gamma{(:μ, :ϕ)}, x)
     _x = _pos(x)

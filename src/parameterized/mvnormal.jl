@@ -52,10 +52,10 @@ end
 
 MeasureBase.proxy(d::MvNormal) = affine(paramsof(d), Normal()^supportdim(d))
 
-mean(d::MvNormal) = mean(proxy(d))
-var(d::MvNormal) = var(proxy(d))
-std(d::MvNormal) = std(proxy(d))
-cov(d::MvNormal) = cov(proxy(d))
+Statistics.mean(d::MvNormal) = mean(proxy(d))
+Statistics.var(d::MvNormal) = var(proxy(d))
+Statistics.std(d::MvNormal) = std(proxy(d))
+Statistics.cov(d::MvNormal) = cov(proxy(d))
 
 Base.rand(rng::AbstractRNG, ::Type{T}, d::MvNormal) where {T} = rand(rng, T, proxy(d))
 

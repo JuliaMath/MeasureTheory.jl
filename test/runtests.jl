@@ -756,14 +756,36 @@ end
     end
 end
 
-@testset "No shadowed MeasureBase bindings" begin
-    shadowed = Symbol[]
-    for s in names(MeasureTheory; all = true)
+@testset "No shadowed external bindings" begin
+    checked_modules = [
+        Base,
+        MeasureBase,
+        MeasureTheory.Statistics,
+        MeasureTheory.InverseFunctions,
+        MeasureTheory.DensityInterface,
+        MeasureTheory.ConstructionBase,
+        MeasureTheory.Random,
+        MeasureTheory.LinearAlgebra,
+        MeasureTheory.SpecialFunctions,
+        MeasureTheory.LogExpFunctions,
+        MeasureTheory.IfElse,
+        MeasureTheory.KeywordCalls,
+        MeasureTheory.Static,
+        MeasureTheory.FillArrays,
+        MeasureTheory.MappedArrays,
+        MeasureTheory.ConstantRNGs,
+        MeasureTheory.PositiveFactorizations,
+        MeasureTheory.Pretty,
+        MeasureTheory.StatsFuns,
+    ]
+    shadowed = Tuple{Symbol,Symbol}[]
+    for m in checked_modules, s in names(MeasureTheory; all = true)
         s in (:MeasureTheory, :eval, :include) && continue
         startswith(String(s), "#") && continue
-        if isdefined(MeasureBase, s) &&
-           getfield(MeasureTheory, s) !== getfield(MeasureBase, s)
-            push!(shadowed, s)
+        if isdefined(m, s) && (m === MeasureBase || s in names(m))
+            if getfield(MeasureTheory, s) !== getfield(m, s)
+                push!(shadowed, (nameof(m), s))
+            end
         end
     end
     @test isempty(shadowed)

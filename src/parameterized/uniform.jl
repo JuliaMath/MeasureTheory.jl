@@ -30,12 +30,12 @@ MeasureBase.proxy(d::Uniform{(:a, :b)}) = affine((μ = d.a, σ = d.b - d.a), Uni
 @useproxy Uniform{(:a, :b)}
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, μ::Uniform) where {T} = rand(rng, T, proxy(μ))
 
-mean(::Uniform{()}) = 0.5
-var(::Uniform{()}) = 1 / 12
-std(::Uniform{()}) = sqrt(1 / 12)
-mean(d::Uniform) = mean(proxy(d))
-var(d::Uniform) = var(proxy(d))
-std(d::Uniform) = std(proxy(d))
+Statistics.mean(::Uniform{()}) = 0.5
+Statistics.var(::Uniform{()}) = 1 / 12
+Statistics.std(::Uniform{()}) = sqrt(1 / 12)
+Statistics.mean(d::Uniform) = mean(proxy(d))
+Statistics.var(d::Uniform) = var(proxy(d))
+Statistics.std(d::Uniform) = std(proxy(d))
 
 MeasureBase.smf(::Uniform{()}, x) = smf(StdUniform(), x)
 MeasureBase.invsmf(::Uniform{()}, p) = invsmf(StdUniform(), p)

@@ -83,25 +83,25 @@ end
 
 MeasureBase.proxy(d::Exponential{(:logλ,)}) = Dists.Exponential(exp(-d.logλ))
 
-mean(::Exponential{()}) = 1.0
-var(::Exponential{()}) = 1.0
-std(::Exponential{()}) = 1.0
+Statistics.mean(::Exponential{()}) = 1.0
+Statistics.var(::Exponential{()}) = 1.0
+Statistics.std(::Exponential{()}) = 1.0
 
-mean(d::Exponential{(:β,)}) = d.β
-var(d::Exponential{(:β,)}) = d.β^2
-std(d::Exponential{(:β,)}) = d.β
+Statistics.mean(d::Exponential{(:β,)}) = d.β
+Statistics.var(d::Exponential{(:β,)}) = d.β^2
+Statistics.std(d::Exponential{(:β,)}) = d.β
 
-mean(d::Exponential{(:logβ,)}) = exp(d.logβ)
-var(d::Exponential{(:logβ,)}) = exp(2 * d.logβ)
-std(d::Exponential{(:logβ,)}) = exp(d.logβ)
+Statistics.mean(d::Exponential{(:logβ,)}) = exp(d.logβ)
+Statistics.var(d::Exponential{(:logβ,)}) = exp(2 * d.logβ)
+Statistics.std(d::Exponential{(:logβ,)}) = exp(d.logβ)
 
-mean(d::Exponential{(:λ,)}) = inv(d.λ)
-var(d::Exponential{(:λ,)}) = inv(d.λ^2)
-std(d::Exponential{(:λ,)}) = inv(d.λ)
+Statistics.mean(d::Exponential{(:λ,)}) = inv(d.λ)
+Statistics.var(d::Exponential{(:λ,)}) = inv(d.λ^2)
+Statistics.std(d::Exponential{(:λ,)}) = inv(d.λ)
 
-mean(d::Exponential{(:logλ,)}) = exp(-d.logλ)
-var(d::Exponential{(:logλ,)}) = exp(-2 * d.logλ)
-std(d::Exponential{(:logλ,)}) = exp(-d.logλ)
+Statistics.mean(d::Exponential{(:logλ,)}) = exp(-d.logλ)
+Statistics.var(d::Exponential{(:logλ,)}) = exp(-2 * d.logλ)
+Statistics.std(d::Exponential{(:logλ,)}) = exp(-d.logλ)
 
 MeasureBase.smf(::Exponential{()}, x) = smf(StdExponential(), x)
 

@@ -25,12 +25,12 @@ export Normal, HalfNormal
 #
 @parameterized Normal(μ, σ)
 
-mean(::Normal{()}) = 0.0
-std(::Normal{()}) = 1.0
-var(::Normal{()}) = 1.0
-mean(d::Normal) = mean(proxy(d))
-std(d::Normal) = std(proxy(d))
-var(d::Normal) = var(proxy(d))
+Statistics.mean(::Normal{()}) = 0.0
+Statistics.std(::Normal{()}) = 1.0
+Statistics.var(::Normal{()}) = 1.0
+Statistics.mean(d::Normal) = mean(proxy(d))
+Statistics.std(d::Normal) = std(proxy(d))
+Statistics.var(d::Normal) = var(proxy(d))
 
 MeasureBase.massof(::Normal) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:Normal}) = ()
@@ -186,17 +186,17 @@ function MeasureBase.basemeasure(d::Normal{(:μ, :logσ)})
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-mean(::Normal{(:σ²,)}) = 0.0
-std(d::Normal{(:σ²,)}) = sqrt(d.σ²)
-var(d::Normal{(:σ²,)}) = d.σ²
+Statistics.mean(::Normal{(:σ²,)}) = 0.0
+Statistics.std(d::Normal{(:σ²,)}) = sqrt(d.σ²)
+Statistics.var(d::Normal{(:σ²,)}) = d.σ²
 
-mean(::Normal{(:τ,)}) = 0.0
-std(d::Normal{(:τ,)}) = inv(sqrt(d.τ))
-var(d::Normal{(:τ,)}) = inv(d.τ)
+Statistics.mean(::Normal{(:τ,)}) = 0.0
+Statistics.std(d::Normal{(:τ,)}) = inv(sqrt(d.τ))
+Statistics.var(d::Normal{(:τ,)}) = inv(d.τ)
 
-mean(d::Normal{(:μ, :logσ)}) = d.μ
-std(d::Normal{(:μ, :logσ)}) = exp(d.logσ)
-var(d::Normal{(:μ, :logσ)}) = exp(2 * d.logσ)
+Statistics.mean(d::Normal{(:μ, :logσ)}) = d.μ
+Statistics.std(d::Normal{(:μ, :logσ)}) = exp(d.logσ)
+Statistics.var(d::Normal{(:μ, :logσ)}) = exp(2 * d.logσ)
 
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:σ²,)}) where {T} = sqrt(d.σ²) * randn(rng, T)
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:τ,)}) where {T} = randn(rng, T) / sqrt(d.τ)
