@@ -59,13 +59,22 @@ inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 @inline _finite(x::Real) = isfinite(x) ? x : zero(x)
 @inline _finite(x) = x
 
-@inline _clamp_count(y::Real, n::Real) = isfinite(y) ? clamp(y, zero(y), oftype(y, n)) : zero(y)
+@inline function _clamp_count(y::Real, n::Real)
+    nd = Static.dynamic(n)
+    P = promote_type(typeof(y), typeof(nd))
+    isfinite(y) ? clamp(P(y), zero(P), max(zero(P), P(nd))) : zero(P)
+end
 @inline _clamp_count(y, n) = y
 
 @inline function _mul_logp(k::Number, lp::Number)
     iszero(k) && isinf(lp) ? zero(promote_type(typeof(k), typeof(lp))) : k * lp
 end
 @inline _mul_logp(k, lp) = k * lp
+
+@inline function _neg_inf(x)
+    T = MeasureBase._logd_numtype(x)
+    T <: Number ? float(T)(-Inf) : -Inf
+end
 
 _eltype(T) = eltype(T)
 
@@ -80,8 +89,7 @@ function _eltype(
 end
 
 function _eltype(::Type{Base.Generator{I,F}}) where {F<:Function,I}
-    f = instance(F)
-    Core.Compiler.return_type(f, Tuple{_eltype(I)})
+    Core.Compiler.return_type((f, x) -> f(x), Tuple{F,_eltype(I)})
 end
 
 function _eltype(::Type{Z}) where {Z<:Iterators.Zip}

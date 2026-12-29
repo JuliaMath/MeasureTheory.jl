@@ -35,6 +35,11 @@ Statistics.var(d::Normal) = var(proxy(d))
 MeasureBase.massof(::Normal) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:Normal}) = ()
 MeasureBase.mspace_elsize(::Normal) = ()
+MeasureBase._symmetric_about_zero(::Normal{()}) = True()
+MeasureBase._symmetric_about_zero(::Normal{(:σ²,)}) = True()
+MeasureBase._symmetric_about_zero(::Normal{(:τ,)}) = True()
+MeasureBase._symmetric_about_zero(d::Normal{(:μ, :logσ)}) = static(iszero(d.μ))
+MeasureBase._symmetric_about_zero(d::Normal) = MeasureBase._symmetric_about_zero(proxy(d))
 
 for N in AFFINEPARS
     @eval begin

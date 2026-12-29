@@ -16,7 +16,7 @@ const CorrCholeskyUpper = TV.CorrCholeskyFactor
 `LKJCholesky(k, ...)` gives the `k×k` LKJ distribution (Lewandowski et al 2009)
 expressed as a Cholesky decomposition. As a special case, for
 `C = rand(LKJCholesky(k=K, η=1.0))` (or equivalently
-`C=rand(LKJCholesky{k}(k=K, logη=0.0))`), `C.L * C.U` is uniform over the set of
+`C = rand(LKJCholesky(k=K, logη=0.0))`), `C.L * C.U` is uniform over the set of
 all `K×K` correlation matrices. Note, however, that in this case `C.L` and `C.U`
 are **not** sampled uniformly (because the multiplication is nonlinear).
 
@@ -56,7 +56,7 @@ MeasureBase.logdensity_def(d::LKJCholesky, C::Cholesky) = logdensity_def(d, C.UL
     # Note: https://github.com/JuliaMath/MeasureTheory.jl/issues/100#issuecomment-852428192
     c = d.k + 2(η - 1)
     n = size(L, 1)
-    s = sum(1:n) do i
+    s = sum(1:n; init = zero(float(c))) do i
         (c - i) * @inbounds log(_pos(L[i, i]))
     end
     return s
@@ -68,11 +68,12 @@ end
 )
     c = d.k + 2 * expm1(d.logη)
     n = size(L, 1)
-    s = sum(1:n) do i
+    s = sum(1:n; init = zero(float(c))) do i
         (c - i) * @inbounds log(_pos(L[i, i]))
     end
     return s
 end
+MeasureBase.logdensity_def(::LKJCholesky, ::Any) = -Inf
 
 as(d::LKJCholesky) = CorrCholesky(d.k)
 

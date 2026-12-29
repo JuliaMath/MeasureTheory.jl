@@ -35,16 +35,14 @@ end
 end
 
 @inline function MeasureBase.proxy(d::IfElseMeasure)
-    p = mean(d.b)
-    p * d.t + (1 - p) * d.f
+    weightedmeasure(logdensity_def(d.b, true), d.t) +
+    weightedmeasure(logdensity_def(d.b, false), d.f)
 end
 
 @useproxy IfElseMeasure
 
 @inline function Base.rand(rng::AbstractRNG, ::Type{T}, m::IfElseMeasure) where {T}
-    c = rand(rng, T, m.b)
-    result = ifelse(c, m.t, m.f)
-    rand(rng, T, result)
+    rand(rng, T, m.b) ? rand(rng, T, m.t) : rand(rng, T, m.f)
 end
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, m::IfElseMeasure)
@@ -52,4 +50,4 @@ end
     _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, m))
 end
 
-IfElse.ifelse(b::Bernoulli, t, f) = IfElseMeasure(b, t, f)
+IfElse.ifelse(b::Bernoulli, t::AbstractMeasure, f::AbstractMeasure) = IfElseMeasure(b, t, f)

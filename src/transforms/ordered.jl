@@ -20,59 +20,51 @@ addlogjac(::TV.NoLogJac, Δℓ) = TV.NoLogJac()
 
 using MappedArrays
 
-bounds(::TV.Identity) = (-TV.∞, TV.∞)
-bounds(::TV.TVExp) = (0.0, TV.∞)
-bounds(::TV.TVLogistic) = (0.0, 1.0)
-@static if isdefined(TV, :TVSoftPlus)
-    bounds(::TV.TVSoftPlus) = (0.0, TV.∞)
-end
-@static if isdefined(TV, :TVCauchy)
-    bounds(::TV.TVCauchy) = (0.0, 1.0)
-end
-@static if isdefined(TV, :TVInterval)
-    bounds(t::TV.TVInterval) = (t.left, t.right)
-end
-
-_shift_bound(s, ::TV.Infinity{pos}) where {pos} = TV.Infinity{pos}()
-_shift_bound(s, x::Real) = x + s
-
-_scale_bound(c, ::TV.Infinity{pos}) where {pos} = TV.Infinity{pos == (c > 0)}()
-_scale_bound(c, x::Real) = c * x
-
-_neg_bound(::TV.Infinity{pos}) where {pos} = TV.Infinity{!pos}()
-_neg_bound(x::Real) = -x
-
-_apply_bound(t::TV.TVShift, (lo, hi)) = (_shift_bound(t.shift, lo), _shift_bound(t.shift, hi))
-function _apply_bound(t::TV.TVScale, (lo, hi))
-    a, b = _scale_bound(t.scale, lo), _scale_bound(t.scale, hi)
-    return t.scale ≥ 0 ? (a, b) : (b, a)
-end
-_apply_bound(::TV.TVNeg, (lo, hi)) = (_neg_bound(hi), _neg_bound(lo))
-
-function bounds(t::TV.CompositeScalarTransform)
-    ts = t.transforms
-    return foldr(_apply_bound, Base.front(ts); init = bounds(last(ts)))
-end
-
 const OrderedΔx = -8.0
 
+function _in_tv_codomain(t::Ordered, y)
+    y isa AbstractVector && length(y) == t.dim || return false
+    for i in eachindex(y)
+        _in_tv_codomain(t.transformation, y[i]) || return false
+        i > firstindex(y) && !(y[i-1] < y[i]) && return false
+    end
+    return true
+end
+
+MeasureBase.mspace_ndims(::Type{<:Pushforward{<:CallableTransform{<:Ordered}}}) = 1
+MeasureBase.mspace_flatsize(d::Pushforward{<:CallableTransform{<:Ordered}}) = (d.f.x.dim,)
+MeasureBase.mspace_elsize(d::Pushforward{<:CallableTransform{<:Ordered}}) = (d.f.x.dim,)
+
 # See https://mc-stan.org/docs/2_27/reference-manual/ordered-vector.html
-function TV.transform_with(flag::TV.LogJacFlag, t::Ordered, x, index::T) where {T}
+function TV.transform_with(flag::TV.LogJacFlag, t::Ordered, x_in, index::T) where {T}
     transformation, len = (t.transformation, t.dim)
     @assert TV.dimension(transformation) == 1
-    y = similar(x, len)
+    FT = float(eltype(x_in))
+    if len == 0
+        return (similar(x_in, FT, 0), TV.logjac_zero(flag, FT), index)
+    end
 
-    (lo, hi) = bounds(transformation)
+    (lo_raw, hi_raw) = bounds(transformation)
+    lo = lo_raw isa Real && !(lo_raw isa AbstractFloat) ? FT(lo_raw) : (lo_raw isa Float64 && FT === Float32 ? FT(lo_raw) : lo_raw)
+    hi = hi_raw isa Real && !(hi_raw isa AbstractFloat) ? FT(hi_raw) : (hi_raw isa Float64 && FT === Float32 ? FT(hi_raw) : hi_raw)
 
-    f_shift = Base.Fix2(+, OrderedΔx)
-    Tx = typeof(zero(eltype(x)) + OrderedΔx)
-    x = MappedArrays.ReadonlyMappedArray{Tx,ndims(x),typeof(x),typeof(f_shift)}(f_shift, x)
+    Δx = oftype(zero(FT), OrderedΔx)
+    f_shift = Base.Fix2(+, Δx)
+    Tx = typeof(zero(eltype(x_in)) + Δx)
+    x = MappedArrays.ReadonlyMappedArray{Tx,ndims(x_in),typeof(x_in),typeof(f_shift)}(f_shift, x_in)
 
-    @inbounds (y[1], ℓ, _) = TV.transform_with(flag, as(Real, lo, hi), x, index)
+    (y1, ℓ, _) = TV.transform_with(flag, as(Real, lo, hi), x, index)
+    y = similar(x_in, typeof(y1), len)
+    @inbounds y[1] = y1
     index += 1
 
     @inbounds for i in 2:len
-        (y[i], Δℓ, _) = TV.transform_with(flag, as(Real, y[i-1], hi), x, index)
+        if hi isa Real && !(y[i-1] < hi)
+            y[i] = y[i-1]
+            Δℓ = flag isa TV.LogJac ? oftype(float(y1), -Inf) : TV.NoLogJac()
+        else
+            (y[i], Δℓ, _) = TV.transform_with(flag, as(Real, y[i-1], hi), x, index)
+        end
         ℓ = addlogjac(ℓ, Δℓ)
         index += 1
     end
@@ -86,13 +78,16 @@ TV.inverse_eltype(t::Ordered, y::AbstractVector) = float(eltype(y))
 Ordered(n::Int) = Ordered(asℝ, n)
 
 function TV.inverse_at!(x::AbstractVector, index, t::Ordered, y::AbstractVector)
+    length(y) == t.dim || throw(DimensionMismatch("expected length $(t.dim), got $(length(y))"))
+    t.dim == 0 && return index
     (lo, hi) = bounds(t.transformation)
+    Δx = convert(eltype(x), OrderedΔx)
 
-    @inbounds x[index] = TV.inverse(as(Real, lo, hi), y[1]) - OrderedΔx
+    @inbounds x[index] = TV.inverse(as(Real, lo, hi), y[1]) - Δx
     index += 1
 
     @inbounds for i in 2:length(y)
-        x[index] = TV.inverse(as(Real, y[i-1], hi), y[i]) - OrderedΔx
+        x[index] = TV.inverse(as(Real, y[i-1], hi), y[i]) - Δx
         index += 1
     end
     return index
@@ -104,13 +99,42 @@ struct Sorted{M} <: AbstractMeasure
     n::Int
 end
 
-MeasureBase.logdensity_def(s::Sorted, x) = logdensity_def(s.μ^s.n, x) + loggamma(s.n + 1)
+@inline function _sorted_tie_logfact(x::AbstractVector)
+    n = length(x)
+    n ≤ 1 && return 0.0
+    acc = 0.0
+    run = 1
+    @inbounds for i in 2:n
+        if x[i] == x[i-1]
+            run += 1
+        else
+            run > 1 && (acc += loggamma(run + 1))
+            run = 1
+        end
+    end
+    run > 1 && (acc += loggamma(run + 1))
+    return acc
+end
+
+function MeasureBase.logdensity_def(s::Sorted, x::AbstractVector)
+    logdensity_def(s.μ^s.n, x) + loggamma(s.n + 1) - _sorted_tie_logfact(x)
+end
+MeasureBase.logdensity_def(::Sorted, x) = _neg_inf(x)
 MeasureBase.basemeasure(s::Sorted) = basemeasure(s.μ)^s.n
 MeasureBase.massof(s::Sorted) = massof(s.μ)^s.n
 function MeasureBase.insupportof(s::Sorted, x)
     x isa AbstractVector && length(x) == s.n && issorted(x) && all(insupportof(s.μ), x)
 end
-MeasureBase.testvalue(::Type{T}, s::Sorted) where {T} = fill(testvalue(T, s.μ), s.n)
+function MeasureBase.testvalue(::Type{T}, s::Sorted) where {T}
+    if applicable(as, s.μ)
+        tr = as(s)
+        if tr isa TV.AbstractTransform
+            FT = T <: AbstractFloat ? T : Float64
+            return _convert_realtype(T, TV.transform(tr, zeros(FT, TV.dimension(tr))))
+        end
+    end
+    return fill(testvalue(T, s.μ), s.n)
+end
 
 as(s::Sorted) = Ordered(as(s.μ), s.n)
 

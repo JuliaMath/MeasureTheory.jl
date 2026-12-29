@@ -109,9 +109,54 @@ function distproxy(d::Binomial{(:n, :probitp),Tuple{I,A}}) where {I<:Integer,A}
 end
 
 function MeasureBase.smf(μ::Binomial{(:n, :p)}, k)
-    α = max(0, floor(k) + 1)
-    β = max(0, μ.n - floor(k))
+    T = float(promote_type(typeof(μ.p), typeof(k)))
+    isnan(k) && return T(NaN)
+    k < 0 && return zero(T)
+    k ≥ μ.n && return one(T)
 
-    beta_smf = smf(Beta(α, β), μ.p)
-    one(beta_smf) - beta_smf
+    fk = floor(k)
+    α = fk + 1
+    β = μ.n - fk
+
+    return csmf(Beta(α, β), μ.p)
+end
+
+MeasureBase.smf(d::Binomial, k) = Dists.cdf(distproxy(d), k)
+
+_binomial_n(::Binomial{()}) = 1
+_binomial_n(d::Binomial) = d.n
+
+function MeasureBase.invsmf(d::Binomial, p::Real)
+    isnan(p) && return NaN
+    n = _binomial_n(d)
+    p ≤ zero(p) && return 0
+    p ≥ one(p) && return n
+    k = Int(Statistics.quantile(distproxy(d), p))
+    tol = 8 * eps(float(p))
+    while k > 0 && smf(d, k - 1) ≥ p - tol
+        k -= 1
+    end
+    while k < n && smf(d, k) < p - tol
+        k += 1
+    end
+    return k
+end
+
+function MeasureBase.invsmf(d::Binomial, a::Real, Δp::Real)
+    (isnan(a) || isnan(Δp)) && return NaN
+    fa = smf(d, a)
+    iszero(Δp) && return invsmf(d, fa)
+    n = _binomial_n(d)
+    target = fa + Δp
+    target ≤ zero(target) && return 0
+    target ≥ one(target) && return n
+    k = Int(Statistics.quantile(distproxy(d), clamp(target, zero(target), one(target))))
+    tol = 8 * eps(float(max(abs(fa), abs(Δp), abs(target))))
+    while k > 0 && smf(d, k - 1) ≥ target - tol
+        k -= 1
+    end
+    while k < n && smf(d, k) < target - tol
+        k += 1
+    end
+    return k
 end

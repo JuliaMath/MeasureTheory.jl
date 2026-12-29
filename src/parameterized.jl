@@ -26,7 +26,7 @@ Return a transformation for a given parameterized measure subject to the named t
 `constraints`. For example,
 
 ```
-julia> asparams(Binomial{(:p,)}, (n=10,))
+julia> asparams(Binomial{(:n, :p)}, (n=10,))
 TransformVariables.TransformTuple{@NamedTuple{n::MeasureTheory.AsConst{Int64}, p::TransformVariables.TVLogistic}}((n = MeasureTheory.AsConst{Int64}(10), p = as𝕀), 1)
 ```
 
@@ -71,23 +71,17 @@ end
 # end
 
 function asparams(μ::M, nt::NamedTuple = NamedTuple()) where {M<:ParameterizedMeasure}
-    asparams(constructorof(M), nt)
+    asparams(M, nt)
 end
 
 as(::Half) = asℝ₊
 
-asparams(::AffinePushfwd, ::StaticSymbol{:μ}) = asℝ
-asparams(::AffinePushfwd, ::StaticSymbol{:σ}) = asℝ₊
+asparams(d::AffinePushfwd, ::StaticSymbol{:μ}) =
+    hasproperty(d, :μ) && d.μ isa AbstractArray ? as(Array, asℝ, size(d.μ)) : asℝ
+asparams(d::AffinePushfwd, ::StaticSymbol{:σ}) =
+    hasproperty(d, :σ) && d.σ isa AbstractArray ? as(Array, asℝ, size(d.σ)) : asℝ₊
 asparams(::Type{A}, ::StaticSymbol{:μ}) where {A<:AffinePushfwd} = asℝ
 asparams(::Type{A}, ::StaticSymbol{:σ}) where {A<:AffinePushfwd} = asℝ₊
-
-function asparams(d::AffinePushfwd{N,M,T}, ::StaticSymbol{:μ}) where {N,M,T<:AbstractArray}
-    as(Array, asℝ, size(d.μ))
-end
-
-function asparams(d::AffinePushfwd{N,M,T}, ::StaticSymbol{:σ}) where {N,M,T<:AbstractArray}
-    as(Array, asℝ, size(d.σ))
-end
 
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:p}) = as𝕀
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:logitp}) = asℝ

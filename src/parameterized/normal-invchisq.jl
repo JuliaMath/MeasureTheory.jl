@@ -35,7 +35,7 @@ end
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::NormalInvChiSq)
     T = MeasureBase.get_precision(ctx)
-    MeasureBase.convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
+    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
 function MeasureBase.insupportof(
@@ -52,16 +52,23 @@ function MeasureBase.logdensity_def(
     x::NamedTuple{(:μ, :σ)},
 )
     (μ₀, σ²₀, κ₀, ν₀) = paramsof(d)
-
     (μ, σ) = x
+    if σ isa Real && isinf(σ)
+        return oftype(float(μ₀ + σ²₀ + κ₀ + ν₀ + _finite(μ)), -Inf)
+    end
+    _μ = _finite(μ)
     _σ = _pos(σ)
-    σ² = _σ^2
+    halfν = ν₀ / 2
+    s₀ = sqrt(σ²₀)
 
-    logdensityof(ScaledInvChiSq(ν₀, σ²₀), σ²) +
-    logtwo +
-    log(_σ) +
-    logdensityof(Normal((μ = μ₀, σ² = σ² / κ₀)), μ)
+    return halfν * (log(halfν) + log(σ²₀)) -
+           loggamma(halfν) +
+           logtwo +
+           (log(κ₀) - log2π) / 2 -
+           (ν₀ + 2) * log(_σ) -
+           (ν₀ * (s₀ / _σ)^2 + κ₀ * ((_μ - μ₀) / _σ)^2) / 2
 end
+MeasureBase.logdensity_def(::NormalInvChiSq, ::Any) = -Inf
 
 function MeasureBase.batched_logdensityof_impl(
     d::NormalInvChiSq{(:μ, :σ², :κ, :ν)},

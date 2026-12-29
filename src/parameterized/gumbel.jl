@@ -8,6 +8,8 @@ MeasureBase.basemeasure(::Gumbel{()}) = LebesgueBase()
 
 @kwstruct Gumbel()
 
+@kwstruct Gumbel(μ)
+
 @kwstruct Gumbel(β)
 
 @kwstruct Gumbel(μ, β)
@@ -21,8 +23,7 @@ for N in [(:μ,), (:σ,), (:μ, :σ)]
     G = tuple(replace(collect(N), :σ => :β)...)
     @eval begin
         MeasureBase.proxy(d::Gumbel{$G}) = affine(NamedTuple{$N}(values(paramsof(d))), Gumbel())
-        MeasureBase.logdensity_def(d::Gumbel{$G}, x) = logdensity_def(proxy(d), x)
-        MeasureBase.basemeasure(d::Gumbel{$G}) = basemeasure(proxy(d))
+        @useproxy Gumbel{$G}
     end
 end
 

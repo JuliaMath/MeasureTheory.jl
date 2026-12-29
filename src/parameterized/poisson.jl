@@ -51,4 +51,40 @@ distproxy(d::Poisson{(:λ,)}) = Dists.Poisson(d.λ)
 distproxy(d::Poisson{(:logλ,)}) = Dists.Poisson(exp(d.logλ))
 
 MeasureBase.smf(d::Poisson, x) = Dists.cdf(distproxy(d), x)
-MeasureBase.invsmf(d::Poisson, p) = Statistics.quantile(distproxy(d), p)
+
+function MeasureBase.invsmf(d::Poisson, p::Real)
+    isnan(p) && return NaN
+    p ≤ zero(p) && return 0
+    p ≥ one(p) && return Statistics.quantile(distproxy(d), one(p))
+    q = Statistics.quantile(distproxy(d), p)
+    isfinite(q) || return q
+    k = Int(q)
+    tol = 8 * eps(float(p))
+    while k > 0 && smf(d, k - 1) ≥ p - tol
+        k -= 1
+    end
+    while isfinite(smf(d, k)) && smf(d, k) < p - tol
+        k += 1
+    end
+    return k
+end
+
+function MeasureBase.invsmf(d::Poisson, a::Real, Δp::Real)
+    (isnan(a) || isnan(Δp)) && return NaN
+    fa = smf(d, a)
+    iszero(Δp) && return invsmf(d, fa)
+    target = fa + Δp
+    target ≤ zero(target) && return 0
+    target ≥ one(target) && return Statistics.quantile(distproxy(d), one(target))
+    q = Statistics.quantile(distproxy(d), clamp(target, zero(target), one(target)))
+    isfinite(q) || return q
+    k = Int(q)
+    tol = 8 * eps(float(max(abs(fa), abs(Δp), abs(target))))
+    while k > 0 && smf(d, k - 1) ≥ target - tol
+        k -= 1
+    end
+    while isfinite(smf(d, k)) && smf(d, k) < target - tol
+        k += 1
+    end
+    return k
+end

@@ -68,47 +68,50 @@ end
 
 """
     @parameterized <declaration>
-    
-The <declaration> gives a measure and its default parameters, and specifies
-its relation to its base measure. For example,
-    @parameterized Normal(μ,σ)
-declares the `Normal` is a measure with default parameters `μ and σ`. The result is equivalent to
-```
-struct Normal{N,T} <: ParameterizedMeasure{N}
-    par :: NamedTuple{N,T}
-end
-KeywordCalls.@kwstruct Normal(μ,σ)
-Normal(μ,σ) = Normal((μ=μ, σ=σ))
-```
-See [KeywordCalls.jl](https://github.com/cscherrer/KeywordCalls.jl) for details on `@kwstruct`.
+
+Declare a `ParameterizedMeasure` family and its positional default constructor.
+For example,
+
+    @parameterized Normal(μ, σ)
+
+defines `struct Normal{N,T} <: ParameterizedMeasure{N}`, bridges
+`MeasureBase.rand_impl(::GenContext, ::Normal)`, and defines the positional
+constructor `Normal(μ, σ) = Normal((μ = μ, σ = σ))`. Use `KeywordCalls.@kwstruct`
+to register each supported parameter tuple.
 """
 macro parameterized(expr)
-    _parameterized_macro(__module__, expr)
+    q = _parameterized_macro(__module__, expr)
+    q === nothing && throw(ArgumentError("Invalid @parameterized declaration: $expr"))
+    return q
 end
 
 """
-    @half dist([paramnames])
-Starting from a symmetric univariate measure `dist`, create a new
-measure `Halfdist`. For example,
-    @half Normal()
-creates `HalfNormal()`, and 
-    @half StudentT(ν)
-creates `HalfStudentT(ν)`.
+    @half Dist
+
+Starting from a symmetric-about-zero univariate measure `Dist`, create a
+constructor `HalfDist(args...; kwargs...) = Half(Dist(args...; kwargs...))`.
+For example,
+
+    @half Normal
+    @half StudentT
+
+creates `HalfNormal` and `HalfStudentT`.
 """
 macro half(ex)
     _half_macro(__module__, ex)
 end
 
 function _half_macro(__module__, ex)
-    @match ex begin
-        :($dist) => begin
-            halfdist = esc(Symbol(:Half, dist))
-            dist = esc(dist)
-            quote
-                $halfdist(arg::NamedTuple) = Half($dist(arg))
-                $halfdist(args...) = Half($dist(args...))
-                $halfdist(; kwargs...) = Half($dist(; kwargs...))
-            end
-        end
+    dist_sym = MLStyle.@match ex begin
+        :($dist($(p...))) => dist
+        dist::Symbol      => dist
+        _                 => throw(ArgumentError("Invalid @half declaration: $ex"))
+    end
+    halfdist = esc(Symbol(:Half, dist_sym))
+    dist = esc(dist_sym)
+    quote
+        $halfdist(arg::NamedTuple) = Half($dist(arg))
+        $halfdist(args...) = Half($dist(args...))
+        $halfdist(; kwargs...) = Half($dist(; kwargs...))
     end
 end

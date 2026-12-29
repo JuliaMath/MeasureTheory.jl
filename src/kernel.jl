@@ -15,7 +15,13 @@ struct TypedTransitionKernel{M,F} <: AbstractTransitionKernel
     f::F
 end
 
-(k::TypedTransitionKernel)(x) = (k.m ∘ k.f)(x)
+function (k::TypedTransitionKernel)(x)
+    y = k.f(x)
+    if y isa Tuple && k.m isa Type && k.m <: ParameterizedMeasure
+        return k.m(y...)
+    end
+    return k.m(y)
+end
 
 struct ParameterizedTransitionKernel{M,S,N,T} <: AbstractTransitionKernel
     m::M
@@ -105,13 +111,18 @@ function kernel(f::F, ::Type{M}, ::NamedTuple{()}) where {F<:Function,M}
     _kernel(f, M, T)
 end
 
+_typed_kernel_ctor(::Type{M}) where {M} = isconcretetype(M) ? constructorof(M) : M
+
 kernel(::Type{P}, nt::NamedTuple) where {P<:ParameterizedMeasure} = kernel(identity, P, nt)
 
 kernel(::Type{T}; kwargs...) where {T} = kernel(T, NamedTuple(kwargs))
 
+function kernel(::Type{P}, ::NamedTuple{()}) where {P<:ParameterizedMeasure}
+    TypedTransitionKernel(_typed_kernel_ctor(P), identity)
+end
+
 function kernel(::Type{M}, ::NamedTuple{()}) where {M}
-    C = constructorof(M)
-    TypedTransitionKernel(C, identity)
+    TypedTransitionKernel(_typed_kernel_ctor(M), identity)
 end
 
 function _kernel(f::F, ::Type{M}, ::Type{NT}) where {M,F,N,NT<:NamedTuple{N}}

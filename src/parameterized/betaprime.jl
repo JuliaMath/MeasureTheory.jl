@@ -21,6 +21,7 @@ function MeasureBase.logdensity_def(d::BetaPrime{(:α, :β)}, x::Real)
     _x = _pos(x)
     return _xlogy(α - 1, _x) - (α + β) * log1p(_x) - logbeta(α, β)
 end
+MeasureBase.logdensity_def(::BetaPrime, ::Any) = -Inf
 
 function zval(::Type{<:BetaPrime}, x::Real)
     y = max(x, 0)

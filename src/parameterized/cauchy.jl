@@ -18,6 +18,8 @@ MeasureBase.basemeasure(d::Cauchy) = WeightedMeasure(static(-logπ), LebesgueBas
 MeasureBase.massof(::Cauchy) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:Cauchy}) = ()
 MeasureBase.mspace_elsize(::Cauchy) = ()
+MeasureBase._symmetric_about_zero(::Cauchy{()}) = True()
+MeasureBase._symmetric_about_zero(d::Cauchy) = MeasureBase._symmetric_about_zero(proxy(d))
 
 # @affinepars Cauchy
 

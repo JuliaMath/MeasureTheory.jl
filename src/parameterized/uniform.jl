@@ -28,6 +28,7 @@ Base.rand(rng::AbstractRNG, T::Type, μ::Uniform{()}) = rand(rng, T)
 
 MeasureBase.proxy(d::Uniform{(:a, :b)}) = affine((μ = d.a, σ = d.b - d.a), Uniform())
 @useproxy Uniform{(:a, :b)}
+@inline MeasureBase.insupportof(d::Uniform{(:a, :b)}, x::Real) = isfinite(x) && d.a ≤ x ≤ d.b
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, μ::Uniform) where {T} = rand(rng, T, proxy(μ))
 
 Statistics.mean(::Uniform{()}) = 0.5
@@ -39,5 +40,10 @@ Statistics.std(d::Uniform) = std(proxy(d))
 
 MeasureBase.smf(::Uniform{()}, x) = smf(StdUniform(), x)
 MeasureBase.invsmf(::Uniform{()}, p) = invsmf(StdUniform(), p)
+@inline function MeasureBase.invsmf(d::Uniform{(:a, :b)}, p::Real)
+    q = invsmf(proxy(d), p)
+    d.a ≤ d.b && zero(p) ≤ p ≤ one(p) ? clamp(q, oftype(q, d.a), oftype(q, d.b)) : q
+end
 
 distproxy(::Uniform{()}) = Dists.Uniform()
+distproxy(d::Uniform{(:a, :b)}) = Dists.Uniform(d.a, d.b)

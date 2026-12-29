@@ -189,32 +189,35 @@ end
     static(1) + _for_type_depth(B)
 end
 
+_is_gen_inds(::Type{<:NTuple{N,Base.Generator}}) where {N} = True()
+_is_gen_inds(::Type) = False()
+
 @inline function MeasureBase.basemeasure_depth(d::For{T}) where {T}
+    B = Core.Compiler.return_type(basemeasure, Tuple{T})
+    isconcretetype(B) && return _for_type_depth(T)
     any(isempty, d.inds) && return _for_type_depth(T)
     basemeasure_depth(d.f(map(first, d.inds)...))
 end
 
 @inline function MeasureBase.basemeasure(d::For{T}) where {T}
-    B = if any(isempty, d.inds)
-        Core.Compiler.return_type(basemeasure, Tuple{T})
-    else
-        typeof(basemeasure(d.f(map(first, d.inds)...)))
-    end
+    B = Core.Compiler.return_type(basemeasure, Tuple{T})
     _for_basemeasure(d, B)
 end
 
-@generated function _for_basemeasure(d::For{T}, ::Type{B}) where {T,B}
+@generated function _for_basemeasure(d::For{T,F,I}, ::Type{B}) where {T,F,I,B}
     if B === T
         return :(d)
     end
-    sing = Base.issingletontype(B) ? True() : False()
-    :(_for_basemeasure_impl(d, B, $sing))
+    sing = (isconcretetype(B) && Base.issingletontype(B)) ? True() : False()
+    isgen = _is_gen_inds(I)
+    :(_for_basemeasure_impl(d, B, $sing, $isgen))
 end
 
 @inline function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{<:WeightedMeasure{StaticFloat64{0.0},B}},
     ::True,
+    ::False,
 ) where {T,F,I,B}
     dim = size(first(d.inds))
     instance(B)^dim
@@ -224,6 +227,7 @@ end
     d::For{T,F,I},
     ::Type{<:WeightedMeasure{StaticFloat64{N},B}},
     ::True,
+    ::False,
 ) where {T,F,I,N,B}
     dim = size(first(d.inds))
     weightedmeasure(static(N) * prod(dim), instance(B)^dim)
@@ -231,16 +235,18 @@ end
 
 @inline function _for_basemeasure_impl(
     d::For{T,F,I},
-    ::Type{<:WeightedMeasure{StaticFloat64{N},B}},
+    ::Type{W},
     ::False,
-) where {T,F,I,N,B}
+    ::False,
+) where {T,F,I,N,B,W<:WeightedMeasure{StaticFloat64{N},B}}
+    isconcretetype(W) || return MeasureBase.productmeasure(map(basemeasure, marginals(d)))
     dim = size(first(d.inds))
     f(args...) = basemeasure(d.f(args...)).base
     base = For(f, d.inds...)
     weightedmeasure(static(N) * prod(dim), base)
 end
 
-@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::True) where {T,F,I,B}
+@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::True, ::False) where {T,F,I,B}
     instance(B)^size(first(d.inds))
 end
 
@@ -248,20 +254,23 @@ end
     d::For{T,F,I},
     ::Type{B},
     ::False,
+    ::False,
 ) where {T,F,I,B<:AbstractMeasure}
+    isconcretetype(B) || return MeasureBase.productmeasure(map(basemeasure, marginals(d)))
     f = basekernel(d.f)
     For{B}(f, d.inds)
 end
 
-@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::False) where {T,F,I,B}
-    MeasureBase.productmeasure(basemeasure.(marginals(d)))
+@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::False, ::False) where {T,F,I,B}
+    MeasureBase.productmeasure(map(basemeasure, marginals(d)))
 end
 
 function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{B},
     ::True,
-) where {N,T<:AbstractMeasure,F,I<:NTuple{N,<:Base.Generator},B}
+    ::True,
+) where {T,F,I,B}
     return instance(B)^minimum(length, d.inds)
 end
 
@@ -269,9 +278,33 @@ function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{B},
     ::False,
-) where {N,T<:AbstractMeasure,F,I<:NTuple{N,<:Base.Generator},B}
+    ::True,
+) where {T,F,I,B}
     f = basekernel(d.f)
-    For{B}(f, d.inds)
+    isconcretetype(B) ? For{B}(f, d.inds) : For(f, d.inds...)
+end
+
+function MeasureBase.testvalue(
+    ::Type{T},
+    d::For{M,F,I},
+) where {T,N,M,F,I<:NTuple{N,<:Base.Generator}}
+    [testvalue(T, m) for m in marginals(d)]
+end
+
+function Base.rand(
+    rng::AbstractRNG,
+    ::Type{T},
+    d::For{M,F,I},
+) where {T,N,M,F,I<:NTuple{N,<:Base.Generator}}
+    [rand(rng, T, m) for m in marginals(d)]
+end
+
+@inline function MeasureBase.rand_impl(
+    ctx::MeasureBase.GenContext,
+    d::For{M,F,I},
+) where {N,M,F,I<:NTuple{N,<:Base.Generator}}
+    T = MeasureBase.get_precision(ctx)
+    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
 function Pretty.tile(d::For{T}) where {T}
@@ -300,16 +333,16 @@ When one or several `Int` values are passed for `base`, the result is treated as
 depending on `CartesianIndices(base)`. 
 
 ```
-julia> For(3) do λ Exponential(λ) end |> marginals
-3-element mappedarray(MeasureBase.var"#17#18"{var"#15#16"}(var"#15#16"()), ::CartesianIndices{1, Tuple{Base.OneTo{Int64}}}) with eltype Exponential{(:λ,), Tuple{Int64}}:
- Exponential(λ = 1,)
- Exponential(λ = 2,)
- Exponential(λ = 3,)
+julia> For(3) do β Exponential(β) end |> marginals
+3-element mappedarray(..., ::CartesianIndices{1, Tuple{Base.OneTo{Int64}}}) with eltype Exponential{(:β,), Tuple{Int64}}:
+ Exponential(β = 1,)
+ Exponential(β = 2,)
+ Exponential(β = 3,)
 ```
 
 ```
 julia> For(4,3) do μ,σ Normal(μ,σ) end |> marginals
-4×3 mappedarray(MeasureBase.var"#17#18"{var"#11#12"}(var"#11#12"()), ::CartesianIndices{2, Tuple{Base.OneTo{Int64}, Base.OneTo{Int64}}}) with eltype Normal{(:μ, :σ), Tuple{Int64, Int64}}:
+4×3 mappedarray(..., ::CartesianIndices{2, Tuple{Base.OneTo{Int64}, Base.OneTo{Int64}}}) with eltype Normal{(:μ, :σ), Tuple{Int64, Int64}}:
  Normal(μ = 1, σ = 1)  Normal(μ = 1, σ = 2)  Normal(μ = 1, σ = 3)
  Normal(μ = 2, σ = 1)  Normal(μ = 2, σ = 2)  Normal(μ = 2, σ = 3)
  Normal(μ = 3, σ = 1)  Normal(μ = 3, σ = 2)  Normal(μ = 3, σ = 3)
@@ -318,17 +351,17 @@ julia> For(4,3) do μ,σ Normal(μ,σ) end |> marginals
 
 -------
 
-# `For(f, base::AbstractArray...)``
+# `For(f, base::AbstractArray...)`
 
 In this case, `base` behaves as if the arrays are `zip`ped together before
 applying the map.
 
 ```
-julia> For(randn(3)) do x Exponential(x) end |> marginals
-3-element mappedarray(x->Main.Exponential(x), ::Vector{Float64}) with eltype Exponential{(:λ,), Tuple{Float64}}:
- Exponential(λ = -0.268256,)
- Exponential(λ = 1.53044,)
- Exponential(λ = -1.08839,)
+julia> For(rand(3)) do β Exponential(β) end |> marginals
+3-element mappedarray(β->Exponential(β), ::Vector{Float64}) with eltype Exponential{(:β,), Tuple{Float64}}:
+ Exponential(β = 0.268256,)
+ Exponential(β = 0.53044,)
+ Exponential(β = 0.08839,)
 ```
 
 ```

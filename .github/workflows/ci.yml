@@ -14,6 +14,9 @@ on:
   schedule:
     - cron: '44 9 16 * *' # run the cron job one time per month
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
@@ -27,16 +30,16 @@ jobs:
       matrix:
         version:
           - '1.10'
-          - '1.13'
+          - '1'
         os:
           - ubuntu-latest
         arch:
           - x64
         include:
-          - version: '1.13'
+          - version: '1'
             os: macOS-latest
             arch: arm64
-          - version: '1.13'
+          - version: '1'
             os: windows-latest
             arch: x64
     steps:
@@ -49,20 +52,22 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
       - uses: julia-actions/julia-processcoverage@v1
-        if: matrix.version == '1.13' && matrix.os == 'ubuntu-latest'
+        if: matrix.version == '1' && matrix.os == 'ubuntu-latest'
       - uses: codecov/codecov-action@v5
-        if: matrix.version == '1.13' && matrix.os == 'ubuntu-latest'
+        if: matrix.version == '1' && matrix.os == 'ubuntu-latest'
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           file: lcov.info
   docs:
     name: Documentation
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
         with:
-          version: '1.13'
+          version: '1'
       - uses: julia-actions/cache@v2
       - run: |
           julia --project=docs -e '
@@ -71,8 +76,9 @@ jobs:
             Pkg.instantiate()'
       - run: |
           julia --project=docs -e '
-            using Documenter: doctest
+            using Documenter: DocMeta, doctest
             using MeasureTheory
+            DocMeta.setdocmeta!(MeasureTheory, :DocTestSetup, :(using MeasureTheory); recursive = true)
             doctest(MeasureTheory)'
       - run: julia --project=docs docs/make.jl
         env:

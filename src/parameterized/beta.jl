@@ -38,8 +38,16 @@ function MeasureBase.smf(d::Beta{(:α, :β)}, x::Real)
     StatsFuns.betacdf(d.α, d.β, x)
 end
 
+function MeasureBase.csmf(d::Beta{(:α, :β)}, x::Real)
+    StatsFuns.betaccdf(d.α, d.β, x)
+end
+
 function MeasureBase.invsmf(d::Beta{(:α, :β)}, p)
     StatsFuns.betainvcdf(d.α, d.β, p)
+end
+
+function MeasureBase.invcsmf(d::Beta{(:α, :β)}, q)
+    StatsFuns.betainvccdf(d.α, d.β, q)
 end
 
 distproxy(d::Beta{(:α, :β)}) = Dists.Beta(d.α, d.β)

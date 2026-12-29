@@ -217,10 +217,22 @@ end
     getfield(d, :f)(MeasureBase.transport_from_std(S, parent(d), z))
 end
 
+@inline function MeasureBase.mspace_ndims(
+    ::Type{<:AffinePushfwd{N,M,T}},
+) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
+    MeasureBase.mspace_ndims(M)
+end
+
 @inline function MeasureBase.mspace_flatsize(
     ::Type{<:AffinePushfwd{N,M,T}},
 ) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
     MeasureBase.mspace_flatsize(M)
+end
+
+@inline function MeasureBase.mspace_flatsize(
+    d::AffinePushfwd{N,M,T},
+) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
+    MeasureBase.mspace_flatsize(parent(d))
 end
 
 @inline function MeasureBase.mspace_elsize(
@@ -287,8 +299,19 @@ Base.size(d::AffinePushfwd) = size(d.μ)
 Base.size(d::AffinePushfwd{(:σ,)}) = (size(d.σ, 1),)
 Base.size(d::AffinePushfwd{(:λ,)}) = (size(d.λ, 2),)
 
-@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:σ,)}, x::AbstractArray)
+@inline function MeasureBase.logdensity_def(
+    d::AffinePushfwd{(:σ,),M,<:Tuple{Union{AbstractMatrix,Factorization}}},
+    x::AbstractArray,
+) where {M}
     z = solve(d.σ, x)
+    MeasureBase.unsafe_logdensityof(d.parent, z)
+end
+
+@inline function MeasureBase.logdensity_def(
+    d::AffinePushfwd{(:σ,),M,<:Tuple{Number}},
+    x::AbstractArray,
+) where {M}
+    z = d.σ \ x
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
@@ -303,17 +326,26 @@ end
     MappedArrays.ReadonlyMultiMappedArray{T,ndims(x),typeof(data),typeof(-)}(-, data)
 end
 
-@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:μ,)}, x::AbstractArray)
+@inline function MeasureBase.logdensity_def(
+    d::AffinePushfwd{(:μ,),M,<:Tuple{AbstractArray}},
+    x::AbstractArray,
+) where {M}
     z = _sub_mapped(x, d.μ)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
-@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:μ, :σ)}, x::AbstractArray)
+@inline function MeasureBase.logdensity_def(
+    d::AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractArray,Any}},
+    x::AbstractArray,
+) where {M}
     z = d.σ \ _sub_mapped(x, d.μ)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
-@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:μ, :λ)}, x::AbstractArray)
+@inline function MeasureBase.logdensity_def(
+    d::AffinePushfwd{(:μ, :λ),M,<:Tuple{AbstractArray,Any}},
+    x::AbstractArray,
+) where {M}
     z = d.λ * _sub_mapped(x, d.μ)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
@@ -347,12 +379,6 @@ end
 end
 
 @inline function MeasureBase.basemeasure(
-    d::MeasureTheory.AffinePushfwd{N,L,Tuple{A}},
-) where {N,L<:MeasureBase.Lebesgue,A<:AbstractArray}
-    weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
-end
-
-@inline function MeasureBase.basemeasure(
     d::AffinePushfwd{N,M,Tuple{A1,A2}},
 ) where {N,M,A1<:AbstractArray,A2<:AbstractArray}
     weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
@@ -362,11 +388,25 @@ end
 
 # We can't do this until we know we're working with Lebesgue measure, since for
 # example it wouldn't make sense to apply a log-Jacobian to a point measure
-@inline function MeasureBase.basemeasure(d::AffinePushfwd{N,L}) where {N,L<:Lebesgue}
+@inline function MeasureBase.basemeasure(
+    d::AffinePushfwd{N,L,T},
+) where {N,L<:Lebesgue{MeasureBase.RealValues},T<:Union{Tuple{Number},Tuple{Number,Number}}}
     weightedmeasure(-logjac(d), d.parent)
 end
-@inline function MeasureBase.basemeasure(d::AffinePushfwd{N,L}) where {N,L<:LebesgueBase}
+@inline function MeasureBase.basemeasure(
+    d::AffinePushfwd{N,L,T},
+) where {N,L<:LebesgueBase,T<:Union{Tuple{Number},Tuple{Number,Number}}}
     weightedmeasure(-logjac(d), d.parent)
+end
+@inline function MeasureBase.basemeasure(
+    d::AffinePushfwd{N,P,T},
+) where {
+    N,
+    L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}},
+    P<:MeasureBase.PowerMeasure{L},
+    T<:Union{Tuple{Number},Tuple{Number,Number},Tuple{AbstractArray,Number}},
+}
+    weightedmeasure(-length(d.parent) * logjac(d), d.parent)
 end
 
 logjac(d::AffinePushfwd) = logjac(getfield(d, :f))
@@ -408,9 +448,34 @@ end
     _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
+@inline _affine_domain_compatible(f::AffineTransform{N,T}, x::Number) where {N,T<:Union{Tuple{Number},Tuple{Number,Number}}} = true
+@inline _affine_domain_compatible(f::AffineTransform{N,T}, x) where {N,T<:Union{Tuple{Number},Tuple{Number,Number}}} = x isa AbstractArray
+@inline _affine_domain_compatible(f::AffineTransform{(:μ,)}, x::AbstractVector) = length(x) == length(f.μ)
+@inline _affine_domain_compatible(f::AffineTransform{(:σ,)}, x::AbstractVector) =
+    f.σ isa Number || length(x) == size(f.σ, 1)
+@inline _affine_domain_compatible(f::AffineTransform{(:λ,)}, x::AbstractVector) =
+    f.λ isa Number || length(x) == size(f.λ, 2)
+@inline _affine_domain_compatible(f::AffineTransform{(:μ, :σ)}, x::AbstractVector) =
+    length(x) == length(f.μ) && (f.σ isa Number || length(x) == size(f.σ, 1))
+@inline _affine_domain_compatible(f::AffineTransform{(:μ, :λ)}, x::AbstractVector) =
+    length(x) == length(f.μ) && (f.λ isa Number || length(x) == size(f.λ, 2))
+@inline _affine_domain_compatible(::AffineTransform, x) = false
+
 @inline function MeasureBase.insupportof(d::AffinePushfwd, x)
+    _affine_domain_compatible(d.f, x) || return false
     insupportof(d.parent, inverse(d.f)(x))
 end
+
+MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M} =
+    MeasureBase._symmetric_about_zero(parent(d))
+MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M} =
+    MeasureBase._symmetric_about_zero(parent(d))
+MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:μ,),M,<:Tuple{Number}}) where {M} =
+    iszero(d.μ) ? MeasureBase._symmetric_about_zero(parent(d)) : False()
+MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M} =
+    iszero(d.μ) ? MeasureBase._symmetric_about_zero(parent(d)) : False()
+MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M} =
+    iszero(d.μ) ? MeasureBase._symmetric_about_zero(parent(d)) : False()
 
 @inline function Statistics.mean(d::AffinePushfwd)
     f = getfield(d, :f)

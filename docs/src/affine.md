@@ -59,22 +59,22 @@ The log-density transformation of a `Normal` with parameters ``\mu, \sigma`` doe
 z = \sigma^{-1}(x - \mu)
 ```
 
-so the log-density is
+so the normalized log-density (`logdensityof`) is
 
 ```julia
-MeasureBase.logdensity_def(d::Normal{(:μ, :σ)}, x) = logdensity_def(Normal(), d.σ \ (x - d.μ)) - logdet(d.σ)
+logdensityof(d, x) == logdensityof(Normal()^length(x), d.σ \ (x - d.μ)) - first(logabsdet(d.σ))
 ```
 
-Here ``-\log|\det(\sigma)|`` is the "log absolute Jacobian", required to account for the stretching of the space.
+Here ``-\log|\det(\sigma)|`` is the "log absolute Jacobian", required to account for the stretching of the space. (Internally, `AffinePushfwd` places `-logjac(d)` in `basemeasure(d)` so `logdensity_def` only evaluates the standardized quadratic form.)
 
 The above requires solving a linear system, which adds some overhead. Even with the convenience of a lower-triangular system, it's still not quite as efficient as multiplication.
 
-In addition to the covariance ``\Sigma``, it's also common to parameterize a multivariate normal by its _precision matrix_, defined as the inverse of the covariance matrix, ``\Lambda = \Sigma^{-1}``. Similar to our use of ``\sigma`` for the lower Cholesky factor of ``\Sigma``, we'll use ``\lambda`` for the Cholesky factor of ``\Lambda``.
+In addition to the covariance ``\Sigma``, it's also common to parameterize a multivariate normal by its _precision matrix_, defined as the inverse of the covariance matrix, ``\Lambda = \Sigma^{-1}``. Similar to our use of ``\sigma`` for the lower Cholesky factor of ``\Sigma``, we'll use ``\lambda`` for the upper Cholesky factor of ``\Lambda`` (satisfying ``\lambda^\top \lambda = \Lambda``).
 
 This parameterization enables more efficient calculation of the log-density using only multiplication and addition,
 
 ```julia
-MeasureBase.logdensity_def(d::Normal{(:μ, :λ)}, x) = logdensity_def(Normal(), d.λ * (x - d.μ)) + logdet(d.λ)
+logdensityof(d, x) == logdensityof(Normal()^length(x), d.λ * (x - d.μ)) + first(logabsdet(d.λ))
 ```
 
 ## `AffineTransform`
@@ -83,7 +83,7 @@ Transforms like ``z \mapsto \sigma z + \mu`` and ``z \mapsto \lambda^{-1} z + \m
 
 ```julia
 julia> f = AffineTransform((μ = 3.0, σ = 2.0))
-AffineTransform{(:μ, :σ), Tuple{Float64, Float64}}((μ = 3.0, σ = 2.0))
+AffineTransform(μ = 3.0, σ = 2.0)
 
 julia> f(1.0)
 5.0
@@ -95,7 +95,7 @@ With multiple parameterizations of a given family of measures, we can work aroun
 
 ```julia
 julia> f⁻¹ = inverse(f)
-AffineTransform{(:μ, :λ), Tuple{Float64, Float64}}((μ = -1.5, λ = 2.0))
+AffineTransform(μ = -1.5, λ = 2.0)
 
 julia> f(f⁻¹(4))
 4.0

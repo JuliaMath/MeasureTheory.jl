@@ -15,6 +15,8 @@ export Laplace
 MeasureBase.mspace_flatsize(::Type{<:Laplace}) = ()
 MeasureBase.mspace_elsize(::Laplace) = ()
 MeasureBase.massof(::Laplace) = static(1.0)
+MeasureBase._symmetric_about_zero(::Laplace{()}) = True()
+MeasureBase._symmetric_about_zero(d::Laplace) = MeasureBase._symmetric_about_zero(proxy(d))
 
 for N in AFFINEPARS
     @eval begin

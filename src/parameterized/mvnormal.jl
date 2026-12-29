@@ -65,15 +65,21 @@ Base.rand(rng::AbstractRNG, ::Type{T}, d::MvNormal) where {T} = rand(rng, T, pro
     LowerTriangular(Cuplo === 'L' ? Cfactors : copy(Cfactors'))
 end
 
+@inline function _chol_U(C::Cholesky)
+    Cfactors = getfield(C, :factors)
+    Cuplo = getfield(C, :uplo)
+    UpperTriangular(Cuplo === 'U' ? Cfactors : copy(Cfactors'))
+end
+
 @inline function MeasureBase.proxy(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky}
     affine((σ = _chol_L(d.Σ),), Normal()^supportdim(d))
 end
 @inline function MeasureBase.proxy(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky}
-    affine((λ = _chol_L(d.Λ),), Normal()^supportdim(d))
+    affine((λ = _chol_U(d.Λ),), Normal()^supportdim(d))
 end
 @inline function MeasureBase.proxy(d::MvNormal{(:μ, :Σ),Tuple{T,C}}) where {T,C<:Cholesky}
     affine((μ = d.μ, σ = _chol_L(d.Σ)), Normal()^supportdim(d))
 end
 @inline function MeasureBase.proxy(d::MvNormal{(:μ, :Λ),Tuple{T,C}}) where {T,C<:Cholesky}
-    affine((μ = d.μ, λ = _chol_L(d.Λ)), Normal()^supportdim(d))
+    affine((μ = d.μ, λ = _chol_U(d.Λ)), Normal()^supportdim(d))
 end

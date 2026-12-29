@@ -15,7 +15,7 @@ using IfElse
 
 @testset "Code quality (Aqua.jl)" begin
     Aqua.test_all(MeasureTheory, ambiguities = false)
-    # Aqua.test_ambiguities(MeasureTheory)
+    Aqua.test_ambiguities([MeasureTheory])
 end
 
 # @testset "Code linting (JET.jl)" begin
@@ -72,6 +72,15 @@ test_measures = Any[
     Gamma(k = 2, λ = 3)
     Gamma(μ = 2.0, ϕ = 0.5)
     Gumbel()
+    Gumbel(μ = 2.0)
+    Gumbel(β = 3.0)
+    Gumbel(2.0, 3.0)
+    HalfNormal(2.0)
+    HalfCauchy(2.0)
+    HalfStudentT(3.0, 2.0)
+    Pushforward(TV.asℝ₊, Normal())
+    Pushforward(TV.as𝕀, Normal())
+    Pullback(TV.asℝ, Normal())
     Laplace()
     LKJCholesky(3, 2.0)
     Multinomial(n = 10, p = [0.2, 0.3, 0.5])
@@ -128,9 +137,7 @@ end
         # rng = ResettableRNG(Random.MersenneTwister()
         @test rand(Binomial(n = 0, p = 1.0)) == 0
         @test rand(Binomial(n = 10, p = 1.0)) == 10
-
-        @test_broken logdensity_def(Binomial(n, p), CountingBase(ℤ[0:n]), x) ≈
-                     binomlogpdf(n, p, x)
+        @test logdensityof(Binomial(n, p), y) ≈ binomlogpdf(n, p, y)
     end
 
     @testset "Exponential" begin
@@ -165,9 +172,7 @@ end
         sample1 = rand(MersenneTwister(123), NegativeBinomial(; r, λ))
         sample2 = rand(MersenneTwister(123), NegativeBinomial(; r, logλ))
         @test sample1 == sample2
-
-        @test_broken logdensity_def(Binomial(n, p), CountingBase(ℤ[0:n]), x) ≈
-                     binomlogpdf(n, p, x)
+        @test logdensityof(NegativeBinomial(r, p), y) ≈ nbinomlogpdf(r, 1 - p, y)
     end
 
     @testset "Poisson" begin
@@ -178,7 +183,7 @@ end
         @test invsmf(Poisson(), 0.5) == 1
         @test smf(Poisson(3), 3) ≈ MeasureTheory.Dists.cdf(MeasureTheory.Dists.Poisson(3), 3)
         @test smf(Poisson(logλ = log(3.0)), 2) ≈ smf(Poisson(3.0), 2)
-        @test TV.inverse_eltype(MeasureTheory.asConst(10), Vector{Float64}) === Any
+        @test TV.inverse_eltype(MeasureTheory.asConst(10), Int) === Union{}
     end
 
     @testset "Normal" begin
@@ -471,11 +476,11 @@ end
     end
 
     @testset "Gumbel" begin
-        @test_broken repro(Gumbel, (:μ, :σ))
+        @test repro(Gumbel, (:μ, :β))
     end
 
     @testset "InverseGamma" begin
-        @test_broken repro(InverseGamma, (:p,))
+        @test repro(InverseGamma, (:shape, :σ))
     end
 
     @testset "Laplace" begin
@@ -544,8 +549,8 @@ end
             Normal(μ, σ)
         end
         x = Matrix{Float16}(undef, 2, 3)
-        @test rand!(d, x) isa Matrix
-        @test_broken rand(d) isa Matrix{Float16}
+        @test rand!(d, x) isa Matrix{Float16}
+        @test rand(MeasureBase.GenContext{Float16}(Random.default_rng()), d) isa Matrix{Float16}
     end
 end
 
@@ -744,8 +749,9 @@ smf_measures =
         [Beta(0.5 + 2 * rand(), 0.5 + 2 * rand())]
         [BetaPrime(0.5 + 2 * rand(), 0.5 + 2 * rand())]
         [Exponential(), Uniform(), Uniform(-2.0, 3.0)]
+        [Poisson(), Poisson(3.5), Poisson(logλ = 0.7)]
+        [Binomial(), Binomial(8, 0.35), Binomial(n = 8, logitp = 0.4), Binomial(n = 8, probitp = -0.3)]
         # [BetaBinomial(rand(5:20), 2 * rand(), 2 * rand())]
-        # [Binomial(rand(5:20), rand())]
         Cauchy.(affinepars_1d)
         Normal.(affinepars_1d)
         StudentT.(merge.(Ref((ν = 1 + 2 * rand(),)), affinepars_1d))
@@ -792,6 +798,9 @@ end
         MeasureTheory.PositiveFactorizations,
         MeasureTheory.Pretty,
         MeasureTheory.StatsFuns,
+        MeasureTheory.StaticArraysCore,
+        MeasureTheory.MLStyle,
+        MeasureTheory.ForwardDiff,
     ]
     shadowed = Tuple{Symbol,Symbol}[]
     for m in checked_modules, s in names(MeasureTheory; all = true)
@@ -804,6 +813,107 @@ end
         end
     end
     @test isempty(shadowed)
+end
+
+@testset "PR #274 fresh review regressions" begin
+    # 1. MvNormal with Cholesky precision Λ uses upper factor U (U' * U == Λ)
+    Λ_mat = [5.0 2.0; 2.0 1.0]
+    Σ_mat = inv(Λ_mat)
+    μ_vec = [1.5, -0.5]
+    x_mv = [1.0, 0.5]
+    d_Λ = MvNormal(Λ = cholesky(Λ_mat))
+    d_μΛ = MvNormal(μ = μ_vec, Λ = cholesky(Λ_mat))
+    @test logdensityof(d_Λ, x_mv) ≈ logdensityof(MeasureTheory.Dists.MvNormal(Σ_mat), x_mv)
+    @test logdensityof(d_μΛ, x_mv) ≈ logdensityof(MeasureTheory.Dists.MvNormal(μ_vec, Σ_mat), x_mv)
+    @test cov(d_Λ) ≈ Σ_mat
+
+    # 2. Sorted tie multiplicities, testvalue in Ordered domain, and Ordered edge cases
+    sb2 = Sorted(Bernoulli(0.5), 2)
+    @test sum(densityof(sb2, v) for v in ([0, 0], [0, 1], [1, 1])) ≈ 1.0
+    sb3 = Sorted(Bernoulli(0.3), 3)
+    @test sum(densityof(sb3, v) for v in ([0, 0, 0], [0, 0, 1], [0, 1, 1], [1, 1, 1])) ≈ 1.0
+    sn3 = Sorted(Normal(), 3)
+    tv_sn3 = testvalue(sn3)
+    @test issorted(tv_sn3; lt = <)
+    @test TV.transform(as(sn3), TV.inverse(as(sn3), tv_sn3)) ≈ tv_sn3
+    @test TV.transform(Ordered(0), Float64[]) == Float64[]
+    @test eltype(TV.transform(Ordered(TV.asℝ, 2), zeros(Float32, 2))) === Float32
+    y_sat, ℓ_sat = TV.transform_and_logjac(Ordered(TV.as𝕀, 3), [50.0, 0.0, 0.0])
+    @test issorted(y_sat) && ℓ_sat == -Inf
+
+    # 3. Uniform(a, b) exact endpoints and out-of-support neighbors
+    @test insupportof(Uniform(2.1, 2.4), 2.1)
+    @test insupportof(Uniform(2.1, 2.4), 2.4)
+    @test isfinite(logdensityof(Uniform(2.1, 2.4), 2.4))
+    @test !insupportof(Uniform(3.1, 3.8), nextfloat(3.8))
+    @test logdensityof(Uniform(3.1, 3.8), nextfloat(3.8)) == -Inf
+    @test insupportof(Uniform(-1.0, 0.1), invsmf(Uniform(-1.0, 0.1), 1.0))
+
+    # 4. AffinePushfwd basemeasure on interval Lebesgue and scalar scale over PowerMeasure
+    d_int = AffinePushfwd((μ = 10.0, σ = 2.0), Lebesgue(MeasureBase.IntervalSets.ClosedInterval(0.0, 1.0)))
+    @test insupportof(d_int, 11.0) && insupportof(basemeasure(d_int), 11.0)
+    @test logdensityof(AffinePushfwd((λ = 0.5,), Normal()^2), [1.0, 2.0]) ≈
+          logdensityof(Normal(λ = 0.5)^2, [1.0, 2.0])
+    @test logdensityof(AffinePushfwd((σ = 2.0,), Normal()^2), [1.0, 2.0]) ≈
+          logdensityof(Normal(σ = 2.0)^2, [1.0, 2.0])
+    @test logdensityof(AffinePushfwd((μ = [1.0, -1.0], σ = 2.0), Normal()^2), [1.5, 0.5]) ≈
+          logdensityof(productmeasure([Normal(1.0, 2.0), Normal(-1.0, 2.0)]), [1.5, 0.5])
+    @test !insupportof(Normal(2.0, 3.0), [1.0, 2.0])
+    @test !insupportof(MvNormal(μ = zeros(3)), [1.0, 2.0])
+
+    # 5. Binomial smf edge cases and _clamp_count with Bool / narrow integers
+    @test smf(Binomial(10, 1.0), 10) == 1.0
+    @test smf(Binomial(10, 0.0), -1) == 0.0
+    @test smf(Binomial(10, 0.3), Inf) == 1.0
+    @test isnan(smf(Binomial(10, 0.3), NaN))
+    @test logdensityof(Binomial(10, 0.3), false) ≈ logdensityof(Binomial(10, 0.3), 0)
+    @test logdensityof(BetaBinomial(10, 2, 3), true) ≈ logdensityof(BetaBinomial(10, 2, 3), 1)
+    @test logdensityof(Binomial(200, 0.3), Int8(5)) ≈ logdensityof(Binomial(200, 0.3), 5)
+
+    # 6. NormalInvChiSq extreme σ and IfElseMeasure with extreme logitp
+    nic = NormalInvChiSq(0.0, 1.0, 1.0, 2.0)
+    @test logdensityof(nic, (μ = 1.0, σ = 2.5)) ≈
+          logdensityof(ScaledInvChiSq(2.0, 1.0), 2.5^2) + log(2) + log(2.5) +
+          logdensityof(Normal(μ = 0.0, σ² = 2.5^2), 1.0)
+    @test logdensityof(nic, (μ = 0.0, σ = 1e-200)) == -Inf
+    @test isfinite(logdensityof(nic, (μ = 1.0, σ = 1e200)))
+    @test !insupportof(nic, "not_a_namedtuple")
+    @test logdensityof(nic, (μ = 0.0, σ = -1.0)) == -Inf
+    @test_throws ArgumentError logdensityof(nic, "not_a_namedtuple")
+    ie_hi = IfElse.ifelse(Bernoulli(logitp = 50.0), Dirac(1), Dirac(0))
+    @test logdensityof(ie_hi, 0) ≈ -50.0
+    b_tricky = Bernoulli(logitp = -0.176618)
+    @test invsmf(b_tricky, 1, smf(b_tricky, 1, 0)) == 0
+    @test smf(Bernoulli(logitp = -50.0), 0, 1) ≈ exp(-50.0)
+
+    # 7. kernel, asparams, AsConst inverse, For over Generator, and Half symmetry check
+    @test kernel(Normal)((0.0, 1.0)) == Normal(0.0, 1.0)
+    @test kernel(Normal{(:μ,)})((μ = 2.0,)) == Normal(μ = 2.0)
+    @test TV.dimension(MeasureTheory.asparams(Normal(2.0, 3.0))) == 2
+    t_bin = MeasureTheory.asparams(Binomial{(:n, :p)}, (n = 10,))
+    z_bin = TV.inverse(t_bin, (n = 10, p = 0.3))
+    @test z_bin isa Vector{Float64}
+    @test TV.transform(t_bin, z_bin).p ≈ 0.3
+    fg = For(i -> Normal(σ = i), (j^2 for j in 1:3))
+    @test length(rand(fg)) == 3
+    @test basemeasure(fg) isa For
+    f_het = For(j -> j == 1 ? Normal() : Normal(0.0, 2.0), 1:2)
+    @test logdensityof(f_het, [0.5, -0.5]) ≈ logdensityof(Normal(), 0.5) + logdensityof(Normal(0.0, 2.0), -0.5)
+    @test_throws ArgumentError HalfNormal(2.0, 3.0)
+
+    # 8. Pushforward out-of-support safety and CorrCholesky round-trip
+    pf_pos = Pushforward(TV.asℝ₊, Normal())
+    @test !insupportof(pf_pos, -1.0)
+    @test logdensityof(pf_pos, -1.0) == -Inf
+    @test logdensityof(IfElse.ifelse(Bernoulli(0.5), pf_pos, Normal()), -1.0) ≈
+          log(0.5) + logdensityof(Normal(), -1.0)
+    cc = CorrCholesky(3)
+    z_cc = [0.2, -0.4, 0.7]
+    C_cc = TV.transform(cc, z_cc)
+    @test C_cc isa Cholesky
+    @test TV.inverse(cc, C_cc) ≈ z_cc
+    @test TV.inverse(cc, C_cc.L) ≈ z_cc
+    @test TV.inverse(cc, C_cc.U) ≈ z_cc
 end
 
 include("supposition.jl")
