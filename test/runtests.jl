@@ -1177,4 +1177,12 @@ end
     @test cov(d_iso) ≈ 6.25 * Matrix(1.0I, 3, 3)
 end
 
+@testset "pairwise normal-normal" begin
+    n0 = Normal(0, 0)
+    n1 = Normal(0.0, 1.0)
+    n2 = Normal(1.0, 2.0)
+    @test MeasureTheory.convolve(n1, n0) == n1
+    @test MeasureTheory.convolve(n1, n2) == MeasureTheory.convolve(n2, n1)
+end
+
 include("supposition.jl")

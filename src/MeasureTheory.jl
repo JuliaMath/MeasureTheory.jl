@@ -117,6 +117,7 @@ include("combinators/for.jl")
 
 include("macros.jl")
 include("combinators/affine.jl")
+include("combinators/convolve.jl")
 include("combinators/weighted.jl")
 include("combinators/transforms.jl")
 # include("combinators/exponential-families.jl")
@@ -161,5 +162,6 @@ include("transforms/corrcholesky.jl")
 include("transforms/ordered.jl")
 
 include("parameterized.jl")
+include("parameterized/pairwise/normal_normal.jl")
 
 end # module
