@@ -11,16 +11,16 @@ export InverseGamma
 
 MeasureBase.mspace_flatsize(::Type{<:InverseGamma}) = ()
 MeasureBase.mspace_elsize(::Type{<:InverseGamma}) = ()
-massof(::InverseGamma) = static(1.0)
-insupportof(::InverseGamma{(:shape,)}, x) = _ispos_real(x)
+MeasureBase.massof(::InverseGamma) = static(1.0)
+MeasureBase.insupportof(::InverseGamma{(:shape,)}, x) = _ispos_real(x)
 
-basemeasure(::InverseGamma) = LebesgueBase()
+MeasureBase.basemeasure(::InverseGamma) = LebesgueBase()
 
-@inline function logdensity_def(μ::InverseGamma{(:shape,)}, x)
+@inline function MeasureBase.logdensity_def(μ::InverseGamma{(:shape,)}, x)
     α = μ.shape
-    xinv = inv(_pos(x))
+    _x = _pos(x)
 
-    -loggamma(α) + _xlogy(α + 1, xinv) - xinv
+    -loggamma(α) - (α + 1) * log(_x) - inv(_x)
 end
 
 function Base.rand(rng::AbstractRNG, T::Type, μ::InverseGamma{(:shape,)})
@@ -29,7 +29,7 @@ end
 
 InverseGamma(shape, σ) = InverseGamma((shape = shape, σ = σ))
 
-proxy(d::InverseGamma{(:shape, :σ)}) = affine((σ = d.σ,), InverseGamma(d.shape))
+MeasureBase.proxy(d::InverseGamma{(:shape, :σ)}) = affine((σ = d.σ,), InverseGamma(d.shape))
 
 function Base.rand(rng::AbstractRNG, T::Type, d::InverseGamma{(:shape, :σ)})
     rand(rng, T, proxy(d))

@@ -47,17 +47,17 @@ supportdim(nt::NamedTuple{(:μ, :Λ)}) = size(nt.Λ, 1)
 @useproxy MvNormal
 
 for N in [(:Σ,), (:μ, :Σ), (:Λ,), (:μ, :Λ)]
-    @eval basemeasure_depth(d::MvNormal{$N}) = static(2)
+    @eval MeasureBase.basemeasure_depth(d::MvNormal{$N}) = static(2)
 end
 
-proxy(d::MvNormal) = affine(paramsof(d), Normal()^supportdim(d))
+MeasureBase.proxy(d::MvNormal) = affine(paramsof(d), Normal()^supportdim(d))
 
 mean(d::MvNormal) = mean(proxy(d))
 var(d::MvNormal) = var(proxy(d))
 std(d::MvNormal) = std(proxy(d))
 cov(d::MvNormal) = cov(proxy(d))
 
-rand(rng::AbstractRNG, ::Type{T}, d::MvNormal) where {T} = rand(rng, T, proxy(d))
+Base.rand(rng::AbstractRNG, ::Type{T}, d::MvNormal) where {T} = rand(rng, T, proxy(d))
 
 @inline function _chol_L(C::Cholesky)
     Cfactors = getfield(C, :factors)
@@ -65,15 +65,15 @@ rand(rng::AbstractRNG, ::Type{T}, d::MvNormal) where {T} = rand(rng, T, proxy(d)
     LowerTriangular(Cuplo === 'L' ? Cfactors : copy(Cfactors'))
 end
 
-@inline function proxy(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky}
+@inline function MeasureBase.proxy(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky}
     affine((σ = _chol_L(d.Σ),), Normal()^supportdim(d))
 end
-@inline function proxy(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky}
+@inline function MeasureBase.proxy(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky}
     affine((λ = _chol_L(d.Λ),), Normal()^supportdim(d))
 end
-@inline function proxy(d::MvNormal{(:μ, :Σ),Tuple{T,C}}) where {T,C<:Cholesky}
+@inline function MeasureBase.proxy(d::MvNormal{(:μ, :Σ),Tuple{T,C}}) where {T,C<:Cholesky}
     affine((μ = d.μ, σ = _chol_L(d.Σ)), Normal()^supportdim(d))
 end
-@inline function proxy(d::MvNormal{(:μ, :Λ),Tuple{T,C}}) where {T,C<:Cholesky}
+@inline function MeasureBase.proxy(d::MvNormal{(:μ, :Λ),Tuple{T,C}}) where {T,C<:Cholesky}
     affine((μ = d.μ, λ = _chol_L(d.Λ)), Normal()^supportdim(d))
 end

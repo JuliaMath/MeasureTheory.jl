@@ -9,7 +9,7 @@ using MeasureBase: paramsof
 
 MeasureBase.mspace_flatsize(::Type{<:ScaledInvChiSq}) = ()
 MeasureBase.mspace_elsize(::Type{<:ScaledInvChiSq}) = ()
-massof(::ScaledInvChiSq) = static(1.0)
+MeasureBase.massof(::ScaledInvChiSq) = static(1.0)
 MeasureBase.basemeasure(::ScaledInvChiSq) = LebesgueBase()
 
 function MeasureBase.insupportof(d::ScaledInvChiSq, x)

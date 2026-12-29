@@ -15,7 +15,7 @@ export BetaPrime
     betaPrime => β
 ]
 
-function logdensity_def(d::BetaPrime{(:α, :β)}, x::Real)
+function MeasureBase.logdensity_def(d::BetaPrime{(:α, :β)}, x::Real)
     α = d.α
     β = d.β
     _x = _pos(x)
@@ -34,7 +34,7 @@ end
 
 MeasureBase.mspace_flatsize(::Type{<:BetaPrime}) = ()
 MeasureBase.mspace_elsize(::Type{<:BetaPrime}) = ()
-massof(::BetaPrime) = static(1.0)
+MeasureBase.massof(::BetaPrime) = static(1.0)
 
 MeasureBase.basemeasure(d::BetaPrime{(:α, :β)}) = LebesgueBase()
 
@@ -42,14 +42,14 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, μ::BetaPrime) where {T}
     rand(rng, T, Gamma(μ.α)) / rand(rng, T, Gamma(μ.β))
 end
 
-insupportof(::BetaPrime, x) = _ispos_real(x)
+MeasureBase.insupportof(::BetaPrime, x) = _ispos_real(x)
 
-function smf(d::BetaPrime{(:α, :β)}, x::Real)
+function MeasureBase.smf(d::BetaPrime{(:α, :β)}, x::Real)
     smf(Beta(d.α, d.β), zval(BetaPrime, x))
 end
 
-function invsmf(d::BetaPrime{(:α, :β)}, p)
+function MeasureBase.invsmf(d::BetaPrime{(:α, :β)}, p)
     xval(BetaPrime, invsmf(Beta(d.α, d.β), p))
 end
 
-proxy(d::BetaPrime{(:α, :β)}) = Dists.BetaPrime(d.α, d.β)
+MeasureBase.proxy(d::BetaPrime{(:α, :β)}) = Dists.BetaPrime(d.α, d.β)

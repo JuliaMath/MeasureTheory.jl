@@ -62,7 +62,7 @@ z = σ⁻¹ (x - μ)
 so the log-density is
 
 ```julia
-logdensity_def(d::Normal{(:μ,:σ)}, x) = logdensity_def(d.σ \ (x - d.μ)) - logdet(d.σ)
+MeasureBase.logdensity_def(d::Normal{(:μ,:σ)}, x) = logdensity_def(d.σ \ (x - d.μ)) - logdet(d.σ)
 ```
 
 Here the `- logdet(σ)` is the "log absolute Jacobian", required to account for the stretching of the space.
@@ -74,7 +74,7 @@ In addition to the covariance ``Σ``, it's also common to parameterize a multiva
 This parameterization enables more efficient calculation of the log-density using only multiplication and addition,
 
 ```julia
-logdensity_def(d::Normal{(:μ,:λ)}, x) = logdensity_def(d.λ * (x - d.μ)) + logdet(d.λ)
+MeasureBase.logdensity_def(d::Normal{(:μ,:λ)}, x) = logdensity_def(d.λ * (x - d.μ)) + logdet(d.λ)
 ```
 
 ## `AffineTransform`

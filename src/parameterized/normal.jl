@@ -32,23 +32,23 @@ mean(d::Normal) = mean(proxy(d))
 std(d::Normal) = std(proxy(d))
 var(d::Normal) = var(proxy(d))
 
-massof(::Normal) = static(1.0)
+MeasureBase.massof(::Normal) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:Normal}) = ()
 MeasureBase.mspace_elsize(::Type{<:Normal}) = ()
 
 for N in AFFINEPARS
     @eval begin
-        proxy(d::Normal{$N,T}) where {T} = affine(paramsof(d), Normal())
+        MeasureBase.proxy(d::Normal{$N,T}) where {T} = affine(paramsof(d), Normal())
         @useproxy Normal{$N,T} where {T}
     end
 end
 
-insupportof(d::Normal, x) = _isfinite_real(x)
+MeasureBase.insupportof(d::Normal, x) = _isfinite_real(x)
 
-insupportof(d::Normal) = _isfinite_real
+MeasureBase.insupportof(d::Normal) = _isfinite_real
 
-@inline logdensity_def(d::Normal{()}, x) = muladd(x, x, log2π) / (-2);
-@inline basemeasure(::Normal{()}) = LebesgueBase()
+@inline MeasureBase.logdensity_def(d::Normal{()}, x) = muladd(x, x, log2π) / (-2);
+@inline MeasureBase.basemeasure(::Normal{()}) = LebesgueBase()
 
 @kwstruct Normal(μ)
 @kwstruct Normal(σ)
@@ -56,7 +56,7 @@ insupportof(d::Normal) = _isfinite_real
 @kwstruct Normal(λ)
 @kwstruct Normal(μ, λ)
 
-paramsof(::Type{N}) where {N<:Normal} = ()
+MeasureBase.paramsof(::Type{N}) where {N<:Normal} = ()
 
 # Normal(nt::NamedTuple{N,Tuple{Vararg{AbstractArray}}}) where {N} = MvNormal(nt)
 
@@ -96,7 +96,7 @@ paramsof(::Type{N}) where {N<:Normal} = ()
 #     julia> entropy(Normal(2,4))
 #     2.805232894324563
 #
-proxy(d::Normal{()}) = Dists.Normal()
+MeasureBase.proxy(d::Normal{()}) = Dists.Normal()
 
 ###############################################################################
 # Some distributions have a "standard" version that takes no parameters
@@ -144,44 +144,44 @@ HalfNormal(σ) = HalfNormal((σ = σ,))
 @kwstruct Normal(σ²)
 @kwstruct Normal(μ, σ²)
 
-@inline function logdensity_def(d::Normal{(:σ²,)}, x)
+@inline function MeasureBase.logdensity_def(d::Normal{(:σ²,)}, x)
     -0.5 * x^2 / d.σ²
 end
 
-@inline function basemeasure(d::Normal{(:σ²,)})
+@inline function MeasureBase.basemeasure(d::Normal{(:σ²,)})
     ℓ = static(-0.5) * (static(float(log2π)) + log(d.σ²))
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-proxy(d::Normal{(:μ, :σ²)}) = affine((μ = d.μ,), Normal((σ² = d.σ²,)))
+MeasureBase.proxy(d::Normal{(:μ, :σ²)}) = affine((μ = d.μ,), Normal((σ² = d.σ²,)))
 @useproxy Normal{(:μ, :σ²)}
 
 ###############################################################################
 @kwstruct Normal(τ)
 @kwstruct Normal(μ, τ)
 
-@inline function logdensity_def(d::Normal{(:τ,)}, x)
+@inline function MeasureBase.logdensity_def(d::Normal{(:τ,)}, x)
     -0.5 * x^2 * d.τ
 end
 
-@inline function basemeasure(d::Normal{(:τ,)})
+@inline function MeasureBase.basemeasure(d::Normal{(:τ,)})
     ℓ = static(-0.5) * (static(float(log2π)) - log(d.τ))
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-proxy(d::Normal{(:μ, :τ)}) = affine((μ = d.μ,), Normal((τ = d.τ,)))
+MeasureBase.proxy(d::Normal{(:μ, :τ)}) = affine((μ = d.μ,), Normal((τ = d.τ,)))
 @useproxy Normal{(:μ, :τ)}
 
 ###############################################################################
 @kwstruct Normal(μ, logσ)
 
-@inline function logdensity_def(d::Normal{(:μ, :logσ)}, x)
+@inline function MeasureBase.logdensity_def(d::Normal{(:μ, :logσ)}, x)
     μ = d.μ
     logσ = d.logσ
     -0.5(exp(-2 * logσ) * ((x - μ)^2))
 end
 
-function basemeasure(d::Normal{(:μ, :logσ)})
+function MeasureBase.basemeasure(d::Normal{(:μ, :logσ)})
     ℓ = static(-0.5) * (static(float(log2π)) + static(2.0) * d.logσ)
     weightedmeasure(ℓ, LebesgueBase())
 end

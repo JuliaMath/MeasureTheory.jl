@@ -17,7 +17,7 @@ function Base.isequal(a::Pushforward, b::Pushforward)
     isequal(a.f, b.f) && isequal(a.μ, b.μ) && isequal(a.logjac, b.logjac)
 end
 
-insupportof(d::Pushforward, x) = insupportof(d.μ, _inv(d.f)(x))
+MeasureBase.insupportof(d::Pushforward, x) = insupportof(d.μ, _inv(d.f)(x))
 
 Pushforward(f, μ) = Pushforward(f, μ, True())
 
@@ -41,7 +41,7 @@ end
 
 Pullback(f, ν) = Pullback(f, ν, True())
 
-insupportof(d::Pullback, x) = insupportof(d.ν, d.f(x))
+MeasureBase.insupportof(d::Pullback, x) = insupportof(d.ν, d.f(x))
 
 function Pretty.tile(pf::Pullback{<:TV.CallableTransform})
     Pretty.list_layout(Pretty.tile.([pf.f.x, pf.ν, pf.logjac]); prefix = :Pullback)
@@ -51,21 +51,21 @@ function Pretty.tile(pf::Pullback)
     Pretty.list_layout(Pretty.tile.([pf.f, pf.ν, pf.logjac]); prefix = :Pullback)
 end
 
-@inline function logdensity_def(pb::Pullback{F,M,True}, x) where {F<:CallableTransform,M}
+@inline function MeasureBase.logdensity_def(pb::Pullback{F,M,True}, x) where {F<:CallableTransform,M}
     f = pb.f
     ν = pb.ν
     y, logJ = TV.transform_and_logjac(f.x, x)
     return logdensity_def(ν, y) + logJ
 end
 
-@inline function logdensity_def(pb::Pullback{F,M,False}, x) where {F<:CallableTransform,M}
+@inline function MeasureBase.logdensity_def(pb::Pullback{F,M,False}, x) where {F<:CallableTransform,M}
     f = pb.f
     ν = pb.ν
     y = f(x)
     return logdensity_def(ν, y)
 end
 
-@inline function logdensity_def(pf::Pushforward{F,M,True}, y) where {F<:CallableTransform,M}
+@inline function MeasureBase.logdensity_def(pf::Pushforward{F,M,True}, y) where {F<:CallableTransform,M}
     f = pf.f
     μ = pf.μ
     x = TV.inverse(f.x)(y)
@@ -73,21 +73,21 @@ end
     return logdensity_def(μ, x) - logJ
 end
 
-@inline function logdensity_def(
+@inline function MeasureBase.logdensity_def(
     pf::Pushforward{F,LebesgueBase,False},
     y,
 ) where {F<:CallableTransform}
     return 0.0
 end
 
-@inline function logdensity_def(
+@inline function MeasureBase.logdensity_def(
     pf::Pushforward{F,<:MeasureBase.PowerMeasure{LebesgueBase},False},
     y,
 ) where {F<:CallableTransform}
     return 0.0
 end
 
-@inline function logdensity_def(
+@inline function MeasureBase.logdensity_def(
     pf::Pushforward{F,M,False},
     y,
 ) where {F<:CallableTransform,M}
@@ -121,13 +121,13 @@ end
     _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, μ))
 end
 
-testvalue(::Type{T}, ν::Pushforward) where {T} = _convert_realtype(T, ν.f(testvalue(T, ν.μ)))
+MeasureBase.testvalue(::Type{T}, ν::Pushforward) where {T} = _convert_realtype(T, ν.f(testvalue(T, ν.μ)))
 
-testvalue(::Type{T}, μ::Pullback) where {T} = _convert_realtype(T, _inv(μ.f)(testvalue(T, μ.ν)))
+MeasureBase.testvalue(::Type{T}, μ::Pullback) where {T} = _convert_realtype(T, _inv(μ.f)(testvalue(T, μ.ν)))
 
-basemeasure(μ::Pullback) = Pullback(μ.f, basemeasure(μ.ν), False())
+MeasureBase.basemeasure(μ::Pullback) = Pullback(μ.f, basemeasure(μ.ν), False())
 
-basemeasure(ν::Pushforward) = Pushforward(ν.f, basemeasure(ν.μ), False())
+MeasureBase.basemeasure(ν::Pushforward) = Pushforward(ν.f, basemeasure(ν.μ), False())
 
 as(ν::Pushforward) = ν.f ∘ as(ν.μ)
 
@@ -142,22 +142,22 @@ _firstval(d::AffinePushfwd) = first(values(getfield(getfield(d, :f), :par)))
 _as_affine(x::Real) = asℝ
 _as_affine(x::AbstractArray) = as(Vector, size(x, 1))
 
-function basemeasure(
+function MeasureBase.basemeasure(
     ::Pushforward{TV.CallableTransform{T},Lebesgue{typeof(ℝ)},False},
 ) where {T<:TV.ScalarTransform}
     Lebesgue(ℝ)
 end
-function basemeasure(
+function MeasureBase.basemeasure(
     ::Pullback{TV.CallableTransform{T},Lebesgue{typeof(ℝ)},False},
 ) where {T<:TV.ScalarTransform}
     Lebesgue(ℝ)
 end
-function basemeasure(
+function MeasureBase.basemeasure(
     ::Pushforward{TV.CallableTransform{T},LebesgueBase,False},
 ) where {T<:TV.ScalarTransform}
     LebesgueBase()
 end
-function basemeasure(
+function MeasureBase.basemeasure(
     ::Pullback{TV.CallableTransform{T},LebesgueBase,False},
 ) where {T<:TV.ScalarTransform}
     LebesgueBase()

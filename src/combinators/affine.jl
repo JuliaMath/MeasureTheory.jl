@@ -27,7 +27,7 @@ function Base.isequal(a::AffineTransform, b::AffineTransform)
     isequal(getfield(a, :par), getfield(b, :par))
 end
 
-paramsof(f::AffineTransform) = getfield(f, :par)
+MeasureBase.paramsof(f::AffineTransform) = getfield(f, :par)
 
 @inline Base.getproperty(d::AffineTransform, s::Symbol) = getfield(getfield(d, :par), s)
 
@@ -149,7 +149,7 @@ function Base.isequal(a::OrthoLebesgue, b::OrthoLebesgue)
     isequal(getfield(a, :par), getfield(b, :par))
 end
 
-paramsof(d::OrthoLebesgue) = getfield(d, :par)
+MeasureBase.paramsof(d::OrthoLebesgue) = getfield(d, :par)
 
 Base.getproperty(d::OrthoLebesgue, s::Symbol) = getproperty(paramsof(d), s)
 Base.propertynames(d::OrthoLebesgue) = propertynames(paramsof(d))
@@ -158,25 +158,25 @@ MeasureBase.mspace_ndims(::Type{<:OrthoLebesgue}) = 1
 MeasureBase.mspace_flatsize(d::OrthoLebesgue) = size(testvalue(d))
 MeasureBase.mspace_elsize(d::OrthoLebesgue) = MeasureBase.mspace_flatsize(d)
 MeasureBase.getdof(d::OrthoLebesgue) = rank(AffineTransform(paramsof(d)))
-massof(::OrthoLebesgue) = static(Inf)
+MeasureBase.massof(::OrthoLebesgue) = static(Inf)
 
-testvalue(::Type{T}, d::OrthoLebesgue{(:μ, :σ)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
-testvalue(::Type{T}, d::OrthoLebesgue{(:μ, :λ)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
-testvalue(::Type{T}, d::OrthoLebesgue{(:μ,)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
+MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:μ, :σ)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
+MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:μ, :λ)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
+MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:μ,)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
 
-testvalue(::Type{T}, d::OrthoLebesgue{(:σ,)}) where {T} = zeros(T, size(d.σ, 1))
-testvalue(::Type{T}, d::OrthoLebesgue{(:λ,)}) where {T} = zeros(T, size(d.λ, 2))
+MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:σ,)}) where {T} = zeros(T, size(d.σ, 1))
+MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:λ,)}) where {T} = zeros(T, size(d.λ, 2))
 
-function insupportof(d::OrthoLebesgue, x)
+function MeasureBase.insupportof(d::OrthoLebesgue, x)
     f = AffineTransform(paramsof(d))
     finv = inverse(f)
     z = finv(x)
     f(z) ≈ x
 end
 
-basemeasure(d::OrthoLebesgue) = d
+MeasureBase.basemeasure(d::OrthoLebesgue) = d
 
-logdensity_def(::OrthoLebesgue, x) = static(0.0)
+MeasureBase.logdensity_def(::OrthoLebesgue, x) = static(0.0)
 
 struct AffinePushfwd{N,M,T} <: MeasureBase.AbstractPushforward
     f::AffineTransform{N,T}
@@ -249,7 +249,7 @@ end
     size(d)
 end
 
-@inline function testvalue(::Type{T}, d::AffinePushfwd) where {T}
+@inline function MeasureBase.testvalue(::Type{T}, d::AffinePushfwd) where {T}
     f = getfield(d, :f)
     z = testvalue(T, parent(d))
     return _convert_realtype(T, f(z))
@@ -261,13 +261,13 @@ AffinePushfwd(nt::NamedTuple) = affine(nt)
 
 Base.parent(d::AffinePushfwd) = getfield(d, :parent)
 
-function paramsof(μ::AffinePushfwd)
+function MeasureBase.paramsof(μ::AffinePushfwd)
     nt1 = getfield(getfield(μ, :f), :par)
     nt2 = paramsof(parent(μ))
     return merge(nt1, nt2)
 end
 
-function paramnames(::Type{A}) where {N,M,A<:AffinePushfwd{N,M}}
+function MeasureBase.paramnames(::Type{A}) where {N,M,A<:AffinePushfwd{N,M}}
     tuple(union(N, paramnames(M))...)
 end
 
@@ -283,38 +283,38 @@ Base.propertynames(d::AffinePushfwd{N}) where {N} = N ∪ (:parent, :f)
     end
 end
 
-massof(d::AffinePushfwd) = massof(parent(d))
+MeasureBase.massof(d::AffinePushfwd) = massof(parent(d))
 
 Base.size(d::AffinePushfwd) = size(d.μ)
 Base.size(d::AffinePushfwd{(:σ,)}) = (size(d.σ, 1),)
 Base.size(d::AffinePushfwd{(:λ,)}) = (size(d.λ, 2),)
 
-@inline function logdensity_def(d::AffinePushfwd{(:σ,)}, x::AbstractArray)
+@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:σ,)}, x::AbstractArray)
     z = solve(d.σ, x)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
-@inline function logdensity_def(d::AffinePushfwd{(:λ,)}, x::AbstractArray)
+@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:λ,)}, x::AbstractArray)
     z = d.λ * x
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
-@inline function logdensity_def(d::AffinePushfwd{(:μ,)}, x::AbstractArray)
+@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:μ,)}, x::AbstractArray)
     z = mappedarray(-, x, d.μ)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
-@inline function logdensity_def(d::AffinePushfwd{(:μ, :σ)}, x::AbstractArray)
+@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:μ, :σ)}, x::AbstractArray)
     z = d.σ \ mappedarray(-, x, d.μ)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
-@inline function logdensity_def(d::AffinePushfwd{(:μ, :λ)}, x::AbstractArray)
+@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:μ, :λ)}, x::AbstractArray)
     z = d.λ * mappedarray(-, x, d.μ)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
-@inline function logdensity_def(d::AffinePushfwd, x)
+@inline function MeasureBase.logdensity_def(d::AffinePushfwd, x)
     z = inverse(d.f)(x)
     logdensity_def(d.parent, z)
 end
@@ -338,30 +338,30 @@ end
 # #     logdensity_def(d.parent, z)
 # # end
 
-@inline function basemeasure(d::AffinePushfwd{N,M,Tuple{A}}) where {N,M,A<:AbstractArray}
+@inline function MeasureBase.basemeasure(d::AffinePushfwd{N,M,Tuple{A}}) where {N,M,A<:AbstractArray}
     weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
 end
 
-@inline function basemeasure(
+@inline function MeasureBase.basemeasure(
     d::MeasureTheory.AffinePushfwd{N,L,Tuple{A}},
 ) where {N,L<:MeasureBase.Lebesgue,A<:AbstractArray}
     weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
 end
 
-@inline function basemeasure(
+@inline function MeasureBase.basemeasure(
     d::AffinePushfwd{N,M,Tuple{A1,A2}},
 ) where {N,M,A1<:AbstractArray,A2<:AbstractArray}
     weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
 end
 
-@inline basemeasure(d::AffinePushfwd) = affine(getfield(d, :f), basemeasure(d.parent))
+@inline MeasureBase.basemeasure(d::AffinePushfwd) = affine(getfield(d, :f), basemeasure(d.parent))
 
 # We can't do this until we know we're working with Lebesgue measure, since for
 # example it wouldn't make sense to apply a log-Jacobian to a point measure
-@inline function basemeasure(d::AffinePushfwd{N,L}) where {N,L<:Lebesgue}
+@inline function MeasureBase.basemeasure(d::AffinePushfwd{N,L}) where {N,L<:Lebesgue}
     weightedmeasure(-logjac(d), d.parent)
 end
-@inline function basemeasure(d::AffinePushfwd{N,L}) where {N,L<:LebesgueBase}
+@inline function MeasureBase.basemeasure(d::AffinePushfwd{N,L}) where {N,L<:LebesgueBase}
     weightedmeasure(-logjac(d), d.parent)
 end
 
@@ -404,7 +404,7 @@ end
     _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
-@inline function insupportof(d::AffinePushfwd, x)
+@inline function MeasureBase.insupportof(d::AffinePushfwd, x)
     insupportof(d.parent, inverse(d.f)(x))
 end
 
@@ -491,30 +491,30 @@ end
 ###############################################################################
 # smf
 
-@inline function smf(d::AffinePushfwd{(:μ,)}, x)
+@inline function MeasureBase.smf(d::AffinePushfwd{(:μ,)}, x)
     f = getfield(d, :f)
     smf(parent(d), inverse(f)(x))
 end
 
-@inline function smf(d::AffinePushfwd{(:μ, :σ)}, x)
+@inline function MeasureBase.smf(d::AffinePushfwd{(:μ, :σ)}, x)
     f = getfield(d, :f)
     p = smf(parent(d), inverse(f)(x))
     d.σ > 0 ? p : _flip_smf(parent(d), p)
 end
 
-@inline function smf(d::AffinePushfwd{(:σ,)}, x)
+@inline function MeasureBase.smf(d::AffinePushfwd{(:σ,)}, x)
     f = getfield(d, :f)
     p = smf(parent(d), inverse(f)(x))
     d.σ > 0 ? p : _flip_smf(parent(d), p)
 end
 
-@inline function smf(d::AffinePushfwd{(:λ,)}, x)
+@inline function MeasureBase.smf(d::AffinePushfwd{(:λ,)}, x)
     f = getfield(d, :f)
     p = smf(parent(d), inverse(f)(x))
     d.λ > 0 ? p : _flip_smf(parent(d), p)
 end
 
-@inline function smf(d::AffinePushfwd{(:μ, :λ)}, x)
+@inline function MeasureBase.smf(d::AffinePushfwd{(:μ, :λ)}, x)
     f = getfield(d, :f)
     p = smf(parent(d), inverse(f)(x))
     d.λ > 0 ? p : _flip_smf(parent(d), p)
@@ -523,30 +523,30 @@ end
 ###############################################################################
 # invsmf
 
-@inline function invsmf(d::AffinePushfwd{(:μ,)}, p)
+@inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ,)}, p)
     f = getfield(d, :f)
     f(invsmf(parent(d), p))
 end
 
-@inline function invsmf(d::AffinePushfwd{(:μ, :σ)}, p)
+@inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ, :σ)}, p)
     p = d.σ > 0 ? p : _flip_smf(parent(d), p)
     f = getfield(d, :f)
     f(invsmf(parent(d), p))
 end
 
-@inline function invsmf(d::AffinePushfwd{(:σ,)}, p)
+@inline function MeasureBase.invsmf(d::AffinePushfwd{(:σ,)}, p)
     p = d.σ > 0 ? p : _flip_smf(parent(d), p)
     f = getfield(d, :f)
     f(invsmf(parent(d), p))
 end
 
-@inline function invsmf(d::AffinePushfwd{(:λ,)}, p)
+@inline function MeasureBase.invsmf(d::AffinePushfwd{(:λ,)}, p)
     p = d.λ > 0 ? p : _flip_smf(parent(d), p)
     f = getfield(d, :f)
     f(invsmf(parent(d), p))
 end
 
-@inline function invsmf(d::AffinePushfwd{(:μ, :λ)}, p)
+@inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ, :λ)}, p)
     p = d.λ > 0 ? p : _flip_smf(parent(d), p)
     f = getfield(d, :f)
     f(invsmf(parent(d), p))

@@ -43,9 +43,9 @@ LKJCholesky(k::Integer) = LKJCholesky(k, 1.0)
 
 using LinearAlgebra
 
-logdensity_def(d::LKJCholesky, C::Cholesky) = logdensity_def(d, C.UL)
+MeasureBase.logdensity_def(d::LKJCholesky, C::Cholesky) = logdensity_def(d, C.UL)
 
-@inline function logdensity_def(
+@inline function MeasureBase.logdensity_def(
     d::LKJCholesky{(:k, :η)},
     L::Union{LinearAlgebra.AbstractTriangular,Diagonal},
 )
@@ -62,7 +62,7 @@ logdensity_def(d::LKJCholesky, C::Cholesky) = logdensity_def(d, C.UL)
     return s
 end
 
-@inline function logdensity_def(
+@inline function MeasureBase.logdensity_def(
     d::LKJCholesky{(:k, :logη)},
     L::Union{LinearAlgebra.AbstractTriangular,Diagonal},
 )
@@ -76,29 +76,29 @@ end
 
 as(d::LKJCholesky) = CorrCholesky(d.k)
 
-@inline function basemeasure(d::LKJCholesky{(:k, :η)})
+@inline function MeasureBase.basemeasure(d::LKJCholesky{(:k, :η)})
     t = as(d)
     base = Pushforward(t, LebesgueBase()^TV.dimension(t), False())
     WeightedMeasure(Dists.lkj_logc0(d.k, d.η), base)
 end
 
-@inline function basemeasure(d::LKJCholesky{(:k, :logη)})
+@inline function MeasureBase.basemeasure(d::LKJCholesky{(:k, :logη)})
     t = as(d)
     η = exp(d.logη)
     base = Pushforward(t, LebesgueBase()^TV.dimension(t), False())
     WeightedMeasure(Dists.lkj_logc0(d.k, η), base)
 end
 
-massof(::LKJCholesky) = static(1.0)
+MeasureBase.massof(::LKJCholesky) = static(1.0)
 
-insupportof(d::LKJCholesky, C::Cholesky) = size(C, 1) == d.k && insupportof(d, C.UL)
-function insupportof(
+MeasureBase.insupportof(d::LKJCholesky, C::Cholesky) = size(C, 1) == d.k && insupportof(d, C.UL)
+function MeasureBase.insupportof(
     d::LKJCholesky,
     L::Union{LinearAlgebra.AbstractTriangular,Diagonal},
 )
     size(L) == (d.k, d.k) && all(i -> _ispos_real(@inbounds L[i, i]), 1:d.k)
 end
-insupportof(::LKJCholesky, ::Any) = false
+MeasureBase.insupportof(::LKJCholesky, ::Any) = false
 
 # Note (from @sethaxen): this can be done without the cholesky decomposition, by randomly
 # sampling the canonical partial correlations, as in the LKJ paper, and then
@@ -111,7 +111,7 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, d::LKJCholesky{(:k, :η)}) where
     return cholesky(Positive, _dist_rand(rng, T, Dists.LKJ(d.k, d.η)))
 end;
 
-function testvalue(::Type{T}, d::LKJCholesky) where {T}
+function MeasureBase.testvalue(::Type{T}, d::LKJCholesky) where {T}
     t = CorrCholesky(d.k)
     return TV.transform(t, zeros(float(T), TV.dimension(t)))
 end

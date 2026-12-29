@@ -10,9 +10,9 @@ using FillArrays
 MeasureBase.mspace_ndims(::Type{<:Dirichlet}) = 1
 MeasureBase.mspace_flatsize(d::Dirichlet{(:α,)}) = (length(d.α),)
 MeasureBase.mspace_elsize(d::Dirichlet{(:α,)}) = (length(d.α),)
-massof(::Dirichlet) = static(1.0)
+MeasureBase.massof(::Dirichlet) = static(1.0)
 
-@inline function basemeasure(μ::Dirichlet{(:α,)})
+@inline function MeasureBase.basemeasure(μ::Dirichlet{(:α,)})
     α = μ.α
     # TODO: We can make this traverse α only once. Is that faster?
     logw = loggamma(sum(α)) - sum(loggamma, α)
@@ -23,7 +23,7 @@ end
 
 Dirichlet(k::Integer, α) = Dirichlet(Fill(α, k))
 
-@inline function logdensity_def(d::Dirichlet{(:α,)}, x)
+@inline function MeasureBase.logdensity_def(d::Dirichlet{(:α,)}, x)
     sum(zip(d.α, x)) do (αj, xj)
         _xlogy(αj - 1, _pos(xj))
     end
@@ -31,12 +31,12 @@ end
 
 Base.rand(rng::AbstractRNG, T::Type, μ::Dirichlet) = _dist_rand(rng, T, Dists.Dirichlet(μ.α))
 
-function testvalue(::Type{T}, d::Dirichlet{(:α,)}) where {T}
+function MeasureBase.testvalue(::Type{T}, d::Dirichlet{(:α,)}) where {T}
     n = length(d.α)
     Fill(inv(convert(T, n)), n)
 end
 
-@inline function insupportof(d::Dirichlet{(:α,)}, x)
+@inline function MeasureBase.insupportof(d::Dirichlet{(:α,)}, x)
     x isa AbstractVector && x ∈ StdSimplex(length(d.α))
 end
 

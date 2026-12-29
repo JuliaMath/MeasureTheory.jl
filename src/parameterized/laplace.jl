@@ -14,22 +14,22 @@ export Laplace
 
 MeasureBase.mspace_flatsize(::Type{<:Laplace}) = ()
 MeasureBase.mspace_elsize(::Type{<:Laplace}) = ()
-massof(::Laplace) = static(1.0)
+MeasureBase.massof(::Laplace) = static(1.0)
 
 for N in AFFINEPARS
     @eval begin
-        proxy(d::Laplace{$N}) = affine(paramsof(d), Laplace())
+        MeasureBase.proxy(d::Laplace{$N}) = affine(paramsof(d), Laplace())
         @useproxy Laplace{$N}
     end
 end
 
-insupportof(::Laplace, x) = _isfinite_real(x)
+MeasureBase.insupportof(::Laplace, x) = _isfinite_real(x)
 
-@inline function logdensity_def(d::Laplace{()}, x)
+@inline function MeasureBase.logdensity_def(d::Laplace{()}, x)
     return -abs(x)
 end
 
-basemeasure(::Laplace{()}) = WeightedMeasure(static(-logtwo), LebesgueBase())
+MeasureBase.basemeasure(::Laplace{()}) = WeightedMeasure(static(-logtwo), LebesgueBase())
 
 # @affinepars Laplace
 

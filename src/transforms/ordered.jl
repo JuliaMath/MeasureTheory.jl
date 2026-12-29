@@ -102,13 +102,13 @@ struct Sorted{M} <: AbstractMeasure
     n::Int
 end
 
-logdensity_def(s::Sorted, x) = logdensity_def(s.μ^s.n, x) + loggamma(s.n + 1)
-basemeasure(s::Sorted) = basemeasure(s.μ)^s.n
-massof(s::Sorted) = massof(s.μ)^s.n
-function insupportof(s::Sorted, x)
+MeasureBase.logdensity_def(s::Sorted, x) = logdensity_def(s.μ^s.n, x) + loggamma(s.n + 1)
+MeasureBase.basemeasure(s::Sorted) = basemeasure(s.μ)^s.n
+MeasureBase.massof(s::Sorted) = massof(s.μ)^s.n
+function MeasureBase.insupportof(s::Sorted, x)
     x isa AbstractVector && length(x) == s.n && issorted(x) && all(insupportof(s.μ), x)
 end
-testvalue(::Type{T}, s::Sorted) where {T} = fill(testvalue(T, s.μ), s.n)
+MeasureBase.testvalue(::Type{T}, s::Sorted) where {T} = fill(testvalue(T, s.μ), s.n)
 
 as(s::Sorted) = Ordered(as(s.μ), s.n)
 

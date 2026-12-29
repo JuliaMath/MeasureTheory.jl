@@ -64,7 +64,7 @@ as(d::For) = as(Array, as(first(marginals(d))), size(first(d.inds))...)
     return nothing
 end
 
-@inline function logdensity_def(
+@inline function MeasureBase.logdensity_def(
     d::For{T,F,I},
     x::AbstractVector{X};
 ) where {X,T,F,I<:Tuple{<:AbstractVector}}
@@ -77,7 +77,7 @@ end
     end
 end
 
-@inline function logdensity_def(
+@inline function MeasureBase.logdensity_def(
     d::For{T,F,I},
     x::AbstractVector{X};
 ) where {X,T,F,I<:Tuple{<:AbstractUnitRange}}
@@ -90,7 +90,7 @@ end
     end
 end
 
-function logdensity_def(d::For, x::AbstractVector)
+function MeasureBase.logdensity_def(d::For, x::AbstractVector)
     _check_for_length(first(d.inds), x)
     isempty(x) && return zero(float(eltype(x)))
     get_i(j) = map(Base.Fix2(getindex, j), d.inds)
@@ -100,13 +100,13 @@ function logdensity_def(d::For, x::AbstractVector)
     end
 end
 
-function marginals(d::For{T,F,Tuple{I}}) where {T,F,I}
+function MeasureBase.marginals(d::For{T,F,Tuple{I}}) where {T,F,I}
     f = d.f
     data = first(d.inds)
     MappedArrays.ReadonlyMappedArray{T,ndims(data),typeof(data),typeof(f)}(f, data)
 end
 
-function marginals(d::For{T,F,I}) where {T,F,I}
+function MeasureBase.marginals(d::For{T,F,I}) where {T,F,I}
     f = d.f
     data = d.inds
     MappedArrays.ReadonlyMultiMappedArray{T,ndims(first(data)),typeof(data),typeof(f)}(
@@ -115,7 +115,7 @@ function marginals(d::For{T,F,I}) where {T,F,I}
     )
 end
 
-function marginals(d::For{T,F,I}) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
+function MeasureBase.marginals(d::For{T,F,I}) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
     Iterators.map(d.f, d.inds...)
 end
 
@@ -166,12 +166,12 @@ end
     static(1) + _for_type_depth(B)
 end
 
-@inline function basemeasure_depth(d::For{T}) where {T}
+@inline function MeasureBase.basemeasure_depth(d::For{T}) where {T}
     any(isempty, d.inds) && return _for_type_depth(T)
     basemeasure_depth(d.f(map(first, d.inds)...))
 end
 
-@inline function basemeasure(d::For{T}) where {T}
+@inline function MeasureBase.basemeasure(d::For{T}) where {T}
     B = if any(isempty, d.inds)
         Core.Compiler.return_type(basemeasure, Tuple{T})
     else

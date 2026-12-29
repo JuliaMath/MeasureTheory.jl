@@ -12,16 +12,16 @@ export Cauchy, HalfCauchy
 @kwstruct Cauchy(λ)
 @kwstruct Cauchy(μ, λ)
 
-logdensity_def(d::Cauchy, x) = logdensity_def(proxy(d), x)
+MeasureBase.logdensity_def(d::Cauchy, x) = logdensity_def(proxy(d), x)
 
-basemeasure(d::Cauchy) = WeightedMeasure(static(-logπ), LebesgueBase())
-massof(::Cauchy) = static(1.0)
+MeasureBase.basemeasure(d::Cauchy) = WeightedMeasure(static(-logπ), LebesgueBase())
+MeasureBase.massof(::Cauchy) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:Cauchy}) = ()
 MeasureBase.mspace_elsize(::Type{<:Cauchy}) = ()
 
 # @affinepars Cauchy
 
-@inline function logdensity_def(d::Cauchy{()}, x)
+@inline function MeasureBase.logdensity_def(d::Cauchy{()}, x)
     return -log1p(x^2)
 end
 
@@ -31,9 +31,9 @@ Base.rand(::ConstantRNG, ::Type{T}, ::Cauchy{()}) where {T} = zero(T)
 
 for N in AFFINEPARS
     @eval begin
-        proxy(d::Cauchy{$N}) = affine(paramsof(d), Cauchy())
+        MeasureBase.proxy(d::Cauchy{$N}) = affine(paramsof(d), Cauchy())
         @useproxy Cauchy{$N}
-        function rand(rng::AbstractRNG, ::Type{T}, d::Cauchy{$N}) where {T}
+        function Base.rand(rng::AbstractRNG, ::Type{T}, d::Cauchy{$N}) where {T}
             rand(rng, T, affine(paramsof(d), Cauchy()))
         end
     end
@@ -45,14 +45,14 @@ HalfCauchy(σ) = HalfCauchy(σ = σ)
 
 Base.rand(::ConstantRNG, ::Type{T}, μ::Half{<:Cauchy}) where {T} = one(T)
 
-insupportof(::Cauchy, x) = _isfinite_real(x)
+MeasureBase.insupportof(::Cauchy, x) = _isfinite_real(x)
 
-function smf(::Cauchy{()}, x)
+function MeasureBase.smf(::Cauchy{()}, x)
     invπ * atan(x) + 0.5
 end
 
-function invsmf(::Cauchy{()}, p)
+function MeasureBase.invsmf(::Cauchy{()}, p)
     tan(π * (p - 0.5))
 end
 
-proxy(d::Cauchy{()}) = Dists.Cauchy()
+MeasureBase.proxy(d::Cauchy{()}) = Dists.Cauchy()

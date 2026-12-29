@@ -23,7 +23,7 @@ end
 
 @kwstruct NormalInvChiSq(μ, σ², κ, ν)
 
-massof(::NormalInvChiSq) = static(1.0)
+MeasureBase.massof(::NormalInvChiSq) = static(1.0)
 
 function Base.rand(
     ::ConstantRNG,

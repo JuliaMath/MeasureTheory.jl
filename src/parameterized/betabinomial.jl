@@ -8,10 +8,10 @@ using SpecialFunctions
 
 MeasureBase.mspace_flatsize(::Type{<:BetaBinomial}) = ()
 MeasureBase.mspace_elsize(::Type{<:BetaBinomial}) = ()
-massof(::BetaBinomial) = static(1.0)
-basemeasure(d::BetaBinomial) = CountingBase()
+MeasureBase.massof(::BetaBinomial) = static(1.0)
+MeasureBase.basemeasure(d::BetaBinomial) = CountingBase()
 
-testvalue(::Type{T}, ::BetaBinomial) where {T} = 0
+MeasureBase.testvalue(::Type{T}, ::BetaBinomial) where {T} = 0
 
 @kwstruct BetaBinomial(n, α, β)
 
@@ -20,11 +20,11 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, d::BetaBinomial{(:n, :α, :β)})
     return rand(rng, T, Binomial(d.n, k))
 end
 
-@inline function insupportof(d::BetaBinomial, x)
+@inline function MeasureBase.insupportof(d::BetaBinomial, x)
     _isnonneg_int(x) && x ≤ d.n
 end
 
-@inline function logdensity_def(d::BetaBinomial{(:n, :α, :β)}, y)
+@inline function MeasureBase.logdensity_def(d::BetaBinomial{(:n, :α, :β)}, y)
     (n, α, β) = (d.n, d.α, d.β)
     _y = _clamp_count(y, n)
     logbinom = -log1p(n) - logbeta(_y + 1, n - _y + 1)
@@ -33,4 +33,4 @@ end
     return logbinom + lognum - logdenom
 end
 
-proxy(d::BetaBinomial{(:n, :α, :β)}) = Dists.BetaBinomial(d.n, d.α, d.β)
+MeasureBase.proxy(d::BetaBinomial{(:n, :α, :β)}) = Dists.BetaBinomial(d.n, d.α, d.β)

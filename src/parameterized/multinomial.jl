@@ -7,11 +7,11 @@ export Multinomial
 MeasureBase.mspace_ndims(::Type{<:Multinomial}) = 1
 MeasureBase.mspace_flatsize(d::Multinomial{(:n, :p)}) = (length(d.p),)
 MeasureBase.mspace_elsize(d::Multinomial{(:n, :p)}) = (length(d.p),)
-massof(::Multinomial) = static(1.0)
+MeasureBase.massof(::Multinomial) = static(1.0)
 
-basemeasure(d::Multinomial{(:n, :p)}) = Counting()^length(d.p)
+MeasureBase.basemeasure(d::Multinomial{(:n, :p)}) = Counting()^length(d.p)
 
-@inline function insupportof(d::Multinomial{(:n, :p)}, x)
+@inline function MeasureBase.insupportof(d::Multinomial{(:n, :p)}, x)
     x isa AbstractVector || return false
     length(x) == length(d.p) || return false
     all(_isnonneg_int, x) || return false
@@ -21,7 +21,7 @@ end
 
 @kwstruct Multinomial(n, p)
 
-@inline function logdensity_def(d::Multinomial{(:n, :p)}, x)
+@inline function MeasureBase.logdensity_def(d::Multinomial{(:n, :p)}, x)
     p = d.p
     s = float(loggamma(d.n + 1))
     @inbounds for j in Base.OneTo(min(length(x), length(p)))
@@ -35,9 +35,9 @@ function Base.rand(rng::AbstractRNG, T::Type, μ::Multinomial)
     _dist_rand(rng, T, Dists.Multinomial(μ.n, μ.p))
 end
 
-proxy(d::Multinomial{(:n, :p)}) = Dists.Multinomial(d.n, d.p)
+MeasureBase.proxy(d::Multinomial{(:n, :p)}) = Dists.Multinomial(d.n, d.p)
 
-function testvalue(::Type{T}, d::Multinomial{(:n, :p)}) where {T}
+function MeasureBase.testvalue(::Type{T}, d::Multinomial{(:n, :p)}) where {T}
     n = d.n
     l = length(d.p)
     q, r = divrem(n, l)

@@ -35,14 +35,14 @@ MeasureBase.insupportof(::Normal, x) = x isa Real && isfinite(x)
 Measures define their log-density `logdensity_def(d, x)` relative to `basemeasure(d)`:
 
 ```julia
-@inline logdensity_def(::Normal{()}, x) = muladd(x, x, log2π) / (-2)
-@inline basemeasure(::Normal{()}) = LebesgueBase()
+@inline MeasureBase.logdensity_def(::Normal{()}, x) = muladd(x, x, log2π) / (-2)
+@inline MeasureBase.basemeasure(::Normal{()}) = LebesgueBase()
 ```
 
 Note that `MeasureBase` evaluates `logdensity_def` before applying the `insupportof` mask (so device and traced evaluations remain branch-free). For bounded or positive supports, clamp `Real` arguments to a safe interior value inside `logdensity_def` so out-of-support evaluations never throw `DomainError` before `insupportof` masks the result to `-Inf`:
 
 ```julia
-@inline function logdensity_def(d::Beta{(:α, :β)}, x)
+@inline function MeasureBase.logdensity_def(d::Beta{(:α, :β)}, x)
     _x = _unit(x)
     return _xlogy(d.α - 1, _x) + _xlog1py(d.β - 1, -_x)
 end
@@ -57,7 +57,7 @@ Location-scale parameterizations (`μ`, `σ`, `λ`) can delegate to `AffinePushf
 ```julia
 for N in AFFINEPARS
     @eval begin
-        proxy(d::Normal{$N,T}) where {T} = affine(paramsof(d), Normal())
+        MeasureBase.proxy(d::Normal{$N,T}) where {T} = affine(paramsof(d), Normal())
         @useproxy Normal{$N,T} where {T}
     end
 end

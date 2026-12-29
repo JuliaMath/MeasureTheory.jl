@@ -33,8 +33,10 @@ using LogExpFunctions: logistic
 import InverseFunctions: inverse
 export inverse
 
-import MeasureBase: insupportof, instance, marginals
-import MeasureBase:
+using MeasureBase:
+    insupportof,
+    instance,
+    marginals,
     testvalue,
     logdensity_def,
     logdensity_rel_def,
@@ -54,14 +56,19 @@ import MeasureBase:
     batched_logdensityof_impl,
     preferred_stdmeasure,
     transport_to_std,
-    transport_from_std
-using MeasureBase: BoundedInts, CountingBase, GenContext, get_rng, get_precision
-using MeasureBase: weightedmeasure, restrict
+    transport_from_std,
+    BoundedInts,
+    CountingBase,
+    GenContext,
+    get_rng,
+    get_precision,
+    weightedmeasure,
+    restrict
 
 import Statistics: mean, var, std, cov
 export mean, var, std, cov
 
-import MeasureBase: likelihoodof
+using MeasureBase: likelihoodof
 export likelihoodof
 
 using StaticArraysCore
@@ -82,10 +89,8 @@ using Static
 export as
 export insupportof
 
-using MeasureBase: Returns
-import MeasureBase: proxy, @useproxy
-import MeasureBase: basemeasure_depth
-using MeasureBase: LebesgueBase, logtwo, logπ, log2π, invπ
+using MeasureBase:
+    Returns, proxy, @useproxy, basemeasure_depth, LebesgueBase, logtwo, logπ, log2π, invπ
 using ConstantRNGs
 
 import DensityInterface: logdensityof

@@ -11,25 +11,29 @@ using SpecialFunctions: loggamma
 
 MeasureBase.mspace_flatsize(::Type{<:Poisson}) = ()
 MeasureBase.mspace_elsize(::Type{<:Poisson}) = ()
-massof(::Poisson) = static(1.0)
-basemeasure(::Poisson) = Counting(BoundedInts(static(0), static(Inf)))
+MeasureBase.massof(::Poisson) = static(1.0)
+MeasureBase.basemeasure(::Poisson) = Counting(BoundedInts(static(0), static(Inf)))
 
-@inline function logdensity_def(d::Poisson{()}, y::T) where {T}
+@inline function MeasureBase.logdensity_def(d::Poisson{()}, y::T) where {T}
     _y = _nonneg(y)
     return _y - one(T) - loggamma(one(T) + _y)
 end
 
-@inline function logdensity_def(d::Poisson{(:λ,)}, y)
+@inline function MeasureBase.logdensity_def(d::Poisson{(:λ,)}, y)
     _y = _nonneg(y)
     λ = d.λ
-    return _xlogy(_y, λ) - λ - loggamma(1 + _y)
+    lg = loggamma(1 + _y)
+    lg isa Real && isinf(lg) && λ isa Real && isfinite(λ) && return oftype(lg, -Inf)
+    return _xlogy(_y, λ) - λ - lg
 end
 
 @kwstruct Poisson(logλ)
 
-@inline function logdensity_def(d::Poisson{(:logλ,)}, y)
+@inline function MeasureBase.logdensity_def(d::Poisson{(:logλ,)}, y)
     _y = _nonneg(y)
-    return _y * d.logλ - exp(d.logλ) - loggamma(1 + _y)
+    lg = loggamma(1 + _y)
+    lg isa Real && isinf(lg) && d.logλ isa Real && isfinite(d.logλ) && return oftype(lg, -Inf)
+    return _y * d.logλ - exp(d.logλ) - lg
 end
 
 Base.rand(rng::AbstractRNG, T::Type, ::Poisson{()}) = _dist_rand(rng, T, Dists.Poisson(1.0))
@@ -38,6 +42,6 @@ function Base.rand(rng::AbstractRNG, T::Type, d::Poisson{(:logλ,)})
     _dist_rand(rng, T, Dists.Poisson(exp(d.logλ)))
 end
 
-@inline function insupportof(::Poisson, x)
+@inline function MeasureBase.insupportof(::Poisson, x)
     _isnonneg_int(x)
 end

@@ -34,7 +34,7 @@ function MeasureBase.mspace_elsize(d::IfElseMeasure)
     st isa Tuple && st == sf ? st : MeasureBase.NoMSpaceElementSize{typeof(d)}()
 end
 
-function proxy(d::IfElseMeasure)
+function MeasureBase.proxy(d::IfElseMeasure)
     p = mean(d.b)
     p * d.t + (1 - p) * d.f
 end

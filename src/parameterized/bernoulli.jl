@@ -13,24 +13,24 @@ import Base
 
 MeasureBase.mspace_flatsize(::Type{<:Bernoulli}) = ()
 MeasureBase.mspace_elsize(::Type{<:Bernoulli}) = ()
-massof(::Bernoulli) = static(1.0)
-basemeasure(::Bernoulli) = CountingBase()
+MeasureBase.massof(::Bernoulli) = static(1.0)
+MeasureBase.basemeasure(::Bernoulli) = CountingBase()
 
-testvalue(::Type{T}, ::Bernoulli) where {T} = true
-testvalue(::Type{T}, d::Bernoulli{(:p,)}) where {T} = !(d.p == 0)
+MeasureBase.testvalue(::Type{T}, ::Bernoulli) where {T} = true
+MeasureBase.testvalue(::Type{T}, d::Bernoulli{(:p,)}) where {T} = !(d.p == 0)
 
-insupportof(::Bernoulli, x) = x isa Real && (x == true || x == false)
+MeasureBase.insupportof(::Bernoulli, x) = x isa Real && (x == true || x == false)
 
-@inline function logdensity_def(d::Bernoulli{(:p,)}, y)
+@inline function MeasureBase.logdensity_def(d::Bernoulli{(:p,)}, y)
     p = d.p
     y == true ? log(p) : log1p(-p)
 end
 
-@inline function logdensity_def(d::Bernoulli{()}, y)
+@inline function MeasureBase.logdensity_def(d::Bernoulli{()}, y)
     return -logtwo
 end
 
-@inline function logdensity_def(d::Bernoulli{(:logitp,)}, y)
+@inline function MeasureBase.logdensity_def(d::Bernoulli{(:logitp,)}, y)
     x = d.logitp
     return y == true ? -_log1pexp(-x) : -_log1pexp(x)
 end
@@ -43,7 +43,7 @@ function Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{(:logitp,)})
     rand(rng, T) < logistic(d.logitp)
 end
 
-function smf(b::Bernoulli, x)
+function MeasureBase.smf(b::Bernoulli, x)
     p0 = densityof(b, false)
     x < zero(x) && return zero(p0)
     x ≥ one(x) && return one(p0)
@@ -58,12 +58,12 @@ function var(d::Bernoulli)
     p * (one(p) - p)
 end
 
-function invsmf(b::Bernoulli, p)
+function MeasureBase.invsmf(b::Bernoulli, p)
     p0 = densityof(b, false)
     p ≤ p0 ? 0 : 1
 end
 
-function invsmf(b::Bernoulli, a, Δp)
+function MeasureBase.invsmf(b::Bernoulli, a, Δp)
     p0 = densityof(b, false)
     if a < zero(a)
         return Δp ≤ p0 ? 0 : 1
@@ -76,5 +76,5 @@ function invsmf(b::Bernoulli, a, Δp)
     end
 end
 
-proxy(d::Bernoulli{(:p,)}) = Dists.Bernoulli(d.p)
-proxy(d::Bernoulli{(:logitp,)}) = Dists.Bernoulli(logistic(d.logitp))
+MeasureBase.proxy(d::Bernoulli{(:p,)}) = Dists.Bernoulli(d.p)
+MeasureBase.proxy(d::Bernoulli{(:logitp,)}) = Dists.Bernoulli(logistic(d.logitp))
