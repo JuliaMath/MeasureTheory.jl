@@ -282,25 +282,21 @@ end
     end
 end
 
-@testset "TransitionKernel" begin
-    κ = kernel(Dirac)
+@testset "mkernel and mbind" begin
+    κ = mkernel(Dirac)
     @test rand(κ(1.1)) == 1.1
 
-    k1 = kernel() do x
+    k1 = mkernel() do x
         Normal(x, x^2)
     end
+    @test k1(3) == Normal(3, 9)
 
-    k2 = kernel(Normal) do x
-        (μ = x, σ = x^2)
-    end
-
-    k3 = kernel(Normal; μ = identity, σ = abs2)
-
-    k4 = kernel(Normal; μ = first, σ = last) do x
-        (x, x^2)
-    end
-
-    @test k1(3) == k2(3) == k3(3) == k4(3) == Normal(3, 9)
+    f = x -> Normal(x, 2.0)
+    joint = mbind(f, Normal(), tuple)
+    @test joint == (Normal() ▷ mkernel(f, tuple))
+    xy = rand(joint)
+    @test logdensityof(joint, xy) ≈
+          logdensityof(Normal(), xy[1]) + logdensityof(Normal(xy[1], 2.0), xy[2])
 end
 
 @testset "For" begin
@@ -910,9 +906,9 @@ end
     @test invsmf(b_tricky, 1, smf(b_tricky, 1, 0)) == 0
     @test smf(Bernoulli(logitp = -50.0), 0, 1) ≈ exp(-50.0)
 
-    # 7. kernel, asparams, AsConst inverse, For over Generator, and Half symmetry check
-    @test kernel(Normal)((0.0, 1.0)) == Normal(0.0, 1.0)
-    @test kernel(Normal{(:μ,)})((μ = 2.0,)) == Normal(μ = 2.0)
+    # 7. mkernel, asparams, AsConst inverse, For over Generator, and Half symmetry check
+    @test mkernel(Normal)((μ = 0.0, σ = 1.0)) == Normal(0.0, 1.0)
+    @test mkernel(Normal{(:μ,)})((μ = 2.0,)) == Normal(μ = 2.0)
     @test TV.dimension(MeasureTheory.asparams(Normal(2.0, 3.0))) == 2
     t_bin = MeasureTheory.asparams(Binomial{(:n, :p)}, (n = 10,))
     z_bin = TV.inverse(t_bin, (n = 10, p = 0.3))

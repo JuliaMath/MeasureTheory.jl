@@ -116,7 +116,6 @@ as(args...; kwargs...) = TV.as(args...; kwargs...)
 include("consts.jl")
 include("utils.jl")
 include("const.jl")
-include("kernel.jl")
 include("combinators/for.jl")
 
 include("macros.jl")
