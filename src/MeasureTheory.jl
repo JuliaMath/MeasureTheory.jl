@@ -164,6 +164,9 @@ include("transforms/ordered.jl")
 include("parameterized.jl")
 include("parameterized/pairwise/normal_normal.jl")
 
+include("codegen/SymbolicCodegen.jl")
+export SymbolicCodegen
+
 include("symbolic/Symbolic.jl")
 export Symbolic
 
