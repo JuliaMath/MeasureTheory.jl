@@ -433,19 +433,19 @@ end
 
 @testset "Reproducibility" begin
 
-    # NOTE: The `test_broken` below are mostly because of the change to `AffinePushfwd`.
-    # For example, `Normal{(:μ,:σ)}` is now `AffinePushfwd{(:μ,:σ), Normal{()}}`.
-    # The problem is not really with these measures, but with the tests
-    # themselves.
-    #
-    # We should instead probably be doing e.g.
-    # `D = typeof(Normal(μ=0.3, σ=4.1))`
-
-    function repro(D, args, nt = NamedTuple())
+    function repro(D::Type, args, nt = NamedTuple())
         t = asparams(D{args}, nt)
         d = D(transform(t, randn(TV.dimension(t))))
         r(d) = rand(Random.MersenneTwister(1), d)
-        logdensity_def(d, r(d)) == logdensity_def(d, r(d))
+        logdensityof(d, r(d)) == logdensityof(d, r(d))
+    end
+
+    function repro(d0::AbstractMeasure, nt = NamedTuple())
+        t = asparams(d0, nt)
+        C = MeasureTheory.ConstructionBase.constructorof(typeof(d0))
+        d = C(transform(t, randn(TV.dimension(t))))
+        r(d) = rand(Random.MersenneTwister(1), d)
+        logdensityof(d, r(d)) == logdensityof(d, r(d))
     end
 
     @testset "Bernoulli" begin
@@ -468,7 +468,7 @@ end
     end
 
     @testset "Dirichlet" begin
-        @test_broken repro(Dirichlet, (:p,))
+        @test repro(Dirichlet(ones(3)))
     end
 
     @testset "Exponential" begin
@@ -492,11 +492,11 @@ end
     end
 
     @testset "Multinomial" begin
-        @test_broken repro(Multinomial, (:n, :p))
+        @test repro(Multinomial(10, fill(1 / 3, 3)), (n = 10,))
     end
 
     @testset "MvNormal" begin
-        @test_broken repro(MvNormal, (:μ,))
+        @test repro(MvNormal(μ = zeros(3)))
 
         σ = LowerTriangular(randn(3, 3))
         Σ = σ * σ'
@@ -748,11 +748,35 @@ smf_measures =
         [Bernoulli(), Bernoulli(rand()), Bernoulli(logitp = randn())]
         [Beta(0.5 + 2 * rand(), 0.5 + 2 * rand())]
         [BetaPrime(0.5 + 2 * rand(), 0.5 + 2 * rand())]
-        [Exponential(), Uniform(), Uniform(-2.0, 3.0)]
+        [
+            Exponential(),
+            Exponential(β = 2.0),
+            Exponential(logβ = 0.5),
+            Exponential(λ = 1.5),
+            Exponential(logλ = -0.3),
+            Uniform(),
+            Uniform(-2.0, 3.0),
+        ]
+        [
+            Gamma(),
+            Gamma(2.0),
+            Gamma(2.0, 1.5),
+            Gamma(k = 2.0, λ = 0.8),
+            Gamma(μ = 3.0, ϕ = 0.5),
+        ]
+        [Gumbel(), Gumbel(μ = -0.5), Gumbel(β = 1.5), Gumbel(μ = 0.5, β = 2.0)]
+        [
+            Normal(σ² = 2.25),
+            Normal(μ = 0.5, σ² = 2.25),
+            Normal(τ = 0.4),
+            Normal(μ = -0.5, τ = 0.4),
+            Normal(μ = 0.5, logσ = 0.3),
+        ]
         [Poisson(), Poisson(3.5), Poisson(logλ = 0.7)]
         [Binomial(), Binomial(8, 0.35), Binomial(n = 8, logitp = 0.4), Binomial(n = 8, probitp = -0.3)]
         # [BetaBinomial(rand(5:20), 2 * rand(), 2 * rand())]
         Cauchy.(affinepars_1d)
+        Laplace.(affinepars_1d)
         Normal.(affinepars_1d)
         StudentT.(merge.(Ref((ν = 1 + 2 * rand(),)), affinepars_1d))
     ] |> vcat

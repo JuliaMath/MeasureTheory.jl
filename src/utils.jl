@@ -71,6 +71,15 @@ end
 end
 @inline _mul_logp(k, lp) = k * lp
 
+@inline function _mul_nonneg_rate(x::Real, r::Real)
+    iszero(x) && isinf(r) ? zero(promote_type(typeof(x), typeof(r))) : x * r
+end
+@inline function _mul_nonneg_rate(x::Dual{TAG}, r::Real) where {TAG}
+    val = ForwardDiff.value(x)
+    iszero(val) && isinf(r) ? Dual{TAG}(zero(val * one(r)), ForwardDiff.partials(x) * r) : x * r
+end
+@inline _mul_nonneg_rate(x, r) = x * r
+
 @inline function _neg_inf(x)
     T = MeasureBase._logd_numtype(x)
     T <: Number ? float(T)(-Inf) : -Inf

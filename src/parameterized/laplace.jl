@@ -43,4 +43,16 @@ end
 
 Base.rand(rng::AbstractRNG, ::Type{T}, μ::Laplace) where {T} = Base.rand(rng, T, proxy(μ))
 
+function MeasureBase.smf(::Laplace{()}, x)
+    T = float(typeof(x))
+    isnan(x) && return T(NaN)
+    x < zero(x) ? T(0.5) * exp(x) : one(T) - T(0.5) * exp(-x)
+end
+
+function MeasureBase.invsmf(::Laplace{()}, p)
+    T = float(typeof(p))
+    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
+    p ≤ T(0.5) ? log(2 * p) : -log(2 * (one(T) - p))
+end
+
 distproxy(::Laplace{()}) = Dists.Laplace()

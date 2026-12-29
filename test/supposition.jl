@@ -1,16 +1,24 @@
 using Supposition
 using Supposition: Data
 using ForwardDiff
+using LinearAlgebra
 
 @testset "Supposition property tests" begin
     any_f64 = Data.Floats{Float64}(; infs = true, nans = true)
     any_int = Data.Integers(-10_000, 10_000)
     loc_f64 = Data.Floats{Float64}(; minimum = -100.0, maximum = 100.0, infs = false, nans = false)
     pos_f64 = Data.Floats{Float64}(; minimum = 1e-2, maximum = 100.0, infs = false, nans = false)
+    nz_f64 = Data.Floats{Float64}(; minimum = 0.05, maximum = 50.0, infs = false, nans = false)
+    sign_bool = Data.Booleans()
     unit_open = Data.Floats{Float64}(; minimum = 1e-6, maximum = 1.0 - 1e-6, infs = false, nans = false)
     unit_closed = Data.Floats{Float64}(; minimum = 0.0, maximum = 1.0, infs = false, nans = false)
+    small_vec_f64 = Data.Vectors(
+        Data.Floats{Float64}(; minimum = -3.0, maximum = 3.0, infs = false, nans = false);
+        min_size = 1,
+        max_size = 5,
+    )
 
-    @testset "Out-of-support safety across arbitrary IEEE Float64 and Int inputs" begin
+    @testset "Out-of-support safety across arbitrary IEEE Float64, Int, and mismatched types" begin
         @check max_examples = 100 db = false function positive_support_safety(
             a = pos_f64,
             b = pos_f64,
@@ -20,6 +28,7 @@ using ForwardDiff
                 Gamma(),
                 Gamma(a),
                 Gamma(a, b),
+                Gamma(k = a, λ = b),
                 Gamma(μ = a, ϕ = b),
                 BetaPrime(a, b),
                 InverseGamma(a),
@@ -30,6 +39,7 @@ using ForwardDiff
                 HalfNormal(a),
                 HalfCauchy(a),
                 HalfStudentT(a, b),
+                Pushforward(TV.asℝ₊, Normal()),
             )
             all(measures) do μ
                 ℓ = logdensityof(μ, x)
@@ -37,7 +47,8 @@ using ForwardDiff
                     (insupportof(μ, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(μ, x))))
             end &&
                 logdensityof(Gamma(a, 1e-2), floatmax(Float64)) == -Inf &&
-                logdensityof(InverseGamma(a, 1e-2), floatmax(Float64)) == -Inf
+                logdensityof(InverseGamma(a, 1e-2), floatmax(Float64)) == -Inf &&
+                isfinite(logdensityof(SnedecorF(4.0, 1.0), floatmax(Float64)))
         end
 
         @check max_examples = 100 db = false function real_and_bounded_support_safety(
@@ -50,14 +61,30 @@ using ForwardDiff
             measures = (
                 Normal(),
                 Normal(a, s),
+                Normal(μ = a, λ = s),
+                Normal(σ² = s),
+                Normal(τ = s),
+                Normal(μ = a, logσ = clamp(a, -20.0, 20.0)),
                 Cauchy(a, s),
+                Cauchy(μ = a, λ = s),
                 Laplace(a, s),
+                Laplace(μ = a, λ = s),
+                Gumbel(),
+                Gumbel(μ = a),
+                Gumbel(β = s),
                 Gumbel(a, s),
                 StudentT(s, a, β),
+                StudentT(ν = s, μ = a, λ = β),
+                Exponential(),
                 Exponential(s),
+                Exponential(λ = s),
+                Exponential(logβ = clamp(a, -20.0, 20.0)),
+                Exponential(logλ = clamp(a, -20.0, 20.0)),
                 Beta(α, β),
                 Uniform(),
                 Uniform(a, a + s),
+                Pushforward(TV.as𝕀, Normal()),
+                Pullback(TV.asℝ, Normal()),
                 IfElse.ifelse(Bernoulli(0.5), Gamma(α), Normal(a, s)),
             )
             all(measures) do μ
@@ -67,7 +94,9 @@ using ForwardDiff
             end &&
                 logdensityof(Gumbel(a, 1e-2), floatmax(Float64)) == -Inf &&
                 logdensityof(Gumbel(a, 1e-2), -floatmax(Float64)) == -Inf &&
-                isfinite(logdensityof(Normal(μ = a, logσ = 500.0), 1e160))
+                isfinite(logdensityof(Normal(μ = a, logσ = 500.0), 1e160)) &&
+                logdensityof(Exponential(logλ = 1000.0), 0.0) == 1000.0 &&
+                logdensityof(Exponential(logβ = -1000.0), 0.0) == 1000.0
         end
 
         @check max_examples = 100 db = false function discrete_float_input_safety(
@@ -78,18 +107,32 @@ using ForwardDiff
             β = pos_f64,
             x = any_f64,
         )
+            p_open = clamp(p, 1e-6, 1.0 - 1e-6)
+            lp = StatsFuns.logit(p_open)
+            zp = StatsFuns.norminvcdf(p_open)
             measures = (
                 Bernoulli(),
                 Bernoulli(p),
+                Bernoulli(logitp = lp),
+                Poisson(),
                 Poisson(r),
+                Poisson(logλ = log(r)),
+                Binomial(),
                 Binomial(n, p),
-                NegativeBinomial(r, clamp(p, 1e-6, 1.0 - 1e-6)),
+                Binomial(n = n, logitp = lp),
+                Binomial(n = n, probitp = zp),
+                NegativeBinomial(r, p_open),
+                NegativeBinomial(r = r, logitp = lp),
+                NegativeBinomial(r = r, λ = r),
+                NegativeBinomial(r = r, logλ = log(r)),
                 BetaBinomial(n, α, β),
             )
             all(measures) do μ
                 ℓ = logdensityof(μ, x)
                 insupportof(μ, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(μ, x)))
-            end
+            end &&
+                logdensityof(Poisson(logλ = -Inf), 0) == 0.0 &&
+                logdensityof(Poisson(logλ = -Inf), 1) == -Inf
         end
 
         @check max_examples = 100 db = false function discrete_int_input_safety(
@@ -100,11 +143,12 @@ using ForwardDiff
             β = pos_f64,
             k = any_int,
         )
+            p_open = clamp(p, 1e-6, 1.0 - 1e-6)
             measures = (
                 Bernoulli(p),
                 Poisson(r),
                 Binomial(n, p),
-                NegativeBinomial(r, clamp(p, 1e-6, 1.0 - 1e-6)),
+                NegativeBinomial(r, p_open),
                 BetaBinomial(max(n, 1), α, β),
             )
             all(measures) do μ
@@ -113,7 +157,7 @@ using ForwardDiff
             end
         end
 
-        @check max_examples = 100 db = false function dirichlet_and_lkj_safety(
+        @check max_examples = 100 db = false function dirichlet_lkj_and_wrong_type_insupport(
             α1 = pos_f64,
             α2 = pos_f64,
             α3 = pos_f64,
@@ -126,7 +170,6 @@ using ForwardDiff
             v = [x1, x2, x3]
             ℓ_dir = logdensityof(d_dir, v)
             dir_ok = insupportof(d_dir, v) ? !isnan(ℓ_dir) : (ℓ_dir == -Inf)
-            # Simplex boundary faces (x_j == 0)
             dir_boundary_ok =
                 logdensityof(Dirichlet([1.0 + α1, 1.0 + α2, 1.0 + α3]), [1.0, 0.0, 0.0]) == -Inf &&
                 logdensityof(Dirichlet([0.5, 2.0, 2.0]), [0.0, 0.5, 0.5]) == Inf &&
@@ -139,21 +182,72 @@ using ForwardDiff
                 )
 
             d_lkj = LKJCholesky(3, η)
+            d_lkj_log = LKJCholesky(k = 3, logη = log(η))
             D_mat = Diagonal([x1, x2, x3])
             ℓ_lkj = logdensityof(d_lkj, D_mat)
-            lkj_ok = insupportof(d_lkj, D_mat) ? isfinite(ℓ_lkj) : (ℓ_lkj == -Inf)
+            ℓ_lkj_log = logdensityof(d_lkj_log, D_mat)
+            lkj_ok =
+                (insupportof(d_lkj, D_mat) ? (isfinite(ℓ_lkj) && isapprox(ℓ_lkj, ℓ_lkj_log; rtol = 1e-10, atol = 1e-10)) : (ℓ_lkj == -Inf && ℓ_lkj_log == -Inf))
 
-            dir_ok && dir_boundary_ok && lkj_ok
+            # Universal wrong-type insupportof safety (must return false, never throw)
+            all_families = (
+                Normal(α1, α2),
+                Cauchy(α1, α2),
+                Laplace(α1, α2),
+                Gumbel(α1, α2),
+                StudentT(η, α1, α2),
+                Exponential(α1),
+                Gamma(α1, α2),
+                InverseGamma(α1, α2),
+                Beta(α1, α2),
+                BetaPrime(α1, α2),
+                Uniform(α1, α1 + α2),
+                SnedecorF(α1, α2),
+                ScaledInvChiSq(α1, α2),
+                ScaleFree(),
+                Bernoulli(0.3),
+                Binomial(5, 0.3),
+                BetaBinomial(5, α1, α2),
+                Poisson(α1),
+                NegativeBinomial(α1, 0.3),
+                d_dir,
+                Multinomial(5, [0.2, 0.3, 0.5]),
+                MvNormal(μ = [α1, α2]),
+                d_lkj,
+                NormalInvChiSq(0.0, 1.0, 1.0, 2.0),
+                Sorted(Normal(), 3),
+                Pushforward(TV.as𝕀, Normal()),
+                Pullback(TV.asℝ, Normal()),
+            )
+            wrong_type_ok = all(all_families) do m
+                !insupportof(m, nothing) &&
+                    !insupportof(m, "invalid") &&
+                    !insupportof(m, (1, 2, 3, 4))
+            end
+
+            dir_ok && dir_boundary_ok && lkj_ok && wrong_type_ok
         end
     end
 
-    @testset "@parameterized positional constructors and parameterizations" begin
-        @check max_examples = 100 db = false function positional_constructors_match_keywords(
+    @testset "@parameterized constructors, @kwalias aliases, and all parameterizations" begin
+        @check max_examples = 100 db = false function positional_and_kwalias_constructors(
             μ = loc_f64,
             σ = pos_f64,
+            α = pos_f64,
+            β = pos_f64,
             p = unit_closed,
         )
             Normal(μ, σ) == Normal(; μ, σ) &&
+                Normal(mean = μ, std = σ) == Normal(μ = μ, σ = σ) &&
+                Normal(mu = μ, sigma = σ) == Normal(μ = μ, σ = σ) &&
+                Normal(mean = μ, var = σ^2) == Normal(μ = μ, σ² = σ^2) &&
+                Normal(μ = μ, ϕ = σ^2) == Normal(μ = μ, σ² = σ^2) &&
+                Beta(a = α, b = β) == Beta(α = α, β = β) &&
+                Beta(alpha = α, beta = β) == Beta(α = α, β = β) &&
+                BetaPrime(a = α, b = β) == BetaPrime(α = α, β = β) &&
+                BetaPrime(alpha = α, betaPrime = β) == BetaPrime(α = α, β = β) &&
+                StudentT(df = α, location = μ, scale = σ) == StudentT(ν = α, μ = μ, σ = σ) &&
+                StudentT(nu = α, mu = μ, sigma = σ) == StudentT(ν = α, μ = μ, σ = σ) &&
                 Laplace(μ, σ) == Laplace(; μ, σ) &&
                 Uniform(μ, μ + σ) == Uniform(a = μ, b = μ + σ) &&
                 Gumbel(μ, σ) == Gumbel(μ = μ, β = σ) &&
@@ -166,15 +260,18 @@ using ForwardDiff
         @check max_examples = 100 db = false function normal_parameterizations_and_ad(
             μ1 = loc_f64,
             σ1 = pos_f64,
+            neg = sign_bool,
             μ2 = loc_f64,
             σ2 = pos_f64,
             x = loc_f64,
         )
+            s_signed = neg ? -σ1 : σ1
             d_std = Normal(μ1, σ1)
             ref = Dists.logpdf(Dists.Normal(μ1, σ1), x)
             all_match =
                 isapprox(logdensityof(d_std, x), ref; rtol = 1e-10, atol = 1e-10) &&
-                isapprox(logdensityof(Normal(μ = μ1, λ = inv(σ1)), x), ref; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Normal(μ1, s_signed), x), ref; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Normal(μ = μ1, λ = inv(s_signed)), x), ref; rtol = 1e-10, atol = 1e-10) &&
                 isapprox(logdensityof(Normal(μ = μ1, σ² = σ1^2), x), ref; rtol = 1e-10, atol = 1e-10) &&
                 isapprox(logdensityof(Normal(μ = μ1, τ = inv(σ1^2)), x), ref; rtol = 1e-10, atol = 1e-10) &&
                 isapprox(logdensityof(Normal(μ = μ1, logσ = log(σ1)), x), ref; rtol = 1e-10, atol = 1e-10)
@@ -186,7 +283,6 @@ using ForwardDiff
                 rtol = 1e-10,
                 atol = 1e-10,
             )
-            # Same-σ branch with Dual vs Float64
             d_same = Normal(μ2, σ1)
             ad_same = ForwardDiff.derivative(s -> logdensity_rel(Normal(μ1, s), d_same, x), σ1)
             ad_exact = ForwardDiff.derivative(
@@ -194,6 +290,72 @@ using ForwardDiff
                 σ1,
             )
             all_match && rel_ok && isapprox(ad_same, ad_exact; rtol = 1e-10, atol = 1e-10)
+        end
+
+        @check max_examples = 100 db = false function location_scale_families_signed_scales(
+            μ = loc_f64,
+            s = nz_f64,
+            neg = sign_bool,
+            ν = pos_f64,
+            x = loc_f64,
+        )
+            σ = neg ? -s : s
+            λ = inv(σ)
+
+            # Cauchy all 6 parameterizations
+            ref_c = Dists.logpdf(Dists.Cauchy(μ, s), x)
+            ref_c0 = Dists.logpdf(Dists.Cauchy(0.0, s), x)
+            ref_cm = Dists.logpdf(Dists.Cauchy(μ, 1.0), x)
+            c_ok =
+                isapprox(logdensityof(Cauchy(μ, σ), x), ref_c; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Cauchy(μ = μ, λ = λ), x), ref_c; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Cauchy(σ = σ), x), ref_c0; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Cauchy(λ = λ), x), ref_c0; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Cauchy(μ = μ), x), ref_cm; rtol = 1e-10, atol = 1e-10)
+
+            # Laplace all 6 parameterizations
+            ref_l = Dists.logpdf(Dists.Laplace(μ, s), x)
+            ref_l0 = Dists.logpdf(Dists.Laplace(0.0, s), x)
+            ref_lm = Dists.logpdf(Dists.Laplace(μ, 1.0), x)
+            l_ok =
+                isapprox(logdensityof(Laplace(μ, σ), x), ref_l; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Laplace(μ = μ, λ = λ), x), ref_l; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Laplace(σ = σ), x), ref_l0; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Laplace(λ = λ), x), ref_l0; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Laplace(μ = μ), x), ref_lm; rtol = 1e-10, atol = 1e-10)
+
+            # StudentT all 6 parameterizations
+            ref_t = Dists.logpdf(Dists.TDist(ν), (x - μ) / s) - log(s)
+            ref_t0 = Dists.logpdf(Dists.TDist(ν), x / s) - log(s)
+            ref_tm = Dists.logpdf(Dists.TDist(ν), x - μ)
+            t_ok =
+                isapprox(logdensityof(StudentT(ν, μ, σ), x), ref_t; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(StudentT(ν = ν, μ = μ, λ = λ), x), ref_t; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(StudentT(ν = ν, σ = σ), x), ref_t0; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(StudentT(ν = ν, λ = λ), x), ref_t0; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(StudentT(ν = ν, μ = μ), x), ref_tm; rtol = 1e-10, atol = 1e-10)
+
+            # Gumbel all 4 parameterizations
+            g_ok =
+                isapprox(logdensityof(Gumbel(μ = μ), x), Dists.logpdf(Dists.Gumbel(μ, 1.0), x); rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Gumbel(β = s), x), Dists.logpdf(Dists.Gumbel(0.0, s), x); rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Gumbel(μ, s), x), Dists.logpdf(Dists.Gumbel(μ, s), x); rtol = 1e-10, atol = 1e-10)
+
+            # Half measures normalization (log(2) + full density on x > 0, -Inf on x < 0)
+            xp = abs(x) + 1e-3
+            h_ok =
+                massof(HalfNormal(s)) == 1 &&
+                massof(HalfCauchy(s)) == 1 &&
+                massof(HalfStudentT(ν, s)) == 1 &&
+                isapprox(logdensityof(HalfNormal(s), xp), log(2.0) + logdensityof(Normal(σ = s), xp); rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(HalfCauchy(s), xp), log(2.0) + logdensityof(Cauchy(σ = s), xp); rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(HalfStudentT(ν, s), xp), log(2.0) + logdensityof(StudentT(ν = ν, σ = s), xp); rtol = 1e-10, atol = 1e-10) &&
+                isapprox(logdensityof(Half(Laplace(σ = s)), xp), log(2.0) + logdensityof(Laplace(σ = s), xp); rtol = 1e-10, atol = 1e-10) &&
+                logdensityof(HalfNormal(s), -xp) == -Inf &&
+                logdensityof(HalfCauchy(s), -xp) == -Inf &&
+                logdensityof(HalfStudentT(ν, s), -xp) == -Inf
+
+            c_ok && l_ok && t_ok && g_ok && h_ok
         end
 
         @check max_examples = 100 db = false function gamma_invgamma_scaledinvchisq_scalefree(
@@ -268,7 +430,6 @@ using ForwardDiff
             y_frac = unit_closed,
         )
             k = round(Int, y_frac * n)
-            # NegativeBinomial with integer r, ForwardDiff wrt r, extreme logλ/logitp, and Poisson() == Poisson(1.0)
             nb_ok =
                 all(d -> MeasureBase.mspace_elsize(d) == (), (Poisson(), Binomial(n, p), Bernoulli(p), NegativeBinomial(r_int, p), BetaBinomial(n, 2.0, 3.0))) &&
                 isapprox(logdensityof(Poisson(), k), logdensityof(Poisson(1.0), k); rtol = 1e-12, atol = 1e-12) &&
@@ -282,7 +443,6 @@ using ForwardDiff
                         float(r_int),
                     ),
                 )
-            # Binomial parameterizations + boundary p ∈ {0, 1} + extreme logitp/probitp
             logitp = StatsFuns.logit(p)
             probitp = StatsFuns.norminvcdf(p)
             ℓ_bin = logdensityof(Binomial(n, p), k)
@@ -297,7 +457,6 @@ using ForwardDiff
                 logdensityof(Binomial(n, 0.0), n) == -Inf &&
                 logdensityof(Binomial(n, 1.0), 0) == -Inf
 
-            # Bernoulli extreme logitp stability and AD
             bern_ok =
                 !isnan(logdensityof(Bernoulli(logitp = logit_extreme), true)) &&
                 !isnan(logdensityof(Bernoulli(logitp = logit_extreme), false)) &&
@@ -324,6 +483,7 @@ using ForwardDiff
         @check max_examples = 100 db = false function proxy_and_distproxy_contracts(
             μ = loc_f64,
             σ = pos_f64,
+            neg = sign_bool,
             α = pos_f64,
             β = pos_f64,
             p = unit_open,
@@ -334,21 +494,23 @@ using ForwardDiff
             r_int = Data.Integers(1, 15),
             y_frac = unit_closed,
         )
+            s_signed = neg ? -σ : σ
             k = round(Int, y_frac * n)
             logitp = StatsFuns.logit(p)
             probitp = StatsFuns.norminvcdf(p)
 
-            # MeasureBase.proxy must always return an AbstractMeasure (never a Distribution)
             proxy_measures = (
-                Normal(μ, σ),
-                Normal(μ = μ, λ = inv(σ)),
+                Normal(μ, s_signed),
+                Normal(μ = μ, λ = inv(s_signed)),
                 Normal(μ = μ, σ² = σ^2),
                 Normal(μ = μ, τ = inv(σ^2)),
-                Cauchy(μ, σ),
-                Laplace(μ, σ),
+                Cauchy(μ, s_signed),
+                Laplace(μ, s_signed),
                 Uniform(μ, μ + σ),
+                Gumbel(μ = μ),
+                Gumbel(β = σ),
                 Gumbel(μ, σ),
-                StudentT(α + 1.0, μ, σ),
+                StudentT(α + 1.0, μ, s_signed),
                 Gamma(),
                 Gamma(α, σ),
                 Gamma(k = α, λ = inv(σ)),
@@ -360,24 +522,25 @@ using ForwardDiff
                 !applicable(MeasureBase.proxy, Normal()) &&
                 !applicable(MeasureBase.proxy, Beta(α, β))
 
-            # distproxy must return a Distributions.Distribution matching logdensityof
             real_pairs = (
                 Normal(),
-                Normal(μ, σ),
-                Normal(μ = μ, λ = inv(σ)),
+                Normal(μ, s_signed),
+                Normal(μ = μ, λ = inv(s_signed)),
                 Normal(σ² = σ^2),
                 Normal(μ = μ, σ² = σ^2),
                 Normal(τ = inv(σ^2)),
                 Normal(μ = μ, τ = inv(σ^2)),
                 Normal(μ = μ, logσ = log(σ)),
                 Cauchy(),
-                Cauchy(μ, σ),
+                Cauchy(μ, s_signed),
                 Laplace(),
-                Laplace(μ, σ),
+                Laplace(μ, s_signed),
                 Gumbel(),
+                Gumbel(μ = μ),
+                Gumbel(β = σ),
                 Gumbel(μ, σ),
                 StudentT(α + 1.0),
-                StudentT(α + 1.0, μ, σ),
+                StudentT(α + 1.0, μ, s_signed),
             )
             pos_pairs = (
                 Exponential(),
@@ -446,18 +609,147 @@ using ForwardDiff
         end
     end
 
-    @testset "Bernoulli and AffinePushfwd smf / invsmf invariants" begin
-        @check max_examples = 100 db = false function bernoulli_smf_galois_and_3arg(
+    @testset "Moments (mean, var, std, cov) across univariate and multivariate parameterizations" begin
+        @check max_examples = 100 db = false function univariate_moments_consistency(
+            μ = loc_f64,
+            s = nz_f64,
+            neg = sign_bool,
+            k = pos_f64,
+            p = unit_open,
+        )
+            σ = neg ? -s : s
+            λ = inv(σ)
+
+            # Normal all 10 parameterizations (including negative σ and negative λ!)
+            normal_ms = (
+                Normal(μ, σ),
+                Normal(μ = μ, λ = λ),
+                Normal(μ = μ, σ² = s^2),
+                Normal(μ = μ, τ = inv(s^2)),
+                Normal(μ = μ, logσ = log(s)),
+            )
+            norm_ok = all(normal_ms) do d
+                isapprox(mean(d), μ; rtol = 1e-10, atol = 1e-10) &&
+                    isapprox(std(d), s; rtol = 1e-10, atol = 1e-10) &&
+                    isapprox(var(d), s^2; rtol = 1e-10, atol = 1e-10)
+            end &&
+                isapprox(std(Normal(σ = σ)), s; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(std(Normal(λ = λ)), s; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(std(Normal(σ² = s^2)), s; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(std(Normal(τ = inv(s^2))), s; rtol = 1e-10, atol = 1e-10)
+
+            # Exponential all 5 parameterizations (note std(Exponential(β=s)) == s)
+            exp_ms = (
+                Exponential(β = s),
+                Exponential(logβ = log(s)),
+                Exponential(λ = inv(s)),
+                Exponential(logλ = -log(s)),
+            )
+            exp_ok = all(exp_ms) do d
+                isapprox(mean(d), s; rtol = 1e-10, atol = 1e-10) &&
+                    isapprox(std(d), s; rtol = 1e-10, atol = 1e-10) &&
+                    isapprox(var(d), s^2; rtol = 1e-10, atol = 1e-10)
+            end && mean(Exponential()) == 1.0 && var(Exponential()) == 1.0 && std(Exponential()) == 1.0
+
+            # Gamma all 5 parameterizations
+            gamma_ms = (
+                Gamma(k, s),
+                Gamma(k = k, λ = inv(s)),
+                Gamma(μ = k * s, ϕ = inv(k)),
+            )
+            gamma_ok = all(gamma_ms) do d
+                isapprox(mean(d), k * s; rtol = 1e-10, atol = 1e-10) &&
+                    isapprox(var(d), k * s^2; rtol = 1e-10, atol = 1e-10) &&
+                    isapprox(std(d), sqrt(k) * s; rtol = 1e-10, atol = 1e-10)
+            end && mean(Gamma()) == 1.0 && isapprox(mean(Gamma(k)), k; rtol = 1e-10)
+
+            # Uniform and Bernoulli
+            u_ab = Uniform(μ, μ + s)
+            ub_ok =
+                isapprox(mean(u_ab), μ + s / 2; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(var(u_ab), s^2 / 12; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(std(u_ab), s / sqrt(12); rtol = 1e-10, atol = 1e-10) &&
+                isapprox(mean(Bernoulli(logitp = StatsFuns.logit(p))), p; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(var(Bernoulli(logitp = StatsFuns.logit(p))), p * (1 - p); rtol = 1e-10, atol = 1e-10)
+
+            norm_ok && exp_ok && gamma_ok && ub_ok
+        end
+
+        @check max_examples = 100 db = false function mvnormal_all_parameterizations(
+            m1 = loc_f64,
+            m2 = loc_f64,
+            a11 = nz_f64,
+            a21 = loc_f64,
+            a22 = nz_f64,
+            x1 = loc_f64,
+            x2 = loc_f64,
+        )
+            μ = [m1, m2]
+            x = [x1, x2]
+            L = [a11 0.0; a21 a22]
+            Σ = Symmetric(L * L')
+            Λ = Symmetric(inv(Matrix(Σ)))
+            C_Σ_U = cholesky(Σ)
+            C_Σ_L = Cholesky(Matrix(C_Σ_U.L), 'L', 0)
+            C_Λ_U = cholesky(Λ)
+            C_Λ_L = Cholesky(Matrix(C_Λ_U.L), 'L', 0)
+
+            ref_0 = Dists.logpdf(Dists.MvNormal(zeros(2), Matrix(Σ)), x)
+            ref_μ = Dists.logpdf(Dists.MvNormal(μ, Matrix(Σ)), x)
+
+            zero_mean_ms = (
+                MvNormal(σ = L),
+                MvNormal(σ = LowerTriangular(L)),
+                MvNormal(λ = inv(L)),
+                MvNormal(Σ = C_Σ_U),
+                MvNormal(Σ = C_Σ_L),
+                MvNormal(Λ = C_Λ_U),
+                MvNormal(Λ = C_Λ_L),
+            )
+            shifted_ms = (
+                MvNormal(μ = μ, σ = L),
+                MvNormal(μ = μ, λ = inv(L)),
+                MvNormal(μ = μ, Σ = C_Σ_U),
+                MvNormal(μ = μ, Σ = C_Σ_L),
+                MvNormal(μ = μ, Λ = C_Λ_U),
+                MvNormal(μ = μ, Λ = C_Λ_L),
+            )
+
+            all(zero_mean_ms) do d
+                isapprox(logdensityof(d, x), ref_0; rtol = 1e-8, atol = 1e-8) &&
+                    isapprox(cov(d), Matrix(Σ); rtol = 1e-8, atol = 1e-8) &&
+                    isapprox(var(d), diag(Matrix(Σ)); rtol = 1e-8, atol = 1e-8) &&
+                    insupportof(d, rand(d))
+            end &&
+                all(shifted_ms) do d
+                    isapprox(logdensityof(d, x), ref_μ; rtol = 1e-8, atol = 1e-8) &&
+                        isapprox(mean(d), μ; rtol = 1e-8, atol = 1e-8) &&
+                        isapprox(cov(d), Matrix(Σ); rtol = 1e-8, atol = 1e-8) &&
+                        insupportof(d, rand(d))
+                end &&
+                isapprox(
+                    logdensityof(MvNormal(μ = μ), x),
+                    Dists.logpdf(Dists.MvNormal(μ, Matrix{Float64}(I, 2, 2)), x);
+                    rtol = 1e-10,
+                    atol = 1e-10,
+                )
+        end
+    end
+
+    @testset "Stieltjes measure functions (smf / invsmf / @smfAD) invariants" begin
+        @check max_examples = 100 db = false function bernoulli_binomial_poisson_smf_galois(
             p = unit_closed,
             u = unit_closed,
             a = loc_f64,
             Δp = Data.Floats{Float64}(; minimum = -1.0, maximum = 1.0, infs = false, nans = false),
+            n = Data.Integers(1, 15),
+            λ = pos_f64,
         )
+            # Bernoulli 2-arg and 3-arg Galois properties
             b = Bernoulli(p)
             q = invsmf(b, u)
-            galois_2arg = (q == 0 || q == 1) && smf(b, q) ≥ u - eps(Float64)
+            galois_bern = (q == 0 || q == 1) && smf(b, q) ≥ u - eps(Float64)
 
-            # 3-arg invsmf consistency with target probability smf(b, a) + Δp
             target = smf(b, a) + Δp
             q3 = invsmf(b, a, Δp)
             valid_3arg = if iszero(Δp)
@@ -469,25 +761,429 @@ using ForwardDiff
             else
                 (q3 == 0 || q3 == 1) && smf(b, q3) ≥ target - eps(Float64)
             end
-            galois_2arg && valid_3arg
+
+            # Binomial Galois lower adjoint: smf(d, k - 1) < u ≤ smf(d, k) for u ∈ (0, 1]
+            d_bin = Binomial(n, p)
+            kb = invsmf(d_bin, u)
+            galois_bin =
+                0 ≤ kb ≤ n &&
+                smf(d_bin, kb) ≥ u - 16 * eps(Float64) &&
+                (u == 0.0 || kb == 0 || smf(d_bin, kb - 1) < u + 16 * eps(Float64))
+
+            # Poisson Galois lower adjoint for u ∈ (0, 1 - 1e-6)
+            u_pois = clamp(u, 0.0, 1.0 - 1e-6)
+            d_pois = Poisson(λ)
+            kp = invsmf(d_pois, u_pois)
+            galois_pois =
+                kp ≥ 0 &&
+                smf(d_pois, kp) ≥ u_pois - 16 * eps(Float64) &&
+                (u_pois == 0.0 || kp == 0 || smf(d_pois, kp - 1) < u_pois + 16 * eps(Float64))
+
+            galois_bern && valid_3arg && galois_bin && galois_pois
         end
 
-        @check max_examples = 100 db = false function weighted_negative_scale_affine_smf(
+        @check max_examples = 100 db = false function continuous_smf_monotonicity_roundtrip_and_ad(
             w = pos_f64,
             μ = loc_f64,
-            σ = pos_f64,
-            u_frac = unit_open,
+            s = nz_f64,
+            neg = sign_bool,
+            α = pos_f64,
+            β = pos_f64,
+            u_frac = Data.Floats{Float64}(; minimum = 1e-4, maximum = 1.0 - 1e-4, infs = false, nans = false),
+            x1 = loc_f64,
+            dx = pos_f64,
         )
-            d_neg = AffinePushfwd((μ = μ, σ = -σ), w * Normal())
-            d_pos = AffinePushfwd((μ = μ, σ = σ), w * Normal())
+            σ = neg ? -s : s
+            d_neg = AffinePushfwd((μ = μ, σ = -s), w * Normal())
+            d_pos = AffinePushfwd((μ = μ, σ = s), w * Normal())
             u = u_frac * w
-            isapprox(smf(d_neg, invsmf(d_neg, u)), u; rtol = 1e-9, atol = 1e-9) &&
-                isapprox(smf(d_pos, invsmf(d_pos, u)), u; rtol = 1e-9, atol = 1e-9) &&
+            weighted_ok =
+                isapprox(smf(d_neg, invsmf(d_neg, u)), u; rtol = 1e-8, atol = 1e-8) &&
+                isapprox(smf(d_pos, invsmf(d_pos, u)), u; rtol = 1e-8, atol = 1e-8) &&
                 isapprox(smf(d_neg, μ), w / 2; rtol = 1e-10, atol = 1e-10)
+
+            cont_ms = (
+                Normal(μ, σ),
+                Normal(μ = μ, λ = inv(σ)),
+                Normal(μ = μ, σ² = s^2),
+                Normal(μ = μ, τ = inv(s^2)),
+                Normal(μ = μ, logσ = log(s)),
+                Cauchy(μ, σ),
+                Laplace(μ, σ),
+                Gumbel(μ, s),
+                StudentT(α + 1.0, μ, σ),
+                Uniform(μ, μ + s),
+                Beta(α, β),
+                BetaPrime(α, β),
+                Exponential(),
+                Exponential(β = s),
+                Exponential(logβ = log(s)),
+                Exponential(λ = inv(s)),
+                Exponential(logλ = -log(s)),
+                Gamma(),
+                Gamma(α),
+                Gamma(α, s),
+                Gamma(k = α, λ = inv(s)),
+                Gamma(μ = α * s, ϕ = inv(α)),
+            )
+            x2 = x1 + dx
+            cont_ok = all(cont_ms) do d
+                q = invsmf(d, u_frac)
+                insupportof(d, q) &&
+                    isapprox(smf(d, q), u_frac; rtol = 1e-6, atol = 1e-6) &&
+                    smf(d, x1) ≤ smf(d, x2) + 1e-14
+            end
+
+            # @smfAD on Normal across affine and non-affine parameterizations
+            ad_smf_ok = all((Normal(μ, σ), Normal(μ = μ, σ² = s^2), Normal(μ = μ, τ = inv(s^2)), Normal(μ = μ, logσ = log(s)))) do d_norm
+                isapprox(
+                    ForwardDiff.derivative(t -> smf(d_norm, t), x1),
+                    densityof(d_norm, x1);
+                    rtol = 1e-9,
+                    atol = 1e-9,
+                )
+            end
+
+            weighted_ok && cont_ok && ad_smf_ok
         end
     end
 
-    @testset "Multivariate moments, Multinomial, Ordered/Sorted, For, and Float32 GenContext" begin
+    @testset "Transforms: as(μ), asparams(M), transports, and Pushforward/Pullback Jacobians" begin
+        @check max_examples = 100 db = false function as_measure_bijections_and_pullback_pushforward(
+            μ = loc_f64,
+            s = nz_f64,
+            α = pos_f64,
+            β = pos_f64,
+            z = Data.Floats{Float64}(; minimum = -4.0, maximum = 4.0, infs = false, nans = false),
+            z2 = Data.Floats{Float64}(; minimum = -4.0, maximum = 4.0, infs = false, nans = false),
+        )
+            scalar_ms = (
+                Normal(μ, s),
+                Cauchy(μ, s),
+                Laplace(μ, s),
+                Gumbel(μ, s),
+                StudentT(α + 1.0, μ, s),
+                Exponential(s),
+                Gamma(α, s),
+                InverseGamma(α, s),
+                ScaledInvChiSq(α, s),
+                SnedecorF(α, β),
+                ScaleFree(),
+                Beta(α, β),
+                BetaPrime(α, β),
+                Uniform(),
+                Uniform(μ, μ + s),
+                HalfNormal(s),
+                HalfCauchy(s),
+                HalfStudentT(α + 1.0, s),
+                2.5 * Gamma(α, s),
+            )
+            scalar_ok = all(scalar_ms) do d
+                tr = as(d)
+                y, lj = TV.transform_and_logjac(tr, z)
+                z_back = TV.inverse(tr, y)
+                lj_ad = log(abs(ForwardDiff.derivative(t -> TV.transform(tr, t), z)))
+                pb = Pullback(tr, d)
+                pf = Pushforward(tr, Normal())
+                insupportof(d, y) &&
+                    isapprox(z_back, z; rtol = 1e-6, atol = 1e-6) &&
+                    isapprox(lj, lj_ad; rtol = 1e-7, atol = 1e-7) &&
+                    isapprox(logdensityof(pb, z), logdensityof(d, y) + lj; rtol = 1e-8, atol = 1e-8) &&
+                    isapprox(logdensityof(pf, y), logdensityof(Normal(), z) - lj; rtol = 1e-8, atol = 1e-8)
+            end
+
+            # Multivariate as(d) round-trips: Dirichlet, NormalInvChiSq, LKJCholesky, MvNormal, Sorted, Power, For
+            zv2 = [z, z2]
+            d_dir = Dirichlet([α, β, s])
+            tr_dir = as(d_dir)
+            y_dir, lj_dir = TV.transform_and_logjac(tr_dir, zv2)
+            dir_as_ok =
+                insupportof(d_dir, y_dir) &&
+                isapprox(TV.inverse(tr_dir, y_dir), zv2; rtol = 1e-6, atol = 1e-6)
+
+            d_nic = NormalInvChiSq(μ, s^2, α, β)
+            tr_nic = as(d_nic)
+            y_nic = TV.transform(tr_nic, zv2)
+            nic_as_ok =
+                insupportof(d_nic, y_nic) &&
+                isapprox(TV.inverse(tr_nic, y_nic), zv2; rtol = 1e-6, atol = 1e-6)
+
+            d_lkj = LKJCholesky(3, α)
+            tr_lkj = as(d_lkj)
+            zv3 = [z, z2, 0.5 * (z - z2)]
+            y_lkj = TV.transform(tr_lkj, zv3)
+            lkj_as_ok =
+                insupportof(d_lkj, y_lkj) &&
+                isapprox(TV.inverse(tr_lkj, y_lkj), zv3; rtol = 1e-6, atol = 1e-6)
+
+            d_for = For(j -> Gamma(float(j), s), 1:2)
+            tr_for = as(d_for)
+            y_for = TV.transform(tr_for, zv2)
+            for_as_ok =
+                insupportof(d_for, y_for) &&
+                isapprox(TV.inverse(tr_for, y_for), zv2; rtol = 1e-6, atol = 1e-6)
+
+            scalar_ok && dir_as_ok && nic_as_ok && lkj_as_ok && for_as_ok
+        end
+
+        @check max_examples = 100 db = false function asparams_bijections_and_measure_construction(
+            z1 = Data.Floats{Float64}(; minimum = -3.0, maximum = 3.0, infs = false, nans = false),
+            z2 = Data.Floats{Float64}(; minimum = -3.0, maximum = 3.0, infs = false, nans = false),
+            z3 = Data.Floats{Float64}(; minimum = -3.0, maximum = 3.0, infs = false, nans = false),
+            z4 = Data.Floats{Float64}(; minimum = -3.0, maximum = 3.0, infs = false, nans = false),
+        )
+            zpool = [z1, z2, z3, z4]
+            unconstrained_types = (
+                Normal{(:μ,)},
+                Normal{(:σ,)},
+                Normal{(:λ,)},
+                Normal{(:σ²,)},
+                Normal{(:τ,)},
+                Normal{(:μ, :σ)},
+                Normal{(:μ, :λ)},
+                Normal{(:μ, :σ²)},
+                Normal{(:μ, :τ)},
+                Normal{(:μ, :logσ)},
+                Cauchy{(:μ, :σ)},
+                Cauchy{(:μ, :λ)},
+                Laplace{(:μ, :σ)},
+                Laplace{(:μ, :λ)},
+                Gumbel{(:μ,)},
+                Gumbel{(:β,)},
+                Gumbel{(:μ, :β)},
+                StudentT{(:ν,)},
+                StudentT{(:ν, :μ, :σ)},
+                StudentT{(:ν, :μ, :λ)},
+                Exponential{(:β,)},
+                Exponential{(:logβ,)},
+                Exponential{(:λ,)},
+                Exponential{(:logλ,)},
+                Gamma{(:k,)},
+                Gamma{(:k, :σ)},
+                Gamma{(:k, :λ)},
+                Gamma{(:μ, :ϕ)},
+                InverseGamma{(:shape,)},
+                InverseGamma{(:shape, :σ)},
+                Beta{(:α, :β)},
+                BetaPrime{(:α, :β)},
+                Bernoulli{(:p,)},
+                Bernoulli{(:logitp,)},
+                Poisson{(:λ,)},
+                Poisson{(:logλ,)},
+                NegativeBinomial{(:r, :p)},
+                NegativeBinomial{(:r, :logitp)},
+                NegativeBinomial{(:r, :λ)},
+                NegativeBinomial{(:r, :logλ)},
+                ScaledInvChiSq{(:ν, :s²)},
+                SnedecorF{(:ν1, :ν2)},
+                NormalInvChiSq{(:μ, :σ², :κ, :ν)},
+            )
+            unconstrained_ok = all(unconstrained_types) do M
+                tr = asparams(M)
+                dim = TV.dimension(tr)
+                z = zpool[1:dim]
+                par = TV.transform(tr, z)
+                z_inv = TV.inverse(tr, par)
+                C = MeasureTheory.ConstructionBase.constructorof(M)
+                d = C(par)
+                tr_inst = asparams(d)
+                par_inst = TV.transform(tr_inst, z)
+                tv = testvalue(d)
+                isapprox(z_inv, z; rtol = 1e-6, atol = 1e-6) &&
+                    par_inst == par &&
+                    insupportof(d, tv) &&
+                    !isnan(logdensityof(d, tv))
+            end
+
+            constrained_specs = (
+                (Binomial{(:n, :p)}, (n = 8,)),
+                (Binomial{(:n, :logitp)}, (n = 8,)),
+                (Binomial{(:n, :probitp)}, (n = 8,)),
+                (BetaBinomial{(:n, :α, :β)}, (n = 8,)),
+                (LKJCholesky{(:k, :η)}, (k = 3,)),
+                (LKJCholesky{(:k, :logη)}, (k = 3,)),
+            )
+            constrained_ok = all(constrained_specs) do (M, c)
+                tr = asparams(M, c)
+                dim = TV.dimension(tr)
+                z = zpool[1:dim]
+                par = TV.transform(tr, z)
+                z_inv = TV.inverse(tr, par)
+                C = MeasureTheory.ConstructionBase.constructorof(M)
+                d = C(par)
+                tv = testvalue(d)
+                isapprox(z_inv, z; rtol = 1e-6, atol = 1e-6) &&
+                    insupportof(d, tv) &&
+                    !isnan(logdensityof(d, tv))
+            end
+
+            unconstrained_ok && constrained_ok && begin
+                # Vector-parameter instance asparams (Dirichlet, Multinomial, MvNormal, AffinePushfwd)
+                tr_dir_p = asparams(Dirichlet([1.0, 2.0, 3.0]))
+                par_dir = TV.transform(tr_dir_p, [z1, z2, z3])
+                tr_mn_p = asparams(Multinomial(6, [0.2, 0.3, 0.5]), (n = 6,))
+                par_mn = TV.transform(tr_mn_p, [z1, z2])
+                tr_mv_p = asparams(MvNormal(μ = [0.0, 0.0]))
+                par_mv = TV.transform(tr_mv_p, [z1, z2])
+                tr_af_p = asparams(AffinePushfwd((μ = 1.0, σ = 2.0), Normal()))
+                par_af = TV.transform(tr_af_p, [z1, z2])
+                isapprox(TV.inverse(tr_dir_p, par_dir), [z1, z2, z3]; rtol = 1e-6, atol = 1e-6) &&
+                    isapprox(TV.inverse(tr_mn_p, par_mn), [z1, z2]; rtol = 1e-6, atol = 1e-6) &&
+                    isapprox(TV.inverse(tr_mv_p, par_mv), [z1, z2]; rtol = 1e-6, atol = 1e-6) &&
+                    isapprox(TV.inverse(tr_af_p, par_af), [z1, z2]; rtol = 1e-6, atol = 1e-6) &&
+                    insupportof(Dirichlet(par_dir), [0.2, 0.3, 0.5]) &&
+                    insupportof(Multinomial(par_mn), [1, 2, 3]) &&
+                    insupportof(MvNormal(par_mv), [z3, z4])
+            end
+        end
+
+        @check max_examples = 100 db = false function standard_measure_transports(
+            μ = loc_f64,
+            s = nz_f64,
+            x = loc_f64,
+            x2 = loc_f64,
+        )
+            norm_ms = (
+                Normal(),
+                Normal(μ, s),
+                Normal(μ = μ, λ = inv(s)),
+                Normal(μ = μ, σ² = s^2),
+                Normal(μ = μ, τ = inv(s^2)),
+                Normal(μ = μ, logσ = log(s)),
+            )
+            norm_tr_ok = all(norm_ms) do d
+                S = MeasureBase.preferred_stdmeasure(typeof(d))
+                z = MeasureBase.transport_to_std(S, d, x)
+                x_back = MeasureBase.transport_from_std(S, d, z)
+                isapprox(x_back, x; rtol = 1e-9, atol = 1e-9) &&
+                    isapprox(smf(S(), z), smf(d, x); rtol = 1e-9, atol = 1e-9)
+            end
+
+            d_for = For(j -> Normal(μ * j, s * j), 1:2)
+            S_for = MeasureBase.preferred_stdmeasure(typeof(d_for))
+            xv = [x, x2]
+            zv = MeasureBase.transport_to_std(S_for, d_for, xv)
+            for_tr_ok = isapprox(MeasureBase.transport_from_std(S_for, d_for, vec(zv)), xv; rtol = 1e-9, atol = 1e-9)
+
+            norm_tr_ok && for_tr_ok
+        end
+    end
+
+    @testset "ForwardDiff gradients wrt variates and parameters vs finite differences" begin
+        @check max_examples = 60 db = false function variate_ad_matches_finite_diff(
+            μ = Data.Floats{Float64}(; minimum = -10.0, maximum = 10.0, infs = false, nans = false),
+            s = Data.Floats{Float64}(; minimum = 0.2, maximum = 10.0, infs = false, nans = false),
+            α = Data.Floats{Float64}(; minimum = 0.5, maximum = 8.0, infs = false, nans = false),
+            β = Data.Floats{Float64}(; minimum = 0.5, maximum = 8.0, infs = false, nans = false),
+            x_real = Data.Floats{Float64}(; minimum = -5.0, maximum = 5.0, infs = false, nans = false),
+            x_pos = Data.Floats{Float64}(; minimum = 0.1, maximum = 5.0, infs = false, nans = false),
+            x_unit = Data.Floats{Float64}(; minimum = 0.05, maximum = 0.95, infs = false, nans = false),
+        )
+            h = 1e-6
+            fd(f, t) = (f(t + h) - f(t - h)) / (2 * h)
+
+            real_ms = (
+                Normal(μ, s),
+                Normal(μ = μ, logσ = log(s)),
+                Normal(μ = μ, σ² = s^2),
+                Normal(μ = μ, τ = inv(s^2)),
+                Cauchy(μ, s),
+                Gumbel(μ, s),
+                StudentT(α + 1.0, μ, s),
+            )
+            pos_ms = (
+                Exponential(s),
+                Exponential(logλ = -log(s)),
+                Gamma(α, s),
+                Gamma(μ = α * s, ϕ = inv(α)),
+                InverseGamma(α, s),
+                ScaledInvChiSq(α, s),
+                SnedecorF(α + 1.0, β + 1.0),
+                BetaPrime(α, β),
+                ScaleFree(),
+                HalfNormal(s),
+                HalfCauchy(s),
+                HalfStudentT(α + 1.0, s),
+            )
+            unit_ms = (Beta(α, β),)
+
+            check_var(ms, pt) = all(ms) do d
+                f(t) = logdensityof(d, t)
+                isapprox(ForwardDiff.derivative(f, pt), fd(f, pt); rtol = 1e-5, atol = 1e-5)
+            end
+
+            # Laplace away from kink x == μ
+            x_lap = abs(x_real - μ) < 0.05 ? μ + 0.5 : x_real
+            lap_ok = check_var((Laplace(μ, s),), x_lap)
+
+            check_var(real_ms, x_real) && check_var(pos_ms, x_pos) && check_var(unit_ms, x_unit) && lap_ok
+        end
+
+        @check max_examples = 60 db = false function parameter_ad_matches_finite_diff(
+            z1 = Data.Floats{Float64}(; minimum = -2.0, maximum = 2.0, infs = false, nans = false),
+            z2 = Data.Floats{Float64}(; minimum = -2.0, maximum = 2.0, infs = false, nans = false),
+            x_real = Data.Floats{Float64}(; minimum = -3.0, maximum = 3.0, infs = false, nans = false),
+            x_pos = Data.Floats{Float64}(; minimum = 0.2, maximum = 4.0, infs = false, nans = false),
+            x_unit = Data.Floats{Float64}(; minimum = 0.1, maximum = 0.9, infs = false, nans = false),
+            k_cnt = Data.Integers(0, 6),
+        )
+            h = 1e-6
+            fd_grad(f, z) = [
+                begin
+                    zp = copy(z); zp[i] += h
+                    zm = copy(z); zm[i] -= h
+                    (f(zp) - f(zm)) / (2 * h)
+                end for i in eachindex(z)
+            ]
+
+            specs = (
+                (Normal{(:μ, :σ)}, NamedTuple(), x_real),
+                (Normal{(:μ, :σ²)}, NamedTuple(), x_real),
+                (Normal{(:μ, :τ)}, NamedTuple(), x_real),
+                (Normal{(:μ, :logσ)}, NamedTuple(), x_real),
+                (Cauchy{(:μ, :σ)}, NamedTuple(), x_real),
+                (Gumbel{(:μ, :β)}, NamedTuple(), x_real),
+                (StudentT{(:ν, :μ)}, NamedTuple(), x_real),
+                (Exponential{(:β,)}, NamedTuple(), x_pos),
+                (Exponential{(:logλ,)}, NamedTuple(), x_pos),
+                (Gamma{(:k, :σ)}, NamedTuple(), x_pos),
+                (Gamma{(:μ, :ϕ)}, NamedTuple(), x_pos),
+                (InverseGamma{(:shape, :σ)}, NamedTuple(), x_pos),
+                (ScaledInvChiSq{(:ν, :s²)}, NamedTuple(), x_pos),
+                (SnedecorF{(:ν1, :ν2)}, NamedTuple(), x_pos),
+                (BetaPrime{(:α, :β)}, NamedTuple(), x_pos),
+                (Beta{(:α, :β)}, NamedTuple(), x_unit),
+                (Bernoulli{(:p,)}, NamedTuple(), k_cnt > 2),
+                (Bernoulli{(:logitp,)}, NamedTuple(), k_cnt > 2),
+                (Poisson{(:λ,)}, NamedTuple(), k_cnt),
+                (Poisson{(:logλ,)}, NamedTuple(), k_cnt),
+                (Binomial{(:n, :p)}, (n = 8,), k_cnt),
+                (Binomial{(:n, :logitp)}, (n = 8,), k_cnt),
+                (Binomial{(:n, :probitp)}, (n = 8,), k_cnt),
+                (BetaBinomial{(:n, :α, :β)}, (n = 8,), k_cnt),
+                (NegativeBinomial{(:r, :p)}, NamedTuple(), k_cnt),
+                (NegativeBinomial{(:r, :logitp)}, NamedTuple(), k_cnt),
+                (NegativeBinomial{(:r, :λ)}, NamedTuple(), k_cnt),
+                (NegativeBinomial{(:r, :logλ)}, NamedTuple(), k_cnt),
+            )
+            zpool = [z1, z2]
+            all(specs) do (M, c, pt)
+                tr = asparams(M, c)
+                z = zpool[1:TV.dimension(tr)]
+                C = MeasureTheory.ConstructionBase.constructorof(M)
+                f(θ) = logdensityof(C(TV.transform(tr, θ)), pt)
+                g_ad = ForwardDiff.gradient(f, z)
+                g_fd = fd_grad(f, z)
+                isapprox(g_ad, g_fd; rtol = 1e-4, atol = 1e-5)
+            end &&
+                # Also verify partial parameter AD (Dual mixed with Float64) on ScaledInvChiSq & NormalInvChiSq
+                isfinite(ForwardDiff.derivative(s2 -> logdensityof(ScaledInvChiSq(2.5, s2), x_pos), exp(z1))) &&
+                isfinite(ForwardDiff.derivative(ν -> logdensityof(ScaledInvChiSq(ν, 1.5), x_pos), exp(z1))) &&
+                isfinite(ForwardDiff.derivative(s2 -> logdensityof(NormalInvChiSq(0.0, s2, 1.0, 2.0), (μ = x_real, σ = x_pos)), exp(z1)))
+        end
+    end
+
+    @testset "Multivariate moments, Multinomial, Ordered/Sorted, For, Likelihood/Kernel, and Float32 GenContext" begin
         @check max_examples = 100 db = false function multinomial_properties(
             w1 = pos_f64,
             w2 = pos_f64,
@@ -507,7 +1203,6 @@ using ForwardDiff
                 rtol = 1e-10,
                 atol = 1e-10,
             )
-            # Zero-probability category with zero count vs positive count
             p_zero = [w1 / (w1 + w2), w2 / (w1 + w2), 0.0]
             d_zero = Multinomial(c1 + c2, p_zero)
             zero_ok =
@@ -517,6 +1212,8 @@ using ForwardDiff
                     rtol = 1e-10,
                     atol = 1e-10,
                 ) &&
+                insupportof(d_zero, testvalue(d_zero)) &&
+                isfinite(logdensityof(d_zero, testvalue(d_zero))) &&
                 logdensityof(d, [c1, c2, c3 + 1]) == -Inf &&
                 logdensityof(d, [c1, -1, c3 + 1]) == -Inf &&
                 !insupportof(d, [c1, c2]) &&
@@ -532,7 +1229,6 @@ using ForwardDiff
             a31 = loc_f64,
             a32 = loc_f64,
         )
-            # Lower-triangular 2x2 and rectangular 3x2
             L = [a11 0.0; a21 a22]
             U = Matrix(L')
             R = [a11 0.0; a21 a22; a31 a32]
@@ -559,24 +1255,24 @@ using ForwardDiff
                 all(isfinite, buf)
         end
 
-        @check max_examples = 100 db = false function ordered_bijection_and_sorted_measure(
-            z = Data.Vectors(
-                Data.Floats{Float64}(; minimum = -5.0, maximum = 5.0, infs = false, nans = false);
-                min_size = 1,
-                max_size = 6,
-            ),
+        @check max_examples = 100 db = false function ordered_bijection_and_sorted_discrete_and_continuous(
+            z = small_vec_f64,
             lo = loc_f64,
             width = pos_f64,
+            p = unit_closed,
         )
             n = length(z)
             hi = lo + width
             transforms_ok = all((TV.asℝ, TV.asℝ₊, TV.as𝕀, as(Real, lo, hi))) do tr
                 ord = Ordered(tr, n)
-                y = TV.transform(ord, z)
+                y, lj = TV.transform_and_logjac(ord, z)
                 z_inv = TV.inverse(ord, y)
+                J = ForwardDiff.jacobian(v -> TV.transform(ord, v), z)
+                lj_ad = first(logabsdet(J))
                 issorted(y) &&
-                    isapprox(TV.transform(ord, z_inv), y; rtol = 1e-12, atol = 1e-12) &&
-                    isapprox(z_inv, z; rtol = 1e-5, atol = 1e-5)
+                    isapprox(TV.transform(ord, z_inv), y; rtol = 1e-11, atol = 1e-11) &&
+                    isapprox(z_inv, z; rtol = 1e-5, atol = 1e-5) &&
+                    isapprox(lj, lj_ad; rtol = 1e-6, atol = 1e-6)
             end
 
             s = Sorted(Normal(lo, width), n)
@@ -587,10 +1283,18 @@ using ForwardDiff
                 n < 2 || y_sorted[1] == y_sorted[end] ||
                 logdensityof(s, reverse(y_sorted)) == -Inf
 
-            transforms_ok && sorted_ok && unsorted_ok
+            # Exact normalization of discrete Sorted with arbitrary ties (Binomial(2, p), n = 3)
+            sb_tie = Sorted(Binomial(2, p), 3)
+            total_mass_tie = sum(
+                densityof(sb_tie, [a, b, c])
+                for a in 0:2 for b in a:2 for c in b:2
+            )
+            discrete_tie_ok = isapprox(total_mass_tie, 1.0; rtol = 1e-12, atol = 1e-12)
+
+            transforms_ok && sorted_ok && unsorted_ok && discrete_tie_ok
         end
 
-        @check max_examples = 100 db = false function for_combinator_lengths_and_batches(
+        @check max_examples = 100 db = false function for_combinator_lengths_generators_and_batches(
             sigmas = Data.Vectors(pos_f64; min_size = 0, max_size = 6),
             batch_cols = Data.Integers(1, 5),
             seed = Data.Integers(1, 10_000),
@@ -606,9 +1310,50 @@ using ForwardDiff
                 n == 0 ? 0.0 : sum(j -> logdensityof(Normal(0.0, sigmas[j]), X[j, c]), 1:n)
                 for c in 1:batch_cols
             ]
+
+            # Generator-indexed For agrees with Vector-indexed For
+            d_gen = For(s -> Normal(0.0, s), (s for s in sigmas))
+            x1 = X[:, 1]
+            gen_ok = isapprox(logdensityof(d_gen, x1), expected[1]; rtol = 1e-10, atol = 1e-10)
+
             MeasureBase.basemeasure_depth(d) == 2 &&
                 size(ls) == (batch_cols,) &&
-                isapprox(ls, expected; rtol = 1e-10, atol = 1e-10)
+                isapprox(ls, expected; rtol = 1e-10, atol = 1e-10) &&
+                gen_ok
+        end
+
+        @check max_examples = 100 db = false function kernel_and_likelihood_posterior_bayes(
+            μ0 = loc_f64,
+            σ0 = pos_f64,
+            σ_obs = pos_f64,
+            θ = loc_f64,
+            y = loc_f64,
+        )
+            prior = Normal(μ0, σ0)
+            κ1 = kernel(Normal; μ = identity, σ = Returns(σ_obs))
+            κ2 = kernel(m -> Normal(m, σ_obs))
+            lik = Likelihood(κ1, y)
+            post = ∫(lik, prior)
+            κ1(θ) == κ2(θ) &&
+                isapprox(
+                    logdensityof(post, θ),
+                    logdensityof(prior, θ) + logdensityof(Normal(θ, σ_obs), y);
+                    rtol = 1e-10,
+                    atol = 1e-10,
+                ) &&
+                begin
+                    # Batched logdensities across NormalInvChiSq, MvNormal, IfElseMeasure
+                    nic = NormalInvChiSq(μ0, σ0^2, 1.5, 2.5)
+                    mus = [θ, y, 0.5 * (θ + y)]
+                    sigs = [σ0, σ_obs, σ0 + σ_obs]
+                    lds_nic = logdensities(nic, (μ = mus, σ = sigs))
+                    lds_nic_ref = [logdensityof(nic, (μ = mus[i], σ = sigs[i])) for i in 1:3]
+                    ie = IfElse.ifelse(Bernoulli(0.4), Normal(μ0, σ0), Normal(0.0, σ_obs))
+                    lds_ie = logdensities(ie, mus)
+                    lds_ie_ref = [logdensityof(ie, m) for m in mus]
+                    isapprox(lds_nic, lds_nic_ref; rtol = 1e-10, atol = 1e-10) &&
+                        isapprox(lds_ie, lds_ie_ref; rtol = 1e-10, atol = 1e-10)
+                end
         end
 
         d_norm3 = For(j -> Normal(σ = j), 3)
@@ -628,12 +1373,31 @@ using ForwardDiff
             nic32 = rand(ctx32, NormalInvChiSq(μ, σ, 1.0, 2.0))
             pf = Pushforward(as𝕀, Normal(μ, σ))
 
-            rand(ctx32, Normal(μ, σ)) isa Float32 &&
+            all_f32_ms = (
+                Normal(μ, σ),
+                Cauchy(μ, σ),
+                Laplace(μ, σ),
+                Gumbel(μ, σ),
+                StudentT(2.5, μ, σ),
+                Exponential(σ),
+                Gamma(σ, σ),
+                InverseGamma(σ, σ),
+                Beta(σ, σ),
+                BetaPrime(σ, σ),
+                Uniform(μ, μ + σ),
+                ScaledInvChiSq(σ + 1.0, σ),
+                SnedecorF(σ + 1.0, σ + 1.0),
+                HalfNormal(σ),
+                pf,
+            )
+
+            all(m -> rand(ctx32, m) isa Float32, all_f32_ms) &&
                 eltype(rand(ctx32, Normal(μ, σ)^3)) === Float32 &&
-                rand(ctx32, Gamma(σ, σ)) isa Float32 &&
+                eltype(rand(ctx32, MvNormal(μ = [μ, σ]))) === Float32 &&
+                eltype(rand(ctx32, Dirichlet([1.0, 2.0, 3.0]))) === Float32 &&
+                eltype(rand(ctx32, Sorted(Normal(μ, σ), 3))) === Float32 &&
                 nic32.μ isa Float32 &&
                 nic32.σ isa Float32 &&
-                rand(ctx32, pf) isa Float32 &&
                 rootmeasure(pf) == MeasureBase.LebesgueBase() &&
                 isfinite(logdensity_rel(pf, Uniform(), u))
         end

@@ -146,7 +146,7 @@ HalfNormal(σ) = HalfNormal((σ = σ,))
 @kwstruct Normal(μ, σ²)
 
 @inline function MeasureBase.logdensity_def(d::Normal{(:σ²,)}, x)
-    -0.5 * x^2 / d.σ²
+    -0.5 * (x / sqrt(d.σ²))^2
 end
 
 @inline function MeasureBase.basemeasure(d::Normal{(:σ²,)})
@@ -162,7 +162,7 @@ MeasureBase.proxy(d::Normal{(:μ, :σ²)}) = affine((μ = d.μ,), Normal((σ² =
 @kwstruct Normal(μ, τ)
 
 @inline function MeasureBase.logdensity_def(d::Normal{(:τ,)}, x)
-    -0.5 * x^2 * d.τ
+    -0.5 * (x * sqrt(d.τ))^2
 end
 
 @inline function MeasureBase.basemeasure(d::Normal{(:τ,)})
@@ -219,11 +219,11 @@ function MeasureBase.logdensity_rel_def(p::Normal, q::Normal, x)
     # the end
 
     if σp === σq
-        return (2x - μq - μp) * (μp - μq) / (2 * σp^2)
+        return (((x - μq) / σp) + ((x - μp) / σp)) * ((μp - μq) / σp) / 2
     else
         zp = (x - μp) / σp
         zq = (x - μq) / σq
-        return ((zq + zp) * (zq - zp)) / 2 + log(abs(σq / σp))
+        return ((zq + zp) * (zq - zp)) / 2 + (log(abs(σq)) - log(abs(σp)))
     end
 end
 
@@ -237,4 +237,16 @@ MeasureBase.transport_from_std(::Type{StdNormal}, d::Normal, z) = float(muladd(s
 MeasureBase.smf(::Normal{()}, x) = Φ(x)
 MeasureBase.invsmf(::Normal{()}, p) = Φinv(p)
 
+MeasureBase.smf(d::Normal{(:σ²,)}, x) = Φ(x / sqrt(d.σ²))
+MeasureBase.invsmf(d::Normal{(:σ²,)}, p) = sqrt(d.σ²) * Φinv(p)
+
+MeasureBase.smf(d::Normal{(:τ,)}, x) = Φ(x * sqrt(d.τ))
+MeasureBase.invsmf(d::Normal{(:τ,)}, p) = Φinv(p) / sqrt(d.τ)
+
+MeasureBase.smf(d::Normal{(:μ, :logσ)}, x) = Φ((x - d.μ) * exp(-d.logσ))
+MeasureBase.invsmf(d::Normal{(:μ, :logσ)}, p) = muladd(exp(d.logσ), Φinv(p), d.μ)
+
 @smfAD Normal{()}
+@smfAD Normal{(:σ²,)}
+@smfAD Normal{(:τ,)}
+@smfAD Normal{(:μ, :logσ)}

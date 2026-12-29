@@ -153,6 +153,28 @@ end
     MeasureBase.logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), x)
 end
 
+function MeasureBase.logdensityof_impl(
+    d::For{T,F,I},
+    x::AbstractVector,
+) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
+    mar = marginals(d)
+    if isempty(mar)
+        isempty(x) || throw(
+            ArgumentError(
+                "Variate doesn't match the structure of the marginals of a product measure",
+            ),
+        )
+        ET = eltype(x)
+        return ET <: Number ? zero(float(ET)) : 0.0
+    end
+    return invoke(
+        MeasureBase.logdensityof_impl,
+        Tuple{MeasureBase.AbstractProductMeasure,Any},
+        d,
+        x,
+    )
+end
+
 @inline function MeasureBase.batched_logdensityof_impl(
     d::For{T,F,I},
     X::AbstractArray,

@@ -33,7 +33,7 @@ end
     _y = _nonneg(y)
     lg = loggamma(1 + _y)
     lg isa Real && isinf(lg) && d.logλ isa Real && isfinite(d.logλ) && return oftype(lg, -Inf)
-    return _y * d.logλ - exp(d.logλ) - lg
+    return _mul_logp(_y, d.logλ) - exp(d.logλ) - lg
 end
 
 Base.rand(rng::AbstractRNG, T::Type, ::Poisson{()}) = _dist_rand(rng, T, Dists.Poisson(1.0))

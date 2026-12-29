@@ -36,12 +36,26 @@ end
 import Base
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::Gumbel{()}) where {T}
-    u = rand(rng, T)
-    -log(-log(u))
+    FT = T <: AbstractFloat ? T : Float64
+    -log(randexp(rng, FT))
 end
 
 Base.rand(rng::AbstractRNG, ::Type{T}, d::Gumbel) where {T} = rand(rng, T, proxy(d))
 
 MeasureBase.insupportof(::Gumbel, x) = _isfinite_real(x)
+
+function MeasureBase.smf(::Gumbel{()}, x)
+    T = float(typeof(x))
+    isnan(x) && return T(NaN)
+    exp(-exp(-x))
+end
+
+function MeasureBase.invsmf(::Gumbel{()}, p)
+    T = float(typeof(p))
+    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
+    iszero(p) && return T(-Inf)
+    isone(p) && return T(Inf)
+    -log(-log(p))
+end
 
 distproxy(::Gumbel{()}) = Dists.Gumbel()

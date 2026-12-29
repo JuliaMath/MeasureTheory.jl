@@ -38,10 +38,8 @@ end
 distproxy(d::Multinomial{(:n, :p)}) = Dists.Multinomial(d.n, d.p)
 
 function MeasureBase.testvalue(::Type{T}, d::Multinomial{(:n, :p)}) where {T}
-    n = d.n
     l = length(d.p)
-    q, r = divrem(n, l)
-    x = fill(q, l)
-    x[1] += r
+    x = zeros(typeof(d.n), l)
+    l > 0 && (x[argmax(d.p)] = d.n)
     return x
 end

@@ -52,26 +52,21 @@ asparams(μ, s::Symbol) = asparams(μ, static(s))
 asparams(M::Type{A}) where {A<:AbstractMeasure} = asparams(M, NamedTuple())
 
 function asparams(::Type{M}, constraints::NamedTuple{N}) where {N,M<:ParameterizedMeasure}
-    # @show M
     thekeys = paramnames(M, constraints)
     t1 = NamedTuple{thekeys}(asparams(M, StaticSymbol(k)) for k in thekeys)
     t2 = NamedTuple{N}(map(asConst, values(constraints)))
     C = constructorof(M)
-    # @show C
-    # @show constraints
-    # @show transforms
-    # Make sure we end up with a consistent ordering
     ordered_transforms = paramsof(C(merge(t1, t2)))
     return as(ordered_transforms)
 end
 
-# TODO: Make this work for AffinePushfwd measures
-# function asparams(::Type{M}, constraints::NamedTuple{N}) where {N, M<: AffinePushfwd} 
-#     ...
-# end
-
-function asparams(μ::M, nt::NamedTuple = NamedTuple()) where {M<:ParameterizedMeasure}
-    asparams(M, nt)
+function asparams(μ::M, constraints::NamedTuple{N} = NamedTuple()) where {N,M<:ParameterizedMeasure}
+    thekeys = paramnames(M, constraints)
+    t1 = NamedTuple{thekeys}(asparams(μ, StaticSymbol(k)) for k in thekeys)
+    t2 = NamedTuple{N}(map(asConst, values(constraints)))
+    C = constructorof(M)
+    ordered_transforms = paramsof(C(merge(t1, t2)))
+    return as(ordered_transforms)
 end
 
 as(::Half) = asℝ₊
@@ -80,8 +75,37 @@ asparams(d::AffinePushfwd, ::StaticSymbol{:μ}) =
     hasproperty(d, :μ) && d.μ isa AbstractArray ? as(Array, asℝ, size(d.μ)) : asℝ
 asparams(d::AffinePushfwd, ::StaticSymbol{:σ}) =
     hasproperty(d, :σ) && d.σ isa AbstractArray ? as(Array, asℝ, size(d.σ)) : asℝ₊
+asparams(d::AffinePushfwd, ::StaticSymbol{:λ}) =
+    hasproperty(d, :λ) && d.λ isa AbstractArray ? as(Array, asℝ, size(d.λ)) : asℝ₊
 asparams(::Type{A}, ::StaticSymbol{:μ}) where {A<:AffinePushfwd} = asℝ
 asparams(::Type{A}, ::StaticSymbol{:σ}) where {A<:AffinePushfwd} = asℝ₊
+asparams(::Type{A}, ::StaticSymbol{:λ}) where {A<:AffinePushfwd} = asℝ₊
+
+function asparams(
+    ::Type{A},
+    constraints::NamedTuple{Nc} = NamedTuple(),
+) where {N,M,A<:AffinePushfwd{N,M},Nc}
+    thekeys = Tuple(setdiff(N, Nc))
+    t1 = NamedTuple{thekeys}(Tuple(asparams(A, StaticSymbol(k)) for k in thekeys))
+    t2 = NamedTuple{Nc}(map(asConst, values(constraints)))
+    return as(NamedTuple{N}(merge(t1, t2)))
+end
+
+function asparams(
+    d::AffinePushfwd{N},
+    constraints::NamedTuple{Nc} = NamedTuple(),
+) where {N,Nc}
+    thekeys = Tuple(setdiff(N, Nc))
+    t1 = NamedTuple{thekeys}(Tuple(asparams(d, StaticSymbol(k)) for k in thekeys))
+    t2 = NamedTuple{Nc}(map(asConst, values(constraints)))
+    return as(NamedTuple{N}(merge(t1, t2)))
+end
+
+asparams(d::Dirichlet, ::StaticSymbol{:α}) = as(Array, asℝ₊, size(d.α))
+asparams(d::Multinomial, ::StaticSymbol{:p}) = TV.UnitSimplex(length(d.p))
+asparams(d::MvNormal, ::StaticSymbol{:μ}) = as(Array, asℝ, size(d.μ))
+asparams(d::MvNormal, ::StaticSymbol{:σ}) = as(Array, asℝ, size(d.σ))
+asparams(d::MvNormal, ::StaticSymbol{:λ}) = as(Array, asℝ, size(d.λ))
 
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:p}) = as𝕀
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:logitp}) = asℝ
@@ -220,7 +244,7 @@ end
 
 function as(d::MvNormal{(:λ,),Tuple{M}}) where {M<:Triangular}
     λ = d.λ
-    @inbounds @assert all(i -> λ[i] > 0, diagind(λ)) "Not implemented yet"
+    @inbounds @assert all(i -> λ[i] ≠ 0, diagind(λ)) "Not implemented yet"
 
     as(Array, size(λ, 1))
 end

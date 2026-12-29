@@ -25,7 +25,14 @@ function distproxy(d::ScaledInvChiSq{(:ν, :s²)})
     return Dists.InverseGamma(α, β; check_args = false)
 end
 
-MeasureBase.logdensity_def(d::ScaledInvChiSq{(:ν, :s²)}, x) = Dists.logpdf(distproxy(d), _pos(x))
+@inline function MeasureBase.logdensity_def(d::ScaledInvChiSq{(:ν, :s²)}, x)
+    halfν = d.ν / 2
+    s² = d.s²
+    x isa Real && x == Inf && return oftype(float(halfν * s² * x), -Inf)
+    _x = _pos(x)
+    return halfν * (log(halfν) + log(s²)) - loggamma(halfν) - (halfν + 1) * log(_x) -
+           (halfν * s²) / _x
+end
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::ScaledInvChiSq) where {T}
     return _dist_rand(rng, T, distproxy(d))

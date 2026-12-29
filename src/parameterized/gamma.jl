@@ -92,6 +92,25 @@ function MeasureBase.basemeasure(d::Gamma{(:μ, :ϕ),Tuple{M,StaticFloat64{ϕ}}}
     weightedmeasure(ℓ, LebesgueBase())
 end
 
+MeasureBase.smf(::Gamma{()}, x) = smf(Exponential(), x)
+MeasureBase.invsmf(::Gamma{()}, p) = invsmf(Exponential(), p)
+
+function MeasureBase.smf(d::Gamma{(:k,)}, x::Real)
+    T = float(promote_type(typeof(d.k), typeof(x)))
+    isnan(x) && return T(NaN)
+    x ≤ zero(x) && return zero(T)
+    StatsFuns.gammacdf(d.k, one(d.k), x)
+end
+MeasureBase.invsmf(d::Gamma{(:k,)}, p::Real) = StatsFuns.gammainvcdf(d.k, one(d.k), p)
+
+function MeasureBase.smf(d::Gamma{(:μ, :ϕ)}, x::Real)
+    T = float(promote_type(typeof(d.μ), typeof(d.ϕ), typeof(x)))
+    isnan(x) && return T(NaN)
+    x ≤ zero(x) && return zero(T)
+    StatsFuns.gammacdf(inv(d.ϕ), d.μ * d.ϕ, x)
+end
+MeasureBase.invsmf(d::Gamma{(:μ, :ϕ)}, p::Real) = StatsFuns.gammainvcdf(inv(d.ϕ), d.μ * d.ϕ, p)
+
 distproxy(d::Gamma{(:k,)}) = Dists.Gamma(d.k, one(d.k))
 distproxy(d::Gamma{(:k, :σ)}) = Dists.Gamma(d.k, d.σ)
 distproxy(d::Gamma{(:k, :λ)}) = Dists.Gamma(d.k, inv(d.λ))

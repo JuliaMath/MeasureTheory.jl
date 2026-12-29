@@ -11,7 +11,9 @@ export SnedecorF
     ν1, ν2 = d.ν1, d.ν2
     _y = _pos(y)
     ν1ν2 = ν1 / ν2
-    val = (_xlogy(ν1, ν1ν2) + _xlogy(ν1 - 2, _y) - _xlogy(ν1 + ν2, 1 + ν1ν2 * _y)) / 2
+    p = ν1ν2 * _y
+    log1p_p = p isa Real && isinf(p) ? log(ν1ν2) + log(_y) : log1p(p)
+    val = (_xlogy(ν1, ν1ν2) + _xlogy(ν1 - 2, _y) - (ν1 + ν2) * log1p_p) / 2
     return val
 end
 
