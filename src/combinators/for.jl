@@ -58,45 +58,55 @@ as(d::For) = as(Array, as(first(marginals(d))), size(first(d.inds))...)
 #     tailcall_iter(f, eachindex(x))
 # end
 
-@inline function logdensity_def(
+@inline function _check_for_length(ind, x)
+    length(ind) == length(x) ||
+        throw(ArgumentError("Variate doesn't match the structure of the marginals of a product measure"))
+    return nothing
+end
+
+@inline function MeasureBase.logdensity_def(
     d::For{T,F,I},
     x::AbstractVector{X};
 ) where {X,T,F,I<:Tuple{<:AbstractVector}}
     ind = only(d.inds)
-    sum(eachindex(x)) do j
-        i = getindex(ind, j)
+    _check_for_length(ind, x)
+    isempty(ind) && return zero(float(X))
+    sum(eachindex(ind, x)) do j
+        i = @inbounds ind[j]
         @inbounds logdensity_def(d.f(i), x[j])
     end
 end
 
-@inline function logdensity_def(
+@inline function MeasureBase.logdensity_def(
     d::For{T,F,I},
     x::AbstractVector{X};
 ) where {X,T,F,I<:Tuple{<:AbstractUnitRange}}
     ind = only(d.inds)
+    _check_for_length(ind, x)
+    isempty(ind) && return zero(float(X))
     Δj = firstindex(x) - first(ind)
     sum(ind) do j
         @inbounds logdensity_def(d.f(j), x[j+Δj])
     end
 end
 
-function logdensity_def(d::For, x::AbstractVector)
+function MeasureBase.logdensity_def(d::For, x::AbstractVector)
+    _check_for_length(first(d.inds), x)
+    isempty(x) && return zero(float(eltype(x)))
     get_i(j) = map(Base.Fix2(getindex, j), d.inds)
-    # get_i(j) =  (getindex(ind, j) for ind in d.inds)
-    # get_i(j) =  tuple((getindex(ind, j) for ind in d.inds)...)
     sum(eachindex(x)) do j
         i = get_i(j)
         @inbounds logdensity_def(d.f(i...), x[j])
     end
 end
 
-function marginals(d::For{T,F,Tuple{I}}) where {T,F,I}
+function MeasureBase.marginals(d::For{T,F,Tuple{I}}) where {T,F,I}
     f = d.f
     data = first(d.inds)
     MappedArrays.ReadonlyMappedArray{T,ndims(data),typeof(data),typeof(f)}(f, data)
 end
 
-function marginals(d::For{T,F,I}) where {T,F,I}
+function MeasureBase.marginals(d::For{T,F,I}) where {T,F,I}
     f = d.f
     data = d.inds
     MappedArrays.ReadonlyMultiMappedArray{T,ndims(first(data)),typeof(data),typeof(f)}(
@@ -105,77 +115,218 @@ function marginals(d::For{T,F,I}) where {T,F,I}
     )
 end
 
-function marginals(d::For{T,F,I}) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
+function MeasureBase.marginals(d::For{T,F,I}) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
     Iterators.map(d.f, d.inds...)
 end
 
-function basemeasure(d::For{T,F,I}) where {T,F,I}
-    B = typeof(basemeasure(d.f(map(first, d.inds)...)))
-    sing = static(Base.issingletontype(B))
-    _basemeasure(d, B, sing)
+@inline function MeasureBase.mspace_elsize(
+    d::For{T,F,I},
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    size(first(d.inds))
 end
 
-@inline function _basemeasure(
+@inline function MeasureBase.mspace_flatsize(
+    d::For{T,F,I},
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    msz = MeasureBase.mspace_flatsize(T)
+    msz isa Tuple ? (msz..., size(first(d.inds))...) : MeasureBase.NoMSpaceElementSize{typeof(d)}()
+end
+
+@inline function MeasureBase.mspace_ndims(
+    ::Type{<:For{T,F,I}},
+) where {T,F,N,I<:Tuple{AbstractArray{<:Any,N},Vararg{AbstractArray}}}
+    nd = MeasureBase.mspace_ndims(T)
+    nd isa Integer ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
+end
+
+@inline function MeasureBase.stream_ndims(
+    ::Type{<:For{T,F,I}},
+) where {T,F,N,I<:Tuple{AbstractArray{<:Any,N},Vararg{AbstractArray}}}
+    nd = MeasureBase.stream_ndims(T)
+    nd isa Integer ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
+end
+
+@inline function MeasureBase.logdensityof_impl(
+    d::For{T,F,I},
+    x::AbstractArray{<:Number},
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), x)
+end
+
+function MeasureBase.logdensityof_impl(
+    d::For{T,F,I},
+    x::AbstractVector,
+) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
+    mar = marginals(d)
+    if isempty(mar)
+        isempty(x) || throw(
+            ArgumentError(
+                "Variate doesn't match the structure of the marginals of a product measure",
+            ),
+        )
+        ET = eltype(x)
+        return ET <: Number ? zero(float(ET)) : 0.0
+    end
+    return invoke(
+        MeasureBase.logdensityof_impl,
+        Tuple{MeasureBase.AbstractProductMeasure,Any},
+        d,
+        x,
+    )
+end
+
+@inline function MeasureBase.batched_logdensityof_impl(
+    d::For{T,F,I},
+    X::AbstractArray,
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.batched_logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), X)
+end
+
+@inline function MeasureBase.preferred_stdmeasure(
+    ::Type{<:For{T,F,I}},
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    isconcretetype(T) ? MeasureBase.preferred_stdmeasure(T) :
+    MeasureBase.NoStdTransport{For{T,F,I}}
+end
+
+@inline function MeasureBase.transport_to_std(
+    ::Type{S},
+    d::For{T,F,I},
+    x::AbstractArray,
+) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.transport_to_std(S, MeasureBase.ProductMeasure(marginals(d)), x)
+end
+
+@inline function MeasureBase.transport_from_std(
+    ::Type{S},
+    d::For{T,F,I},
+    z::AbstractVector,
+) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.transport_from_std(S, MeasureBase.ProductMeasure(marginals(d)), z)
+end
+
+@inline function _for_type_depth(::Type{T}) where {T}
+    B = Core.Compiler.return_type(basemeasure, Tuple{T})
+    (B === T || B === Union{} || !isconcretetype(B)) && return static(0)
+    static(1) + _for_type_depth(B)
+end
+
+_is_gen_inds(::Type{<:NTuple{N,Base.Generator}}) where {N} = True()
+_is_gen_inds(::Type) = False()
+
+@inline function MeasureBase.basemeasure_depth(d::For{T}) where {T}
+    B = Core.Compiler.return_type(basemeasure, Tuple{T})
+    isconcretetype(B) && return _for_type_depth(T)
+    any(isempty, d.inds) && return _for_type_depth(T)
+    basemeasure_depth(d.f(map(first, d.inds)...))
+end
+
+@inline function MeasureBase.basemeasure(d::For{T}) where {T}
+    B = Core.Compiler.return_type(basemeasure, Tuple{T})
+    _for_basemeasure(d, B)
+end
+
+@generated function _for_basemeasure(d::For{T,F,I}, ::Type{B}) where {T,F,I,B}
+    if B === T
+        return :(d)
+    end
+    sing = (isconcretetype(B) && Base.issingletontype(B)) ? True() : False()
+    isgen = _is_gen_inds(I)
+    :(_for_basemeasure_impl(d, B, $sing, $isgen))
+end
+
+@inline function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{<:WeightedMeasure{StaticFloat64{0.0},B}},
     ::True,
+    ::False,
 ) where {T,F,I,B}
     dim = size(first(d.inds))
     instance(B)^dim
 end
 
-@inline function _basemeasure(
+@inline function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{<:WeightedMeasure{StaticFloat64{N},B}},
     ::True,
+    ::False,
 ) where {T,F,I,N,B}
     dim = size(first(d.inds))
     weightedmeasure(static(N) * prod(dim), instance(B)^dim)
 end
 
-@inline function _basemeasure(
+@inline function _for_basemeasure_impl(
     d::For{T,F,I},
-    ::Type{<:WeightedMeasure{StaticFloat64{N},B}},
+    ::Type{W},
     ::False,
-) where {T,F,I,N,B}
+    ::False,
+) where {T,F,I,N,B,W<:WeightedMeasure{StaticFloat64{N},B}}
+    isconcretetype(W) || return MeasureBase.productmeasure(map(basemeasure, marginals(d)))
     dim = size(first(d.inds))
     f(args...) = basemeasure(d.f(args...)).base
     base = For(f, d.inds...)
     weightedmeasure(static(N) * prod(dim), base)
 end
 
-@inline function _basemeasure(d::For{T,F,I}, ::Type{B}, ::True) where {T,F,I,B}
+@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::True, ::False) where {T,F,I,B}
     instance(B)^size(first(d.inds))
 end
 
-@inline function _basemeasure(
+@inline function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{B},
     ::False,
+    ::False,
 ) where {T,F,I,B<:AbstractMeasure}
+    isconcretetype(B) || return MeasureBase.productmeasure(map(basemeasure, marginals(d)))
     f = basekernel(d.f)
     For{B}(f, d.inds)
 end
 
-@inline function _basemeasure(d::For{T,F,I}, ::Type{B}, ::False) where {T,F,I,B}
-    MeasureBase.productmeasure(basemeasure.(marginals(d)))
+@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::False, ::False) where {T,F,I,B}
+    MeasureBase.productmeasure(map(basemeasure, marginals(d)))
 end
 
-function _basemeasure(
+function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{B},
     ::True,
-) where {N,T<:AbstractMeasure,F,I<:NTuple{N,<:Base.Generator},B}
+    ::True,
+) where {T,F,I,B}
     return instance(B)^minimum(length, d.inds)
 end
 
-function _basemeasure(
+function _for_basemeasure_impl(
     d::For{T,F,I},
     ::Type{B},
     ::False,
-) where {N,T<:AbstractMeasure,F,I<:NTuple{N,<:Base.Generator},B}
+    ::True,
+) where {T,F,I,B}
     f = basekernel(d.f)
-    For{B}(f, d.inds)
+    isconcretetype(B) ? For{B}(f, d.inds) : For(f, d.inds...)
+end
+
+function MeasureBase.testvalue(
+    ::Type{T},
+    d::For{M,F,I},
+) where {T,N,M,F,I<:NTuple{N,<:Base.Generator}}
+    [testvalue(T, m) for m in marginals(d)]
+end
+
+function Base.rand(
+    rng::AbstractRNG,
+    ::Type{T},
+    d::For{M,F,I},
+) where {T,N,M,F,I<:NTuple{N,<:Base.Generator}}
+    [rand(rng, T, m) for m in marginals(d)]
+end
+
+@inline function MeasureBase.rand_impl(
+    ctx::MeasureBase.GenContext,
+    d::For{M,F,I},
+) where {N,M,F,I<:NTuple{N,<:Base.Generator}}
+    T = MeasureBase.get_precision(ctx)
+    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
 function Pretty.tile(d::For{T}) where {T}
@@ -204,16 +355,16 @@ When one or several `Int` values are passed for `base`, the result is treated as
 depending on `CartesianIndices(base)`. 
 
 ```
-julia> For(3) do λ Exponential(λ) end |> marginals
-3-element mappedarray(MeasureBase.var"#17#18"{var"#15#16"}(var"#15#16"()), ::CartesianIndices{1, Tuple{Base.OneTo{Int64}}}) with eltype Exponential{(:λ,), Tuple{Int64}}:
- Exponential(λ = 1,)
- Exponential(λ = 2,)
- Exponential(λ = 3,)
+julia> For(3) do β Exponential(β) end |> marginals
+3-element mappedarray(..., ::CartesianIndices{1, Tuple{Base.OneTo{Int64}}}) with eltype Exponential{(:β,), Tuple{Int64}}:
+ Exponential(β = 1,)
+ Exponential(β = 2,)
+ Exponential(β = 3,)
 ```
 
 ```
 julia> For(4,3) do μ,σ Normal(μ,σ) end |> marginals
-4×3 mappedarray(MeasureBase.var"#17#18"{var"#11#12"}(var"#11#12"()), ::CartesianIndices{2, Tuple{Base.OneTo{Int64}, Base.OneTo{Int64}}}) with eltype Normal{(:μ, :σ), Tuple{Int64, Int64}}:
+4×3 mappedarray(..., ::CartesianIndices{2, Tuple{Base.OneTo{Int64}, Base.OneTo{Int64}}}) with eltype Normal{(:μ, :σ), Tuple{Int64, Int64}}:
  Normal(μ = 1, σ = 1)  Normal(μ = 1, σ = 2)  Normal(μ = 1, σ = 3)
  Normal(μ = 2, σ = 1)  Normal(μ = 2, σ = 2)  Normal(μ = 2, σ = 3)
  Normal(μ = 3, σ = 1)  Normal(μ = 3, σ = 2)  Normal(μ = 3, σ = 3)
@@ -222,17 +373,17 @@ julia> For(4,3) do μ,σ Normal(μ,σ) end |> marginals
 
 -------
 
-# `For(f, base::AbstractArray...)``
+# `For(f, base::AbstractArray...)`
 
 In this case, `base` behaves as if the arrays are `zip`ped together before
 applying the map.
 
 ```
-julia> For(randn(3)) do x Exponential(x) end |> marginals
-3-element mappedarray(x->Main.Exponential(x), ::Vector{Float64}) with eltype Exponential{(:λ,), Tuple{Float64}}:
- Exponential(λ = -0.268256,)
- Exponential(λ = 1.53044,)
- Exponential(λ = -1.08839,)
+julia> For(rand(3)) do β Exponential(β) end |> marginals
+3-element mappedarray(β->Exponential(β), ::Vector{Float64}) with eltype Exponential{(:β,), Tuple{Float64}}:
+ Exponential(β = 0.268256,)
+ Exponential(β = 0.53044,)
+ Exponential(β = 0.08839,)
 ```
 
 ```
@@ -260,13 +411,13 @@ julia> For(eachrow(rand(4,2))) do x Normal(x[1], x[2]) end |> marginals |> colle
 
 """
 @inline For{T}(f, inds...) where {T} = For{T}(f, inds)
-@inline For{T}(f, n::Integer) where {T} = For{T}(f, static(1):n)
+@inline For{T}(f, n::Integer) where {T} = For{T}(f, Base.OneTo(n))
 @inline function For{T}(f, inds::Integer...) where {T}
     For{T}(i -> f(Tuple(i)...), Base.CartesianIndices(inds))
 end
 
 @inline For(f, inds...) = For(f, inds)
-@inline For(f, n::Integer) = For(f, static(1):n)
+@inline For(f, n::Integer) = For(f, Base.OneTo(n))
 @inline For(f, inds::Integer...) = For(i -> f(Tuple(i)...), Base.CartesianIndices(inds))
 # For(f, inds::Base.Generator) = productmeasure(mymap(f, inds))
 
@@ -278,6 +429,4 @@ function Random.rand!(rng::AbstractRNG, d::For{T,F,I}, x) where {T,F,I}
     return x
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::For{M,F,I}) where {T,M,F,I}
-    MeasureBase._rand_product(rng, T, marginals(d), M)
-end
+Random.rand!(d::For, x) = rand!(Random.default_rng(), d, x)

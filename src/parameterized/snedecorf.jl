@@ -7,23 +7,30 @@ export SnedecorF
 
 @kwstruct SnedecorF(ν1, ν2)
 
-@inline function logdensity_def(d::SnedecorF{(:ν1, :ν2)}, y)
+@inline function MeasureBase.logdensity_def(d::SnedecorF{(:ν1, :ν2)}, y)
     ν1, ν2 = d.ν1, d.ν2
+    _y = _pos(y)
     ν1ν2 = ν1 / ν2
-    val = (xlogy(ν1, ν1ν2) + xlogy(ν1 - 2, y) - xlogy(ν1 + ν2, 1 + ν1ν2 * y)) / 2
+    p = ν1ν2 * _y
+    log1p_p = p isa Real && isinf(p) ? log(ν1ν2) + log(_y) : log1p(p)
+    val = (_xlogy(ν1, ν1ν2) + _xlogy(ν1 - 2, _y) - (ν1 + ν2) * log1p_p) / 2
     return val
 end
 
-@inline function basemeasure(d::SnedecorF{(:ν1, :ν2)})
+@inline function MeasureBase.basemeasure(d::SnedecorF{(:ν1, :ν2)})
     ℓ = -logbeta(d.ν1 / 2, d.ν2 / 2)
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = rand(rng, proxy(d))
+MeasureBase.mspace_flatsize(::Type{<:SnedecorF}) = ()
+MeasureBase.mspace_elsize(::SnedecorF) = ()
+MeasureBase.massof(::SnedecorF) = static(1.0)
 
-proxy(d::SnedecorF{(:ν1, :ν2)}) = Dists.FDist(d.ν1, d.ν2)
+Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _dist_rand(rng, T, distproxy(d))
 
-insupport(::SnedecorF, x) = x > 0
+distproxy(d::SnedecorF{(:ν1, :ν2)}) = Dists.FDist(d.ν1, d.ν2)
+
+MeasureBase.insupportof(::SnedecorF, x) = _ispos_real(x)
 
 # cdf(d::SnedecorF, x) = StatsFuns.fdistcdf(d.ν1, d.ν2, x)
 # ccdf(d::SnedecorF, x) = StatsFuns.fdistccdf(d.ν1, d.ν2, x)

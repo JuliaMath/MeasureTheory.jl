@@ -5,14 +5,17 @@ import Base
 
 @parameterized NegativeBinomial(r, p)
 
-insupport(::NegativeBinomial, x) = isinteger(x) && x ≥ 0
+MeasureBase.mspace_flatsize(::Type{<:NegativeBinomial}) = ()
+MeasureBase.mspace_elsize(::NegativeBinomial) = ()
+MeasureBase.massof(::NegativeBinomial) = static(1.0)
+MeasureBase.insupportof(::NegativeBinomial, x) = _isnonneg_int(x)
 
-basemeasure(::NegativeBinomial) = CountingBase()
+MeasureBase.basemeasure(::NegativeBinomial) = CountingBase()
 
-testvalue(::NegativeBinomial) = 0
+MeasureBase.testvalue(::Type{T}, ::NegativeBinomial) where {T} = 0
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::NegativeBinomial) where {T}
-    rand(rng, proxy(d))
+    _dist_rand(rng, T, distproxy(d))
 end
 
 ###############################################################################
@@ -20,36 +23,42 @@ end
 
 NegativeBinomial(n) = NegativeBinomial(n, 0.5)
 
-@inline function logdensity_def(d::NegativeBinomial{(:r, :p)}, y)
+@inline function MeasureBase.logdensity_def(d::NegativeBinomial{(:r, :p)}, y)
     (r, p) = (d.r, d.p)
-    return -log(y + r) - logbeta(r, y + 1) + xlogy(y, p) + xlog1py(r, -p)
+    _y = _nonneg(y)
+    return -log(_y + r) - logbeta(r, _y + 1) + _xlogy(_y, p) + _xlog1py(r, -p)
 end
 
-proxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, d.p)
+distproxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, one(d.p) - d.p)
 
 ###############################################################################
 @kwstruct NegativeBinomial(r, logitp)
 
-@inline function logdensity_def(d::NegativeBinomial{(:r, :logitp)}, y)
+@inline function MeasureBase.logdensity_def(d::NegativeBinomial{(:r, :logitp)}, y)
     (r, logitp) = (d.r, d.logitp)
-    return -log(y + r) - logbeta(r, y + 1) - y * log1pexp(-logitp) - r * log1pexp(logitp)
+    _y = _nonneg(y)
+    return -log(_y + r) - logbeta(r, _y + 1) +
+           _mul_logp(_y, -_log1pexp(-logitp)) +
+           _mul_logp(r, -_log1pexp(logitp))
 end
 
-proxy(d::NegativeBinomial{(:n, :logitp)}) = Dists.NegativeBinomial(d.n, logistic(d.logitp))
+distproxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d.r, logistic(-d.logitp))
 
 ###############################################################################
 @kwstruct NegativeBinomial(r, λ)
 # mean λ, as in Poisson
 # Converges to Poisson as r→∞
 
-@inline function logdensity_def(d::NegativeBinomial{(:r, :λ)}, y)
+@inline function MeasureBase.logdensity_def(d::NegativeBinomial{(:r, :λ)}, y)
     (r, λ) = (d.r, d.λ)
-    return -log(y + r) - logbeta(r, y + 1) + xlogy(y, λ) + xlogx(r) - xlogy(y + r, r + λ)
+    _y = _nonneg(y)
+    s = r + λ
+    return -log(_y + r) - logbeta(r, _y + 1) + _xlogy(_y, λ / s) + _xlogy(r, r / s)
 end
 
-function proxy(d::NegativeBinomial{(:r, :λ)})
-    p = d.λ / (d.r + d.λ)
-    return Dists.NegativeBinomial(d.r, p)
+function distproxy(d::NegativeBinomial{(:r, :λ)})
+    p_dists = d.r / (d.r + d.λ)
+    return Dists.NegativeBinomial(d.r, p_dists)
 end
 
 # # https://en.wikipedia.org/wiki/Negative_binomial_distribution#Gamma%E2%80%93Poisson_mixture
@@ -63,16 +72,19 @@ end
 ###############################################################################
 @kwstruct NegativeBinomial(r, logλ)
 
-@inline function logdensity_def(d::NegativeBinomial{(:r, :logλ)}, y)
+@inline function MeasureBase.logdensity_def(d::NegativeBinomial{(:r, :logλ)}, y)
     (r, logλ) = (d.r, d.logλ)
-    λ = exp(logλ)
-    return -log(y + r) - logbeta(r, y + 1) + y * logλ + xlogx(r) - xlogy(y + r, r + λ)
+    _y = _nonneg(y)
+    logr = log(r)
+    return -log(_y + r) - logbeta(r, _y + 1) +
+           _mul_logp(_y, -_log1pexp(logr - logλ)) +
+           _mul_logp(r, -_log1pexp(logλ - logr))
 end
 
-function proxy(d::NegativeBinomial{(:r, :logλ)})
+function distproxy(d::NegativeBinomial{(:r, :logλ)})
     λ = exp(d.logλ)
-    p = λ / (d.r + λ)
-    return Dists.NegativeBinomial(d.r, p)
+    p_dists = d.r / (d.r + λ)
+    return Dists.NegativeBinomial(d.r, p_dists)
 end
 
 ###############################################################################

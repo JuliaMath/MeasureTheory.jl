@@ -1,4 +1,4 @@
-using StatsFuns
+# using StatsFuns
 export Normal, HalfNormal
 
 # The `@parameterized` macro below does three things:
@@ -23,23 +23,37 @@ export Normal, HalfNormal
 #
 #    Normal(μ, σ) = Normal((μ=μ, σ=σ))
 #
-@parameterized Normal()
+@parameterized Normal(μ, σ)
 
-massof(::Normal) = static(1.0)
+Statistics.mean(::Normal{()}) = 0.0
+Statistics.std(::Normal{()}) = 1.0
+Statistics.var(::Normal{()}) = 1.0
+Statistics.mean(d::Normal) = mean(proxy(d))
+Statistics.std(d::Normal) = std(proxy(d))
+Statistics.var(d::Normal) = var(proxy(d))
+
+MeasureBase.massof(::Normal) = static(1.0)
+MeasureBase.mspace_flatsize(::Type{<:Normal}) = ()
+MeasureBase.mspace_elsize(::Normal) = ()
+MeasureBase._symmetric_about_zero(::Normal{()}) = True()
+MeasureBase._symmetric_about_zero(::Normal{(:σ²,)}) = True()
+MeasureBase._symmetric_about_zero(::Normal{(:τ,)}) = True()
+MeasureBase._symmetric_about_zero(d::Normal{(:μ, :logσ)}) = static(iszero(d.μ))
+MeasureBase._symmetric_about_zero(d::Normal) = MeasureBase._symmetric_about_zero(proxy(d))
 
 for N in AFFINEPARS
     @eval begin
-        proxy(d::Normal{$N,T}) where {T} = affine(params(d), Normal())
+        MeasureBase.proxy(d::Normal{$N,T}) where {T} = affine(paramsof(d), Normal())
         @useproxy Normal{$N,T} where {T}
     end
 end
 
-insupport(d::Normal, x) = True()
+MeasureBase.insupportof(d::Normal, x) = _isfinite_real(x)
 
-insupport(d::Normal) = Returns(True())
+MeasureBase.insupportof(d::Normal) = _isfinite_real
 
-@inline logdensity_def(d::Normal{()}, x) = -muladd(x, x, log2π) / 2;
-@inline basemeasure(::Normal{()}) = LebesgueBase()
+@inline MeasureBase.logdensity_def(d::Normal{()}, x) = muladd(x, x, log2π) / (-2);
+@inline MeasureBase.basemeasure(::Normal{()}) = LebesgueBase()
 
 @kwstruct Normal(μ)
 @kwstruct Normal(σ)
@@ -47,9 +61,7 @@ insupport(d::Normal) = Returns(True())
 @kwstruct Normal(λ)
 @kwstruct Normal(μ, λ)
 
-params(::Type{N}) where {N<:Normal} = ()
-
-Normal(μ::M, σ::S) where {M,S} = Normal((μ = μ, σ = σ))::Normal{(:μ, :σ),Tuple{M,S}}
+MeasureBase.paramsof(::Type{N}) where {N<:Normal} = ()
 
 # Normal(nt::NamedTuple{N,Tuple{Vararg{AbstractArray}}}) where {N} = MvNormal(nt)
 
@@ -63,7 +75,7 @@ Normal(μ::M, σ::S) where {M,S} = Normal((μ = μ, σ = σ))::Normal{(:μ, :σ)
     std   => σ
     sigma => σ
     var   => σ²
-    ϕ     => σ²
+    ϕ    => σ²
 ]
 
 # It's often useful to be able to map into the parameter space for a given
@@ -83,13 +95,9 @@ Normal(μ::M, σ::S) where {M,S} = Normal((μ = μ, σ = σ))::Normal{(:μ, :σ)
 # And of course, you can apply `Normal` to any one of the above.
 
 # Rather than try to reimplement everything in Distributions, measures can have
-# a `proxy` method. This just delegates some methods to the corresponding
-# Distributions.jl methods. For example,
-#
-#     julia> entropy(Normal(2,4))
-#     2.805232894324563
-#
-proxy(d::Normal{()}) = Dists.Normal()
+# a `distproxy` method. This delegates to the corresponding Distributions.jl
+# distribution when needed.
+distproxy(d::Normal{()}) = Dists.Normal()
 
 ###############################################################################
 # Some distributions have a "standard" version that takes no parameters
@@ -137,49 +145,69 @@ HalfNormal(σ) = HalfNormal((σ = σ,))
 @kwstruct Normal(σ²)
 @kwstruct Normal(μ, σ²)
 
-@inline function logdensity_def(d::Normal{(:σ²,)}, x)
-    -0.5 * x^2 / d.σ²
+@inline function MeasureBase.logdensity_def(d::Normal{(:σ²,)}, x)
+    -0.5 * (x / sqrt(d.σ²))^2
 end
 
-@inline function basemeasure(d::Normal{(:σ²,)})
+@inline function MeasureBase.basemeasure(d::Normal{(:σ²,)})
     ℓ = static(-0.5) * (static(float(log2π)) + log(d.σ²))
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-proxy(d::Normal{(:μ, :σ²)}) = affine((μ = d.μ,), Normal((σ² = d.σ²,)))
+MeasureBase.proxy(d::Normal{(:μ, :σ²)}) = affine((μ = d.μ,), Normal((σ² = d.σ²,)))
 @useproxy Normal{(:μ, :σ²)}
 
 ###############################################################################
 @kwstruct Normal(τ)
 @kwstruct Normal(μ, τ)
 
-@inline function logdensity_def(d::Normal{(:τ,)}, x)
-    -0.5 * x^2 * d.τ
+@inline function MeasureBase.logdensity_def(d::Normal{(:τ,)}, x)
+    -0.5 * (x * sqrt(d.τ))^2
 end
 
-@inline function basemeasure(d::Normal{(:τ,)})
+@inline function MeasureBase.basemeasure(d::Normal{(:τ,)})
     ℓ = static(-0.5) * (static(float(log2π)) - log(d.τ))
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-proxy(d::Normal{(:μ, :τ)}) = affine((μ = d.μ,), Normal((τ = d.τ,)))
+MeasureBase.proxy(d::Normal{(:μ, :τ)}) = affine((μ = d.μ,), Normal((τ = d.τ,)))
 @useproxy Normal{(:μ, :τ)}
 
 ###############################################################################
 @kwstruct Normal(μ, logσ)
 
-@inline function logdensity_def(d::Normal{(:μ, :logσ)}, x)
+@inline function MeasureBase.logdensity_def(d::Normal{(:μ, :logσ)}, x)
     μ = d.μ
     logσ = d.logσ
-    -0.5(exp(-2 * logσ) * ((x - μ)^2))
+    -0.5 * ((x - μ) * exp(-logσ))^2
 end
 
-function basemeasure(d::Normal{(:μ, :logσ)})
+function MeasureBase.basemeasure(d::Normal{(:μ, :logσ)})
     ℓ = static(-0.5) * (static(float(log2π)) + static(2.0) * d.logσ)
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-function logdensity_def(p::Normal, q::Normal, x)
+Statistics.mean(::Normal{(:σ²,)}) = 0.0
+Statistics.std(d::Normal{(:σ²,)}) = sqrt(d.σ²)
+Statistics.var(d::Normal{(:σ²,)}) = d.σ²
+
+Statistics.mean(::Normal{(:τ,)}) = 0.0
+Statistics.std(d::Normal{(:τ,)}) = inv(sqrt(d.τ))
+Statistics.var(d::Normal{(:τ,)}) = inv(d.τ)
+
+Statistics.mean(d::Normal{(:μ, :logσ)}) = d.μ
+Statistics.std(d::Normal{(:μ, :logσ)}) = exp(d.logσ)
+Statistics.var(d::Normal{(:μ, :logσ)}) = exp(2 * d.logσ)
+
+distproxy(d::Normal{(:σ²,)}) = Dists.Normal(zero(d.σ²), sqrt(d.σ²))
+distproxy(d::Normal{(:τ,)}) = Dists.Normal(zero(d.τ), inv(sqrt(d.τ)))
+distproxy(d::Normal{(:μ, :logσ)}) = Dists.Normal(d.μ, exp(d.logσ))
+
+Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:σ²,)}) where {T} = sqrt(d.σ²) * randn(rng, T)
+Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:τ,)}) where {T} = randn(rng, T) / sqrt(d.τ)
+Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:μ, :logσ)}) where {T} = d.μ + exp(d.logσ) * randn(rng, T)
+
+function MeasureBase.logdensity_rel_def(p::Normal, q::Normal, x)
     μp = mean(p)
     σp = std(p)
     μq = mean(q)
@@ -190,21 +218,35 @@ function logdensity_def(p::Normal, q::Normal, x)
     # We'll write the difference of squares as sqdiff, then divide that by 2 at
     # the end
 
-    if σp == σq
-        return (2x - μq - μp) * (μp - μq) / (2 * σp^2)
+    if σp === σq
+        return (((x - μq) / σp) + ((x - μp) / σp)) * ((μp - μq) / σp) / 2
     else
         zp = (x - μp) / σp
         zq = (x - μq) / σq
-        return ((zq + zp) * (zq - zp)) / 2 + log(abs(σq / σp))
+        return ((zq + zp) * (zq - zp)) / 2 + (log(abs(σq)) - log(abs(σp)))
     end
 end
 
-MeasureBase.transport_origin(::Normal) = StdNormal()
+MeasureBase.preferred_stdmeasure(::Type{<:Normal}) = StdNormal
 
-MeasureBase.to_origin(::Normal{()}, y) = y
-MeasureBase.from_origin(::Normal{()}, x) = x
+MeasureBase.transport_to_std(::Type{StdNormal}, ::Normal{()}, x) = float(x)
+MeasureBase.transport_from_std(::Type{StdNormal}, ::Normal{()}, z) = float(z)
+MeasureBase.transport_to_std(::Type{StdNormal}, d::Normal, x) = float((x - mean(d)) / std(d))
+MeasureBase.transport_from_std(::Type{StdNormal}, d::Normal, z) = float(muladd(std(d), z, mean(d)))
 
 MeasureBase.smf(::Normal{()}, x) = Φ(x)
 MeasureBase.invsmf(::Normal{()}, p) = Φinv(p)
 
+MeasureBase.smf(d::Normal{(:σ²,)}, x) = Φ(x / sqrt(d.σ²))
+MeasureBase.invsmf(d::Normal{(:σ²,)}, p) = sqrt(d.σ²) * Φinv(p)
+
+MeasureBase.smf(d::Normal{(:τ,)}, x) = Φ(x * sqrt(d.τ))
+MeasureBase.invsmf(d::Normal{(:τ,)}, p) = Φinv(p) / sqrt(d.τ)
+
+MeasureBase.smf(d::Normal{(:μ, :logσ)}, x) = Φ((x - d.μ) * exp(-d.logσ))
+MeasureBase.invsmf(d::Normal{(:μ, :logσ)}, p) = muladd(exp(d.logσ), Φinv(p), d.μ)
+
 @smfAD Normal{()}
+@smfAD Normal{(:σ²,)}
+@smfAD Normal{(:τ,)}
+@smfAD Normal{(:μ, :logσ)}

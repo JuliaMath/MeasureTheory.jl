@@ -2,6 +2,8 @@
 
 export Beta
 
+import StatsFuns
+
 @parameterized Beta(α, β)
 
 @kwstruct Beta(α, β)
@@ -13,26 +15,39 @@ export Beta
     beta => β
 ]
 
-@inline function logdensity_def(d::Beta{(:α, :β),Tuple{A,B}}, x::X) where {A,B,X}
-    return xlogy(d.α - 1, x) + xlog1py(d.β - 1, -x)
+@inline function MeasureBase.logdensity_def(d::Beta{(:α, :β),Tuple{A,B}}, x::X) where {A,B,X}
+    _x = _unit(x)
+    return _xlogy(d.α - 1, _x) + _xlog1py(d.β - 1, -_x)
 end
 
-@inline function basemeasure(d::Beta{(:α, :β)})
+@inline function MeasureBase.basemeasure(d::Beta{(:α, :β)})
     ℓ = -logbeta(d.α, d.β)
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::Beta) = rand(rng, Dists.Beta(μ.α, μ.β))
+MeasureBase.mspace_flatsize(::Type{<:Beta}) = ()
+MeasureBase.mspace_elsize(::Beta) = ()
+MeasureBase.massof(::Beta) = static(1.0)
 
-insupport(::Beta, x) = in𝕀(x)
-insupport(::Beta) = in𝕀
+Base.rand(rng::AbstractRNG, T::Type, μ::Beta) = _dist_rand(rng, T, Dists.Beta(μ.α, μ.β))
 
-function smf(d::Beta{(:α, :β)}, x::Real)
+MeasureBase.insupportof(::Beta, x) = in𝕀(x)
+MeasureBase.insupportof(::Beta) = in𝕀
+
+function MeasureBase.smf(d::Beta{(:α, :β)}, x::Real)
     StatsFuns.betacdf(d.α, d.β, x)
 end
 
-function invsmf(d::Beta{(:α, :β)}, p)
+function MeasureBase.csmf(d::Beta{(:α, :β)}, x::Real)
+    StatsFuns.betaccdf(d.α, d.β, x)
+end
+
+function MeasureBase.invsmf(d::Beta{(:α, :β)}, p)
     StatsFuns.betainvcdf(d.α, d.β, p)
 end
 
-proxy(d::Beta{(:α, :β)}) = Dists.Beta(d.α, d.β)
+function MeasureBase.invcsmf(d::Beta{(:α, :β)}, q)
+    StatsFuns.betainvccdf(d.α, d.β, q)
+end
+
+distproxy(d::Beta{(:α, :β)}) = Dists.Beta(d.α, d.β)

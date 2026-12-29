@@ -2,100 +2,161 @@
 
 export Binomial
 import Base
+import StatsFuns
 using SpecialFunctions
 
 probit(p) = Φinv(p)
 
+@inline _probit_logp(z::Real) = StatsFuns.normlogcdf(z)
+@inline _probit_logp(z) = log(Φ(z))
+@inline _probit_log1mp(z::Real) = StatsFuns.normlogccdf(z)
+@inline _probit_log1mp(z) = log(Φ(-z))
+
 @parameterized Binomial(n, p)
 
-basemeasure(d::Binomial) = CountingBase()
+MeasureBase.mspace_flatsize(::Type{<:Binomial}) = ()
+MeasureBase.mspace_elsize(::Binomial) = ()
+MeasureBase.massof(::Binomial) = static(1.0)
+MeasureBase.basemeasure(d::Binomial) = CountingBase()
 
-testvalue(::Binomial) = 0
+MeasureBase.testvalue(::Type{T}, ::Binomial) where {T} = 0
+MeasureBase.testvalue(::Type{T}, d::Binomial{(:n, :p)}) where {T} = d.p == 1 ? d.n : 0
 
 @kwstruct Binomial()
 
-@inline function logdensity_def(d::Binomial{()}, y)
+@inline function MeasureBase.logdensity_def(d::Binomial{()}, y)
     return -logtwo
 end
 
-@inline function insupport(d::Binomial{()}, x)
-    x ∈ (0, 1)
+@inline function MeasureBase.insupportof(d::Binomial{()}, x)
+    _isnonneg_int(x) && x ≤ 1
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::Binomial{(:n, :p)}) where {T}
-    rand(rng, T, Dists.Binomial(d.n, d.p))
-end
+Base.rand(rng::AbstractRNG, ::Type{T}, ::Binomial{()}) where {T} = Int(rand(rng, Bool))
 
 Binomial(n) = Binomial(n, 0.5)
 
 ###############################################################################
 @kwstruct Binomial(n, p)
 
-@inline function insupport(d::Binomial, x)
-    isinteger(x) && 0 ≤ x ≤ d.n
+@inline function MeasureBase.insupportof(d::Binomial, x)
+    _isnonneg_int(x) && x ≤ d.n
 end
 
-@inline function logdensity_def(d::Binomial{(:n, :p)}, y)
+@inline function MeasureBase.logdensity_def(d::Binomial{(:n, :p)}, y)
     (n, p) = (d.n, d.p)
-    return -log1p(n) - logbeta(n - y + 1, y + 1) + xlogy(y, p) + xlog1py(n - y, -p)
+    _y = _clamp_count(y, n)
+    return -log1p(n) - logbeta(n - _y + 1, _y + 1) + _xlogy(_y, p) + _xlog1py(n - _y, -p)
 end
 
 function Base.rand(
     rng::AbstractRNG,
-    ::Type,
-    d::Binomial{(:n, :p),Tuple{I,A}},
-) where {I<:Integer,A}
-    rand(rng, Dists.Binomial(d.n, d.p))
+    ::Type{T},
+    d::Binomial{(:n, :p)},
+) where {T}
+    _dist_rand(rng, T, Dists.Binomial(d.n, d.p))
 end
 
 ###############################################################################
 @kwstruct Binomial(n, logitp)
 
-@inline function logdensity_def(d::Binomial{(:n, :logitp)}, y)
+@inline function MeasureBase.logdensity_def(d::Binomial{(:n, :logitp)}, y)
     n = d.n
     x = d.logitp
-    return -log1p(n) - logbeta(n - y + 1, y + 1) + y * x - n * log1pexp(x)
+    _y = _clamp_count(y, n)
+    return -log1p(n) - logbeta(n - _y + 1, _y + 1) +
+           _mul_logp(_y, -_log1pexp(-x)) +
+           _mul_logp(n - _y, -_log1pexp(x))
 end
 
 function Base.rand(
     rng::AbstractRNG,
-    ::Type,
-    d::Binomial{(:n, :logitp),Tuple{I,A}},
-) where {I<:Integer,A}
-    rand(rng, Dists.Binomial(d.n, logistic(d.logitp)))
+    ::Type{T},
+    d::Binomial{(:n, :logitp)},
+) where {T}
+    _dist_rand(rng, T, Dists.Binomial(d.n, logistic(d.logitp)))
 end
 
 ###############################################################################
 @kwstruct Binomial(n, probitp)
 
-@inline function logdensity_def(d::Binomial{(:n, :probitp)}, y)
+@inline function MeasureBase.logdensity_def(d::Binomial{(:n, :probitp)}, y)
     n = d.n
     z = d.probitp
-    return -log1p(n) - logbeta(n - y + 1, y + 1) + xlogy(y, Φ(z)) + xlogy(n - y, Φ(-z))
+    _y = _clamp_count(y, n)
+    return -log1p(n) - logbeta(n - _y + 1, _y + 1) +
+           _mul_logp(_y, _probit_logp(z)) +
+           _mul_logp(n - _y, _probit_log1mp(z))
 end
 
 function Base.rand(
     rng::AbstractRNG,
-    ::Type,
-    d::Binomial{(:n, :probitp),Tuple{I,A}},
-) where {I<:Integer,A}
-    rand(rng, Dists.Binomial(d.n, Φ(d.probitp)))
+    ::Type{T},
+    d::Binomial{(:n, :probitp)},
+) where {T}
+    _dist_rand(rng, T, Dists.Binomial(d.n, Φ(d.probitp)))
 end
 
-proxy(d::Binomial{(:n, :p),Tuple{I,A}}) where {I<:Integer,A} = Dists.Binomial(d.n, d.p)
+distproxy(::Binomial{()}) = Dists.Binomial(1, 0.5)
+distproxy(d::Binomial{(:n, :p),Tuple{I,A}}) where {I<:Integer,A} = Dists.Binomial(d.n, d.p)
 
-function proxy(d::Binomial{(:n, :logitp),Tuple{I,A}}) where {I<:Integer,A}
+function distproxy(d::Binomial{(:n, :logitp),Tuple{I,A}}) where {I<:Integer,A}
     Dists.Binomial(d.n, logistic(d.logitp))
 end
 
-function proxy(d::Binomial{(:n, :probitp),Tuple{I,A}}) where {I<:Integer,A}
+function distproxy(d::Binomial{(:n, :probitp),Tuple{I,A}}) where {I<:Integer,A}
     Dists.Binomial(d.n, Φ(d.probitp))
 end
 
-function smf(μ::Binomial{(:n, :p)}, k)
-    α = max(0, floor(k) + 1)
-    β = max(0, μ.n - floor(k))
+function MeasureBase.smf(μ::Binomial{(:n, :p)}, k)
+    T = float(promote_type(typeof(μ.p), typeof(k)))
+    isnan(k) && return T(NaN)
+    k < 0 && return zero(T)
+    k ≥ μ.n && return one(T)
 
-    beta_smf = smf(Beta(α, β), μ.p)
-    one(beta_smf) - beta_smf
+    fk = floor(k)
+    α = fk + 1
+    β = μ.n - fk
+
+    return csmf(Beta(α, β), μ.p)
+end
+
+MeasureBase.smf(d::Binomial, k) = Dists.cdf(distproxy(d), k)
+
+_binomial_n(::Binomial{()}) = 1
+_binomial_n(d::Binomial) = d.n
+
+function MeasureBase.invsmf(d::Binomial, p::Real)
+    isnan(p) && return NaN
+    n = _binomial_n(d)
+    p ≤ zero(p) && return 0
+    p ≥ one(p) && return n
+    k = Int(Statistics.quantile(distproxy(d), p))
+    tol = 8 * eps(float(p))
+    while k > 0 && smf(d, k - 1) ≥ p - tol
+        k -= 1
+    end
+    while k < n && smf(d, k) < p - tol
+        k += 1
+    end
+    return k
+end
+
+function MeasureBase.invsmf(d::Binomial, a::Real, Δp::Real)
+    (isnan(a) || isnan(Δp)) && return NaN
+    fa = smf(d, a)
+    iszero(Δp) && return invsmf(d, fa)
+    n = _binomial_n(d)
+    target = fa + Δp
+    target ≤ zero(target) && return 0
+    target ≥ one(target) && return n
+    k = Int(Statistics.quantile(distproxy(d), clamp(target, zero(target), one(target))))
+    tol = 8 * eps(float(max(abs(fa), abs(Δp), abs(target))))
+    while k > 0 && smf(d, k - 1) ≥ target - tol
+        k -= 1
+    end
+    while k < n && smf(d, k) < target - tol
+        k += 1
+    end
+    return k
 end

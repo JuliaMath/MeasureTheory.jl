@@ -3,21 +3,40 @@
 
 export InverseGamma
 
-@parameterized InverseGamma(shape) ≃ Lebesgue(ℝ₊)
+@parameterized InverseGamma(shape)
 
-@inline function logdensity_def(μ::InverseGamma{(:shape,)}, x)
+@kwstruct InverseGamma(shape)
+
+@kwstruct InverseGamma(shape, σ)
+
+MeasureBase.mspace_flatsize(::Type{<:InverseGamma}) = ()
+MeasureBase.mspace_elsize(::InverseGamma) = ()
+MeasureBase.massof(::InverseGamma) = static(1.0)
+MeasureBase.insupportof(::InverseGamma{(:shape,)}, x) = _ispos_real(x)
+
+MeasureBase.basemeasure(::InverseGamma) = LebesgueBase()
+
+@inline function MeasureBase.logdensity_def(μ::InverseGamma{(:shape,)}, x)
     α = μ.shape
-    xinv = 1 / x
+    x isa Real && x == Inf && return oftype(float(α * x), -Inf)
+    _x = _pos(x)
 
-    return xlogy(α + 1, xinv) - xinv - loggamma(α)
+    -loggamma(α) - (α + 1) * log(_x) - inv(_x)
 end
 
 function Base.rand(rng::AbstractRNG, T::Type, μ::InverseGamma{(:shape,)})
-    rand(rng, Dists.InverseGamma(μ.shape))
+    _dist_rand(rng, T, Dists.InverseGamma(μ.shape, one(μ.shape)))
 end
 
-≪(::InverseGamma, ::Lebesgue{X}) where {X<:Real} = true
+InverseGamma(shape, σ) = InverseGamma((shape = shape, σ = σ))
 
-as(::InverseGamma) = asℝ₊
+MeasureBase.proxy(d::InverseGamma{(:shape, :σ)}) = affine((σ = d.σ,), InverseGamma(d.shape))
 
-# @μσ_methods InverseGamma(shape)
+function Base.rand(rng::AbstractRNG, T::Type, d::InverseGamma{(:shape, :σ)})
+    rand(rng, T, proxy(d))
+end
+
+@useproxy InverseGamma{(:shape, :σ)}
+
+distproxy(d::InverseGamma{(:shape,)}) = Dists.InverseGamma(d.shape, one(d.shape))
+distproxy(d::InverseGamma{(:shape, :σ)}) = Dists.InverseGamma(d.shape, d.σ)

@@ -33,7 +33,11 @@ for N in setdiff(AFFINEPARS, [(:μ,)])
     end
 end
 
-supportdim(d::MvNormal) = supportdim(params(d))
+MeasureBase.mspace_ndims(::Type{<:MvNormal}) = 1
+MeasureBase.mspace_flatsize(d::MvNormal) = size(proxy(d))
+MeasureBase.mspace_elsize(d::MvNormal) = size(proxy(d))
+
+supportdim(d::MvNormal) = supportdim(paramsof(d))
 
 supportdim(nt::NamedTuple{(:Σ,)}) = size(nt.Σ, 1)
 supportdim(nt::NamedTuple{(:μ, :Σ)}) = size(nt.Σ, 1)
@@ -43,25 +47,39 @@ supportdim(nt::NamedTuple{(:μ, :Λ)}) = size(nt.Λ, 1)
 @useproxy MvNormal
 
 for N in [(:Σ,), (:μ, :Σ), (:Λ,), (:μ, :Λ)]
-    @eval basemeasure_depth(d::MvNormal{$N}) = static(2)
+    @eval MeasureBase.basemeasure_depth(d::MvNormal{$N}) = static(2)
 end
 
-proxy(d::MvNormal) = affine(params(d), Normal()^supportdim(d))
+MeasureBase.proxy(d::MvNormal) = affine(paramsof(d), Normal()^supportdim(d))
 
-rand(rng::AbstractRNG, ::Type{T}, d::MvNormal) where {T} = rand(rng, T, proxy(d))
+Statistics.mean(d::MvNormal) = mean(proxy(d))
+Statistics.var(d::MvNormal) = var(proxy(d))
+Statistics.std(d::MvNormal) = std(proxy(d))
+Statistics.cov(d::MvNormal) = cov(proxy(d))
 
-insupport(d::MvNormal, x) = insupport(proxy(d), x)
+Base.rand(rng::AbstractRNG, ::Type{T}, d::MvNormal) where {T} = rand(rng, T, proxy(d))
 
-# Note: (C::Cholesky).L may or may not make a copy, depending on C.uplo, which is not included in the type
-@inline function proxy(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky}
-    affine((σ = d.Σ.L,), Normal()^supportdim(d))
+@inline function _chol_L(C::Cholesky)
+    Cfactors = getfield(C, :factors)
+    Cuplo = getfield(C, :uplo)
+    LowerTriangular(Cuplo === 'L' ? Cfactors : copy(Cfactors'))
 end
-@inline function proxy(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky}
-    affine((λ = d.Λ.L,), Normal()^supportdim(d))
+
+@inline function _chol_U(C::Cholesky)
+    Cfactors = getfield(C, :factors)
+    Cuplo = getfield(C, :uplo)
+    UpperTriangular(Cuplo === 'U' ? Cfactors : copy(Cfactors'))
 end
-@inline function proxy(d::MvNormal{(:μ, :Σ),Tuple{T,C}}) where {T,C<:Cholesky}
-    affine((μ = d.μ, σ = d.Σ.L), Normal()^supportdim(d))
+
+@inline function MeasureBase.proxy(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky}
+    affine((σ = _chol_L(d.Σ),), Normal()^supportdim(d))
 end
-@inline function proxy(d::MvNormal{(:μ, :Λ),Tuple{T,C}}) where {T,C<:Cholesky}
-    affine((μ = d.μ, λ = d.Λ.L), Normal()^supportdim(d))
+@inline function MeasureBase.proxy(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky}
+    affine((λ = _chol_U(d.Λ),), Normal()^supportdim(d))
+end
+@inline function MeasureBase.proxy(d::MvNormal{(:μ, :Σ),Tuple{T,C}}) where {T,C<:Cholesky}
+    affine((μ = d.μ, σ = _chol_L(d.Σ)), Normal()^supportdim(d))
+end
+@inline function MeasureBase.proxy(d::MvNormal{(:μ, :Λ),Tuple{T,C}}) where {T,C<:Cholesky}
+    affine((μ = d.μ, λ = _chol_U(d.Λ)), Normal()^supportdim(d))
 end

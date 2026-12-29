@@ -39,8 +39,51 @@ end
     end
 end
 
-in𝕀(x) = static(0.0) ≤ x ≤ static(1.0)
-inℝ₊(x) = static(0.0) ≤ x
+in𝕀(x) = x isa Real && static(0.0) ≤ x ≤ static(1.0)
+inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
+
+@inline _isfinite_real(x) = x isa Real && isfinite(x)
+@inline _ispos_real(x) = x isa Real && zero(x) < x < Inf
+@inline _isnonneg_real(x) = x isa Real && zero(x) ≤ x < Inf
+@inline _isnonneg_int(x) = x isa Real && isfinite(x) && isinteger(x) && x ≥ 0
+
+@inline _pos(x::Real) = ifelse(x > zero(x) && isfinite(x), x, one(x))
+@inline _pos(x) = x
+
+@inline _nonneg(x::Real) = ifelse(x ≥ zero(x) && isfinite(x), x, zero(x))
+@inline _nonneg(x) = x
+
+@inline _unit(x::Real) = isfinite(x) ? clamp(x, zero(x), one(x)) : zero(x)
+@inline _unit(x) = x
+
+@inline _finite(x::Real) = isfinite(x) ? x : zero(x)
+@inline _finite(x) = x
+
+@inline function _clamp_count(y::Real, n::Real)
+    nd = Static.dynamic(n)
+    P = promote_type(typeof(y), typeof(nd))
+    isfinite(y) ? clamp(P(y), zero(P), max(zero(P), P(nd))) : zero(P)
+end
+@inline _clamp_count(y, n) = y
+
+@inline function _mul_logp(k::Number, lp::Number)
+    iszero(k) && isinf(lp) ? zero(promote_type(typeof(k), typeof(lp))) : k * lp
+end
+@inline _mul_logp(k, lp) = k * lp
+
+@inline function _mul_nonneg_rate(x::Real, r::Real)
+    iszero(x) && isinf(r) ? zero(promote_type(typeof(x), typeof(r))) : x * r
+end
+@inline function _mul_nonneg_rate(x::Dual{TAG}, r::Real) where {TAG}
+    val = ForwardDiff.value(x)
+    iszero(val) && isinf(r) ? Dual{TAG}(zero(val * one(r)), ForwardDiff.partials(x) * r) : x * r
+end
+@inline _mul_nonneg_rate(x, r) = x * r
+
+@inline function _neg_inf(x)
+    T = MeasureBase._logd_numtype(x)
+    T <: Number ? float(T)(-Inf) : -Inf
+end
 
 _eltype(T) = eltype(T)
 
@@ -55,8 +98,7 @@ function _eltype(
 end
 
 function _eltype(::Type{Base.Generator{I,F}}) where {F<:Function,I}
-    f = instance(F)
-    Core.Compiler.return_type(f, Tuple{_eltype(I)})
+    Core.Compiler.return_type((f, x) -> f(x), Tuple{F,_eltype(I)})
 end
 
 function _eltype(::Type{Z}) where {Z<:Iterators.Zip}
@@ -65,9 +107,7 @@ end
 
 # Adapted from https://github.com/JuliaArrays/MappedArrays.jl/blob/46bf47f3388d011419fe43404214c1b7a44a49cc/src/MappedArrays.jl#L229
 function func_string(f, types)
-    ft = typeof(f)
-    mt = ft.name.mt
-    name = string(mt.name)
+    name = string(nameof(f))
     if startswith(name, '#')
         # This is an anonymous function. See if it can be printed nicely
         lwrds = code_lowered(f, types)
@@ -130,4 +170,18 @@ macro smfAD(M)
             Dual{TAG}(smf(μ, val), Δ * densityof(μ, val))
         end
     end
+end
+
+@inline function _dist_rand(rng::AbstractRNG, ::Type{T}, dist) where {T<:AbstractFloat}
+    rand(MeasureBase.GenContext{T}(rng), MeasureBase.asmeasure(dist))
+end
+@inline function _dist_rand(rng::AbstractRNG, ::Type, dist)
+    rand(MeasureBase.GenContext{Float64}(rng), MeasureBase.asmeasure(dist))
+end
+
+@inline _convert_realtype(::Type{T}, x) where {T<:AbstractFloat} = MeasureBase.convert_realtype(T, x)
+@inline _convert_realtype(::Type, x) = x
+@inline _convert_realtype(::Type{T}, C::Cholesky{T}) where {T<:AbstractFloat} = C
+@inline function _convert_realtype(::Type{T}, C::Cholesky{<:AbstractFloat}) where {T<:AbstractFloat}
+    Cholesky(T.(getfield(C, :factors)), getfield(C, :uplo), getfield(C, :info))
 end

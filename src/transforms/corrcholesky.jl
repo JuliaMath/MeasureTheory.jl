@@ -4,9 +4,10 @@ export CorrCholesky
 
 """
     CorrCholesky(n)
-Cholesky factor of a correlation matrix of size `n`.
-Transforms ``n(n-1)/2`` real numbers to an ``n×n`` lower-triangular matrix `L`, such that
-`L*L'` is a correlation matrix (positive definite, with unit diagonal).
+
+Cholesky factorization of a correlation matrix of size `n`.
+Transforms ``n(n-1)/2`` real numbers to a `LinearAlgebra.Cholesky` factorization `C`
+of an ``n×n`` correlation matrix `C.L * C.U` (positive definite, with unit diagonal).
 
 # Notes
 If
@@ -30,9 +31,10 @@ function TV.transform_with(flag::TV.LogJacFlag, t::CorrCholesky, x::AbstractVect
     return Cholesky(U, 'U', 0), ℓ, index
 end
 
-TV.inverse_eltype(t::CorrCholesky, x::AbstractMatrix) = eltype(x)
-
-TV.inverse_eltype(t::CorrCholesky, x::Cholesky) = eltype(x)
+TV.inverse_eltype(t::CorrCholesky, ::Type{T}) where {T<:AbstractMatrix} = float(eltype(T))
+TV.inverse_eltype(t::CorrCholesky, ::Type{T}) where {T<:Cholesky} = float(eltype(T))
+TV.inverse_eltype(t::CorrCholesky, x::AbstractMatrix) = float(eltype(x))
+TV.inverse_eltype(t::CorrCholesky, x::Cholesky) = float(eltype(x))
 
 function TV.inverse_at!(x::AbstractVector, index, t::CorrCholesky, L::LowerTriangular)
     return TV.inverse_at!(x, index, CorrCholeskyUpper(t.n), L')
@@ -40,6 +42,33 @@ end
 
 function TV.inverse_at!(x::AbstractVector, index, t::CorrCholesky, U::UpperTriangular)
     return TV.inverse_at!(x, index, CorrCholeskyUpper(t.n), U)
+end
+
+function TV.inverse_at!(x::AbstractVector, index, t::CorrCholesky, D::Diagonal)
+    return TV.inverse_at!(x, index, CorrCholeskyUpper(t.n), UpperTriangular(D))
+end
+
+function _in_corrchol_factor(M::AbstractMatrix, n::Int)
+    size(M) == (n, n) || return false
+    for i in 1:n
+        d = M[i, i]
+        d isa Real && isfinite(d) && zero(d) < d ≤ one(d) || return false
+    end
+    for j in 1:n, i in 1:n
+        i == j && continue
+        v = M[i, j]
+        v isa Real && isfinite(v) && abs(v) < one(v) || return false
+    end
+    return true
+end
+
+function _in_tv_codomain(t::CorrCholesky, y)
+    if y isa Cholesky
+        return _in_corrchol_factor(y.UL, t.n)
+    elseif y isa Union{LowerTriangular,UpperTriangular,Diagonal}
+        return _in_corrchol_factor(y, t.n)
+    end
+    return false
 end
 
 function TV.inverse_at!(x::AbstractVector, index, t::CorrCholesky, C::Cholesky)

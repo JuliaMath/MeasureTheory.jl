@@ -3,63 +3,115 @@
 
 export Gamma
 
-@parameterized Gamma()
+@parameterized Gamma(k, σ)
+
+MeasureBase.mspace_flatsize(::Type{<:Gamma}) = ()
+MeasureBase.mspace_elsize(::Gamma) = ()
+MeasureBase.massof(::Gamma) = static(1.0)
 
 @kwstruct Gamma()
 
-proxy(::Gamma{()}) = Exponential()
+MeasureBase.proxy(::Gamma{()}) = Exponential()
 
-@useproxy Gamma{()}
+@inline MeasureBase.logdensity_def(::Gamma{()}, x::Real) = x == Inf ? oftype(float(x), -Inf) : -_pos(x)
+@inline MeasureBase.logdensity_def(::Gamma{()}, x) = -_pos(x)
+@inline MeasureBase.basemeasure(::Gamma{()}) = LebesgueBase()
+Base.rand(rng::AbstractRNG, T::Type, ::Gamma{()}) = rand(rng, T, Exponential())
 
 @kwstruct Gamma(k)
 
-@inline function logdensity_def(d::Gamma{(:k,)}, x)
-    return xlogy(d.k - 1, x) - x
+Gamma(k) = Gamma((k = k,))
+
+Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k,)}) = _dist_rand(rng, T, Dists.Gamma(d.k))
+
+@inline function MeasureBase.logdensity_def(d::Gamma{(:k,)}, x)
+    x isa Real && x == Inf && return oftype(float(d.k * x), -Inf)
+    _x = _pos(x)
+    return _xlogy(d.k - 1, _x) - _x
 end
 
-function basemeasure(d::Gamma{(:k,)})
+function MeasureBase.basemeasure(d::Gamma{(:k,)})
     ℓ = -loggamma(d.k)
     weightedmeasure(ℓ, LebesgueBase())
 end
 
+Statistics.mean(d::Gamma) = mean(proxy(d))
+Statistics.var(d::Gamma) = var(proxy(d))
+Statistics.std(d::Gamma) = std(proxy(d))
+
+Statistics.mean(d::Gamma{(:k,)}) = d.k
+Statistics.var(d::Gamma{(:k,)}) = d.k
+Statistics.std(d::Gamma{(:k,)}) = sqrt(d.k)
+
 @kwstruct Gamma(k, σ)
 
-Gamma(k, σ) = Gamma((k = k, σ = σ))
-
 @useproxy Gamma{(:k, :σ)}
-function proxy(d::Gamma{(:k, :σ)})
+function MeasureBase.proxy(d::Gamma{(:k, :σ)})
     affine((σ = d.σ,), Gamma((k = d.k,)))
 end
 
+Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k, :σ)}) = rand(rng, T, proxy(d))
+
 @kwstruct Gamma(k, λ)
 
+Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k, :λ)}) = rand(rng, T, proxy(d))
+
 @useproxy Gamma{(:k, :λ)}
-function proxy(d::Gamma{(:k, :λ)})
-    affine(NamedTuple{(:λ,)}(d.λ), Gamma((k = d.k,)))
+function MeasureBase.proxy(d::Gamma{(:k, :λ)})
+    affine((λ = d.λ,), Gamma((k = d.k,)))
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::Gamma{()}) = rand(rng, T, Exponential())
-
-Base.rand(rng::AbstractRNG, T::Type, μ::Gamma{(:k,)}) = rand(rng, Dists.Gamma(μ.k))
-
-insupport(::Gamma, x) = x > 0
+MeasureBase.insupportof(::Gamma, x) = _ispos_real(x)
 
 @kwstruct Gamma(μ, ϕ)
 
-@inline function logdensity_def(d::Gamma{(:μ, :ϕ)}, x)
-    x_μ = x / d.μ
-    inv(d.ϕ) * (log(x_μ) - x_μ) - log(x)
+function Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:μ, :ϕ)})
+    rand(rng, T, Gamma((k = inv(d.ϕ), σ = d.μ * d.ϕ)))
 end
 
-function basemeasure(d::Gamma{(:μ, :ϕ)})
+Statistics.mean(d::Gamma{(:μ, :ϕ)}) = d.μ
+Statistics.var(d::Gamma{(:μ, :ϕ)}) = d.ϕ * d.μ^2
+Statistics.std(d::Gamma{(:μ, :ϕ)}) = sqrt(d.ϕ) * d.μ
+
+@inline function MeasureBase.logdensity_def(d::Gamma{(:μ, :ϕ)}, x)
+    _x = _pos(x)
+    log_x = log(_x)
+    inv(d.ϕ) * (log_x - log(d.μ) - _x / d.μ) - log_x
+end
+
+function MeasureBase.basemeasure(d::Gamma{(:μ, :ϕ)})
     ϕ = d.ϕ
     ϕinv = inv(ϕ)
     ℓ = -ϕinv * log(ϕ) - first(logabsgamma(ϕinv))
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-function basemeasure(d::Gamma{(:μ, :ϕ),Tuple{M,StaticFloat64{ϕ}}}) where {M,ϕ}
+function MeasureBase.basemeasure(d::Gamma{(:μ, :ϕ),Tuple{M,StaticFloat64{ϕ}}}) where {M,ϕ}
     ϕinv = inv(ϕ)
     ℓ = static(-ϕinv * log(ϕ) - first(logabsgamma(ϕinv)))
     weightedmeasure(ℓ, LebesgueBase())
 end
+
+MeasureBase.smf(::Gamma{()}, x) = smf(Exponential(), x)
+MeasureBase.invsmf(::Gamma{()}, p) = invsmf(Exponential(), p)
+
+function MeasureBase.smf(d::Gamma{(:k,)}, x::Real)
+    T = float(promote_type(typeof(d.k), typeof(x)))
+    isnan(x) && return T(NaN)
+    x ≤ zero(x) && return zero(T)
+    StatsFuns.gammacdf(d.k, one(d.k), x)
+end
+MeasureBase.invsmf(d::Gamma{(:k,)}, p::Real) = StatsFuns.gammainvcdf(d.k, one(d.k), p)
+
+function MeasureBase.smf(d::Gamma{(:μ, :ϕ)}, x::Real)
+    T = float(promote_type(typeof(d.μ), typeof(d.ϕ), typeof(x)))
+    isnan(x) && return T(NaN)
+    x ≤ zero(x) && return zero(T)
+    StatsFuns.gammacdf(inv(d.ϕ), d.μ * d.ϕ, x)
+end
+MeasureBase.invsmf(d::Gamma{(:μ, :ϕ)}, p::Real) = StatsFuns.gammainvcdf(inv(d.ϕ), d.μ * d.ϕ, p)
+
+distproxy(d::Gamma{(:k,)}) = Dists.Gamma(d.k, one(d.k))
+distproxy(d::Gamma{(:k, :σ)}) = Dists.Gamma(d.k, d.σ)
+distproxy(d::Gamma{(:k, :λ)}) = Dists.Gamma(d.k, inv(d.λ))
+distproxy(d::Gamma{(:μ, :ϕ)}) = Dists.Gamma(inv(d.ϕ), d.μ * d.ϕ)

@@ -5,16 +5,21 @@ export Exponential
 
 @parameterized Exponential(β)
 
-insupport(::Exponential, x) = x ≥ 0
-basemeasure(::Exponential) = LebesgueBase()
+MeasureBase.mspace_flatsize(::Type{<:Exponential}) = ()
+MeasureBase.mspace_elsize(::Exponential) = ()
+MeasureBase.massof(::Exponential) = static(1.0)
+MeasureBase.insupportof(::Exponential, x) = _isnonneg_real(x)
+MeasureBase.basemeasure(::Exponential) = LebesgueBase()
 
 @kwstruct Exponential()
 
-@inline function logdensity_def(d::Exponential{()}, x)
+@inline function MeasureBase.logdensity_def(d::Exponential{()}, x)
     return -x
 end
 
 Base.rand(rng::AbstractRNG, T::Type, μ::Exponential{()}) = randexp(rng, T)
+
+distproxy(::Exponential{()}) = Dists.Exponential()
 
 ##########################
 # Scale β
@@ -25,12 +30,12 @@ function Base.rand(rng::AbstractRNG, T::Type, d::Exponential{(:β,)})
     randexp(rng, T) * d.β
 end
 
-@inline function logdensity_def(d::Exponential{(:β,)}, x)
+@inline function MeasureBase.logdensity_def(d::Exponential{(:β,)}, x)
     z = x / d.β
     return logdensity_def(Exponential(), z) - log(d.β)
 end
 
-proxy(d::Exponential{(:β,)}) = Dists.Exponential(d.β)
+distproxy(d::Exponential{(:β,)}) = Dists.Exponential(d.β)
 
 ##########################
 # Log-Scale logβ
@@ -41,12 +46,12 @@ function Base.rand(rng::AbstractRNG, T::Type, d::Exponential{(:logβ,)})
     randexp(rng, T) * exp(d.logβ)
 end
 
-@inline function logdensity_def(d::Exponential{(:logβ,)}, x)
-    z = x * exp(-d.logβ)
+@inline function MeasureBase.logdensity_def(d::Exponential{(:logβ,)}, x)
+    z = _mul_nonneg_rate(x, exp(-d.logβ))
     return logdensity_def(Exponential(), z) - d.logβ
 end
 
-proxy(d::Exponential{(:logβ,)}) = Dists.Exponential(exp(d.logβ))
+distproxy(d::Exponential{(:logβ,)}) = Dists.Exponential(exp(d.logβ))
 
 ##########################
 # Rate λ
@@ -57,12 +62,12 @@ function Base.rand(rng::AbstractRNG, T::Type, d::Exponential{(:λ,)})
     randexp(rng, T) / d.λ
 end
 
-@inline function logdensity_def(d::Exponential{(:λ,)}, x)
+@inline function MeasureBase.logdensity_def(d::Exponential{(:λ,)}, x)
     z = x * d.λ
     return logdensity_def(Exponential(), z) + log(d.λ)
 end
 
-proxy(d::Exponential{(:λ,)}) = Dists.Exponential(1 / d.λ)
+distproxy(d::Exponential{(:λ,)}) = Dists.Exponential(1 / d.λ)
 
 ##########################
 # Log-Rate logλ
@@ -73,13 +78,44 @@ function Base.rand(rng::AbstractRNG, T::Type, d::Exponential{(:logλ,)})
     randexp(rng, T) * exp(-d.logλ)
 end
 
-@inline function logdensity_def(d::Exponential{(:logλ,)}, x)
-    z = x * exp(d.logλ)
+@inline function MeasureBase.logdensity_def(d::Exponential{(:logλ,)}, x)
+    z = _mul_nonneg_rate(x, exp(d.logλ))
     return logdensity_def(Exponential(), z) + d.logλ
 end
 
-proxy(d::Exponential{(:logλ,)}) = Dists.Exponential(exp(-d.logλ))
+distproxy(d::Exponential{(:logλ,)}) = Dists.Exponential(exp(-d.logλ))
 
-smf(::Exponential{()}, x) = smf(StdExponential(), x)
+Statistics.mean(::Exponential{()}) = 1.0
+Statistics.var(::Exponential{()}) = 1.0
+Statistics.std(::Exponential{()}) = 1.0
 
-invsmf(::Exponential{()}, p) = invsmf(StdExponential(), p)
+Statistics.mean(d::Exponential{(:β,)}) = d.β
+Statistics.var(d::Exponential{(:β,)}) = d.β^2
+Statistics.std(d::Exponential{(:β,)}) = d.β
+
+Statistics.mean(d::Exponential{(:logβ,)}) = exp(d.logβ)
+Statistics.var(d::Exponential{(:logβ,)}) = exp(2 * d.logβ)
+Statistics.std(d::Exponential{(:logβ,)}) = exp(d.logβ)
+
+Statistics.mean(d::Exponential{(:λ,)}) = inv(d.λ)
+Statistics.var(d::Exponential{(:λ,)}) = inv(d.λ^2)
+Statistics.std(d::Exponential{(:λ,)}) = inv(d.λ)
+
+Statistics.mean(d::Exponential{(:logλ,)}) = exp(-d.logλ)
+Statistics.var(d::Exponential{(:logλ,)}) = exp(-2 * d.logλ)
+Statistics.std(d::Exponential{(:logλ,)}) = exp(-d.logλ)
+
+MeasureBase.smf(::Exponential{()}, x) = smf(StdExponential(), x)
+MeasureBase.invsmf(::Exponential{()}, p) = invsmf(StdExponential(), p)
+
+MeasureBase.smf(d::Exponential{(:β,)}, x) = smf(StdExponential(), x / d.β)
+MeasureBase.invsmf(d::Exponential{(:β,)}, p) = invsmf(StdExponential(), p) * d.β
+
+MeasureBase.smf(d::Exponential{(:logβ,)}, x) = smf(StdExponential(), _mul_nonneg_rate(x, exp(-d.logβ)))
+MeasureBase.invsmf(d::Exponential{(:logβ,)}, p) = invsmf(StdExponential(), p) * exp(d.logβ)
+
+MeasureBase.smf(d::Exponential{(:λ,)}, x) = smf(StdExponential(), x * d.λ)
+MeasureBase.invsmf(d::Exponential{(:λ,)}, p) = invsmf(StdExponential(), p) / d.λ
+
+MeasureBase.smf(d::Exponential{(:logλ,)}, x) = smf(StdExponential(), _mul_nonneg_rate(x, exp(d.logλ)))
+MeasureBase.invsmf(d::Exponential{(:logλ,)}, p) = invsmf(StdExponential(), p) * exp(-d.logλ)

@@ -3,36 +3,47 @@
 
 export Uniform
 
-@parameterized Uniform()
+@parameterized Uniform(a, b)
 @kwstruct Uniform()
 @kwstruct Uniform(a, b)
 
 ###############################################################################
 # Standard Uniform
 
-insupport(::Uniform{()}) = in𝕀
-insupport(::Uniform{()}, x) = in𝕀(x)
+MeasureBase.mspace_flatsize(::Type{<:Uniform}) = ()
+MeasureBase.mspace_elsize(::Uniform) = ()
+MeasureBase.massof(::Uniform) = static(1.0)
 
-@inline basemeasure(::Uniform{()}) = LebesgueBase()
+MeasureBase.insupportof(::Uniform{()}) = in𝕀
+MeasureBase.insupportof(::Uniform{()}, x) = in𝕀(x)
 
-density_def(::Uniform{()}, x) = 1.0
+@inline MeasureBase.basemeasure(::Uniform{()}) = LebesgueBase()
 
-logdensity_def(d::Uniform{()}, x) = 0.0
+MeasureBase.logdensity_def(d::Uniform{()}, x) = 0.0
 
 Base.rand(rng::AbstractRNG, T::Type, μ::Uniform{()}) = rand(rng, T)
 
 ###############################################################################
 # Uniform
 
-@inline insupport(d::Uniform{(:a, :b)}, x) = d.a ≤ x ≤ d.b
-
-Uniform(a, b) = Uniform((a = a, b = b))
-
-proxy(d::Uniform{(:a, :b)}) = affine((μ = d.a, σ = d.b - d.a), Uniform())
+MeasureBase.proxy(d::Uniform{(:a, :b)}) = affine((μ = d.a, σ = d.b - d.a), Uniform())
 @useproxy Uniform{(:a, :b)}
+@inline MeasureBase.insupportof(d::Uniform{(:a, :b)}, x::Real) = isfinite(x) && d.a ≤ x ≤ d.b
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, μ::Uniform) where {T} = rand(rng, T, proxy(μ))
 
-smf(::Uniform{()}, x) = smf(StdUniform(), x)
-invsmf(::Uniform{()}, p) = invsmf(StdUniform(), p)
+Statistics.mean(::Uniform{()}) = 0.5
+Statistics.var(::Uniform{()}) = 1 / 12
+Statistics.std(::Uniform{()}) = sqrt(1 / 12)
+Statistics.mean(d::Uniform) = mean(proxy(d))
+Statistics.var(d::Uniform) = var(proxy(d))
+Statistics.std(d::Uniform) = std(proxy(d))
 
-proxy(::Uniform{()}) = Dists.Uniform()
+MeasureBase.smf(::Uniform{()}, x) = smf(StdUniform(), x)
+MeasureBase.invsmf(::Uniform{()}, p) = invsmf(StdUniform(), p)
+@inline function MeasureBase.invsmf(d::Uniform{(:a, :b)}, p::Real)
+    q = invsmf(proxy(d), p)
+    d.a ≤ d.b && zero(p) ≤ p ≤ one(p) ? clamp(q, oftype(q, d.a), oftype(q, d.b)) : q
+end
+
+distproxy(::Uniform{()}) = Dists.Uniform()
+distproxy(d::Uniform{(:a, :b)}) = Dists.Uniform(d.a, d.b)

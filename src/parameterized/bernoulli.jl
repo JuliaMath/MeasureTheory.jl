@@ -3,7 +3,7 @@
 export Bernoulli
 import Base
 
-@parameterized Bernoulli()
+@parameterized Bernoulli(p)
 
 @kwstruct Bernoulli()
 
@@ -11,66 +11,100 @@ import Base
 
 @kwstruct Bernoulli(logitp)
 
-Bernoulli(p) = Bernoulli((p = p,))
+MeasureBase.mspace_flatsize(::Type{<:Bernoulli}) = ()
+MeasureBase.mspace_elsize(::Bernoulli) = ()
+MeasureBase.massof(::Bernoulli) = static(1.0)
+MeasureBase.basemeasure(::Bernoulli) = CountingBase()
 
-basemeasure(::Bernoulli) = CountingBase()
+MeasureBase.testvalue(::Type{T}, ::Bernoulli) where {T} = true
+MeasureBase.testvalue(::Type{T}, d::Bernoulli{(:p,)}) where {T} = !(d.p == 0)
 
-testvalue(::Bernoulli) = true
+MeasureBase.insupportof(::Bernoulli, x) = x isa Real && (x == true || x == false)
 
-insupport(::Bernoulli, x) = x == true || x == false
-
-@inline function logdensity_def(d::Bernoulli{(:p,)}, y)
+@inline function MeasureBase.logdensity_def(d::Bernoulli{(:p,)}, y)
     p = d.p
     y == true ? log(p) : log1p(-p)
 end
 
-function density_def(::Bernoulli{()}, y)
-    return 0.5
-end
-
-@inline function logdensity_def(d::Bernoulli{()}, y)
+@inline function MeasureBase.logdensity_def(d::Bernoulli{()}, y)
     return -logtwo
 end
 
-function density_def(d::Bernoulli{(:p,)}, y)
-    p = d.p
-    return 2 * p * y - p - y + 1
-end
-
-densityof(d::Bernoulli, y) = density_def(d, y)
-unsafe_densityof(d::Bernoulli, y) = density_def(d, y)
-
-@inline function logdensity_def(d::Bernoulli{(:logitp,)}, y)
+@inline function MeasureBase.logdensity_def(d::Bernoulli{(:logitp,)}, y)
     x = d.logitp
-    return y * x - log1pexp(x)
+    return y == true ? -_log1pexp(-x) : -_log1pexp(x)
 end
 
-function density_def(d::Bernoulli{(:logitp,)}, y)
-    exp_x = exp(d.logitp)
-    return exp_x^y / (1 + exp_x)
-end
+@inline _rand_u01(rng::AbstractRNG, ::Type{T}) where {T<:AbstractFloat} = rand(rng, T)
+@inline _rand_u01(rng::AbstractRNG, ::Type) = rand(rng)
 
-gentype(::Bernoulli) = Bool
+Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{()}) = _rand_u01(rng, T) < 0.5
 
-Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{()}) = rand(rng, T) < one(T) / 2
-
-Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{(:p,)}) = rand(rng, T) < d.p
+Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{(:p,)}) = _rand_u01(rng, T) < d.p
 
 function Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{(:logitp,)})
-    rand(rng, T) < logistic(d.logitp)
+    _rand_u01(rng, T) < logistic(d.logitp)
 end
 
-function smf(b::B, x::X) where {B<:Bernoulli,X}
-    T = Core.Compiler.return_type(densityof, Tuple{B,X})
-    x < zero(x) && return zero(T)
-    x ≥ one(x) && return one(T)
-    return densityof(b, zero(x))
+function MeasureBase.smf(b::Bernoulli, x)
+    p0 = densityof(b, false)
+    x < zero(x) && return zero(p0)
+    x ≥ one(x) && return one(p0)
+    return p0
 end
 
-function invsmf(b::Bernoulli, p)
-    p0 = densityof(b, 0)
+@inline _bernoulli_region(x) = x < zero(x) ? 0 : (x < one(x) ? 1 : 2)
+
+function MeasureBase.smf(b::Bernoulli, x::Real, y::Real)
+    T = float(typeof(densityof(b, false)))
+    (isnan(x) || isnan(y)) && return T(NaN)
+    rx = _bernoulli_region(x)
+    ry = _bernoulli_region(y)
+    rx == ry && return zero(T)
+    if rx == 0 && ry == 1
+        return T(densityof(b, false))
+    elseif rx == 1 && ry == 0
+        return -T(densityof(b, false))
+    elseif rx == 1 && ry == 2
+        return T(densityof(b, true))
+    elseif rx == 2 && ry == 1
+        return -T(densityof(b, true))
+    elseif rx == 0 && ry == 2
+        return one(T)
+    else
+        return -one(T)
+    end
+end
+
+Statistics.mean(::Bernoulli{()}) = 0.5
+Statistics.mean(d::Bernoulli{(:p,)}) = d.p
+Statistics.mean(d::Bernoulli{(:logitp,)}) = logistic(d.logitp)
+function Statistics.var(d::Bernoulli)
+    p = mean(d)
+    p * (one(p) - p)
+end
+
+function MeasureBase.invsmf(b::Bernoulli, p)
+    p0 = densityof(b, false)
     p ≤ p0 ? 0 : 1
 end
 
-proxy(d::Bernoulli{(:p,)}) = Dists.Bernoulli(d.p)
-proxy(d::Bernoulli{(:logitp,)}) = Dists.Bernoulli(logistic(d.logitp))
+function MeasureBase.invsmf(b::Bernoulli, a, Δp)
+    p0 = densityof(b, false)
+    if a < zero(a)
+        tol = min(2 * eps(float(p0)), p0 / 2)
+        return Δp ≤ p0 + tol ? 0 : 1
+    elseif a < one(a)
+        iszero(Δp) && return iszero(p0) ? 1 : 0
+        return Δp > zero(Δp) ? 1 : 0
+    else
+        p1 = densityof(b, true)
+        iszero(Δp) && return iszero(p1) ? 0 : 1
+        tol = min(2 * eps(float(p1)), p1 / 2)
+        return Δp ≤ -p1 + tol ? 0 : 1
+    end
+end
+
+distproxy(::Bernoulli{()}) = Dists.Bernoulli(0.5)
+distproxy(d::Bernoulli{(:p,)}) = Dists.Bernoulli(d.p)
+distproxy(d::Bernoulli{(:logitp,)}) = Dists.Bernoulli(logistic(d.logitp))

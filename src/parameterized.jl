@@ -26,19 +26,19 @@ Return a transformation for a given parameterized measure subject to the named t
 `constraints`. For example,
 
 ```
-julia> asparams(Binomial{(:p,)}, (n=10,))
-TransformVariables.TransformTuple{NamedTuple{(:p,), Tuple{TransformVariables.ScaledShiftedLogistic{Float64}}}}((p = as𝕀,), 1)
+julia> asparams(Binomial{(:n, :p)}, (n=10,))
+TransformVariables.TransformTuple{@NamedTuple{n::MeasureTheory.AsConst{Int64}, p::TransformVariables.TVLogistic}}((n = MeasureTheory.AsConst{Int64}(10), p = as𝕀), 1)
 ```
 
 ------------
 
-    aspararams(::ParameterizedMeasure)
+    asparams(::Type{<:ParameterizedMeasure})
 
 Return a transformation with no constraints. For example,
 
 ```
 julia> asparams(Normal{(:μ,:σ)})
-TransformVariables.TransformTuple{NamedTuple{(:μ, :σ), Tuple{TransformVariables.Identity, TransformVariables.ShiftedExp{true, Float64}}}}((μ = asℝ, σ = asℝ₊), 2)
+TransformVariables.TransformTuple{@NamedTuple{μ::TransformVariables.Identity, σ::TransformVariables.TVExp}}((μ = asℝ, σ = asℝ₊), 2)
 ```
 """
 function asparams end
@@ -52,48 +52,69 @@ asparams(μ, s::Symbol) = asparams(μ, static(s))
 asparams(M::Type{A}) where {A<:AbstractMeasure} = asparams(M, NamedTuple())
 
 function asparams(::Type{M}, constraints::NamedTuple{N}) where {N,M<:ParameterizedMeasure}
-    # @show M
     thekeys = paramnames(M, constraints)
     t1 = NamedTuple{thekeys}(asparams(M, StaticSymbol(k)) for k in thekeys)
     t2 = NamedTuple{N}(map(asConst, values(constraints)))
     C = constructorof(M)
-    # @show C
-    # @show constraints
-    # @show transforms
-    # Make sure we end up with a consistent ordering
-    ordered_transforms = params(C(merge(t1, t2)))
+    ordered_transforms = paramsof(C(merge(t1, t2)))
     return as(ordered_transforms)
 end
 
-# TODO: Make this work for AffinePushfwd measures
-# function asparams(::Type{M}, constraints::NamedTuple{N}) where {N, M<: AffinePushfwd} 
-#     ...
-# end
-
-function asparams(μ::M, nt::NamedTuple = NamedTuple()) where {M<:ParameterizedMeasure}
-    asparams(constructorof(M), nt)
+function asparams(μ::M, constraints::NamedTuple{N} = NamedTuple()) where {N,M<:ParameterizedMeasure}
+    thekeys = paramnames(M, constraints)
+    t1 = NamedTuple{thekeys}(asparams(μ, StaticSymbol(k)) for k in thekeys)
+    t2 = NamedTuple{N}(map(asConst, values(constraints)))
+    C = constructorof(M)
+    ordered_transforms = paramsof(C(merge(t1, t2)))
+    return as(ordered_transforms)
 end
 
 as(::Half) = asℝ₊
 
-asparams(::AffinePushfwd, ::StaticSymbol{:μ}) = asℝ
-asparams(::AffinePushfwd, ::StaticSymbol{:σ}) = asℝ₊
+asparams(d::AffinePushfwd, ::StaticSymbol{:μ}) =
+    hasproperty(d, :μ) && d.μ isa AbstractArray ? as(Array, asℝ, size(d.μ)) : asℝ
+asparams(d::AffinePushfwd, ::StaticSymbol{:σ}) =
+    hasproperty(d, :σ) && d.σ isa AbstractArray ? as(Array, asℝ, size(d.σ)) : asℝ₊
+asparams(d::AffinePushfwd, ::StaticSymbol{:λ}) =
+    hasproperty(d, :λ) && d.λ isa AbstractArray ? as(Array, asℝ, size(d.λ)) : asℝ₊
 asparams(::Type{A}, ::StaticSymbol{:μ}) where {A<:AffinePushfwd} = asℝ
 asparams(::Type{A}, ::StaticSymbol{:σ}) where {A<:AffinePushfwd} = asℝ₊
+asparams(::Type{A}, ::StaticSymbol{:λ}) where {A<:AffinePushfwd} = asℝ₊
 
-function asparams(d::AffinePushfwd{N,M,T}, ::StaticSymbol{:μ}) where {N,M,T<:AbstractArray}
-    as(Array, asℝ, size(d.μ))
+function asparams(
+    ::Type{A},
+    constraints::NamedTuple{Nc} = NamedTuple(),
+) where {N,M,A<:AffinePushfwd{N,M},Nc}
+    thekeys = Tuple(setdiff(N, Nc))
+    t1 = NamedTuple{thekeys}(Tuple(asparams(A, StaticSymbol(k)) for k in thekeys))
+    t2 = NamedTuple{Nc}(map(asConst, values(constraints)))
+    return as(NamedTuple{N}(merge(t1, t2)))
 end
 
-function asparams(d::AffinePushfwd{N,M,T}, ::StaticSymbol{:σ}) where {N,M,T<:AbstractArray}
-    as(Array, asℝ, size(d.σ))
+function asparams(
+    d::AffinePushfwd{N},
+    constraints::NamedTuple{Nc} = NamedTuple(),
+) where {N,Nc}
+    thekeys = Tuple(setdiff(N, Nc))
+    t1 = NamedTuple{thekeys}(Tuple(asparams(d, StaticSymbol(k)) for k in thekeys))
+    t2 = NamedTuple{Nc}(map(asConst, values(constraints)))
+    return as(NamedTuple{N}(merge(t1, t2)))
 end
+
+asparams(d::Dirichlet, ::StaticSymbol{:α}) = as(Array, asℝ₊, size(d.α))
+asparams(d::Multinomial, ::StaticSymbol{:p}) = TV.UnitSimplex(length(d.p))
+asparams(d::MvNormal, ::StaticSymbol{:μ}) = as(Array, asℝ, size(d.μ))
+asparams(d::MvNormal, ::StaticSymbol{:σ}) = as(Array, asℝ, size(d.σ))
+asparams(d::MvNormal, ::StaticSymbol{:λ}) = as(Array, asℝ, size(d.λ))
 
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:p}) = as𝕀
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:logitp}) = asℝ
 
 asparams(::Type{<:Beta}, ::StaticSymbol{:α}) = asℝ₊
 asparams(::Type{<:Beta}, ::StaticSymbol{:β}) = asℝ₊
+
+asparams(::Type{<:BetaPrime}, ::StaticSymbol{:α}) = asℝ₊
+asparams(::Type{<:BetaPrime}, ::StaticSymbol{:β}) = asℝ₊
 
 asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:α}) = asℝ₊
 asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:β}) = asℝ₊
@@ -102,10 +123,30 @@ asparams(::Type{<:Binomial}, ::StaticSymbol{:p}) = as𝕀
 asparams(::Type{<:Binomial}, ::StaticSymbol{:logitp}) = asℝ
 asparams(::Type{<:Binomial}, ::StaticSymbol{:probitp}) = asℝ
 
+asparams(::Type{<:Cauchy}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:Cauchy}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Cauchy}, ::StaticSymbol{:λ}) = asℝ₊
+
 asparams(::Type{<:Exponential}, ::StaticSymbol{:β}) = asℝ₊
 asparams(::Type{<:Exponential}, ::StaticSymbol{:logβ}) = asℝ
 asparams(::Type{<:Exponential}, ::StaticSymbol{:λ}) = asℝ₊
 asparams(::Type{<:Exponential}, ::StaticSymbol{:logλ}) = asℝ
+
+asparams(::Type{<:Gamma}, ::StaticSymbol{:k}) = asℝ₊
+asparams(::Type{<:Gamma}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Gamma}, ::StaticSymbol{:λ}) = asℝ₊
+asparams(::Type{<:Gamma}, ::StaticSymbol{:μ}) = asℝ₊
+asparams(::Type{<:Gamma}, ::StaticSymbol{:ϕ}) = asℝ₊
+
+asparams(::Type{<:Gumbel}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:Gumbel}, ::StaticSymbol{:β}) = asℝ₊
+
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:shape}) = asℝ₊
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:σ}) = asℝ₊
+
+asparams(::Type{<:Laplace}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:Laplace}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Laplace}, ::StaticSymbol{:λ}) = asℝ₊
 
 asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:η}) = asℝ₊
 asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:logη}) = asℝ
@@ -118,17 +159,29 @@ asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:logλ}) = asℝ
 
 asparams(::Type{<:Normal}, ::StaticSymbol{:μ}) = asℝ
 asparams(::Type{<:Normal}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Normal}, ::StaticSymbol{:λ}) = asℝ₊
 asparams(::Type{<:Normal}, ::StaticSymbol{:σ²}) = asℝ₊
 asparams(::Type{<:Normal}, ::StaticSymbol{:τ}) = asℝ₊
-asparams(::Type{<:Normal}, ::StaticSymbol{:logτ}) = asℝ
+asparams(::Type{<:Normal}, ::StaticSymbol{:logσ}) = asℝ
+
+asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:σ²}) = asℝ₊
+asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:κ}) = asℝ₊
+asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
 
 asparams(::Type{<:Poisson}, ::StaticSymbol{:λ}) = asℝ₊
 asparams(::Type{<:Poisson}, ::StaticSymbol{:logλ}) = asℝ
+
+asparams(::Type{<:ScaledInvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(::Type{<:ScaledInvChiSq}, ::StaticSymbol{:s²}) = asℝ₊
 
 asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν1}) = asℝ₊
 asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν2}) = asℝ₊
 
 asparams(::Type{<:StudentT}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(::Type{<:StudentT}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:StudentT}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:StudentT}, ::StaticSymbol{:λ}) = asℝ₊
 
 function as(d::PowerMeasure)
     as(Array, as(d.parent), length.(d.axes)...)
@@ -163,13 +216,18 @@ function as(d::ProductMeasure{<:Base.Generator})
 end
 
 as(::Beta) = as𝕀
+as(::BetaPrime) = asℝ₊
 as(::Cauchy) = asℝ
 as(d::Dirichlet{(:α,)}) = TV.UnitSimplex(length(d.α))
 as(::Exponential) = asℝ₊
 as(::Gamma) = asℝ₊
 as(::Gumbel) = asℝ
-as(::InverseGaussian) = asℝ₊
+as(::InverseGamma) = asℝ₊
+# as(::InverseGaussian) = asℝ₊
 as(::Laplace) = asℝ
+as(::ScaleFree) = asℝ₊
+as(::ScaledInvChiSq) = asℝ₊
+as(::NormalInvChiSq) = as((μ = asℝ, σ = asℝ₊))
 as(d::MvNormal{(:μ,)}) = as(Array, length(d.μ))
 
 as(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky} = as(Array, size(d.Σ, 1))
@@ -179,23 +237,20 @@ as(d::MvNormal{(:μ, :Λ),<:Tuple{T,C}}) where {T,C<:Cholesky} = as(Array, size(
 
 function as(d::MvNormal{(:σ,),Tuple{M}}) where {M<:Triangular}
     σ = d.σ
-    if @inbounds all(i -> σ[i] ≠ 0, diagind(σ))
-        return as(Array, size(σ, 1))
-    else
-        @error "Not implemented yet"
-    end
+    @inbounds @assert all(i -> σ[i] ≠ 0, diagind(σ)) "Not implemented yet"
+
+    as(Array, size(σ, 1))
 end
 
 function as(d::MvNormal{(:λ,),Tuple{M}}) where {M<:Triangular}
     λ = d.λ
-    if @inbounds all(i -> λ[i] > 0, diagind(λ))
-        return as(Array, size(λ, 1))
-    else
-        @error "Not implemented yet"
-    end
+    @inbounds @assert all(i -> λ[i] ≠ 0, diagind(λ)) "Not implemented yet"
+
+    as(Array, size(λ, 1))
 end
 
 as(::Normal) = asℝ
 as(::SnedecorF) = asℝ₊
 as(::StudentT) = asℝ
 as(::Uniform{()}) = as𝕀
+as(d::Uniform{(:a, :b)}) = as(Real, d.a, d.b)
