@@ -238,4 +238,7 @@ include("nonparametrics/sticks.jl")
 include("nonparametrics/processes.jl")
 include("equality.jl")
 
+include("symbolic/Symbolic.jl")
+export Symbolic
+
 end # module
