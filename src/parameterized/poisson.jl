@@ -62,6 +62,8 @@ Statistics.mean(d::Poisson{(:logλ,)}) = exp(d.logλ)
 Statistics.var(d::Poisson{(:logλ,)}) = exp(d.logλ)
 Statistics.std(d::Poisson{(:logλ,)}) = exp(d.logλ / 2)
 
+convolve(μ::Poisson, ν::Poisson) = Poisson(mean(μ) + mean(ν))
+
 MeasureBase.smf(d::Poisson, x) = Dists.cdf(distproxy(d), x)
 
 function MeasureBase.invsmf(d::Poisson, p::Real)

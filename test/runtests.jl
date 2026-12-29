@@ -1183,6 +1183,26 @@ end
     n2 = Normal(1.0, 2.0)
     @test MeasureTheory.convolve(n1, n0) == n1
     @test MeasureTheory.convolve(n1, n2) == MeasureTheory.convolve(n2, n1)
+    @test convolve(Normal(1.5, 3.0), Normal(-0.5, 4.0)) == Normal(1.0, 5.0)
+    @test convolve(Poisson(1.5), Poisson(logλ = 0.0)) == Poisson(2.5)
+    @test convolve(Dirac(2.0), Dirac(-0.5)) == Dirac(1.5)
+    @test logdensityof(convolve(Dirac(2.0), Exponential(1.0)), 3.5) ≈ logdensityof(Exponential(1.0), 1.5)
+
+    c_gen = convolve(Exponential(2.0), Uniform(1.0, 3.0))
+    @test c_gen isa Convolution
+    @test c_gen == Convolution(Exponential(2.0), Uniform(1.0, 3.0))
+    @test massof(c_gen) == 1.0
+    @test testvalue(Float32, c_gen) isa Float32
+    @test rand(MeasureBase.GenContext{Float32}(Random.default_rng()), c_gen) isa Float32
+    @test mean(c_gen) ≈ mean(Exponential(2.0)) + mean(Uniform(1.0, 3.0))
+    @test var(c_gen) ≈ var(Exponential(2.0)) + var(Uniform(1.0, 3.0))
+    @test std(c_gen) ≈ hypot(std(Exponential(2.0)), std(Uniform(1.0, 3.0)))
+
+    c_mv = convolve(MvNormal(μ = [1.0, -1.0]), MvNormal(σ = Diagonal([2.0, 3.0])))
+    @test mean(c_mv) ≈ [1.0, -1.0]
+    @test var(c_mv) ≈ [5.0, 10.0]
+    @test std(c_mv) ≈ sqrt.([5.0, 10.0])
+    @test cov(c_mv) ≈ Diagonal([5.0, 10.0])
 end
 
 include("supposition.jl")
