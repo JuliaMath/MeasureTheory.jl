@@ -254,7 +254,7 @@ using LinearAlgebra
                 Gamma(σ, abs(μ) + 0.1) == Gamma(k = σ, σ = abs(μ) + 0.1) &&
                 Poisson(σ) == Poisson(λ = σ) &&
                 Bernoulli(p) == Bernoulli(p = p) &&
-                kernel(HalfNormal; σ = abs)(-σ) == HalfNormal(σ)
+                mkernel(s -> HalfNormal(σ = abs(s)))(-σ) == HalfNormal(σ)
         end
 
         @check max_examples = 100 db = false function normal_parameterizations_and_ad(
@@ -1330,14 +1330,21 @@ using LinearAlgebra
             y = loc_f64,
         )
             prior = Normal(μ0, σ0)
-            κ1 = kernel(Normal; μ = identity, σ = Returns(σ_obs))
-            κ2 = kernel(m -> Normal(m, σ_obs))
+            κ1 = mkernel(m -> Normal(μ = m, σ = σ_obs))
+            κ2 = m -> Normal(m, σ_obs)
             lik = Likelihood(κ1, y)
             post = ∫(lik, prior)
+            joint = mbind(κ2, prior, tuple)
             κ1(θ) == κ2(θ) &&
                 isapprox(
                     logdensityof(post, θ),
                     logdensityof(prior, θ) + logdensityof(Normal(θ, σ_obs), y);
+                    rtol = 1e-10,
+                    atol = 1e-10,
+                ) &&
+                isapprox(
+                    logdensityof(joint, (θ, y)),
+                    logdensityof(post, θ);
                     rtol = 1e-10,
                     atol = 1e-10,
                 ) &&
