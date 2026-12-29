@@ -43,4 +43,4 @@ Base.rand(rng::AbstractRNG, ::Type{T}, d::Gumbel) where {T} = rand(rng, T, proxy
 
 MeasureBase.insupportof(::Gumbel, x) = _isfinite_real(x)
 
-MeasureBase.proxy(::Gumbel{()}) = Dists.Gumbel()
+distproxy(::Gumbel{()}) = Dists.Gumbel()

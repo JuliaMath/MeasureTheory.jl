@@ -63,13 +63,13 @@ HalfStudentT(ν, σ) = HalfStudentT((ν = ν, σ = σ))
 MeasureBase.insupportof(::StudentT, x) = _isfinite_real(x)
 MeasureBase.insupportof(::StudentT) = _isfinite_real
 
-MeasureBase.proxy(d::StudentT{(:ν,)}) = Dists.TDist(d.ν)
+distproxy(d::StudentT{(:ν,)}) = Dists.TDist(d.ν)
 
 MeasureBase.smf(d::StudentT, x) = smf(proxy(d), x)
 MeasureBase.invsmf(d::StudentT, p) = invsmf(proxy(d), p)
 
-MeasureBase.smf(d::StudentT{(:ν,)}, x) = Dists.cdf(proxy(d), x)
-MeasureBase.invsmf(d::StudentT{(:ν,)}, p) = quantile(proxy(d), p)
+MeasureBase.smf(d::StudentT{(:ν,)}, x) = Dists.cdf(distproxy(d), x)
+MeasureBase.invsmf(d::StudentT{(:ν,)}, p) = quantile(distproxy(d), p)
 
 MeasureBase.massof(::StudentT) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:StudentT}) = ()

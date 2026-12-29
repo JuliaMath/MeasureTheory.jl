@@ -37,3 +37,6 @@ function Base.rand(rng::AbstractRNG, T::Type, d::InverseGamma{(:shape, :σ)})
 end
 
 @useproxy InverseGamma{(:shape, :σ)}
+
+distproxy(d::InverseGamma{(:shape,)}) = Dists.InverseGamma(d.shape, one(d.shape))
+distproxy(d::InverseGamma{(:shape, :σ)}) = Dists.InverseGamma(d.shape, d.σ)

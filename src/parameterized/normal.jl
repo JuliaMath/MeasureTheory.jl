@@ -90,13 +90,9 @@ MeasureBase.paramsof(::Type{N}) where {N<:Normal} = ()
 # And of course, you can apply `Normal` to any one of the above.
 
 # Rather than try to reimplement everything in Distributions, measures can have
-# a `proxy` method. This just delegates some methods to the corresponding
-# Distributions.jl methods. For example,
-#
-#     julia> entropy(Normal(2,4))
-#     2.805232894324563
-#
-MeasureBase.proxy(d::Normal{()}) = Dists.Normal()
+# a `distproxy` method. This delegates to the corresponding Distributions.jl
+# distribution when needed.
+distproxy(d::Normal{()}) = Dists.Normal()
 
 ###############################################################################
 # Some distributions have a "standard" version that takes no parameters
@@ -197,6 +193,10 @@ Statistics.var(d::Normal{(:τ,)}) = inv(d.τ)
 Statistics.mean(d::Normal{(:μ, :logσ)}) = d.μ
 Statistics.std(d::Normal{(:μ, :logσ)}) = exp(d.logσ)
 Statistics.var(d::Normal{(:μ, :logσ)}) = exp(2 * d.logσ)
+
+distproxy(d::Normal{(:σ²,)}) = Dists.Normal(zero(d.σ²), sqrt(d.σ²))
+distproxy(d::Normal{(:τ,)}) = Dists.Normal(zero(d.τ), inv(sqrt(d.τ)))
+distproxy(d::Normal{(:μ, :logσ)}) = Dists.Normal(d.μ, exp(d.logσ))
 
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:σ²,)}) where {T} = sqrt(d.σ²) * randn(rng, T)
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:τ,)}) where {T} = randn(rng, T) / sqrt(d.τ)

@@ -76,5 +76,6 @@ function MeasureBase.invsmf(b::Bernoulli, a, Δp)
     end
 end
 
-MeasureBase.proxy(d::Bernoulli{(:p,)}) = Dists.Bernoulli(d.p)
-MeasureBase.proxy(d::Bernoulli{(:logitp,)}) = Dists.Bernoulli(logistic(d.logitp))
+distproxy(::Bernoulli{()}) = Dists.Bernoulli(0.5)
+distproxy(d::Bernoulli{(:p,)}) = Dists.Bernoulli(d.p)
+distproxy(d::Bernoulli{(:logitp,)}) = Dists.Bernoulli(logistic(d.logitp))

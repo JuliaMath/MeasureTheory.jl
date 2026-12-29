@@ -1,7 +1,26 @@
 import Distributions
 
-export Dists
+export Dists, distproxy
 const Dists = Distributions
+
+"""
+    distproxy(d::AbstractMeasure)::Distributions.Distribution
+
+Return a `Distributions.Distribution` corresponding to `d`.
+"""
+function distproxy(d::AbstractMeasure)
+    if applicable(proxy, d)
+        p = proxy(d)
+        p !== d && return distproxy(p)
+    end
+    throw(MethodError(distproxy, (d,)))
+end
+
+distproxy(d::AffinePushfwd{(:μ,),M,<:Tuple{Real}}) where {M} = distproxy(parent(d)) + d.μ
+distproxy(d::AffinePushfwd{(:σ,),M,<:Tuple{Real}}) where {M} = d.σ * distproxy(parent(d))
+distproxy(d::AffinePushfwd{(:λ,),M,<:Tuple{Real}}) where {M} = inv(d.λ) * distproxy(parent(d))
+distproxy(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Real,Real}}) where {M} = d.σ * distproxy(parent(d)) + d.μ
+distproxy(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Real,Real}}) where {M} = inv(d.λ) * distproxy(parent(d)) + d.μ
 
 @inline function as(d, _data::NamedTuple)
     if hasmethod(Dists.support, (typeof(d),))

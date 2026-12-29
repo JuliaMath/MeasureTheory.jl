@@ -35,7 +35,7 @@ function Base.rand(rng::AbstractRNG, T::Type, μ::Multinomial)
     _dist_rand(rng, T, Dists.Multinomial(μ.n, μ.p))
 end
 
-MeasureBase.proxy(d::Multinomial{(:n, :p)}) = Dists.Multinomial(d.n, d.p)
+distproxy(d::Multinomial{(:n, :p)}) = Dists.Multinomial(d.n, d.p)
 
 function MeasureBase.testvalue(::Type{T}, d::Multinomial{(:n, :p)}) where {T}
     n = d.n

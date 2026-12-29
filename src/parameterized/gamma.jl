@@ -91,3 +91,8 @@ function MeasureBase.basemeasure(d::Gamma{(:μ, :ϕ),Tuple{M,StaticFloat64{ϕ}}}
     ℓ = static(-ϕinv * log(ϕ) - first(logabsgamma(ϕinv)))
     weightedmeasure(ℓ, LebesgueBase())
 end
+
+distproxy(d::Gamma{(:k,)}) = Dists.Gamma(d.k, one(d.k))
+distproxy(d::Gamma{(:k, :σ)}) = Dists.Gamma(d.k, d.σ)
+distproxy(d::Gamma{(:k, :λ)}) = Dists.Gamma(d.k, inv(d.λ))
+distproxy(d::Gamma{(:μ, :ϕ)}) = Dists.Gamma(inv(d.ϕ), d.μ * d.ϕ)

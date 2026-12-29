@@ -19,6 +19,8 @@ end
 
 Base.rand(rng::AbstractRNG, T::Type, μ::Exponential{()}) = randexp(rng, T)
 
+distproxy(::Exponential{()}) = Dists.Exponential()
+
 ##########################
 # Scale β
 
@@ -33,7 +35,7 @@ end
     return logdensity_def(Exponential(), z) - log(d.β)
 end
 
-MeasureBase.proxy(d::Exponential{(:β,)}) = Dists.Exponential(d.β)
+distproxy(d::Exponential{(:β,)}) = Dists.Exponential(d.β)
 
 ##########################
 # Log-Scale logβ
@@ -49,7 +51,7 @@ end
     return logdensity_def(Exponential(), z) - d.logβ
 end
 
-MeasureBase.proxy(d::Exponential{(:logβ,)}) = Dists.Exponential(exp(d.logβ))
+distproxy(d::Exponential{(:logβ,)}) = Dists.Exponential(exp(d.logβ))
 
 ##########################
 # Rate λ
@@ -65,7 +67,7 @@ end
     return logdensity_def(Exponential(), z) + log(d.λ)
 end
 
-MeasureBase.proxy(d::Exponential{(:λ,)}) = Dists.Exponential(1 / d.λ)
+distproxy(d::Exponential{(:λ,)}) = Dists.Exponential(1 / d.λ)
 
 ##########################
 # Log-Rate logλ
@@ -81,7 +83,7 @@ end
     return logdensity_def(Exponential(), z) + d.logλ
 end
 
-MeasureBase.proxy(d::Exponential{(:logλ,)}) = Dists.Exponential(exp(-d.logλ))
+distproxy(d::Exponential{(:logλ,)}) = Dists.Exponential(exp(-d.logλ))
 
 Statistics.mean(::Exponential{()}) = 1.0
 Statistics.var(::Exponential{()}) = 1.0

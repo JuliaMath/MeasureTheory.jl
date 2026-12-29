@@ -55,4 +55,4 @@ function MeasureBase.invsmf(::Cauchy{()}, p)
     tan(π * (p - 0.5))
 end
 
-MeasureBase.proxy(d::Cauchy{()}) = Dists.Cauchy()
+distproxy(d::Cauchy{()}) = Dists.Cauchy()

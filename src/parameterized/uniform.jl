@@ -40,4 +40,4 @@ Statistics.std(d::Uniform) = std(proxy(d))
 MeasureBase.smf(::Uniform{()}, x) = smf(StdUniform(), x)
 MeasureBase.invsmf(::Uniform{()}, p) = invsmf(StdUniform(), p)
 
-MeasureBase.proxy(::Uniform{()}) = Dists.Uniform()
+distproxy(::Uniform{()}) = Dists.Uniform()

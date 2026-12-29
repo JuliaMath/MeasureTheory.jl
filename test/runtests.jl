@@ -756,6 +756,14 @@ end
     end
 end
 
+@testset "MeasureBase.proxy always returns AbstractMeasure" begin
+    for μ in vcat(test_measures, smf_measures)
+        if applicable(MeasureBase.proxy, μ)
+            @test MeasureBase.proxy(μ) isa AbstractMeasure
+        end
+    end
+end
+
 @testset "No shadowed external bindings" begin
     checked_modules = [
         Base,

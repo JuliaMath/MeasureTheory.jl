@@ -40,3 +40,5 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, μ::Laplace{()}) where {T}
 end
 
 Base.rand(rng::AbstractRNG, ::Type{T}, μ::Laplace) where {T} = Base.rand(rng, T, proxy(μ))
+
+distproxy(::Laplace{()}) = Dists.Laplace()

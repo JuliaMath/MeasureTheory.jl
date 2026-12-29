@@ -320,6 +320,130 @@ using ForwardDiff
                 isapprox(logdensityof(Beta(1.0, β), 0.0), log(β); rtol = 1e-12, atol = 1e-12) &&
                 isapprox(logdensityof(Beta(α, 1.0), 1.0), log(α); rtol = 1e-12, atol = 1e-12)
         end
+
+        @check max_examples = 100 db = false function proxy_and_distproxy_contracts(
+            μ = loc_f64,
+            σ = pos_f64,
+            α = pos_f64,
+            β = pos_f64,
+            p = unit_open,
+            x_real = loc_f64,
+            x_pos = pos_f64,
+            x_unit = unit_open,
+            n = Data.Integers(1, 20),
+            r_int = Data.Integers(1, 15),
+            y_frac = unit_closed,
+        )
+            k = round(Int, y_frac * n)
+            logitp = StatsFuns.logit(p)
+            probitp = StatsFuns.norminvcdf(p)
+
+            # MeasureBase.proxy must always return an AbstractMeasure (never a Distribution)
+            proxy_measures = (
+                Normal(μ, σ),
+                Normal(μ = μ, λ = inv(σ)),
+                Normal(μ = μ, σ² = σ^2),
+                Normal(μ = μ, τ = inv(σ^2)),
+                Cauchy(μ, σ),
+                Laplace(μ, σ),
+                Uniform(μ, μ + σ),
+                Gumbel(μ, σ),
+                StudentT(α + 1.0, μ, σ),
+                Gamma(),
+                Gamma(α, σ),
+                Gamma(k = α, λ = inv(σ)),
+                InverseGamma(α, σ),
+                IfElse.ifelse(Bernoulli(p), Normal(), Normal(μ, σ)),
+            )
+            proxy_ok =
+                all(m -> MeasureBase.proxy(m) isa AbstractMeasure, proxy_measures) &&
+                !applicable(MeasureBase.proxy, Normal()) &&
+                !applicable(MeasureBase.proxy, Beta(α, β))
+
+            # distproxy must return a Distributions.Distribution matching logdensityof
+            real_pairs = (
+                Normal(),
+                Normal(μ, σ),
+                Normal(μ = μ, λ = inv(σ)),
+                Normal(σ² = σ^2),
+                Normal(μ = μ, σ² = σ^2),
+                Normal(τ = inv(σ^2)),
+                Normal(μ = μ, τ = inv(σ^2)),
+                Normal(μ = μ, logσ = log(σ)),
+                Cauchy(),
+                Cauchy(μ, σ),
+                Laplace(),
+                Laplace(μ, σ),
+                Gumbel(),
+                Gumbel(μ, σ),
+                StudentT(α + 1.0),
+                StudentT(α + 1.0, μ, σ),
+            )
+            pos_pairs = (
+                Exponential(),
+                Exponential(β = σ),
+                Exponential(logβ = log(σ)),
+                Exponential(λ = inv(σ)),
+                Exponential(logλ = -log(σ)),
+                Gamma(),
+                Gamma(α),
+                Gamma(α, σ),
+                Gamma(k = α, λ = inv(σ)),
+                Gamma(μ = α * σ, ϕ = inv(α)),
+                InverseGamma(α),
+                InverseGamma(α, σ),
+                BetaPrime(α, β),
+                SnedecorF(α + 1.0, β + 1.0),
+                ScaledInvChiSq(α + 1.0, σ),
+            )
+            unit_pairs = (
+                Uniform(),
+                Beta(α, β),
+            )
+            count_pairs = (
+                Binomial(n, p),
+                Binomial(n = n, logitp = logitp),
+                Binomial(n = n, probitp = probitp),
+                BetaBinomial(n, α, β),
+                Poisson(),
+                Poisson(σ),
+                Poisson(logλ = log(σ)),
+                NegativeBinomial(r_int, p),
+                NegativeBinomial(r = r_int, logitp = logitp),
+                NegativeBinomial(r = r_int, λ = σ),
+                NegativeBinomial(r = r_int, logλ = log(σ)),
+            )
+            bern_pairs = (
+                Bernoulli(),
+                Bernoulli(p),
+                Bernoulli(logitp = logitp),
+            )
+
+            check_pt(ms, pt) = all(ms) do m
+                dp = distproxy(m)
+                dp isa Dists.Distribution &&
+                    isapprox(logdensityof(m, pt), Dists.logpdf(dp, pt); rtol = 1e-9, atol = 1e-9)
+            end
+
+            unif_ab = Uniform(μ, μ + σ)
+            x_ab = μ + x_unit * σ
+            dir_m = Dirichlet([α, β, σ])
+            s_dir = x_pos + α + β
+            x_dir = [x_pos / s_dir, α / s_dir, β / s_dir]
+            mult_m = Multinomial(n, [p / 2, p / 2, 1.0 - p])
+            x_mult = [k, 0, n - k]
+
+            proxy_ok &&
+                check_pt(real_pairs, x_real) &&
+                check_pt(pos_pairs, x_pos) &&
+                check_pt(unit_pairs, x_unit) &&
+                check_pt((unif_ab,), x_ab) &&
+                check_pt(count_pairs, k) &&
+                check_pt((Binomial(),), Int(k > 0)) &&
+                check_pt(bern_pairs, k > 0) &&
+                check_pt((dir_m,), x_dir) &&
+                check_pt((mult_m,), x_mult)
+        end
     end
 
     @testset "Bernoulli and AffinePushfwd smf / invsmf invariants" begin

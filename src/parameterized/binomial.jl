@@ -97,13 +97,14 @@ function Base.rand(
     _dist_rand(rng, T, Dists.Binomial(d.n, Φ(d.probitp)))
 end
 
-MeasureBase.proxy(d::Binomial{(:n, :p),Tuple{I,A}}) where {I<:Integer,A} = Dists.Binomial(d.n, d.p)
+distproxy(::Binomial{()}) = Dists.Binomial(1, 0.5)
+distproxy(d::Binomial{(:n, :p),Tuple{I,A}}) where {I<:Integer,A} = Dists.Binomial(d.n, d.p)
 
-function MeasureBase.proxy(d::Binomial{(:n, :logitp),Tuple{I,A}}) where {I<:Integer,A}
+function distproxy(d::Binomial{(:n, :logitp),Tuple{I,A}}) where {I<:Integer,A}
     Dists.Binomial(d.n, logistic(d.logitp))
 end
 
-function MeasureBase.proxy(d::Binomial{(:n, :probitp),Tuple{I,A}}) where {I<:Integer,A}
+function distproxy(d::Binomial{(:n, :probitp),Tuple{I,A}}) where {I<:Integer,A}
     Dists.Binomial(d.n, Φ(d.probitp))
 end
 

@@ -16,7 +16,7 @@ function MeasureBase.insupportof(d::ScaledInvChiSq, x)
     _ispos_real(x)
 end
 
-function MeasureBase.proxy(d::ScaledInvChiSq{(:ν, :s²)})
+function distproxy(d::ScaledInvChiSq{(:ν, :s²)})
     pars = paramsof(d)
     halfν = pars.ν / 2
     s² = pars.s²
@@ -25,8 +25,8 @@ function MeasureBase.proxy(d::ScaledInvChiSq{(:ν, :s²)})
     return Dists.InverseGamma(α, β; check_args = false)
 end
 
-MeasureBase.logdensity_def(d::ScaledInvChiSq{(:ν, :s²)}, x) = Dists.logpdf(proxy(d), _pos(x))
+MeasureBase.logdensity_def(d::ScaledInvChiSq{(:ν, :s²)}, x) = Dists.logpdf(distproxy(d), _pos(x))
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::ScaledInvChiSq) where {T}
-    return _dist_rand(rng, T, proxy(d))
+    return _dist_rand(rng, T, distproxy(d))
 end

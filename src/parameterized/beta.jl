@@ -42,4 +42,4 @@ function MeasureBase.invsmf(d::Beta{(:α, :β)}, p)
     StatsFuns.betainvcdf(d.α, d.β, p)
 end
 
-MeasureBase.proxy(d::Beta{(:α, :β)}) = Dists.Beta(d.α, d.β)
+distproxy(d::Beta{(:α, :β)}) = Dists.Beta(d.α, d.β)

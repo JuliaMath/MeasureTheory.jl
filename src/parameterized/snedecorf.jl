@@ -24,9 +24,9 @@ MeasureBase.mspace_flatsize(::Type{<:SnedecorF}) = ()
 MeasureBase.mspace_elsize(::SnedecorF) = ()
 MeasureBase.massof(::SnedecorF) = static(1.0)
 
-Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _dist_rand(rng, T, proxy(d))
+Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _dist_rand(rng, T, distproxy(d))
 
-MeasureBase.proxy(d::SnedecorF{(:ν1, :ν2)}) = Dists.FDist(d.ν1, d.ν2)
+distproxy(d::SnedecorF{(:ν1, :ν2)}) = Dists.FDist(d.ν1, d.ν2)
 
 MeasureBase.insupportof(::SnedecorF, x) = _ispos_real(x)
 

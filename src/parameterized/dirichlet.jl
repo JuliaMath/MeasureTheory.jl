@@ -44,3 +44,5 @@ end
 end
 
 as(μ::Dirichlet) = TV.UnitSimplex(length(μ.α))
+
+distproxy(d::Dirichlet{(:α,)}) = Dists.Dirichlet(d.α)

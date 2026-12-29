@@ -15,7 +15,7 @@ MeasureBase.basemeasure(::NegativeBinomial) = CountingBase()
 MeasureBase.testvalue(::Type{T}, ::NegativeBinomial) where {T} = 0
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::NegativeBinomial) where {T}
-    _dist_rand(rng, T, proxy(d))
+    _dist_rand(rng, T, distproxy(d))
 end
 
 ###############################################################################
@@ -29,7 +29,7 @@ NegativeBinomial(n) = NegativeBinomial(n, 0.5)
     return -log(_y + r) - logbeta(r, _y + 1) + _xlogy(_y, p) + _xlog1py(r, -p)
 end
 
-MeasureBase.proxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, d.p)
+distproxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, one(d.p) - d.p)
 
 ###############################################################################
 @kwstruct NegativeBinomial(r, logitp)
@@ -42,7 +42,7 @@ MeasureBase.proxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, d
            _mul_logp(r, -_log1pexp(logitp))
 end
 
-MeasureBase.proxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d.r, logistic(d.logitp))
+distproxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d.r, logistic(-d.logitp))
 
 ###############################################################################
 @kwstruct NegativeBinomial(r, λ)
@@ -56,9 +56,9 @@ MeasureBase.proxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d
     return -log(_y + r) - logbeta(r, _y + 1) + _xlogy(_y, λ / s) + _xlogy(r, r / s)
 end
 
-function MeasureBase.proxy(d::NegativeBinomial{(:r, :λ)})
-    p = d.λ / (d.r + d.λ)
-    return Dists.NegativeBinomial(d.r, p)
+function distproxy(d::NegativeBinomial{(:r, :λ)})
+    p_dists = d.r / (d.r + d.λ)
+    return Dists.NegativeBinomial(d.r, p_dists)
 end
 
 # # https://en.wikipedia.org/wiki/Negative_binomial_distribution#Gamma%E2%80%93Poisson_mixture
@@ -81,10 +81,10 @@ end
            _mul_logp(r, -_log1pexp(logλ - logr))
 end
 
-function MeasureBase.proxy(d::NegativeBinomial{(:r, :logλ)})
+function distproxy(d::NegativeBinomial{(:r, :logλ)})
     λ = exp(d.logλ)
-    p = λ / (d.r + λ)
-    return Dists.NegativeBinomial(d.r, p)
+    p_dists = d.r / (d.r + λ)
+    return Dists.NegativeBinomial(d.r, p_dists)
 end
 
 ###############################################################################

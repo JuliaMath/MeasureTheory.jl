@@ -52,4 +52,4 @@ function MeasureBase.invsmf(d::BetaPrime{(:α, :β)}, p)
     xval(BetaPrime, invsmf(Beta(d.α, d.β), p))
 end
 
-MeasureBase.proxy(d::BetaPrime{(:α, :β)}) = Dists.BetaPrime(d.α, d.β)
+distproxy(d::BetaPrime{(:α, :β)}) = Dists.BetaPrime(d.α, d.β)

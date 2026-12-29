@@ -33,4 +33,4 @@ end
     return logbinom + lognum - logdenom
 end
 
-MeasureBase.proxy(d::BetaBinomial{(:n, :α, :β)}) = Dists.BetaBinomial(d.n, d.α, d.β)
+distproxy(d::BetaBinomial{(:n, :α, :β)}) = Dists.BetaBinomial(d.n, d.α, d.β)

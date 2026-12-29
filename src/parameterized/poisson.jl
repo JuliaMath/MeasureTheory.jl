@@ -45,3 +45,7 @@ end
 @inline function MeasureBase.insupportof(::Poisson, x)
     _isnonneg_int(x)
 end
+
+distproxy(::Poisson{()}) = Dists.Poisson(1.0)
+distproxy(d::Poisson{(:λ,)}) = Dists.Poisson(d.λ)
+distproxy(d::Poisson{(:logλ,)}) = Dists.Poisson(exp(d.logλ))
