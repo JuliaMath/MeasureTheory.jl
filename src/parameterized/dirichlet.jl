@@ -32,7 +32,103 @@ Dirichlet(k::Integer, α) = Dirichlet(Fill(α, k))
     )
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::Dirichlet) = _dist_rand(rng, T, Dists.Dirichlet(μ.α))
+function MeasureBase.batched_logdensity_def(d::Dirichlet{(:α,)}, X::AbstractArray)
+    k = length(d.α)
+    ndims(X) >= 1 && size(X, 1) == k || MeasureBase._throw_size_mismatch()
+    T = float(promote_type(eltype(d.α), eltype(X)))
+    bc = Broadcast.instantiate(
+        Broadcast.broadcasted((a, x) -> _xlogy(a - 1, _nonneg(x)), d.α, X),
+    )
+    return MeasureBase._sum_leading_logd(bc, static(1); init = zero(T))
+end
+
+function MeasureBase.batched_logdensityof_impl(d::Dirichlet{(:α,)}, X::AbstractArray)
+    k = length(d.α)
+    ndims(X) >= 1 && size(X, 1) == k || MeasureBase._throw_size_mismatch()
+    α = d.α
+    logw = isempty(α) ? zero(float(eltype(α))) : loggamma(sum(α)) - sum(loggamma, α)
+    ℓ = MeasureBase.batched_logdensity_def(d, X) .+ logw
+    ins = MeasureBase._in_stdsimplex(X)
+    return ifelse.(ins, ℓ, oftype.(ℓ, -Inf))
+end
+
+function _log_gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+    d = a - one(T) / 3
+    c = inv(sqrt(9 * d))
+    while true
+        z = randn(rng, T)
+        v = (1 + c * z)^3
+        v > 0 || continue
+        u = rand(rng, T)
+        if u < 1 - z^4 * (T(331) / T(10000)) || log(u) < z^2 / 2 + d - d * v + d * log(v)
+            return log(d) + log(v)
+        end
+    end
+end
+
+function _dirichlet_rand!(x::AbstractVector{T}, rng::AbstractRNG, α::AbstractVector) where {T}
+    isempty(x) && return x
+    W = float(promote_type(T, eltype(α), Float32))
+    k, key_k = 0, W(Inf)
+    @inbounds for i in eachindex(x, α)
+        a = convert(W, α[i])
+        if a < 1
+            e = randexp(rng, W)
+            xi = _log_gamma_draw(rng, 1 + a) - e / a
+            x[i] = convert(T, xi)
+            if x[i] == -Inf
+                key = log(e) - log(a)
+                key < key_k && ((k, key_k) = (i, key))
+            end
+        else
+            x[i] = convert(T, _log_gamma_draw(rng, a))
+        end
+    end
+    m = maximum(x)
+    if isfinite(m)
+        x .= exp.(x .- m)
+        x ./= sum(x)
+    else
+        x .= eachindex(x) .== k
+    end
+    return x
+end
+
+function _dirichlet_rand!(x::AbstractVector{T}, ::ConstantRNG, α::AbstractVector) where {T}
+    isempty(x) && return x
+    return fill!(x, inv(convert(T, length(α))))
+end
+
+@inline function _check_dirichlet_alpha(α::AbstractVector)
+    all(>(0), α) || throw(DomainError(α, "Dirichlet concentration parameters α must be positive"))
+    return nothing
+end
+
+function Base.rand(rng::AbstractRNG, ::Type{T}, μ::Dirichlet{(:α,)}) where {T}
+    _check_dirichlet_alpha(μ.α)
+    FT = T <: AbstractFloat ? T : Float64
+    x = Vector{FT}(undef, length(μ.α))
+    return _dirichlet_rand!(x, rng, μ.α)
+end
+
+function MeasureBase.batched_rand_impl(
+    ctx::MeasureBase.GenContext,
+    μ::Dirichlet{(:α,)},
+    sz::MeasureBase.SizeLike,
+)
+    MeasureBase._on_host(ctx) || return MeasureBase._rand_default(ctx, μ, sz)
+    _check_dirichlet_alpha(μ.α)
+    T = MeasureBase.get_precision(ctx)
+    sz_ns = MeasureBase.asnonstatic(sz)
+    sz_ns === () && return _dirichlet_rand!(Vector{T}(undef, length(μ.α)), MeasureBase.get_rng(ctx), μ.α)
+    X = Array{T}(undef, length(μ.α), sz_ns...)
+    Xc = reshape(X, length(μ.α), :)
+    rng = MeasureBase.get_rng(ctx)
+    @inbounds for j in axes(Xc, 2)
+        _dirichlet_rand!(@view(Xc[:, j]), rng, μ.α)
+    end
+    return X
+end
 
 function MeasureBase.testvalue(::Type{T}, d::Dirichlet{(:α,)}) where {T}
     n = length(d.α)

@@ -1,15 +1,16 @@
 using LinearAlgebra
+import FillArrays
 
 function solve(A::AbstractMatrix, y::AbstractVector)
     (_, n) = size(A)
-    n == 1 && return [dot(A, y) / sum(abs2, A)]
-    return A \ y
+    n == 1 && return (A' * y) ./ sum(abs2, A)
+    return y isa FillArrays.AbstractFill ? (A \ collect(y)) : (A \ y)
 end
 
 function solve(A::AbstractMatrix, Y::AbstractMatrix)
     (_, n) = size(A)
     n == 1 && return (A' * Y) ./ sum(abs2, A)
-    return A \ Y
+    return Y isa FillArrays.AbstractFill ? (A \ Matrix(Y)) : (A \ Y)
 end
 
 solve(A::Factorization, y::StridedVector) = A \ y

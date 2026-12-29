@@ -109,6 +109,7 @@ end
 @inline MeasureBase.getdof(::NormalInvChiSq) = static(2)
 @inline MeasureBase.fast_dof(::NormalInvChiSq) = static(2)
 MeasureBase.preferred_stdmeasure(::Type{<:NormalInvChiSq}) = MeasureBase.StdLogistic
+MeasureBase.Adapt.adapt_structure(to, d::NormalInvChiSq) = _adapt_parameterized(to, d)
 
 @inline function _nic_to_std_pair(
     d::NormalInvChiSq{(:μ, :σ², :κ, :ν)},

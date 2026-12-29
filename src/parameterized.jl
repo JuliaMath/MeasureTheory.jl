@@ -254,3 +254,50 @@ as(::SnedecorF) = asℝ₊
 as(::StudentT) = asℝ
 as(::Uniform{()}) = as𝕀
 as(d::Uniform{(:a, :b)}) = as(Real, d.a, d.b)
+
+# Adapt support for ParameterizedMeasure families (including Cholesky factors)
+_adapt_param(to, x) = MeasureBase.Adapt.adapt(to, x)
+function _adapt_param(to, C::Cholesky)
+    return Cholesky(
+        MeasureBase.Adapt.adapt(to, getfield(C, :factors)),
+        getfield(C, :uplo),
+        getfield(C, :info),
+    )
+end
+
+function _adapt_parameterized(to, d::P) where {P<:ParameterizedMeasure}
+    nt = paramsof(d)
+    adapted_vals = map(v -> _adapt_param(to, v), values(nt))
+    return constructorof(P)(NamedTuple{keys(nt)}(adapted_vals))
+end
+
+# Shared flat-batch column helpers for 1D array-variate measures `(k, batch_dims...)`
+@inline _mv_as_columns(x::AbstractVecOrMat) = x
+@inline _mv_as_columns(X::AbstractArray) =
+    reshape(X, (size(X, 1), prod(Base.tail(size(X)))))
+
+@inline _mv_from_columns(y::AbstractVector, ::AbstractVector) = y
+@inline _mv_from_columns(Y::AbstractMatrix, X::AbstractMatrix) = Y
+@inline _mv_from_columns(Y::AbstractMatrix, X::AbstractArray) =
+    reshape(Y, (size(Y, 1), Base.tail(size(X))...))
+
+@inline _mv_column_sums(f, z::AbstractVector) =
+    sum(f, z; init = zero(float(eltype(z))))
+@inline _mv_column_sums(f, Z::AbstractMatrix) =
+    vec(sum(f, Z; dims = 1, init = zero(float(eltype(Z)))))
+
+@inline _mv_column_all(f, z::AbstractVector) = all(f, z)
+@inline _mv_column_all(f, Z::AbstractMatrix) = vec(all(f, Z; dims = 1))
+
+@inline _mv_batch_results(r::Number, ::AbstractVector) = r
+@inline _mv_batch_results(r::AbstractVector, ::AbstractMatrix) = r
+@inline _mv_batch_results(r::AbstractVector, X::AbstractArray) =
+    reshape(r, Base.tail(size(X)))
+
+@inline _mv_masked(ℓ::Number, ins::Bool) = ifelse(ins, ℓ, oftype(ℓ, -Inf))
+@inline _mv_masked(ℓ::AbstractArray, ins) = ifelse.(ins, ℓ, eltype(ℓ)(-Inf))
+
+@inline _mv_as_row(ins::Bool) = ins
+@inline _mv_as_row(ins::AbstractVector) = reshape(ins, 1, :)
+@inline _mv_nan_columns(Z::AbstractArray, ins) =
+    ifelse.(_mv_as_row(ins), Z, float(eltype(Z))(NaN))
