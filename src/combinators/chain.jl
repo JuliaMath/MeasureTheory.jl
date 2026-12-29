@@ -1,5 +1,5 @@
 using DynamicIterators
-import DynamicIterators: dub, dyniterate, evolve
+import DynamicIterators
 using Base.Iterators: SizeUnknown, IsInfinite
 
 export Chain
@@ -13,7 +13,7 @@ Pretty.quoteof(c::Chain) = :(Chain($(Pretty.quoteof(c.κ)), $(Pretty.quoteof(c.�
 
 Base.length(::Chain) = ∞
 
-@inline function basemeasure(mc::Chain)
+@inline function MeasureBase.basemeasure(mc::Chain)
     Chain(basemeasure ∘ mc.κ, basemeasure(mc.μ))
 end
 
@@ -21,7 +21,7 @@ Base.IteratorEltype(mc::Chain) = Base.HasEltype()
 
 Base.eltype(::Type{C}) where {K,M,C<:Chain{K,M}} = eltype(M)
 
-@inline function logdensity_def(mc::Chain, x)
+@inline function MeasureBase.logdensity_def(mc::Chain, x)
     μ = mc.μ
     ℓ = 0.0
     for xj in x
@@ -34,8 +34,8 @@ end
 DynamicIterators.evolve(mc::Chain, μ) = μ ⋅ mc.κ
 DynamicIterators.evolve(mc::Chain) = mc.μ
 
-dyniterate(E::Chain, value) = dub(evolve(E, value))
-dyniterate(E::Chain, ::Nothing) = dub(evolve(E))
+DynamicIterators.dyniterate(E::Chain, value) = dub(evolve(E, value))
+DynamicIterators.dyniterate(E::Chain, ::Nothing) = dub(evolve(E))
 Base.iterate(E::Chain) = dyniterate(E, nothing)
 Base.iterate(E::Chain, value) = dyniterate(E, value)
 
@@ -77,7 +77,7 @@ function Base.rand(rng::AbstractRNG, T::Type, df::DynamicFor)
     return RealizedSamples(r, df)
 end
 
-@inline function logdensity_def(df::DynamicFor{M}, y::T) where {M,T}
+@inline function MeasureBase.logdensity_def(df::DynamicFor{M}, y::T) where {M,T}
     # ℓ = zero(float(Core.Compiler.return_type(logdensity_def, Tuple{M,T})))
     ℓ = 0.0
     for (xj, yj) in zip(df.iter, y)
@@ -111,7 +111,7 @@ function Base.rand(rng::AbstractRNG, dfor::DynamicFor)
     return RealizedSamples(r, dfor)
 end
 
-function dyniterate(df::DynamicFor, st, args...)
+function DynamicIterators.dyniterate(df::DynamicFor, st, args...)
     (val, state) = dyniterate(df.iter, st, args...)
     return (df.κ(val), state)
 end
@@ -120,7 +120,7 @@ For(f, it::DynamicIterator) = DynamicFor(f, it)
 
 For(f, it::DynamicFor) = DynamicFor(f, it)
 
-function dyniterate(df::DynamicFor, state)
+function DynamicIterators.dyniterate(df::DynamicFor, state)
     ϕ = dyniterate(df.iter, state)
     ϕ === nothing && return nothing
     u, state = ϕ
@@ -144,7 +144,7 @@ function Base.collect(r::Realized)
     return a
 end
 
-function testvalue(mc::Chain)
+function MeasureBase.testvalue(mc::Chain)
     μ = mc.μ
     κ = mc.κ
     rand(Chain(Dirac ∘ testvalue ∘ κ, (Dirac ∘ testvalue)(μ)))

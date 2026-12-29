@@ -1,5 +1,5 @@
 using DynamicIterators
-import DynamicIterators: dub, dyniterate, evolve
+import DynamicIterators
 
 struct SamplesTo{M,T}
     measure::M
@@ -76,7 +76,7 @@ function Base.iterate(rv::Realized{R,S,T}, s) where {R,S,T}
     end
 end
 
-function dyniterate(rv::Realized, ::Nothing)
+function DynamicIterators.dyniterate(rv::Realized, ::Nothing)
     rv = copy(rv)
     reset!(rv.rng)
     μ = evolve(rv.iter)
@@ -84,7 +84,7 @@ function dyniterate(rv::Realized, ::Nothing)
     (μ ↝ x), Sample(x, rv.rng)
 end
 
-function dyniterate(rv::Realized, u::Sample)
+function DynamicIterators.dyniterate(rv::Realized, u::Sample)
     dyniterate(rv.iter, u)
 end
 
@@ -106,7 +106,7 @@ function Base.iterate(rm::RealizedMeasures, s = nothing)
     (val.measure, s)
 end
 
-function dyniterate(rm::RealizedMeasures, s)
+function DynamicIterators.dyniterate(rm::RealizedMeasures, s)
     val, s = dyniterate(rm, s)
     (val.measure, s)
 end
@@ -145,7 +145,7 @@ function Base.iterate(rm::RealizedSamples, s)
     iter_helper(iterate(rm.parent, s))
 end
 
-function dyniterate(rm::RealizedSamples, s)
+function DynamicIterators.dyniterate(rm::RealizedSamples, s)
     val, s = dyniterate(rm.parent, s)
     (val.element, s)
 end
