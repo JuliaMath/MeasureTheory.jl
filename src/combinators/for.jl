@@ -183,6 +183,15 @@ end
     MeasureBase.batched_logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), X)
 end
 
+@inline function MeasureBase.fixed_stream_size(
+    ::Type{<:For{T,F,I}},
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase._fixed_array_product_stream(
+        MeasureBase.fixed_stream_size(T),
+        MeasureBase.mspace_flatsize(T),
+    )
+end
+
 @inline function MeasureBase.preferred_stdmeasure(
     ::Type{<:For{T,F,I}},
 ) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
@@ -204,6 +213,36 @@ end
     z::AbstractVector,
 ) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
     MeasureBase.transport_from_std(S, MeasureBase.ProductMeasure(marginals(d)), z)
+end
+
+@inline function MeasureBase.batched_transport_to_std(
+    ::Type{S},
+    d::For{T,F,I},
+    X::AbstractArray,
+) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.batched_transport_to_std(S, MeasureBase.ProductMeasure(marginals(d)), X)
+end
+
+@inline function MeasureBase.batched_transport_from_std(
+    ::Type{S},
+    d::For{T,F,I},
+    Z::AbstractArray,
+) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.batched_transport_from_std(S, MeasureBase.ProductMeasure(marginals(d)), Z)
+end
+
+@inline function MeasureBase.batched_transport_from_std_with_rest(
+    ::Type{S},
+    d::For{T,F,I},
+    Z::AbstractArray,
+    sz::MeasureBase.SizeLike,
+) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    MeasureBase.batched_transport_from_std_with_rest(
+        S,
+        MeasureBase.ProductMeasure(marginals(d)),
+        Z,
+        sz,
+    )
 end
 
 @inline function _for_type_depth(::Type{T}) where {T}

@@ -68,8 +68,38 @@ distproxy(d::StudentT{(:ν,)}) = Dists.TDist(d.ν)
 MeasureBase.smf(d::StudentT, x) = smf(proxy(d), x)
 MeasureBase.invsmf(d::StudentT, p) = invsmf(proxy(d), p)
 
-MeasureBase.smf(d::StudentT{(:ν,)}, x) = Dists.cdf(distproxy(d), x)
-MeasureBase.invsmf(d::StudentT{(:ν,)}, p) = quantile(distproxy(d), p)
+MeasureBase.smf(d::StudentT{(:ν,)}, x) = MeasureBase.smf(Dists.TDist(d.ν; check_args = false), x)
+MeasureBase.invsmf(d::StudentT{(:ν,)}, p) =
+    MeasureBase.invsmf(Dists.TDist(d.ν; check_args = false), p)
+
+MeasureBase.preferred_stdmeasure(::Type{<:StudentT}) = MeasureBase.StdLogistic
+
+@inline function MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::StudentT{(:ν,)},
+    x,
+)
+    MeasureBase.transport_to_std(
+        MeasureBase.StdLogistic,
+        Dists.TDist(d.ν; check_args = false),
+        x,
+    )
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::StudentT{(:ν,)},
+    l,
+)
+    MeasureBase.transport_from_std(
+        MeasureBase.StdLogistic,
+        Dists.TDist(d.ν; check_args = false),
+        l,
+    )
+end
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::StudentT, x) =
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, proxy(d), x)
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::StudentT, l) =
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, proxy(d), l)
 
 MeasureBase.massof(::StudentT) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:StudentT}) = ()

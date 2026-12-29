@@ -56,3 +56,32 @@ function MeasureBase.invsmf(::Laplace{()}, p)
 end
 
 distproxy(::Laplace{()}) = Dists.Laplace()
+
+MeasureBase.preferred_stdmeasure(::Type{<:Laplace}) = MeasureBase.StdLogistic
+
+@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Laplace{()}, x)
+    z = float(x)
+    a = ifelse(isfinite(z), abs(z), zero(z))
+    g = ifelse(
+        a < one(a),
+        log1p(2 * expm1(min(a, one(a)))),
+        a + float(logtwo) + log1p(-exp(-a) / 2),
+    )
+    MeasureBase._nan_outside(d, x, ifelse(z < zero(z), -g, g))
+end
+
+@inline function MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, ::Laplace{()}, l)
+    fl = float(l)
+    b = abs(fl)
+    a = ifelse(
+        b < one(b),
+        log1p(expm1(min(b, one(b))) / 2),
+        LogExpFunctions.log1pexp(b) - float(logtwo),
+    )
+    ifelse(isnan(fl), oftype(a, NaN), ifelse(fl < zero(fl), -a, a))
+end
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Laplace, x) =
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, proxy(d), x)
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::Laplace, l) =
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, proxy(d), l)

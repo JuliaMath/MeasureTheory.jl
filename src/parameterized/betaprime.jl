@@ -54,3 +54,28 @@ function MeasureBase.invsmf(d::BetaPrime{(:α, :β)}, p)
 end
 
 distproxy(d::BetaPrime{(:α, :β)}) = Dists.BetaPrime(d.α, d.β)
+
+MeasureBase.preferred_stdmeasure(::Type{<:BetaPrime}) = MeasureBase.StdLogistic
+
+@inline function MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::BetaPrime{(:α, :β)},
+    x,
+)
+    MeasureBase.transport_to_std(
+        MeasureBase.StdLogistic,
+        Dists.BetaPrime(d.α, d.β; check_args = false),
+        x,
+    )
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::BetaPrime{(:α, :β)},
+    l,
+)
+    MeasureBase.transport_from_std(
+        MeasureBase.StdLogistic,
+        Dists.BetaPrime(d.α, d.β; check_args = false),
+        l,
+    )
+end

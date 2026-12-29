@@ -115,3 +115,53 @@ distproxy(d::Gamma{(:k,)}) = Dists.Gamma(d.k, one(d.k))
 distproxy(d::Gamma{(:k, :σ)}) = Dists.Gamma(d.k, d.σ)
 distproxy(d::Gamma{(:k, :λ)}) = Dists.Gamma(d.k, inv(d.λ))
 distproxy(d::Gamma{(:μ, :ϕ)}) = Dists.Gamma(inv(d.ϕ), d.μ * d.ϕ)
+
+MeasureBase.preferred_stdmeasure(::Type{<:Gamma}) = MeasureBase.StdLogistic
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, ::Gamma{()}, x) =
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, Exponential(), x)
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, ::Gamma{()}, l) =
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, Exponential(), l)
+
+@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Gamma{(:k,)}, x)
+    MeasureBase.transport_to_std(
+        MeasureBase.StdLogistic,
+        Dists.Gamma(d.k, one(d.k); check_args = false),
+        x,
+    )
+end
+@inline function MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::Gamma{(:k,)}, l)
+    MeasureBase.transport_from_std(
+        MeasureBase.StdLogistic,
+        Dists.Gamma(d.k, one(d.k); check_args = false),
+        l,
+    )
+end
+
+@inline function MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::Gamma{(:μ, :ϕ)},
+    x,
+)
+    MeasureBase.transport_to_std(
+        MeasureBase.StdLogistic,
+        Dists.Gamma(inv(d.ϕ), d.μ * d.ϕ; check_args = false),
+        x,
+    )
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::Gamma{(:μ, :ϕ)},
+    l,
+)
+    MeasureBase.transport_from_std(
+        MeasureBase.StdLogistic,
+        Dists.Gamma(inv(d.ϕ), d.μ * d.ϕ; check_args = false),
+        l,
+    )
+end
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Gamma, x) =
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, proxy(d), x)
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::Gamma, l) =
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, proxy(d), l)

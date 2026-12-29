@@ -61,6 +61,20 @@ end
 ) where {S<:MeasureBase.StdMeasure}
     MeasureBase.transport_from_std(S, proxy(d), z)
 end
+@inline function MeasureBase.batched_transport_to_std(
+    ::Type{S},
+    d::MvNormal,
+    Y::AbstractArray,
+) where {S<:MeasureBase.StdMeasure}
+    MeasureBase.batched_transport_to_std(S, proxy(d), Y)
+end
+@inline function MeasureBase.batched_transport_from_std(
+    ::Type{S},
+    d::MvNormal,
+    Z::AbstractArray,
+) where {S<:MeasureBase.StdMeasure}
+    MeasureBase.batched_transport_from_std(S, proxy(d), Z)
+end
 
 for N in [(:Σ,), (:μ, :Σ), (:Λ,), (:μ, :Λ)]
     @eval MeasureBase.basemeasure_depth(d::MvNormal{$N}) = static(2)

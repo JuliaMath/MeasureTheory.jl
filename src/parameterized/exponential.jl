@@ -119,3 +119,42 @@ MeasureBase.invsmf(d::Exponential{(:λ,)}, p) = invsmf(StdExponential(), p) / d.
 
 MeasureBase.smf(d::Exponential{(:logλ,)}, x) = smf(StdExponential(), _mul_nonneg_rate(x, exp(d.logλ)))
 MeasureBase.invsmf(d::Exponential{(:logλ,)}, p) = invsmf(StdExponential(), p) * exp(-d.logλ)
+
+MeasureBase.preferred_stdmeasure(::Type{<:Exponential}) = MeasureBase.StdExponential
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdExponential}, d::Exponential{()}, x) =
+    MeasureBase._nan_outside(d, x, float(x))
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdExponential}, ::Exponential{()}, z) =
+    MeasureBase._nan_outside(MeasureBase.StdExponential(), z, float(z))
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdExponential}, d::Exponential{(:β,)}, x) =
+    MeasureBase._nan_outside(d, x, float(x / d.β))
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdExponential}, d::Exponential{(:β,)}, z) =
+    MeasureBase._nan_outside(MeasureBase.StdExponential(), z, float(z * d.β))
+
+@inline MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdExponential},
+    d::Exponential{(:logβ,)},
+    x,
+) = MeasureBase._nan_outside(d, x, float(_mul_nonneg_rate(x, exp(-d.logβ))))
+@inline MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdExponential},
+    d::Exponential{(:logβ,)},
+    z,
+) = MeasureBase._nan_outside(MeasureBase.StdExponential(), z, float(z * exp(d.logβ)))
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdExponential}, d::Exponential{(:λ,)}, x) =
+    MeasureBase._nan_outside(d, x, float(x * d.λ))
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdExponential}, d::Exponential{(:λ,)}, z) =
+    MeasureBase._nan_outside(MeasureBase.StdExponential(), z, float(z / d.λ))
+
+@inline MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdExponential},
+    d::Exponential{(:logλ,)},
+    x,
+) = MeasureBase._nan_outside(d, x, float(_mul_nonneg_rate(x, exp(d.logλ))))
+@inline MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdExponential},
+    d::Exponential{(:logλ,)},
+    z,
+) = MeasureBase._nan_outside(MeasureBase.StdExponential(), z, float(z * exp(-d.logλ)))

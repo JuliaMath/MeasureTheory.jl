@@ -47,3 +47,25 @@ end
 
 distproxy(::Uniform{()}) = Dists.Uniform()
 distproxy(d::Uniform{(:a, :b)}) = Dists.Uniform(d.a, d.b)
+
+MeasureBase.preferred_stdmeasure(::Type{<:Uniform}) = MeasureBase.StdUniform
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdUniform}, d::Uniform{()}, x) =
+    MeasureBase._nan_outside(d, x, float(x))
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdUniform}, ::Uniform{()}, u) =
+    MeasureBase._nan_outside(MeasureBase.StdUniform(), u, float(u))
+@inline function MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdUniform},
+    d::Uniform{(:a, :b)},
+    x,
+)
+    MeasureBase._nan_outside(d, x, float((x - d.a) / (d.b - d.a)))
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdUniform},
+    d::Uniform{(:a, :b)},
+    u,
+)
+    y = float(muladd(d.b - d.a, u, d.a))
+    clamped = d.a ≤ d.b ? clamp(y, oftype(y, d.a), oftype(y, d.b)) : y
+    MeasureBase._nan_outside(MeasureBase.StdUniform(), u, clamped)
+end

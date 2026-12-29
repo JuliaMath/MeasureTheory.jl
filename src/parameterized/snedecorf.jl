@@ -34,3 +34,28 @@ MeasureBase.insupportof(::SnedecorF, x) = _ispos_real(x)
 
 # cdf(d::SnedecorF, x) = StatsFuns.fdistcdf(d.ν1, d.ν2, x)
 # ccdf(d::SnedecorF, x) = StatsFuns.fdistccdf(d.ν1, d.ν2, x)
+
+MeasureBase.preferred_stdmeasure(::Type{<:SnedecorF}) = MeasureBase.StdLogistic
+
+@inline function MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::SnedecorF{(:ν1, :ν2)},
+    x,
+)
+    MeasureBase.transport_to_std(
+        MeasureBase.StdLogistic,
+        Dists.FDist(d.ν1, d.ν2; check_args = false),
+        x,
+    )
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::SnedecorF{(:ν1, :ν2)},
+    l,
+)
+    MeasureBase.transport_from_std(
+        MeasureBase.StdLogistic,
+        Dists.FDist(d.ν1, d.ν2; check_args = false),
+        l,
+    )
+end
