@@ -340,6 +340,10 @@ function Pretty.tile(d::For{T}) where {T}
     ])
 end
 
+Statistics.mean(d::For) = [mean(m) for m in marginals(d)]
+Statistics.var(d::For) = [var(m) for m in marginals(d)]
+Statistics.std(d::For) = [std(m) for m in marginals(d)]
+
 """
     For(f, base...)
 

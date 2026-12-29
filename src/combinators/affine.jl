@@ -768,7 +768,9 @@ end
     std(parent(d))
 end
 
-@inline function Statistics.std(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M}
+@inline function Statistics.std(
+    d::AffinePushfwd{(:μ, :σ),M,<:Union{Tuple{Number,Number},Tuple{AbstractArray,Number}}},
+) where {M}
     abs(d.σ) * std(parent(d))
 end
 
@@ -780,7 +782,9 @@ end
     std(parent(d)) / abs(d.λ)
 end
 
-@inline function Statistics.std(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M}
+@inline function Statistics.std(
+    d::AffinePushfwd{(:μ, :λ),M,<:Union{Tuple{Number,Number},Tuple{AbstractArray,Number}}},
+) where {M}
     std(parent(d)) / abs(d.λ)
 end
 
@@ -788,7 +792,9 @@ end
     var(parent(d))
 end
 
-@inline function Statistics.var(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M}
+@inline function Statistics.var(
+    d::AffinePushfwd{(:μ, :σ),M,<:Union{Tuple{Number,Number},Tuple{AbstractArray,Number}}},
+) where {M}
     d.σ^2 * var(parent(d))
 end
 
@@ -800,12 +806,38 @@ end
     var(parent(d)) / d.λ^2
 end
 
-@inline function Statistics.var(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M}
+@inline function Statistics.var(
+    d::AffinePushfwd{(:μ, :λ),M,<:Union{Tuple{Number,Number},Tuple{AbstractArray,Number}}},
+) where {M}
     var(parent(d)) / d.λ^2
 end
 
 function Statistics.cov(d::AffinePushfwd{(:μ,),M,<:Tuple{AbstractVector}}) where {M}
     cov(parent(d))
+end
+
+function Statistics.cov(
+    d::AffinePushfwd{(:σ,),M,<:Tuple{Number}},
+) where {M}
+    d.σ^2 * cov(parent(d))
+end
+
+function Statistics.cov(
+    d::AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractVector,Number}},
+) where {M}
+    d.σ^2 * cov(parent(d))
+end
+
+function Statistics.cov(
+    d::AffinePushfwd{(:λ,),M,<:Tuple{Number}},
+) where {M}
+    cov(parent(d)) / d.λ^2
+end
+
+function Statistics.cov(
+    d::AffinePushfwd{(:μ, :λ),M,<:Tuple{AbstractVector,Number}},
+) where {M}
+    cov(parent(d)) / d.λ^2
 end
 
 function Statistics.cov(
@@ -837,6 +869,12 @@ function Statistics.var(
     d::AffinePushfwd{N,M,T},
 ) where {N,M,T<:Union{Tuple{AbstractMatrix},Tuple{AbstractVector,AbstractMatrix},Tuple{Factorization},Tuple{AbstractVector,Factorization}}}
     diag(cov(d))
+end
+
+function Statistics.std(
+    d::AffinePushfwd{N,M,T},
+) where {N,M,T<:Union{Tuple{AbstractMatrix},Tuple{AbstractVector,AbstractMatrix},Tuple{Factorization},Tuple{AbstractVector,Factorization}}}
+    sqrt.(var(d))
 end
 
 @inline _is_counting_int_root(::Union{CountingBase,Counting}) = true

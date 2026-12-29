@@ -328,9 +328,7 @@ end
     end
 end
 
-import MeasureTheory: ⋅
-
-function ⋅(μ::Normal, kernel)
+function MeasureTheory.:(⋅)(μ::Normal, kernel)
     m = kernel(μ)
     Normal(μ = m.μ.μ, σ = sqrt(m.μ.σ^2 + m.σ^2))
 end
@@ -835,17 +833,57 @@ end
         MeasureTheory.MLStyle,
         ForwardDiff,
     ]
-    shadowed = Tuple{Symbol,Symbol}[]
-    for m in checked_modules, s in names(MeasureTheory; all = true)
-        s in (:MeasureTheory, :eval, :include) && continue
+    shadowed = Tuple{Symbol,Symbol,Symbol}[]
+    ext_mod = Base.get_extension(MeasureTheory, :MeasureTheoryForwardDiffExt)
+    pkg_modules = ext_mod isa Module ? [MeasureTheory, ext_mod] : [MeasureTheory]
+    for pkg_m in pkg_modules, m in checked_modules, s in names(pkg_m; all = true)
+        s in (nameof(pkg_m), :eval, :include) && continue
         startswith(String(s), "#") && continue
         if isdefined(m, s) && (m === MeasureBase || s in names(m))
-            if getfield(MeasureTheory, s) !== getfield(m, s)
-                push!(shadowed, (nameof(m), s))
+            if getfield(pkg_m, s) !== getfield(m, s)
+                push!(shadowed, (nameof(pkg_m), nameof(m), s))
             end
         end
     end
     @test isempty(shadowed)
+end
+
+function _collect_colon_imports!(out, ex, relfile, line = 1)
+    ex isa Expr || return out
+    if ex.head === :import && any(a -> a isa Expr && a.head === :(:), ex.args)
+        push!(out, (relfile, line, string(ex)))
+    end
+    cur_line = line
+    for a in ex.args
+        if a isa LineNumberNode
+            cur_line = a.line
+        elseif a isa Expr
+            _collect_colon_imports!(out, a, relfile, cur_line)
+        end
+    end
+    return out
+end
+
+@testset "No colon in import statements" begin
+    # Verify detector catches both single-line and multi-line symbol imports, while allowing `import Pkg` and `using Pkg: sym`
+    probe = Tuple{String,Int,String}[]
+    _collect_colon_imports!(probe, Meta.parseall("import Foo\nusing Foo: bar\nimport Baz:\n    qux\n"), "probe.jl")
+    @test length(probe) == 1 && probe[1][2] == 3
+
+    pkg_root = pkgdir(MeasureTheory)
+    colon_imports = Tuple{String,Int,String}[]
+    for subdir in ("src", "ext", "test")
+        dir = joinpath(pkg_root, subdir)
+        isdir(dir) || continue
+        for (root, _, files) in walkdir(dir), f in files
+            endswith(f, ".jl") || continue
+            full = joinpath(root, f)
+            rel = relpath(full, pkg_root)
+            ast = Meta.parseall(read(full, String); filename = rel)
+            _collect_colon_imports!(colon_imports, ast, rel)
+        end
+    end
+    @test isempty(colon_imports)
 end
 
 @testset "PR #274 fresh review regressions" begin
@@ -1066,6 +1104,77 @@ end
     @test invsmf(d_neg_bern, 0.3) == -1.0
     @test invsmf(d_neg_bern, 1.0) == 0.0
     @test !insupportof(Normal(1.0, 2.0), [2.0])
+end
+
+@testset "Moments (Poisson, Bernoulli, For, MvNormal, AffinePushfwd)" begin
+    @test mean(Poisson()) == 1.0
+    @test var(Poisson()) == 1.0
+    @test std(Poisson()) == 1.0
+    @test mean(Poisson(3.5)) ≈ 3.5
+    @test var(Poisson(3.5)) ≈ 3.5
+    @test std(Poisson(3.5)) ≈ sqrt(3.5)
+    @test mean(Poisson(logλ = 0.8)) ≈ exp(0.8)
+    @test var(Poisson(logλ = 0.8)) ≈ exp(0.8)
+    @test std(Poisson(logλ = 0.8)) ≈ exp(0.4)
+
+    @test std(Bernoulli(0.25)) ≈ sqrt(0.25 * 0.75)
+
+    d_for_1d = For(1:4) do j
+        Normal(float(j), 2.0 * j)
+    end
+    @test mean(d_for_1d) ≈ [1.0, 2.0, 3.0, 4.0]
+    @test std(d_for_1d) ≈ [2.0, 4.0, 6.0, 8.0]
+    @test var(d_for_1d) ≈ [4.0, 16.0, 36.0, 64.0]
+
+    d_for_2d = For(2, 3) do i, j
+        Poisson(float(i + j))
+    end
+    @test size(mean(d_for_2d)) == (2, 3)
+    @test mean(d_for_2d) ≈ [2.0 3.0 4.0; 3.0 4.0 5.0]
+    @test var(d_for_2d) ≈ [2.0 3.0 4.0; 3.0 4.0 5.0]
+    @test std(d_for_2d) ≈ sqrt.([2.0 3.0 4.0; 3.0 4.0 5.0])
+
+    d_for_gen = For((j^2 for j in 1:3)) do s
+        Exponential(β = float(s))
+    end
+    @test mean(d_for_gen) ≈ [1.0, 4.0, 9.0]
+    @test std(d_for_gen) ≈ [1.0, 4.0, 9.0]
+    @test var(d_for_gen) ≈ [1.0, 16.0, 81.0]
+
+    μv = [1.5, -0.5, 2.0]
+    L = LowerTriangular([2.0 0.0 0.0; 0.5 1.5 0.0; -0.3 0.4 1.2])
+    Σ = Matrix(L * L')
+    λ = inv(Matrix(L))
+    C_Σ = cholesky(Symmetric(Σ))
+    C_Λ = cholesky(Symmetric(inv(Σ)))
+
+    @test mean(MvNormal(μ = μv)) == μv
+    @test cov(MvNormal(μ = μv)) ≈ Matrix(1.0I, 3, 3)
+    @test var(MvNormal(μ = μv)) ≈ ones(3)
+    @test std(MvNormal(μ = μv)) ≈ ones(3)
+
+    for d_mv in (
+        MvNormal(σ = L),
+        MvNormal(λ = λ),
+        MvNormal(Σ = C_Σ),
+        MvNormal(Λ = C_Λ),
+        MvNormal(μ = μv, σ = L),
+        MvNormal(μ = μv, λ = λ),
+        MvNormal(μ = μv, Σ = C_Σ),
+        MvNormal(μ = μv, Λ = C_Λ),
+    )
+        expected_μ = hasproperty(d_mv, :μ) ? μv : zeros(3)
+        @test mean(d_mv) ≈ expected_μ
+        @test cov(d_mv) ≈ Σ
+        @test var(d_mv) ≈ diag(Σ)
+        @test std(d_mv) ≈ sqrt.(diag(Σ))
+    end
+
+    d_iso = AffinePushfwd((μ = μv, σ = -2.5), Normal()^3)
+    @test mean(d_iso) ≈ μv
+    @test std(d_iso) ≈ fill(2.5, 3)
+    @test var(d_iso) ≈ fill(6.25, 3)
+    @test cov(d_iso) ≈ 6.25 * Matrix(1.0I, 3, 3)
 end
 
 include("supposition.jl")

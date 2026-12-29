@@ -83,6 +83,7 @@ function Statistics.var(d::Bernoulli)
     p = mean(d)
     p * (one(p) - p)
 end
+Statistics.std(d::Bernoulli) = sqrt(var(d))
 
 function MeasureBase.invsmf(b::Bernoulli, p)
     p0 = densityof(b, false)
