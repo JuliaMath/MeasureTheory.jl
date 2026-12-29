@@ -2,8 +2,8 @@
 
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://JuliaMath.github.io/MeasureTheory.jl/stable)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://JuliaMath.github.io/MeasureTheory.jl/dev)
-[![Build Status](https://github.com/JuliaMath/MeasureTheory.jl/workflows/CI/badge.svg)](https://github.com/JuliaMath/MeasureTheory.jl/actions)
-[![Coverage](https://codecov.io/gh/JuliaMath/MeasureTheory.jl/branch/master/graph/badge.svg)](https://codecov.io/gh/JuliaMath/MeasureTheory.jl)
+[![Build Status](https://github.com/JuliaMath/MeasureTheory.jl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JuliaMath/MeasureTheory.jl/actions/workflows/ci.yml?query=branch%3Amain)
+[![Coverage](https://codecov.io/gh/JuliaMath/MeasureTheory.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/JuliaMath/MeasureTheory.jl)
 [![DOI](https://proceedings.juliacon.org/papers/10.21105/jcon.00092/status.svg)](https://doi.org/10.21105/jcon.00092)
 
 `MeasureTheory.jl` is a package for building and reasoning about measures.

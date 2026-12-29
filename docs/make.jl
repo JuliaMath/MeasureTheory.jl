@@ -32,4 +32,4 @@ makedocs(;
     pages = pages,
 )
 
-deploydocs(; repo = "github.com/JuliaMath/MeasureTheory.jl")
+deploydocs(; repo = "github.com/JuliaMath/MeasureTheory.jl", devbranch = "main")

@@ -4,13 +4,11 @@ env:
 on:
   push:
     branches:
-      - master
+      - main
       - dev
+      - 'release-*'
     tags: '*'
   pull_request:
-    branches:
-      - master
-      - dev
   schedule:
     - cron: '44 9 16 * *' # run the cron job one time per month
 
