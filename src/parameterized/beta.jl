@@ -26,7 +26,7 @@ end
 end
 
 MeasureBase.mspace_flatsize(::Type{<:Beta}) = ()
-MeasureBase.mspace_elsize(::Type{<:Beta}) = ()
+MeasureBase.mspace_elsize(::Beta) = ()
 MeasureBase.massof(::Beta) = static(1.0)
 
 Base.rand(rng::AbstractRNG, T::Type, μ::Beta) = _dist_rand(rng, T, Dists.Beta(μ.α, μ.β))

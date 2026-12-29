@@ -6,7 +6,7 @@ import Base
 @parameterized NegativeBinomial(r, p)
 
 MeasureBase.mspace_flatsize(::Type{<:NegativeBinomial}) = ()
-MeasureBase.mspace_elsize(::Type{<:NegativeBinomial}) = ()
+MeasureBase.mspace_elsize(::NegativeBinomial) = ()
 MeasureBase.massof(::NegativeBinomial) = static(1.0)
 MeasureBase.insupportof(::NegativeBinomial, x) = _isnonneg_int(x)
 
@@ -37,7 +37,9 @@ MeasureBase.proxy(d::NegativeBinomial{(:r, :p)}) = Dists.NegativeBinomial(d.r, d
 @inline function MeasureBase.logdensity_def(d::NegativeBinomial{(:r, :logitp)}, y)
     (r, logitp) = (d.r, d.logitp)
     _y = _nonneg(y)
-    return -log(_y + r) - logbeta(r, _y + 1) - _y * _log1pexp(-logitp) - r * _log1pexp(logitp)
+    return -log(_y + r) - logbeta(r, _y + 1) +
+           _mul_logp(_y, -_log1pexp(-logitp)) +
+           _mul_logp(r, -_log1pexp(logitp))
 end
 
 MeasureBase.proxy(d::NegativeBinomial{(:r, :logitp)}) = Dists.NegativeBinomial(d.r, logistic(d.logitp))
@@ -73,8 +75,10 @@ end
 @inline function MeasureBase.logdensity_def(d::NegativeBinomial{(:r, :logλ)}, y)
     (r, logλ) = (d.r, d.logλ)
     _y = _nonneg(y)
-    λ = exp(logλ)
-    return -log(_y + r) - logbeta(r, _y + 1) + _y * logλ + _xlogx(r) - _xlogy(_y + r, r + λ)
+    logr = log(r)
+    return -log(_y + r) - logbeta(r, _y + 1) +
+           _mul_logp(_y, -_log1pexp(logr - logλ)) +
+           _mul_logp(r, -_log1pexp(logλ - logr))
 end
 
 function MeasureBase.proxy(d::NegativeBinomial{(:r, :logλ)})

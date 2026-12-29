@@ -207,7 +207,7 @@ end
 ) where {S<:MeasureBase.StdMeasure}
     z = MeasureBase.transport_to_std(S, parent(d), inverse(getfield(d, :f))(y))
     if y isa AbstractArray && !insupportof(d, y)
-        return fill(oftype(float(eltype(z)), NaN), size(z))
+        return map(_ -> oftype(float(eltype(z)), NaN), z)
     end
     return z
 end
@@ -226,9 +226,9 @@ end
 end
 
 @inline function MeasureBase.mspace_elsize(
-    ::Type{<:AffinePushfwd{N,M,T}},
+    d::AffinePushfwd{N,M,T},
 ) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    MeasureBase.mspace_elsize(M)
+    MeasureBase.mspace_elsize(parent(d))
 end
 
 @inline function MeasureBase.mspace_ndims(
@@ -473,8 +473,13 @@ function cov(
     d::AffinePushfwd{N,M,T},
 ) where {N,M,F<:Factorization,T<:Union{Tuple{F},Tuple{AbstractVector,F}}}
     C = cov(parent(d))
-    A = d.λ \ Matrix{eltype(C)}(I, size(d.λ, 1), size(d.λ, 1))
-    return A * C * A'
+    if N === (:σ,) || N === (:μ, :σ)
+        L = d.σ isa Cholesky ? getL(d.σ) : Matrix(d.σ)
+        return L * C * L'
+    else
+        A = d.λ \ Matrix{eltype(C)}(I, size(d.λ, 1), size(d.λ, 1))
+        return A * C * A'
+    end
 end
 
 function var(

@@ -12,15 +12,10 @@ probit(p) = Φinv(p)
 @inline _probit_log1mp(z::Real) = StatsFuns.normlogccdf(z)
 @inline _probit_log1mp(z) = log(Φ(-z))
 
-@inline function _binom_mul_logp(k::Number, lp::Number)
-    iszero(k) && isinf(lp) ? zero(promote_type(typeof(k), typeof(lp))) : k * lp
-end
-@inline _binom_mul_logp(k, lp) = k * lp
-
 @parameterized Binomial(n, p)
 
 MeasureBase.mspace_flatsize(::Type{<:Binomial}) = ()
-MeasureBase.mspace_elsize(::Type{<:Binomial}) = ()
+MeasureBase.mspace_elsize(::Binomial) = ()
 MeasureBase.massof(::Binomial) = static(1.0)
 MeasureBase.basemeasure(d::Binomial) = CountingBase()
 
@@ -70,8 +65,8 @@ end
     x = d.logitp
     _y = _clamp_count(y, n)
     return -log1p(n) - logbeta(n - _y + 1, _y + 1) +
-           _binom_mul_logp(_y, -_log1pexp(-x)) +
-           _binom_mul_logp(n - _y, -_log1pexp(x))
+           _mul_logp(_y, -_log1pexp(-x)) +
+           _mul_logp(n - _y, -_log1pexp(x))
 end
 
 function Base.rand(
@@ -90,8 +85,8 @@ end
     z = d.probitp
     _y = _clamp_count(y, n)
     return -log1p(n) - logbeta(n - _y + 1, _y + 1) +
-           _binom_mul_logp(_y, _probit_logp(z)) +
-           _binom_mul_logp(n - _y, _probit_log1mp(z))
+           _mul_logp(_y, _probit_logp(z)) +
+           _mul_logp(n - _y, _probit_log1mp(z))
 end
 
 function Base.rand(

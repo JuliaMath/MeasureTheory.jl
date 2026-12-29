@@ -25,7 +25,7 @@ For scalar measures, declare the variate space size and total mass:
 
 ```julia
 MeasureBase.mspace_flatsize(::Type{<:Normal}) = ()
-MeasureBase.mspace_elsize(::Type{<:Normal}) = ()
+MeasureBase.mspace_elsize(::Normal) = ()
 MeasureBase.massof(::Normal) = static(1.0)
 MeasureBase.insupportof(::Normal, x) = x isa Real && isfinite(x)
 ```

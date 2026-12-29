@@ -13,7 +13,7 @@ export Laplace
 @kwstruct Laplace(μ, λ)
 
 MeasureBase.mspace_flatsize(::Type{<:Laplace}) = ()
-MeasureBase.mspace_elsize(::Type{<:Laplace}) = ()
+MeasureBase.mspace_elsize(::Laplace) = ()
 MeasureBase.massof(::Laplace) = static(1.0)
 
 for N in AFFINEPARS

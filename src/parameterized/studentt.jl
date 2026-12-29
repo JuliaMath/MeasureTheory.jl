@@ -73,4 +73,4 @@ MeasureBase.invsmf(d::StudentT{(:ν,)}, p) = quantile(proxy(d), p)
 
 MeasureBase.massof(::StudentT) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:StudentT}) = ()
-MeasureBase.mspace_elsize(::Type{<:StudentT}) = ()
+MeasureBase.mspace_elsize(::StudentT) = ()

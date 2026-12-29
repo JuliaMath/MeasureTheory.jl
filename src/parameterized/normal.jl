@@ -34,7 +34,7 @@ var(d::Normal) = var(proxy(d))
 
 MeasureBase.massof(::Normal) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:Normal}) = ()
-MeasureBase.mspace_elsize(::Type{<:Normal}) = ()
+MeasureBase.mspace_elsize(::Normal) = ()
 
 for N in AFFINEPARS
     @eval begin
@@ -178,7 +178,7 @@ MeasureBase.proxy(d::Normal{(:μ, :τ)}) = affine((μ = d.μ,), Normal((τ = d.�
 @inline function MeasureBase.logdensity_def(d::Normal{(:μ, :logσ)}, x)
     μ = d.μ
     logσ = d.logσ
-    -0.5(exp(-2 * logσ) * ((x - μ)^2))
+    -0.5 * ((x - μ) * exp(-logσ))^2
 end
 
 function MeasureBase.basemeasure(d::Normal{(:μ, :logσ)})

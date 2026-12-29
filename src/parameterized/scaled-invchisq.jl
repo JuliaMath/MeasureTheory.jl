@@ -8,7 +8,7 @@ using MeasureBase: paramsof
 @kwstruct ScaledInvChiSq(ν, s²)
 
 MeasureBase.mspace_flatsize(::Type{<:ScaledInvChiSq}) = ()
-MeasureBase.mspace_elsize(::Type{<:ScaledInvChiSq}) = ()
+MeasureBase.mspace_elsize(::ScaledInvChiSq) = ()
 MeasureBase.massof(::ScaledInvChiSq) = static(1.0)
 MeasureBase.basemeasure(::ScaledInvChiSq) = LebesgueBase()
 

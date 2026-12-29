@@ -21,7 +21,7 @@ end
 end
 
 MeasureBase.mspace_flatsize(::Type{<:SnedecorF}) = ()
-MeasureBase.mspace_elsize(::Type{<:SnedecorF}) = ()
+MeasureBase.mspace_elsize(::SnedecorF) = ()
 MeasureBase.massof(::SnedecorF) = static(1.0)
 
 Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _dist_rand(rng, T, proxy(d))

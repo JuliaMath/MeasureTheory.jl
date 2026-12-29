@@ -33,7 +33,7 @@ function xval(::Type{<:BetaPrime}, z::Real)
 end
 
 MeasureBase.mspace_flatsize(::Type{<:BetaPrime}) = ()
-MeasureBase.mspace_elsize(::Type{<:BetaPrime}) = ()
+MeasureBase.mspace_elsize(::BetaPrime) = ()
 MeasureBase.massof(::BetaPrime) = static(1.0)
 
 MeasureBase.basemeasure(d::BetaPrime{(:α, :β)}) = LebesgueBase()

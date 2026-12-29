@@ -12,7 +12,7 @@ import Base
 @kwstruct Bernoulli(logitp)
 
 MeasureBase.mspace_flatsize(::Type{<:Bernoulli}) = ()
-MeasureBase.mspace_elsize(::Type{<:Bernoulli}) = ()
+MeasureBase.mspace_elsize(::Bernoulli) = ()
 MeasureBase.massof(::Bernoulli) = static(1.0)
 MeasureBase.basemeasure(::Bernoulli) = CountingBase()
 

@@ -33,8 +33,11 @@ using ForwardDiff
             )
             all(measures) do μ
                 ℓ = logdensityof(μ, x)
-                insupportof(μ, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(μ, x)))
-            end
+                MeasureBase.mspace_elsize(μ) == () &&
+                    (insupportof(μ, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(μ, x))))
+            end &&
+                logdensityof(Gamma(a, 1e-2), floatmax(Float64)) == -Inf &&
+                logdensityof(InverseGamma(a, 1e-2), floatmax(Float64)) == -Inf
         end
 
         @check max_examples = 100 db = false function real_and_bounded_support_safety(
@@ -59,8 +62,12 @@ using ForwardDiff
             )
             all(measures) do μ
                 ℓ = logdensityof(μ, x)
-                insupportof(μ, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(μ, x)))
-            end
+                MeasureBase.mspace_elsize(μ) == () &&
+                    (insupportof(μ, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(μ, x))))
+            end &&
+                logdensityof(Gumbel(a, 1e-2), floatmax(Float64)) == -Inf &&
+                logdensityof(Gumbel(a, 1e-2), -floatmax(Float64)) == -Inf &&
+                isfinite(logdensityof(Normal(μ = a, logσ = 500.0), 1e160))
         end
 
         @check max_examples = 100 db = false function discrete_float_input_safety(
@@ -119,13 +126,24 @@ using ForwardDiff
             v = [x1, x2, x3]
             ℓ_dir = logdensityof(d_dir, v)
             dir_ok = insupportof(d_dir, v) ? !isnan(ℓ_dir) : (ℓ_dir == -Inf)
+            # Simplex boundary faces (x_j == 0)
+            dir_boundary_ok =
+                logdensityof(Dirichlet([1.0 + α1, 1.0 + α2, 1.0 + α3]), [1.0, 0.0, 0.0]) == -Inf &&
+                logdensityof(Dirichlet([0.5, 2.0, 2.0]), [0.0, 0.5, 0.5]) == Inf &&
+                logdensityof(Dirichlet([0.5, 2.0, 2.0]), [0.0, 0.0, 1.0]) == -Inf &&
+                isapprox(
+                    logdensityof(Dirichlet([1.0, 1.0, 1.0]), [1.0, 0.0, 0.0]),
+                    log(2.0);
+                    rtol = 1e-12,
+                    atol = 1e-12,
+                )
 
             d_lkj = LKJCholesky(3, η)
             D_mat = Diagonal([x1, x2, x3])
             ℓ_lkj = logdensityof(d_lkj, D_mat)
             lkj_ok = insupportof(d_lkj, D_mat) ? isfinite(ℓ_lkj) : (ℓ_lkj == -Inf)
 
-            dir_ok && lkj_ok
+            dir_ok && dir_boundary_ok && lkj_ok
         end
     end
 
@@ -250,9 +268,14 @@ using ForwardDiff
             y_frac = unit_closed,
         )
             k = round(Int, y_frac * n)
-            # NegativeBinomial with integer r and ForwardDiff wrt r
+            # NegativeBinomial with integer r, ForwardDiff wrt r, extreme logλ/logitp, and Poisson() == Poisson(1.0)
             nb_ok =
+                all(d -> MeasureBase.mspace_elsize(d) == (), (Poisson(), Binomial(n, p), Bernoulli(p), NegativeBinomial(r_int, p), BetaBinomial(n, 2.0, 3.0))) &&
+                isapprox(logdensityof(Poisson(), k), logdensityof(Poisson(1.0), k); rtol = 1e-12, atol = 1e-12) &&
                 isfinite(logdensityof(NegativeBinomial(r = r_int, λ = λ), k)) &&
+                !isnan(logdensityof(NegativeBinomial(r = r_int, logλ = logit_extreme), k)) &&
+                !isnan(logdensityof(NegativeBinomial(r = r_int, logλ = log(λ)), floatmax(Float64))) &&
+                !isnan(logdensityof(NegativeBinomial(r = r_int, logitp = logit_extreme), k)) &&
                 isfinite(
                     ForwardDiff.derivative(
                         r -> logdensityof(NegativeBinomial(; r, λ), k),
@@ -399,8 +422,10 @@ using ForwardDiff
 
             buf = zeros(2)
             rand!(AffinePushfwd((σ = U,), Normal()^2), buf)
+            d_chol = AffinePushfwd((σ = cholesky(Symmetric(C_U)),), Normal()^2)
 
             isapprox(cov(d_L), C_U; rtol = 1e-10, atol = 1e-10) &&
+                isapprox(cov(d_chol), C_U; rtol = 1e-10, atol = 1e-10) &&
                 isapprox(var(d_L), diag(C_U); rtol = 1e-10, atol = 1e-10) &&
                 isapprox(std(d_L), sqrt.(diag(C_U)); rtol = 1e-10, atol = 1e-10) &&
                 isapprox(var(d_λ), diag(C_λ); rtol = 1e-10, atol = 1e-10) &&

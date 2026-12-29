@@ -6,13 +6,14 @@ export Gamma
 @parameterized Gamma(k, σ)
 
 MeasureBase.mspace_flatsize(::Type{<:Gamma}) = ()
-MeasureBase.mspace_elsize(::Type{<:Gamma}) = ()
+MeasureBase.mspace_elsize(::Gamma) = ()
 MeasureBase.massof(::Gamma) = static(1.0)
 
 @kwstruct Gamma()
 
 MeasureBase.proxy(::Gamma{()}) = Exponential()
 
+@inline MeasureBase.logdensity_def(::Gamma{()}, x::Real) = x == Inf ? oftype(float(x), -Inf) : -_pos(x)
 @inline MeasureBase.logdensity_def(::Gamma{()}, x) = -_pos(x)
 @inline MeasureBase.basemeasure(::Gamma{()}) = LebesgueBase()
 Base.rand(rng::AbstractRNG, T::Type, ::Gamma{()}) = rand(rng, T, Exponential())
@@ -24,6 +25,7 @@ Gamma(k) = Gamma((k = k,))
 Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k,)}) = _dist_rand(rng, T, Dists.Gamma(d.k))
 
 @inline function MeasureBase.logdensity_def(d::Gamma{(:k,)}, x)
+    x isa Real && x == Inf && return oftype(float(d.k * x), -Inf)
     _x = _pos(x)
     return _xlogy(d.k - 1, _x) - _x
 end

@@ -62,6 +62,11 @@ inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 @inline _clamp_count(y::Real, n::Real) = isfinite(y) ? clamp(y, zero(y), oftype(y, n)) : zero(y)
 @inline _clamp_count(y, n) = y
 
+@inline function _mul_logp(k::Number, lp::Number)
+    iszero(k) && isinf(lp) ? zero(promote_type(typeof(k), typeof(lp))) : k * lp
+end
+@inline _mul_logp(k, lp) = k * lp
+
 _eltype(T) = eltype(T)
 
 function _eltype(g::Base.Generator{I}) where {I}

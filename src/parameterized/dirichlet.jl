@@ -24,9 +24,12 @@ end
 Dirichlet(k::Integer, α) = Dirichlet(Fill(α, k))
 
 @inline function MeasureBase.logdensity_def(d::Dirichlet{(:α,)}, x)
-    sum(zip(d.α, x)) do (αj, xj)
-        _xlogy(αj - 1, _pos(xj))
-    end
+    (isempty(d.α) || isempty(x)) && return 0.0
+    mapreduce(
+        ((αj, xj),) -> _xlogy(αj - 1, _nonneg(xj)),
+        MeasureBase._add_logdensities,
+        zip(d.α, x),
+    )
 end
 
 Base.rand(rng::AbstractRNG, T::Type, μ::Dirichlet) = _dist_rand(rng, T, Dists.Dirichlet(μ.α))

@@ -10,13 +10,13 @@ using SpecialFunctions: loggamma
 @kwstruct Poisson(λ)
 
 MeasureBase.mspace_flatsize(::Type{<:Poisson}) = ()
-MeasureBase.mspace_elsize(::Type{<:Poisson}) = ()
+MeasureBase.mspace_elsize(::Poisson) = ()
 MeasureBase.massof(::Poisson) = static(1.0)
 MeasureBase.basemeasure(::Poisson) = Counting(BoundedInts(static(0), static(Inf)))
 
 @inline function MeasureBase.logdensity_def(d::Poisson{()}, y::T) where {T}
     _y = _nonneg(y)
-    return _y - one(T) - loggamma(one(T) + _y)
+    return -one(float(T)) - loggamma(one(T) + _y)
 end
 
 @inline function MeasureBase.logdensity_def(d::Poisson{(:λ,)}, y)

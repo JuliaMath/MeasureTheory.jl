@@ -3,7 +3,7 @@ using MeasureBase: LebesgueBase
 struct ScaleFree <: AbstractMeasure end
 
 MeasureBase.mspace_flatsize(::Type{ScaleFree}) = ()
-MeasureBase.mspace_elsize(::Type{ScaleFree}) = ()
+MeasureBase.mspace_elsize(::ScaleFree) = ()
 MeasureBase.massof(::ScaleFree) = static(Inf)
 
 MeasureBase.insupportof(::ScaleFree, x) = _ispos_real(x)

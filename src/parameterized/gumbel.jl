@@ -13,7 +13,7 @@ MeasureBase.basemeasure(::Gumbel{()}) = LebesgueBase()
 @kwstruct Gumbel(μ, β)
 
 MeasureBase.mspace_flatsize(::Type{<:Gumbel}) = ()
-MeasureBase.mspace_elsize(::Type{<:Gumbel}) = ()
+MeasureBase.mspace_elsize(::Gumbel) = ()
 MeasureBase.massof(::Gumbel) = static(1.0)
 
 # map affine names to those more common for Gumbel
@@ -26,10 +26,11 @@ for N in [(:μ,), (:σ,), (:μ, :σ)]
     end
 end
 
-@inline function MeasureBase.logdensity_def(d::Gumbel{()}, x)
-    _x = _finite(x)
-    return -exp(-_x) - _x
+@inline function MeasureBase.logdensity_def(d::Gumbel{()}, x::Real)
+    (isnan(x) || isinf(x)) && return oftype(float(x), -Inf)
+    return -exp(-x) - x
 end
+@inline MeasureBase.logdensity_def(d::Gumbel{()}, x) = -exp(-x) - x
 
 import Base
 

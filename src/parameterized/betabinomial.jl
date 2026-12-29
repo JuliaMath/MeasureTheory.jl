@@ -7,7 +7,7 @@ using SpecialFunctions
 @parameterized BetaBinomial(n, α, β)
 
 MeasureBase.mspace_flatsize(::Type{<:BetaBinomial}) = ()
-MeasureBase.mspace_elsize(::Type{<:BetaBinomial}) = ()
+MeasureBase.mspace_elsize(::BetaBinomial) = ()
 MeasureBase.massof(::BetaBinomial) = static(1.0)
 MeasureBase.basemeasure(d::BetaBinomial) = CountingBase()
 

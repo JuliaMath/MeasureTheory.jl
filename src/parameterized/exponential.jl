@@ -6,7 +6,7 @@ export Exponential
 @parameterized Exponential(β)
 
 MeasureBase.mspace_flatsize(::Type{<:Exponential}) = ()
-MeasureBase.mspace_elsize(::Type{<:Exponential}) = ()
+MeasureBase.mspace_elsize(::Exponential) = ()
 MeasureBase.massof(::Exponential) = static(1.0)
 MeasureBase.insupportof(::Exponential, x) = _isnonneg_real(x)
 MeasureBase.basemeasure(::Exponential) = LebesgueBase()

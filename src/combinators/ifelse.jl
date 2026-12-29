@@ -10,12 +10,6 @@ function MeasureBase.mspace_flatsize(::Type{<:IfElseMeasure{B,T,F}}) where {B,T,
     st isa Tuple && st === sf ? st : MeasureBase.NoMSpaceElementSize{IfElseMeasure{B,T,F}}()
 end
 
-function MeasureBase.mspace_elsize(::Type{<:IfElseMeasure{B,T,F}}) where {B,T,F}
-    st = MeasureBase.mspace_elsize(T)
-    sf = MeasureBase.mspace_elsize(F)
-    st isa Tuple && st === sf ? st : MeasureBase.NoMSpaceElementSize{IfElseMeasure{B,T,F}}()
-end
-
 function MeasureBase.mspace_ndims(::Type{<:IfElseMeasure{B,T,F}}) where {B,T,F}
     nt = MeasureBase.mspace_ndims(T)
     nf = MeasureBase.mspace_ndims(F)

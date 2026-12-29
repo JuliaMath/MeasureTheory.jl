@@ -17,7 +17,7 @@ MeasureBase.logdensity_def(d::Cauchy, x) = logdensity_def(proxy(d), x)
 MeasureBase.basemeasure(d::Cauchy) = WeightedMeasure(static(-logπ), LebesgueBase())
 MeasureBase.massof(::Cauchy) = static(1.0)
 MeasureBase.mspace_flatsize(::Type{<:Cauchy}) = ()
-MeasureBase.mspace_elsize(::Type{<:Cauchy}) = ()
+MeasureBase.mspace_elsize(::Cauchy) = ()
 
 # @affinepars Cauchy
 
