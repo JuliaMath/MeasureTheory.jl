@@ -107,20 +107,26 @@ function _eval_sym(t, env::Dict{Variable,Any})
             return t.ctor(pos...; kw_nt...)
         end
     elseif t isa Scale
-        c = _eval_sym(t.factor, env)
+        c = MeasureBase.asnonstatic(_eval_sym(t.factor, env))
         b = _eval_sym(t.base, env)
         c < 0 && throw(ArgumentError("Scale factor must be nonnegative, got $c"))
-        return MeasureBase.weightedmeasure(log(float(c)), b)
+        return MeasureBase.weightedmeasure(Float64(log(float(c))), b)
     elseif t isa Weight
-        w = _eval_sym(t.potential, env)
+        w_raw = _eval_sym(t.potential, env)
         b = _eval_sym(t.base, env)
-        w isa Number && return MeasureBase.weightedmeasure(log(float(w)), b)
-        return MeasureBase.mintegrate(w, b)
+        if w_raw isa Number
+            w = MeasureBase.asnonstatic(w_raw)
+            return MeasureBase.weightedmeasure(Float64(log(float(w))), b)
+        end
+        return MeasureBase.mintegrate(w_raw, b)
     elseif t isa LogWeight
-        lp = _eval_sym(t.logpotential, env)
+        lp_raw = _eval_sym(t.logpotential, env)
         b = _eval_sym(t.base, env)
-        lp isa Number && return MeasureBase.weightedmeasure(float(lp), b)
-        return MeasureBase.mintegrate_exp(lp, b)
+        if lp_raw isa Number
+            lp = MeasureBase.asnonstatic(lp_raw)
+            return MeasureBase.weightedmeasure(Float64(lp), b)
+        end
+        return MeasureBase.mintegrate_exp(lp_raw, b)
     elseif t isa RestrictTerm
         p = _eval_sym(t.predicate, env)
         b = _eval_sym(t.base, env)

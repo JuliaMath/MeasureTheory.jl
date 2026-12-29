@@ -133,18 +133,27 @@ end
     return MeasureBase.mspace_flatsize(MeasureBase.ProductMeasure(marginals(d)))
 end
 
+function _first_array_ndims(::Type{I}) where {I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    I === Union{} && return nothing
+    A = fieldtype(I, 1)
+    return applicable(ndims, A) ? ndims(A) : nothing
+end
+_first_array_ndims(::Type) = nothing
+
 @inline function MeasureBase.mspace_ndims(
     ::Type{<:For{T,F,I}},
-) where {T,F,N,I<:Tuple{AbstractArray{<:Any,N},Vararg{AbstractArray}}}
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
     nd = MeasureBase.mspace_ndims(T)
-    nd isa Integer ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
+    N = _first_array_ndims(I)
+    (nd isa Integer && N isa Integer) ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
 end
 
 @inline function MeasureBase.stream_ndims(
     ::Type{<:For{T,F,I}},
-) where {T,F,N,I<:Tuple{AbstractArray{<:Any,N},Vararg{AbstractArray}}}
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
     nd = MeasureBase.stream_ndims(T)
-    nd isa Integer ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
+    N = _first_array_ndims(I)
+    (nd isa Integer && N isa Integer) ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
 end
 
 @inline function MeasureBase.logdensityof_impl(

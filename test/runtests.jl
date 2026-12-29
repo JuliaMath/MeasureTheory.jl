@@ -1207,3 +1207,4 @@ end
 
 include("supposition.jl")
 include("symbolic/ir_tests.jl")
+include("symbolic/slices_tests.jl")

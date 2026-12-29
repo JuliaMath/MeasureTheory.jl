@@ -278,7 +278,7 @@ function tosym(nt::NamedTuple{N}) where {N}
 end
 
 function tosym(d::MeasureBase.ParameterizedMeasure{N}) where {N}
-    ctor = ConstructionBase.constructorof(typeof(d))
+    ctor = Base.typename(typeof(d)).wrapper
     pars = MeasureBase.paramsof(d)
     kws = KwArg[KwArg(k, tosym(getfield(pars, k))) for k in N]
     return Dist(ctor, kws, Any[])
@@ -329,10 +329,12 @@ end
 
 MeasureBase.pushfwd(f::SymTerm, μ::MeasureBase.AbstractMeasure; varsize = nothing) = SymPushforward(f, μ)
 MeasureBase.pushfwd(f::SymTerm, μ::SymTerm; varsize = nothing) = SymPushforward(f, μ)
-MeasureBase.pushfwd(f::Function, μ::SymTerm; varsize = nothing) = SymPushforward(OpaqueMap(f), μ)
 MeasureBase.mbind(k::SymTerm, α::MeasureBase.AbstractMeasure) = SymBind(α, k)
 MeasureBase.mbind(k::SymTerm, α::SymTerm) = SymBind(α, k)
-MeasureBase.mbind(k::Function, α::SymTerm) = SymBind(α, OpaqueMap(k))
+MeasureBase.MeasureOperators.:⋄(f::SymTerm, μ::SymTerm) = SymPushforward(f, μ)
+MeasureBase.MeasureOperators.:⋄(f::SymTerm, μ::MeasureBase.AbstractMeasure) = SymPushforward(f, μ)
+MeasureBase.MeasureOperators.:▷(μ::SymTerm, k::SymTerm) = SymBind(μ, k)
+MeasureBase.MeasureOperators.:▷(μ::MeasureBase.AbstractMeasure, k::SymTerm) = SymBind(μ, k)
 
 tosym(x) = x
 
