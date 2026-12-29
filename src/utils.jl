@@ -1,10 +1,21 @@
 using LinearAlgebra
 
-function solve(A::Union{AbstractMatrix,Factorization}, y::AbstractArray)
-    (m, n) = size(A)
-    n == 1 && A isa AbstractMatrix && return [dot(A, y) / sum(a -> a^2, A)]
+function solve(A::AbstractMatrix, y::AbstractVector)
+    (_, n) = size(A)
+    n == 1 && return [dot(A, y) / sum(abs2, A)]
     return A \ y
 end
+
+function solve(A::AbstractMatrix, Y::AbstractMatrix)
+    (_, n) = size(A)
+    n == 1 && return (A' * Y) ./ sum(abs2, A)
+    return A \ Y
+end
+
+solve(A::Factorization, y::StridedVector) = A \ y
+solve(A::Factorization, Y::StridedMatrix) = A \ Y
+solve(A::Factorization, y::AbstractVector) = A \ collect(y)
+solve(A::Factorization, Y::AbstractMatrix) = A \ Matrix(Y)
 
 @inline function mydot(a::Real, b::Real)
     return a * b
