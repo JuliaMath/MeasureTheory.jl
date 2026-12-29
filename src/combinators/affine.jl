@@ -530,6 +530,23 @@ const _StaticallySquareMat = Union{
     Hermitian,
 }
 
+@inline _check_affine_parent_dim(
+    ::AffineTransform{N,<:Union{Tuple{Number},Tuple{Number,Number}}},
+    parent,
+) where {N} = nothing
+
+@inline function _check_affine_parent_dim(
+    f::AffineTransform{N,<:Tuple{AbstractArray,Number}},
+    parent,
+) where {N}
+    size(f.μ) == size(parent) || throw(
+        DimensionMismatch(
+            "AffineTransform shift size $(size(f.μ)) does not match parent measure size $(size(parent))",
+        ),
+    )
+    return nothing
+end
+
 function _affine_power_lebesgue_base(
     f::AffineTransform{N,T},
     parent::MeasureBase.PowerMeasure{L},
@@ -538,6 +555,7 @@ function _affine_power_lebesgue_base(
     L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}},
     T<:Union{Tuple{Number},Tuple{Number,Number},Tuple{AbstractArray,Number}},
 }
+    _check_affine_parent_dim(f, parent)
     return weightedmeasure(-length(parent) * logjac(f), parent)
 end
 
@@ -545,6 +563,11 @@ function _affine_power_lebesgue_base(
     f::AffineTransform{(:μ,),<:Tuple{AbstractArray}},
     parent::MeasureBase.PowerMeasure{L},
 ) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
+    size(f.μ) == size(parent) || throw(
+        DimensionMismatch(
+            "AffineTransform shift size $(size(f.μ)) does not match parent measure size $(size(parent))",
+        ),
+    )
     return weightedmeasure(-logjac(f), parent)
 end
 
@@ -557,6 +580,19 @@ function _affine_power_lebesgue_base(
     S<:_StaticallySquareMat,
     T<:Union{Tuple{S},Tuple{AbstractArray,S}},
 }
+    (m_out, n_in) = _affine_inout_dims(f)
+    length(parent) == n_in || throw(
+        DimensionMismatch(
+            "AffineTransform input dimension $n_in does not match parent measure length $(length(parent))",
+        ),
+    )
+    if N === (:μ, :σ) || N === (:μ, :λ)
+        length(f.μ) == m_out || throw(
+            DimensionMismatch(
+                "AffineTransform shift length $(length(f.μ)) does not match output dimension $m_out",
+            ),
+        )
+    end
     lj = logjac(f)
     isfinite(lj) || throw(
         ArgumentError("AffinePushfwd basemeasure requires full rank (got logjac = $lj)"),
@@ -565,10 +601,22 @@ function _affine_power_lebesgue_base(
 end
 
 function _affine_power_lebesgue_base(
-    f::AffineTransform,
+    f::AffineTransform{N},
     parent::MeasureBase.PowerMeasure{L},
-) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
+) where {N,L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
     (m_out, n_in) = _affine_inout_dims(f)
+    length(parent) == n_in || throw(
+        DimensionMismatch(
+            "AffineTransform input dimension $n_in does not match parent measure length $(length(parent))",
+        ),
+    )
+    if N === (:μ, :σ) || N === (:μ, :λ)
+        length(f.μ) == m_out || throw(
+            DimensionMismatch(
+                "AffineTransform shift length $(length(f.μ)) does not match output dimension $m_out",
+            ),
+        )
+    end
     m_out < n_in && throw(
         ArgumentError(
             "AffinePushfwd basemeasure requires an injective transform (got input dimension $n_in > output dimension $m_out)",
@@ -578,6 +626,14 @@ function _affine_power_lebesgue_base(
     isfinite(lj) || throw(
         ArgumentError("AffinePushfwd basemeasure requires full column/row rank (got logjac = $lj)"),
     )
+    if m_out > n_in && !(_affine_par_eltype(f) <: Dual)
+        r = rank(f)
+        r == n_in || throw(
+            ArgumentError(
+                "AffinePushfwd basemeasure requires full rank $n_in (got rank $r)",
+            ),
+        )
+    end
     return weightedmeasure(-lj, OrthoLebesgue(paramsof(f)))
 end
 
@@ -784,9 +840,19 @@ function Statistics.var(
 end
 
 @inline _is_counting_int_root(::Union{CountingBase,Counting}) = true
+@inline _is_counting_int_root(d::AffinePushfwd{(:μ,),M,<:Tuple{Integer}}) where {M} =
+    _is_counting_int_root(parent(d))
+@inline _is_counting_int_root(d::AffinePushfwd{(:σ,),M,<:Tuple{Integer}}) where {M} =
+    _is_counting_int_root(parent(d))
+@inline _is_counting_int_root(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Integer,Integer}}) where {M} =
+    _is_counting_int_root(parent(d))
 @inline _is_counting_int_root(::Any) = false
 @inline _is_counting_int_1d(m) = _is_counting_int_root(rootmeasure(m))
 
+@inline _apply_or_noinv(f, z::MeasureBase.NoSMFInverse) = z
+@inline _apply_or_noinv(f, z) = f(z)
+
+@inline _flip_smf(parent_d, p::MeasureBase.NoSMF) = p
 @inline function _flip_smf(parent_d, p)
     m = dynamic(massof(parent_d))
     m isa Real && isfinite(m) ? m - p : one(p) - p
@@ -809,7 +875,9 @@ function _neg_scale_smf(d::AffinePushfwd, x)
     p_d = parent(d)
     z = _affine_1d_pullback(f, x)
     if _is_counting_int_1d(p_d) && !(x isa Dual)
-        T = float(typeof(smf(p_d, 0)))
+        s0 = smf(p_d, 0)
+        s0 isa MeasureBase.NoSMF && return s0
+        T = float(typeof(s0))
         isnan(x) && return T(NaN)
         if !isfinite(z)
             return z < zero(z) ? T(_flip_smf(p_d, zero(T))) : zero(T)
@@ -831,6 +899,7 @@ function _neg_scale_invsmf(d::AffinePushfwd, p)
     p_d = parent(d)
     q = _flip_smf(p_d, p)
     z = invsmf(p_d, q)
+    z isa MeasureBase.NoSMFInverse && return z
     if _is_counting_int_1d(p_d) && !(p isa Dual) && p isa Real
         isnan(p) && return f(z)
         isfinite(z) || return f(z)
@@ -841,7 +910,7 @@ function _neg_scale_invsmf(d::AffinePushfwd, p)
         while insupportof(p_d, k + 1) && smf(d, f(k + 1)) ≥ thresh
             k += 1
         end
-        while k > 0 && insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
+        while insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
             k -= 1
         end
         return f(k)
@@ -881,24 +950,23 @@ end
 # invsmf
 
 @inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ,)}, p)
-    f = getfield(d, :f)
-    f(invsmf(parent(d), p))
+    _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p))
 end
 
 @inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ, :σ)}, p)
-    d.σ > 0 ? getfield(d, :f)(invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
+    d.σ > 0 ? _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
 end
 
 @inline function MeasureBase.invsmf(d::AffinePushfwd{(:σ,)}, p)
-    d.σ > 0 ? getfield(d, :f)(invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
+    d.σ > 0 ? _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
 end
 
 @inline function MeasureBase.invsmf(d::AffinePushfwd{(:λ,)}, p)
-    d.λ > 0 ? getfield(d, :f)(invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
+    d.λ > 0 ? _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
 end
 
 @inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ, :λ)}, p)
-    d.λ > 0 ? getfield(d, :f)(invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
+    d.λ > 0 ? _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
 end
 
 @inline _affine_1d_pos_scale(::AffinePushfwd{(:μ,)}) = true
@@ -915,19 +983,21 @@ function MeasureBase.invsmf(
     p_d = parent(d)
     f = getfield(d, :f)
     if _affine_1d_pos_scale(d)
-        return f(invsmf(p_d, _affine_1d_pullback(f, a), Δp))
+        return _apply_or_noinv(f, invsmf(p_d, _affine_1d_pullback(f, a), Δp))
     end
     if !_is_counting_int_1d(p_d)
-        return f(invsmf(p_d, _affine_1d_pullback(f, a), -Δp))
+        return _apply_or_noinv(f, invsmf(p_d, _affine_1d_pullback(f, a), -Δp))
     end
     (isnan(a) || isnan(Δp)) && return f(NaN)
     fa = smf(d, a)
+    fa isa MeasureBase.NoSMF && return MeasureBase.NoSMFInverse()
     iszero(Δp) && return invsmf(d, fa)
     m = dynamic(massof(p_d))
     m_hi = m isa Real && isfinite(m) ? float(m) : one(float(fa))
     target = clamp(fa + Δp, zero(float(fa)), m_hi)
     q = _flip_smf(p_d, target)
     z = invsmf(p_d, q)
+    z isa MeasureBase.NoSMFInverse && return z
     isfinite(z) || return f(z)
     k = Int(z)
     ft = float(target)
@@ -936,7 +1006,7 @@ function MeasureBase.invsmf(
     while insupportof(p_d, k + 1) && smf(d, f(k + 1)) ≥ thresh
         k += 1
     end
-    while k > 0 && insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
+    while insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
         k -= 1
     end
     return f(k)

@@ -984,9 +984,24 @@ end
     d_disc_aff = AffinePushfwd((μ = [1, 2],), Poisson(2.0)^2)
     @test !(rootmeasure(d_disc_aff) isa MeasureTheory.OrthoLebesgue)
 
-    # Non-injective wide σ throws ArgumentError on basemeasure
+    # Non-injective wide σ, rank-deficient tall σ, and mismatched parent dimensions throw on basemeasure
     d_wide = AffinePushfwd((σ = [1.0 0.0 1.0; 0.0 1.0 1.0],), Normal()^3)
     @test_throws ArgumentError basemeasure(d_wide)
+    d_tall_rankdef = AffinePushfwd((σ = [0.1 0.3; 0.7 2.1; 1.3 3.9],), Normal()^2)
+    @test_throws ArgumentError basemeasure(d_tall_rankdef)
+    @test_throws DimensionMismatch basemeasure(AffinePushfwd((μ = zeros(2),), Normal()^3))
+    @test_throws DimensionMismatch basemeasure(AffinePushfwd((σ = Diagonal(ones(2)),), Normal()^3))
+    @test_throws DimensionMismatch basemeasure(AffinePushfwd((σ = ones(3, 2),), Normal()^3))
+
+    # Negative-integer discrete support under negative-scale AffinePushfwd (both NoSMFInverse and full invsmf)
+    d_neg_int = AffinePushfwd((μ = 0.5, σ = -0.25), asmeasure(MeasureTheory.Dists.DiscreteUniform(-3, 2)))
+    @test smf(d_neg_int, -0.5) == 0.0
+    @test smf(d_neg_int, 1.25) == 1.0
+    @test issorted(smf.(Ref(d_neg_int), -0.5:0.25:1.5))
+    @test invsmf(d_neg_int, 0.5) isa MeasureBase.NoSMFInverse
+    d_neg_shifted_bin = AffinePushfwd((μ = 0.5, σ = -0.25), AffinePushfwd((μ = -3,), Binomial(6, 0.4)))
+    test_smf(d_neg_shifted_bin)
+    @test invsmf(d_neg_shifted_bin, 1.0) == 1.25
 
     # 12. Factorization (Cholesky & LU) passed directly to AffinePushfwd
     Σ_c = [4.0 1.2; 1.2 2.5]
