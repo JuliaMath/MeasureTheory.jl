@@ -10,8 +10,24 @@ const AFFINEPARS = [
     (:μ,)
 ]
 
+@inline _normalize_affine_par(nt::NamedTuple{(:σ,)}) =
+    nt.σ isa Cholesky ? (σ = getL(nt.σ),) : nt
+@inline _normalize_affine_par(nt::NamedTuple{(:λ,)}) =
+    nt.λ isa Cholesky ? (λ = getU(nt.λ),) : nt
+@inline _normalize_affine_par(nt::NamedTuple{(:μ, :σ)}) =
+    nt.σ isa Cholesky ? (μ = nt.μ, σ = getL(nt.σ)) : nt
+@inline _normalize_affine_par(nt::NamedTuple{(:μ, :λ)}) =
+    nt.λ isa Cholesky ? (μ = nt.μ, λ = getU(nt.λ)) : nt
+@inline _normalize_affine_par(nt::NamedTuple) = nt
+
 struct AffineTransform{N,T}
     par::NamedTuple{N,T}
+
+    function AffineTransform(par::NamedTuple)
+        nt = _normalize_affine_par(par)
+        new{keys(nt),typeof(values(nt))}(nt)
+    end
+    AffineTransform{N,T}(par::NamedTuple) where {N,T} = AffineTransform(par)
 end
 
 function Pretty.tile(f::AffineTransform)
@@ -33,8 +49,11 @@ MeasureBase.paramsof(f::AffineTransform) = getfield(f, :par)
 
 Base.propertynames(d::AffineTransform{N}) where {N} = N
 
+@inline _lmul_mat_or_fac(A::Factorization, x) = Matrix(A) * x
+@inline _lmul_mat_or_fac(A, x) = A * x
+
 @inline InverseFunctions.inverse(f::AffineTransform{(:μ, :σ)}) = AffineTransform((μ = -(f.σ \ f.μ), λ = f.σ))
-@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :λ)}) = AffineTransform((μ = -f.λ * f.μ, σ = f.λ))
+@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :λ)}) = AffineTransform((μ = -_lmul_mat_or_fac(f.λ, f.μ), σ = f.λ))
 @inline InverseFunctions.inverse(f::AffineTransform{(:σ,)}) = AffineTransform((λ = f.σ,))
 @inline InverseFunctions.inverse(f::AffineTransform{(:λ,)}) = AffineTransform((σ = f.λ,))
 @inline InverseFunctions.inverse(f::AffineTransform{(:μ,)}) = AffineTransform((μ = -f.μ,))
@@ -45,11 +64,14 @@ Base.size(f::AffineTransform{(:μ, :λ)}) = size(f.λ)
 Base.size(f::AffineTransform{(:σ,)}) = size(f.σ)
 Base.size(f::AffineTransform{(:λ,)}) = size(f.λ)
 
+_mat_for_rank(A::Factorization) = Matrix(A)
+_mat_for_rank(A) = A
+
 LinearAlgebra.rank(f::AffineTransform{(:μ,)}) = length(f.μ)
-LinearAlgebra.rank(f::AffineTransform{(:σ,)}) = rank(f.σ)
-LinearAlgebra.rank(f::AffineTransform{(:λ,)}) = rank(f.λ)
-LinearAlgebra.rank(f::AffineTransform{(:μ, :σ)}) = rank(f.σ)
-LinearAlgebra.rank(f::AffineTransform{(:μ, :λ)}) = rank(f.λ)
+LinearAlgebra.rank(f::AffineTransform{(:σ,)}) = rank(_mat_for_rank(f.σ))
+LinearAlgebra.rank(f::AffineTransform{(:λ,)}) = rank(_mat_for_rank(f.λ))
+LinearAlgebra.rank(f::AffineTransform{(:μ, :σ)}) = rank(_mat_for_rank(f.σ))
+LinearAlgebra.rank(f::AffineTransform{(:μ, :λ)}) = rank(_mat_for_rank(f.λ))
 
 function Base.size(f::AffineTransform{(:μ,)})
     (n,) = size(f.μ)
@@ -59,13 +81,13 @@ end
 Base.size(f::AffineTransform, n::Int) = @inbounds size(f)[n]
 
 (f::AffineTransform{(:μ,)})(x) = x + f.μ
-(f::AffineTransform{(:σ,)})(x) = f.σ * x
+(f::AffineTransform{(:σ,)})(x) = _lmul_mat_or_fac(f.σ, x)
 (f::AffineTransform{(:λ,)})(x) = f.λ \ x
-(f::AffineTransform{(:μ, :σ)})(x) = f.σ * x + f.μ
+(f::AffineTransform{(:μ, :σ)})(x) = _lmul_mat_or_fac(f.σ, x) + f.μ
 (f::AffineTransform{(:μ, :λ)})(x) = f.λ \ x + f.μ
 
 rowsize(x) = ()
-rowsize(x::AbstractArray) = (size(x, 1),)
+rowsize(x::Union{AbstractArray,Factorization}) = (size(x, 1),)
 
 function rowsize(f::AffineTransform)
     size_f = size(f)
@@ -75,7 +97,7 @@ function rowsize(f::AffineTransform)
 end
 
 colsize(x) = ()
-colsize(x::AbstractArray) = (size(x, 2),)
+colsize(x::Union{AbstractArray,Factorization}) = (size(x, 2),)
 
 function colsize(f::AffineTransform)
     size_f = size(f)
@@ -86,6 +108,11 @@ end
 
 @inline function apply!(x, f::AffineTransform{(:μ,)}, z)
     x .= z .+ f.μ
+    return x
+end
+
+@inline function apply!(x, f::AffineTransform{(:σ,),Tuple{F}}, z) where {F<:Factorization}
+    mul!(x, Matrix(f.σ), z)
     return x
 end
 
@@ -125,6 +152,7 @@ end
     return first(logabsdet(x * x')) / 2
 end
 
+logjac(x::Factorization) = first(logabsdet(x))
 logjac(x::Number) = log(abs(x))
 
 # TODO: `log` doesn't work for the multivariate case, we need the log absolute determinant
@@ -136,10 +164,13 @@ logjac(f::AffineTransform{(:μ,)}) = static(0.0)
 
 ###############################################################################
 
-struct OrthoLebesgue{N,T} <: PrimitiveMeasure
+struct OrthoLebesgue{N,T} <: AbstractMeasure
     par::NamedTuple{N,T}
 
-    OrthoLebesgue(nt::NamedTuple{N,T}) where {N,T} = new{N,T}(nt)
+    function OrthoLebesgue(nt::NamedTuple)
+        nt_norm = _normalize_affine_par(nt)
+        new{keys(nt_norm),typeof(values(nt_norm))}(nt_norm)
+    end
 end
 
 Base.:(==)(a::OrthoLebesgue, b::OrthoLebesgue) = getfield(a, :par) == getfield(b, :par)
@@ -157,6 +188,7 @@ MeasureBase.mspace_flatsize(d::OrthoLebesgue) = size(testvalue(d))
 MeasureBase.mspace_elsize(d::OrthoLebesgue) = MeasureBase.mspace_flatsize(d)
 MeasureBase.getdof(d::OrthoLebesgue) = rank(AffineTransform(paramsof(d)))
 MeasureBase.massof(::OrthoLebesgue) = static(Inf)
+MeasureBase.basemeasure_depth(::OrthoLebesgue) = static(0)
 
 MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:μ, :σ)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
 MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:μ, :λ)}) where {T} = MeasureBase.convert_realtype(T, d.μ)
@@ -165,16 +197,104 @@ MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:μ,)}) where {T} = MeasureBa
 MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:σ,)}) where {T} = zeros(T, size(d.σ, 1))
 MeasureBase.testvalue(::Type{T}, d::OrthoLebesgue{(:λ,)}) where {T} = zeros(T, size(d.λ, 2))
 
+_affine_par_eltype(f::AffineTransform{(:μ,)}) = eltype(f.μ)
+_affine_par_eltype(f::AffineTransform{(:σ,)}) = eltype(f.σ)
+_affine_par_eltype(f::AffineTransform{(:λ,)}) = eltype(f.λ)
+_affine_par_eltype(f::AffineTransform{(:μ, :σ)}) = promote_type(eltype(f.μ), eltype(f.σ))
+_affine_par_eltype(f::AffineTransform{(:μ, :λ)}) = promote_type(eltype(f.μ), eltype(f.λ))
+
+_affine_shift_norm(::AffineTransform{(:σ,)}) = 0.0
+_affine_shift_norm(::AffineTransform{(:λ,)}) = 0.0
+_affine_shift_norm(f::AffineTransform) = norm(f.μ)
+
+function _in_affine_image(f::AffineTransform, z, x::AbstractArray)
+    all(isfinite, x) || return false
+    y = f(z)
+    T = float(promote_type(eltype(x), eltype(y), _affine_par_eltype(f)))
+    scale = max(one(T), T(norm(x)), T(_affine_shift_norm(f)))
+    rtol = sqrt(eps(T))
+    return isapprox(y, x; rtol = rtol, atol = rtol * scale)
+end
+
+@inline _affine_pullback(f::AffineTransform{(:σ,),<:Tuple{Union{AbstractMatrix,Factorization}}}, x::AbstractArray) =
+    solve(f.σ, x)
+@inline _affine_pullback(f::AffineTransform{(:μ, :σ),<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}}, x::AbstractArray) =
+    solve(f.σ, _sub_mapped(x, f.μ))
+@inline _affine_pullback(f::AffineTransform{(:λ,)}, x::AbstractArray) = _lmul_mat_or_fac(f.λ, x)
+@inline _affine_pullback(f::AffineTransform{(:μ, :λ),<:Tuple{AbstractArray,Any}}, x::AbstractArray) =
+    _lmul_mat_or_fac(f.λ, _sub_mapped(x, f.μ))
+@inline _affine_pullback(f::AffineTransform{(:μ,),<:Tuple{AbstractArray}}, x::AbstractArray) =
+    _sub_mapped(x, f.μ)
+@inline _affine_pullback(f::AffineTransform, x) = inverse(f)(x)
+
 function MeasureBase.insupportof(d::OrthoLebesgue, x)
     f = AffineTransform(paramsof(d))
-    finv = inverse(f)
-    z = finv(x)
-    f(z) ≈ x
+    _affine_domain_compatible(f, x) || return false
+    z = _affine_pullback(f, x)
+    return _in_affine_image(f, z, x)
 end
 
 MeasureBase.basemeasure(d::OrthoLebesgue) = d
 
 MeasureBase.logdensity_def(::OrthoLebesgue, x) = static(0.0)
+
+function _same_affine_subspace(a::OrthoLebesgue, b::OrthoLebesgue)
+    a == b && return true
+    size(testvalue(a)) == size(testvalue(b)) || return false
+    getdof(a) == getdof(b) || return false
+    fa = AffineTransform(paramsof(a))
+    fb = AffineTransform(paramsof(b))
+    (na,) = supportdim(paramsof(a))
+    T = float(promote_type(_affine_par_eltype(fa), _affine_par_eltype(fb)))
+    z0 = zeros(T, na)
+    insupportof(b, fa(z0)) || return false
+    ej = zeros(T, na)
+    for j in 1:na
+        ej[j] = one(T)
+        insupportof(b, fa(ej)) || return false
+        ej[j] = zero(T)
+    end
+    return true
+end
+
+function MeasureBase.logdensity_rel_def(a::OrthoLebesgue, b::OrthoLebesgue, x)
+    _same_affine_subspace(a, b) && return static(0.0)
+    throw(
+        ArgumentError(
+            "OrthoLebesgue measures live on distinct affine subspaces and are mutually singular",
+        ),
+    )
+end
+
+function MeasureBase.logdensity_rel_def(
+    a::OrthoLebesgue,
+    b::MeasureBase.PowerMeasure{L},
+    x,
+) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
+    if size(testvalue(a)) == size(b) && getdof(a) == length(b)
+        return static(0.0)
+    end
+    throw(
+        ArgumentError(
+            "OrthoLebesgue subspace of dimension $(getdof(a)) is mutually singular with $(length(b))-dimensional Lebesgue measure",
+        ),
+    )
+end
+
+function MeasureBase.logdensity_rel_def(
+    a::MeasureBase.PowerMeasure{L},
+    b::OrthoLebesgue,
+    x,
+) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
+    if size(a) == size(testvalue(b)) && length(a) == getdof(b)
+        return static(0.0)
+    end
+    throw(
+        ArgumentError(
+            "$(length(a))-dimensional Lebesgue measure is mutually singular with OrthoLebesgue subspace of dimension $(getdof(b))",
+        ),
+    )
+end
 
 struct AffinePushfwd{N,M,T} <: MeasureBase.AbstractPushforward
     f::AffineTransform{N,T}
@@ -205,7 +325,7 @@ end
 ) where {S<:MeasureBase.StdMeasure}
     z = MeasureBase.transport_to_std(S, parent(d), inverse(getfield(d, :f))(y))
     if y isa AbstractArray && !insupportof(d, y)
-        return map(_ -> oftype(float(eltype(z)), NaN), z)
+        return map(_ -> convert(float(eltype(z)), NaN), z)
     end
     return z
 end
@@ -241,21 +361,28 @@ end
     MeasureBase.mspace_elsize(parent(d))
 end
 
+const _AffineArrayOrFac = Union{AbstractArray,Factorization}
+const _AffineVecParTuple = Union{
+    Tuple{_AffineArrayOrFac},
+    Tuple{AbstractArray,_AffineArrayOrFac},
+    Tuple{AbstractArray,Number},
+}
+
 @inline function MeasureBase.mspace_ndims(
     ::Type{<:AffinePushfwd{N,M,T}},
-) where {N,M,T<:Union{Tuple{AbstractArray},Tuple{AbstractArray,AbstractArray}}}
+) where {N,M,T<:_AffineVecParTuple}
     1
 end
 
 @inline function MeasureBase.mspace_flatsize(
     d::AffinePushfwd{N,M,T},
-) where {N,M,T<:Union{Tuple{AbstractArray},Tuple{AbstractArray,AbstractArray}}}
+) where {N,M,T<:_AffineVecParTuple}
     size(d)
 end
 
 @inline function MeasureBase.mspace_elsize(
     d::AffinePushfwd{N,M,T},
-) where {N,M,T<:Union{Tuple{AbstractArray},Tuple{AbstractArray,AbstractArray}}}
+) where {N,M,T<:_AffineVecParTuple}
     size(d)
 end
 
@@ -316,7 +443,7 @@ end
 end
 
 @inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:λ,)}, x::AbstractArray)
-    z = d.λ * x
+    z = _lmul_mat_or_fac(d.λ, x)
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
@@ -335,7 +462,15 @@ end
 end
 
 @inline function MeasureBase.logdensity_def(
-    d::AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractArray,Any}},
+    d::AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}},
+    x::AbstractArray,
+) where {M}
+    z = solve(d.σ, _sub_mapped(x, d.μ))
+    MeasureBase.unsafe_logdensityof(d.parent, z)
+end
+
+@inline function MeasureBase.logdensity_def(
+    d::AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractArray,Number}},
     x::AbstractArray,
 ) where {M}
     z = d.σ \ _sub_mapped(x, d.μ)
@@ -346,11 +481,18 @@ end
     d::AffinePushfwd{(:μ, :λ),M,<:Tuple{AbstractArray,Any}},
     x::AbstractArray,
 ) where {M}
-    z = d.λ * _sub_mapped(x, d.μ)
+    z = _lmul_mat_or_fac(d.λ, _sub_mapped(x, d.μ))
     MeasureBase.unsafe_logdensityof(d.parent, z)
 end
 
 @inline function MeasureBase.logdensity_def(d::AffinePushfwd, x)
+    if x isa Real && !(x isa Dual) && isfinite(x) && _affine_domain_compatible(d.f, x) && _is_counting_int_1d(d.parent)
+        z = _affine_1d_pullback(d.f, x)
+        if isfinite(z) && abs(z) < Float64(typemax(Int) ÷ 2)
+            k = round(Int, z)
+            d.f(k) == x && return logdensity_def(d.parent, k)
+        end
+    end
     z = inverse(d.f)(x)
     logdensity_def(d.parent, z)
 end
@@ -374,14 +516,69 @@ end
 # #     logdensity_def(d.parent, z)
 # # end
 
-@inline function MeasureBase.basemeasure(d::AffinePushfwd{N,M,Tuple{A}}) where {N,M,A<:AbstractArray}
-    weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
+@inline _affine_inout_dims(f::AffineTransform{(:μ,),<:Tuple{AbstractArray}}) =
+    (length(f.μ), length(f.μ))
+@inline _affine_inout_dims(f::AffineTransform{(:σ,)}) = size(f.σ)
+@inline _affine_inout_dims(f::AffineTransform{(:μ, :σ)}) = size(f.σ)
+@inline _affine_inout_dims(f::AffineTransform{(:λ,)}) = (size(f.λ, 2), size(f.λ, 1))
+@inline _affine_inout_dims(f::AffineTransform{(:μ, :λ)}) = (size(f.λ, 2), size(f.λ, 1))
+
+const _StaticallySquareMat = Union{
+    LinearAlgebra.AbstractTriangular,
+    Diagonal,
+    Symmetric,
+    Hermitian,
+}
+
+function _affine_power_lebesgue_base(
+    f::AffineTransform{N,T},
+    parent::MeasureBase.PowerMeasure{L},
+) where {
+    N,
+    L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}},
+    T<:Union{Tuple{Number},Tuple{Number,Number},Tuple{AbstractArray,Number}},
+}
+    return weightedmeasure(-length(parent) * logjac(f), parent)
 end
 
-@inline function MeasureBase.basemeasure(
-    d::AffinePushfwd{N,M,Tuple{A1,A2}},
-) where {N,M,A1<:AbstractArray,A2<:AbstractArray}
-    weightedmeasure(-logjac(d), OrthoLebesgue(paramsof(getfield(d, :f))))
+function _affine_power_lebesgue_base(
+    f::AffineTransform{(:μ,),<:Tuple{AbstractArray}},
+    parent::MeasureBase.PowerMeasure{L},
+) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
+    return weightedmeasure(-logjac(f), parent)
+end
+
+function _affine_power_lebesgue_base(
+    f::AffineTransform{N,T},
+    parent::MeasureBase.PowerMeasure{L},
+) where {
+    N,
+    L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}},
+    S<:_StaticallySquareMat,
+    T<:Union{Tuple{S},Tuple{AbstractArray,S}},
+}
+    lj = logjac(f)
+    isfinite(lj) || throw(
+        ArgumentError("AffinePushfwd basemeasure requires full rank (got logjac = $lj)"),
+    )
+    return weightedmeasure(-lj, parent)
+end
+
+function _affine_power_lebesgue_base(
+    f::AffineTransform,
+    parent::MeasureBase.PowerMeasure{L},
+) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
+    (m_out, n_in) = _affine_inout_dims(f)
+    m_out < n_in && throw(
+        ArgumentError(
+            "AffinePushfwd basemeasure requires an injective transform (got input dimension $n_in > output dimension $m_out)",
+        ),
+    )
+    lj = logjac(f)
+    isfinite(lj) || throw(
+        ArgumentError("AffinePushfwd basemeasure requires full column/row rank (got logjac = $lj)"),
+    )
+    return weightedmeasure(-lj, OrthoLebesgue(paramsof(f)))
 end
 
 @inline MeasureBase.basemeasure(d::AffinePushfwd) = affine(getfield(d, :f), basemeasure(d.parent))
@@ -404,9 +601,9 @@ end
     N,
     L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}},
     P<:MeasureBase.PowerMeasure{L},
-    T<:Union{Tuple{Number},Tuple{Number,Number},Tuple{AbstractArray,Number}},
+    T,
 }
-    weightedmeasure(-length(d.parent) * logjac(d), d.parent)
+    _affine_power_lebesgue_base(getfield(d, :f), d.parent)
 end
 
 logjac(d::AffinePushfwd) = logjac(getfield(d, :f))
@@ -448,22 +645,51 @@ end
     _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
-@inline _affine_domain_compatible(f::AffineTransform{N,T}, x::Number) where {N,T<:Union{Tuple{Number},Tuple{Number,Number}}} = true
-@inline _affine_domain_compatible(f::AffineTransform{N,T}, x) where {N,T<:Union{Tuple{Number},Tuple{Number,Number}}} = x isa AbstractArray
-@inline _affine_domain_compatible(f::AffineTransform{(:μ,)}, x::AbstractVector) = length(x) == length(f.μ)
-@inline _affine_domain_compatible(f::AffineTransform{(:σ,)}, x::AbstractVector) =
-    f.σ isa Number || length(x) == size(f.σ, 1)
-@inline _affine_domain_compatible(f::AffineTransform{(:λ,)}, x::AbstractVector) =
-    f.λ isa Number || length(x) == size(f.λ, 2)
-@inline _affine_domain_compatible(f::AffineTransform{(:μ, :σ)}, x::AbstractVector) =
-    length(x) == length(f.μ) && (f.σ isa Number || length(x) == size(f.σ, 1))
-@inline _affine_domain_compatible(f::AffineTransform{(:μ, :λ)}, x::AbstractVector) =
-    length(x) == length(f.μ) && (f.λ isa Number || length(x) == size(f.λ, 2))
+@inline _affine_domain_compatible(::AffineTransform{(:μ,),<:Tuple{Number}}, x) = x isa Number
+@inline _affine_domain_compatible(::AffineTransform{(:μ, :σ),<:Tuple{Number,Number}}, x) = x isa Number
+@inline _affine_domain_compatible(::AffineTransform{(:μ, :λ),<:Tuple{Number,Number}}, x) = x isa Number
+@inline _affine_domain_compatible(::AffineTransform{(:σ,),<:Tuple{Number}}, x) =
+    x isa Number || x isa AbstractArray
+@inline _affine_domain_compatible(::AffineTransform{(:λ,),<:Tuple{Number}}, x) =
+    x isa Number || x isa AbstractArray
+@inline _affine_domain_compatible(f::AffineTransform{(:μ,),<:Tuple{AbstractArray}}, x::AbstractArray) =
+    size(x) == size(f.μ)
+@inline _affine_domain_compatible(
+    f::AffineTransform{(:σ,),<:Tuple{Union{AbstractMatrix,Factorization}}},
+    x::AbstractVector,
+) = length(x) == size(f.σ, 1)
+@inline _affine_domain_compatible(
+    f::AffineTransform{(:λ,),<:Tuple{Union{AbstractMatrix,Factorization}}},
+    x::AbstractVector,
+) = length(x) == size(f.λ, 2)
+@inline _affine_domain_compatible(
+    f::AffineTransform{(:μ, :σ),<:Tuple{AbstractArray,Any}},
+    x::AbstractArray,
+) = size(x) == size(f.μ) && (f.σ isa Number || (x isa AbstractVector && length(x) == size(f.σ, 1)))
+@inline _affine_domain_compatible(
+    f::AffineTransform{(:μ, :λ),<:Tuple{AbstractArray,Any}},
+    x::AbstractArray,
+) = size(x) == size(f.μ) && (f.λ isa Number || (x isa AbstractVector && length(x) == size(f.λ, 2)))
 @inline _affine_domain_compatible(::AffineTransform, x) = false
+
+@inline _needs_subspace_check(f::AffineTransform{(:σ,)}) = !(f.σ isa Number) && size(f.σ, 1) != size(f.σ, 2)
+@inline _needs_subspace_check(f::AffineTransform{(:μ, :σ)}) = !(f.σ isa Number) && size(f.σ, 1) != size(f.σ, 2)
+@inline _needs_subspace_check(f::AffineTransform{(:λ,)}) = !(f.λ isa Number) && size(f.λ, 1) != size(f.λ, 2)
+@inline _needs_subspace_check(f::AffineTransform{(:μ, :λ)}) = !(f.λ isa Number) && size(f.λ, 1) != size(f.λ, 2)
+@inline _needs_subspace_check(::AffineTransform) = false
 
 @inline function MeasureBase.insupportof(d::AffinePushfwd, x)
     _affine_domain_compatible(d.f, x) || return false
-    insupportof(d.parent, inverse(d.f)(x))
+    if x isa Real && !(x isa Dual) && isfinite(x) && _is_counting_int_1d(d.parent)
+        z1 = _affine_1d_pullback(d.f, x)
+        isfinite(z1) && abs(z1) < Float64(typemax(Int) ÷ 2) || return false
+        k = round(Int, z1)
+        return d.f(k) == x && insupportof(d.parent, k)
+    end
+    z = _affine_pullback(d.f, x)
+    insupportof(d.parent, z) || return false
+    _needs_subspace_check(d.f) && return _in_affine_image(d.f, z, x)
+    return true
 end
 
 MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M} =
@@ -557,9 +783,70 @@ function Statistics.var(
     diag(cov(d))
 end
 
+@inline _is_counting_int_root(::Union{CountingBase,Counting}) = true
+@inline _is_counting_int_root(::Any) = false
+@inline _is_counting_int_1d(m) = _is_counting_int_root(rootmeasure(m))
+
 @inline function _flip_smf(parent_d, p)
     m = dynamic(massof(parent_d))
     m isa Real && isfinite(m) ? m - p : one(p) - p
+end
+
+@inline _affine_1d_pullback(f::AffineTransform{(:μ,)}, x) = x - f.μ
+@inline _affine_1d_pullback(f::AffineTransform{(:σ,)}, x) = f.σ \ x
+@inline _affine_1d_pullback(f::AffineTransform{(:μ, :σ)}, x) = f.σ \ (x - f.μ)
+@inline _affine_1d_pullback(f::AffineTransform{(:λ,)}, x) = f.λ * x
+@inline _affine_1d_pullback(f::AffineTransform{(:μ, :λ)}, x) = f.λ * (x - f.μ)
+
+@inline function _tail_smf(parent_d, z)
+    cs = MeasureBase.csmf(parent_d, z)
+    cs isa Real && return cs
+    return _flip_smf(parent_d, smf(parent_d, z))
+end
+
+function _neg_scale_smf(d::AffinePushfwd, x)
+    f = getfield(d, :f)
+    p_d = parent(d)
+    z = _affine_1d_pullback(f, x)
+    if _is_counting_int_1d(p_d) && !(x isa Dual)
+        T = float(typeof(smf(p_d, 0)))
+        isnan(x) && return T(NaN)
+        if !isfinite(z)
+            return z < zero(z) ? T(_flip_smf(p_d, zero(T))) : zero(T)
+        end
+        k = ceil(Int, z)
+        while f(k - 1) ≤ x
+            k -= 1
+        end
+        while !(f(k) ≤ x)
+            k += 1
+        end
+        return _tail_smf(p_d, k - 1)
+    end
+    return _tail_smf(p_d, z)
+end
+
+function _neg_scale_invsmf(d::AffinePushfwd, p)
+    f = getfield(d, :f)
+    p_d = parent(d)
+    q = _flip_smf(p_d, p)
+    z = invsmf(p_d, q)
+    if _is_counting_int_1d(p_d) && !(p isa Dual) && p isa Real
+        isnan(p) && return f(z)
+        isfinite(z) || return f(z)
+        k = Int(z)
+        fp = float(p)
+        tol = 8 * eps(fp)
+        thresh = p ≤ zero(p) ? fp : max(fp - tol, fp / 2, nextfloat(zero(fp)))
+        while insupportof(p_d, k + 1) && smf(d, f(k + 1)) ≥ thresh
+            k += 1
+        end
+        while k > 0 && insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
+            k -= 1
+        end
+        return f(k)
+    end
+    return f(z)
 end
 
 ###############################################################################
@@ -567,31 +854,27 @@ end
 
 @inline function MeasureBase.smf(d::AffinePushfwd{(:μ,)}, x)
     f = getfield(d, :f)
-    smf(parent(d), inverse(f)(x))
+    smf(parent(d), _affine_1d_pullback(f, x))
 end
 
 @inline function MeasureBase.smf(d::AffinePushfwd{(:μ, :σ)}, x)
     f = getfield(d, :f)
-    p = smf(parent(d), inverse(f)(x))
-    d.σ > 0 ? p : _flip_smf(parent(d), p)
+    d.σ > 0 ? smf(parent(d), _affine_1d_pullback(f, x)) : _neg_scale_smf(d, x)
 end
 
 @inline function MeasureBase.smf(d::AffinePushfwd{(:σ,)}, x)
     f = getfield(d, :f)
-    p = smf(parent(d), inverse(f)(x))
-    d.σ > 0 ? p : _flip_smf(parent(d), p)
+    d.σ > 0 ? smf(parent(d), _affine_1d_pullback(f, x)) : _neg_scale_smf(d, x)
 end
 
 @inline function MeasureBase.smf(d::AffinePushfwd{(:λ,)}, x)
     f = getfield(d, :f)
-    p = smf(parent(d), inverse(f)(x))
-    d.λ > 0 ? p : _flip_smf(parent(d), p)
+    d.λ > 0 ? smf(parent(d), _affine_1d_pullback(f, x)) : _neg_scale_smf(d, x)
 end
 
 @inline function MeasureBase.smf(d::AffinePushfwd{(:μ, :λ)}, x)
     f = getfield(d, :f)
-    p = smf(parent(d), inverse(f)(x))
-    d.λ > 0 ? p : _flip_smf(parent(d), p)
+    d.λ > 0 ? smf(parent(d), _affine_1d_pullback(f, x)) : _neg_scale_smf(d, x)
 end
 
 ###############################################################################
@@ -603,25 +886,58 @@ end
 end
 
 @inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ, :σ)}, p)
-    p = d.σ > 0 ? p : _flip_smf(parent(d), p)
-    f = getfield(d, :f)
-    f(invsmf(parent(d), p))
+    d.σ > 0 ? getfield(d, :f)(invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
 end
 
 @inline function MeasureBase.invsmf(d::AffinePushfwd{(:σ,)}, p)
-    p = d.σ > 0 ? p : _flip_smf(parent(d), p)
-    f = getfield(d, :f)
-    f(invsmf(parent(d), p))
+    d.σ > 0 ? getfield(d, :f)(invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
 end
 
 @inline function MeasureBase.invsmf(d::AffinePushfwd{(:λ,)}, p)
-    p = d.λ > 0 ? p : _flip_smf(parent(d), p)
-    f = getfield(d, :f)
-    f(invsmf(parent(d), p))
+    d.λ > 0 ? getfield(d, :f)(invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
 end
 
 @inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ, :λ)}, p)
-    p = d.λ > 0 ? p : _flip_smf(parent(d), p)
+    d.λ > 0 ? getfield(d, :f)(invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
+end
+
+@inline _affine_1d_pos_scale(::AffinePushfwd{(:μ,)}) = true
+@inline _affine_1d_pos_scale(d::AffinePushfwd{(:σ,)}) = d.σ > 0
+@inline _affine_1d_pos_scale(d::AffinePushfwd{(:μ, :σ)}) = d.σ > 0
+@inline _affine_1d_pos_scale(d::AffinePushfwd{(:λ,)}) = d.λ > 0
+@inline _affine_1d_pos_scale(d::AffinePushfwd{(:μ, :λ)}) = d.λ > 0
+
+function MeasureBase.invsmf(
+    d::AffinePushfwd{N,M,T},
+    a::Real,
+    Δp::Real,
+) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
+    p_d = parent(d)
     f = getfield(d, :f)
-    f(invsmf(parent(d), p))
+    if _affine_1d_pos_scale(d)
+        return f(invsmf(p_d, _affine_1d_pullback(f, a), Δp))
+    end
+    if !_is_counting_int_1d(p_d)
+        return f(invsmf(p_d, _affine_1d_pullback(f, a), -Δp))
+    end
+    (isnan(a) || isnan(Δp)) && return f(NaN)
+    fa = smf(d, a)
+    iszero(Δp) && return invsmf(d, fa)
+    m = dynamic(massof(p_d))
+    m_hi = m isa Real && isfinite(m) ? float(m) : one(float(fa))
+    target = clamp(fa + Δp, zero(float(fa)), m_hi)
+    q = _flip_smf(p_d, target)
+    z = invsmf(p_d, q)
+    isfinite(z) || return f(z)
+    k = Int(z)
+    ft = float(target)
+    tol = 8 * eps(float(max(abs(fa), abs(Δp), abs(target))))
+    thresh = target ≤ zero(target) ? ft : max(ft - tol, ft / 2, nextfloat(zero(ft)))
+    while insupportof(p_d, k + 1) && smf(d, f(k + 1)) ≥ thresh
+        k += 1
+    end
+    while k > 0 && insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
+        k -= 1
+    end
+    return f(k)
 end

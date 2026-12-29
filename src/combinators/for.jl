@@ -129,7 +129,8 @@ end
     d::For{T,F,I},
 ) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
     msz = MeasureBase.mspace_flatsize(T)
-    msz isa Tuple ? (msz..., size(first(d.inds))...) : MeasureBase.NoMSpaceElementSize{typeof(d)}()
+    msz isa Tuple && return (msz..., size(first(d.inds))...)
+    return MeasureBase.mspace_flatsize(MeasureBase.ProductMeasure(marginals(d)))
 end
 
 @inline function MeasureBase.mspace_ndims(
@@ -148,7 +149,7 @@ end
 
 @inline function MeasureBase.logdensityof_impl(
     d::For{T,F,I},
-    x::AbstractArray{<:Number},
+    x::AbstractArray,
 ) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
     MeasureBase.logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), x)
 end

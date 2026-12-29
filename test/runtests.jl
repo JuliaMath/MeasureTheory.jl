@@ -692,13 +692,17 @@ end
 
     d = ∫exp(x -> -x^2, Lebesgue(ℝ))
     a = AffinePushfwd((σ = [1 0]',), d^1)
-    x = randn(2)
+    x = [randn(), 1.0 + abs(randn())]
     y = randn(1)
-    @test logdensityof(a, x) ≈ logdensityof(d, inverse(a.f)(x)[1])
+    @test MeasureBase.unsafe_logdensityof(a, x) ≈ logdensityof(d, inverse(a.f)(x)[1])
+    @test !insupportof(a, x)
+    @test logdensityof(a, x) == -Inf
     @test logdensityof(a, a.f(y)) ≈ logdensityof(d^1, y)
 
     b = AffinePushfwd((λ = [1 0]'',), d^1)
-    @test logdensityof(b, x) ≈ logdensityof(d, inverse(b.f)(x)[1])
+    @test MeasureBase.unsafe_logdensityof(b, x) ≈ logdensityof(d, inverse(b.f)(x)[1])
+    @test !insupportof(b, x)
+    @test logdensityof(b, x) == -Inf
     @test logdensityof(b, b.f(y)) ≈ logdensityof(d^1, y)
 end
 
@@ -774,6 +778,11 @@ smf_measures =
         ]
         [Poisson(), Poisson(3.5), Poisson(logλ = 0.7)]
         [Binomial(), Binomial(8, 0.35), Binomial(n = 8, logitp = 0.4), Binomial(n = 8, probitp = -0.3)]
+        [
+            AffinePushfwd((σ = -1.0,), Binomial(6, 0.35)),
+            AffinePushfwd((μ = 0.1, σ = -0.3), Binomial(6, 0.4)),
+            AffinePushfwd((μ = 1.5, λ = -2.0), Poisson(2.5)),
+        ]
         # [BetaBinomial(rand(5:20), 2 * rand(), 2 * rand())]
         Cauchy.(affinepars_1d)
         Laplace.(affinepars_1d)
@@ -938,6 +947,110 @@ end
     @test TV.inverse(cc, C_cc) ≈ z_cc
     @test TV.inverse(cc, C_cc.L) ≈ z_cc
     @test TV.inverse(cc, C_cc.U) ≈ z_cc
+end
+
+@testset "PR #274 review Part 2" begin
+    # 11. Full-rank MvNormal / AffinePushfwd uses PowerMeasure{LebesgueBase} rootmeasure;
+    #     lower-dimensional embeddings use OrthoLebesgue with proper subspace checks.
+    @test rootmeasure(MvNormal(μ = zeros(2))) == MeasureBase.LebesgueBase()^2
+    @test rootmeasure(MvNormal(σ = LowerTriangular([2.0 0.0; 1.0 3.0]))) == MeasureBase.LebesgueBase()^2
+    @test rootmeasure(MvNormal(Σ = cholesky(Symmetric([4.0 1.0; 1.0 2.0])))) == MeasureBase.LebesgueBase()^2
+    @test logdensity_rel(MvNormal(μ = zeros(2)), Normal()^2, zeros(2)) ≈ 0.0
+    d_mv1 = MvNormal(μ = [1.0, -1.0])
+    d_mv2 = MvNormal(σ = [2.0 0.0; 0.5 1.5])
+    x2 = [0.4, -0.2]
+    @test logdensity_rel(d_mv1, d_mv2, x2) ≈ logdensityof(d_mv1, x2) - logdensityof(d_mv2, x2)
+    d_mix_mv = IfElse.ifelse(Bernoulli(0.3), d_mv1, d_mv2)
+    @test isfinite(logdensityof(d_mix_mv, x2))
+
+    # Subspace OrthoLebesgue: mutually singular lines reject logdensity_rel, same subspace succeeds
+    sub_x1 = MvNormal(σ = reshape([1.0, 0.0], 2, 1))
+    sub_x2 = MvNormal(σ = reshape([2.0, 0.0], 2, 1))
+    sub_y1 = MvNormal(σ = reshape([0.0, 1.0], 2, 1))
+    @test insupportof(sub_x1, [1.5, 0.0])
+    @test !insupportof(sub_x1, [1.5, 0.5])
+    @test logdensityof(sub_x1, [1.5, 0.5]) == -Inf
+    @test all(isnan, MeasureBase.transport_to_std(MeasureBase.StdNormal, sub_x1, [1.5, 0.5]))
+    @test logdensity_rel(sub_x1, sub_x2, [1.5, 0.0]) ≈
+          logdensityof(sub_x1, [1.5, 0.0]) - logdensityof(sub_x2, [1.5, 0.0])
+    @test_throws ArgumentError logdensity_rel(sub_x1, sub_y1, [0.0, 0.0])
+
+    # Scale-aware tolerance on shifted OrthoLebesgue at x == zeros(m)
+    sub_shifted = MvNormal(μ = [3.0, 0.0], σ = reshape([1.0, 0.0], 2, 1))
+    @test insupportof(sub_shifted, [0.0, 0.0])
+    @test insupportof(basemeasure(sub_shifted), [0.0, 0.0])
+
+    # Discrete parent under vector AffinePushfwd keeps discrete base measure (no bogus -logjac)
+    d_disc_aff = AffinePushfwd((μ = [1, 2],), Poisson(2.0)^2)
+    @test !(rootmeasure(d_disc_aff) isa MeasureTheory.OrthoLebesgue)
+
+    # Non-injective wide σ throws ArgumentError on basemeasure
+    d_wide = AffinePushfwd((σ = [1.0 0.0 1.0; 0.0 1.0 1.0],), Normal()^3)
+    @test_throws ArgumentError basemeasure(d_wide)
+
+    # 12. Factorization (Cholesky & LU) passed directly to AffinePushfwd
+    Σ_c = [4.0 1.2; 1.2 2.5]
+    C_Σ = cholesky(Symmetric(Σ_c))
+    d_af_chol_σ = AffinePushfwd((μ = [0.5, -0.5], σ = C_Σ), Normal()^2)
+    @test cov(d_af_chol_σ) ≈ Σ_c
+    @test length(rand(d_af_chol_σ)) == 2
+    @test logdensityof(d_af_chol_σ, [0.8, -0.2]) ≈
+          logdensityof(MeasureTheory.Dists.MvNormal([0.5, -0.5], Σ_c), [0.8, -0.2])
+
+    Λ_c = [5.0 2.0; 2.0 1.0]
+    d_af_chol_λ = AffinePushfwd((λ = cholesky(Symmetric(Λ_c)),), Normal()^2)
+    @test cov(d_af_chol_λ) ≈ inv(Λ_c)
+    @test logdensityof(d_af_chol_λ, [0.8, -0.2]) ≈
+          logdensityof(MeasureTheory.Dists.MvNormal(inv(Λ_c)), [0.8, -0.2])
+
+    A_lu = lu([2.0 0.5; -0.3 1.5])
+    d_af_lu_σ = AffinePushfwd((σ = A_lu,), Normal()^2)
+    d_af_mat_σ = AffinePushfwd((σ = [2.0 0.5; -0.3 1.5],), Normal()^2)
+    @test cov(d_af_lu_σ) ≈ cov(d_af_mat_σ)
+    @test logdensityof(d_af_lu_σ, [0.8, -0.2]) ≈ logdensityof(d_af_mat_σ, [0.8, -0.2])
+    @test length(rand(d_af_lu_σ)) == 2
+    @test MeasureTheory.solve(lu(ones(1, 1)), [3.0]) ≈ [3.0]
+
+    # 13. Pushforward / Pullback VectorTransform root-measure collapse
+    pf_arr = Pushforward(as(Array, as𝕀, 3), Normal()^3)
+    @test rootmeasure(pf_arr) == MeasureBase.LebesgueBase()^3
+    y_u3 = [0.25, 0.5, 0.75]
+    @test logdensity_rel(pf_arr, Uniform()^3, y_u3) ≈ logdensityof(pf_arr, y_u3)
+
+    pf_ord = Pushforward(Ordered(3), Normal()^3)
+    @test rootmeasure(pf_ord) == MeasureBase.LebesgueBase()^3
+    y_ord = [-1.0, 0.2, 1.5]
+    @test isfinite(logdensity_rel(pf_ord, Sorted(Normal(), 3), y_ord))
+
+    # 14. Extreme floats, Multinomial testvalue with zero-prob category, For array-variate, discrete neg-scale smf
+    @test logdensityof(Exponential(logλ = 1000.0), 0.0) == 1000.0
+    @test logdensityof(Exponential(logβ = -1000.0), 0.0) == 1000.0
+    @test MeasureTheory.ForwardDiff.derivative(x -> logdensity_def(Exponential(logλ = 2.0), x), 0.0) ≈ -exp(2.0)
+    @test logdensityof(Poisson(logλ = -Inf), 0) == 0.0
+    @test logdensityof(Poisson(logλ = -Inf), 1) == -Inf
+    @test logdensity_def(Normal(σ² = 1e308), 2e154) ≈ -2.0
+    @test logdensity_def(Normal(τ = 1e-308), 2e154) ≈ -2.0
+    @test isfinite(MeasureBase.logdensity_rel_def(Normal(0.0, 1e-200), Normal(0.0, 1e200), 0.0))
+    @test MeasureBase.logdensity_rel_def(Normal(1e200, 1e200), Normal(0.0, 1e200), 1e200) ≈ 0.5
+
+    d_mn_zero = Multinomial(5, [0.0, 0.4, 0.6])
+    @test insupportof(d_mn_zero, testvalue(d_mn_zero))
+    @test isfinite(logdensityof(d_mn_zero, testvalue(d_mn_zero)))
+
+    d_for_mv2d = For(2, 3) do i, j
+        MvNormal(μ = [float(i), float(j)])
+    end
+    x_for_mv2d = rand(d_for_mv2d)
+    @test isfinite(logdensityof(d_for_mv2d, x_for_mv2d))
+
+    d_neg_bern = AffinePushfwd((σ = -1.0,), Bernoulli(0.3))
+    @test smf(d_neg_bern, -1.5) == 0.0
+    @test smf(d_neg_bern, -1.0) ≈ 0.3
+    @test smf(d_neg_bern, -0.5) ≈ 0.3
+    @test smf(d_neg_bern, 0.0) == 1.0
+    @test invsmf(d_neg_bern, 0.3) == -1.0
+    @test invsmf(d_neg_bern, 1.0) == 0.0
+    @test !insupportof(Normal(1.0, 2.0), [2.0])
 end
 
 include("supposition.jl")

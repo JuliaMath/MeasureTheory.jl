@@ -35,6 +35,27 @@ MeasureBase.mspace_ndims(::Type{<:Pushforward{<:CallableTransform{<:Ordered}}}) 
 MeasureBase.mspace_flatsize(d::Pushforward{<:CallableTransform{<:Ordered}}) = (d.f.x.dim,)
 MeasureBase.mspace_elsize(d::Pushforward{<:CallableTransform{<:Ordered}}) = (d.f.x.dim,)
 
+function MeasureBase.basemeasure(
+    pf::Pushforward{TV.CallableTransform{T},<:MeasureBase.PowerMeasure{LebesgueBase},False},
+) where {T<:Ordered}
+    LebesgueBase()^pf.f.x.dim
+end
+function MeasureBase.basemeasure(
+    pb::Pullback{TV.CallableTransform{T},<:MeasureBase.PowerMeasure{LebesgueBase},False},
+) where {T<:Ordered}
+    LebesgueBase()^pb.f.x.dim
+end
+function MeasureBase.basemeasure(
+    pf::Pushforward{TV.CallableTransform{T},<:MeasureBase.PowerMeasure{Lebesgue{typeof(ℝ)}},False},
+) where {T<:Ordered}
+    Lebesgue(ℝ)^pf.f.x.dim
+end
+function MeasureBase.basemeasure(
+    pb::Pullback{TV.CallableTransform{T},<:MeasureBase.PowerMeasure{Lebesgue{typeof(ℝ)}},False},
+) where {T<:Ordered}
+    Lebesgue(ℝ)^pb.f.x.dim
+end
+
 # See https://mc-stan.org/docs/2_27/reference-manual/ordered-vector.html
 function TV.transform_with(flag::TV.LogJacFlag, t::Ordered, x_in, index::T) where {T}
     transformation, len = (t.transformation, t.dim)
