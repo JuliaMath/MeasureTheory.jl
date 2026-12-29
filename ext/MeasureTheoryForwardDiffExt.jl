@@ -2,12 +2,19 @@ module MeasureTheoryForwardDiffExt
 
 using ForwardDiff: ForwardDiff, Dual
 using MeasureBase: MeasureBase, smf, densityof
-using MeasureTheory: MeasureTheory, Normal
+using MeasureTheory: MeasureTheory, Normal, SymbolicCodegen
 
 const _Dual = ForwardDiff.Dual
 
 @inline MeasureTheory._is_ad_dual(::Dual) = true
 @inline MeasureTheory._is_ad_dual_type(::Type{<:Dual}) = true
+# First-order `IEEEFloat` `ForwardDiff.Dual` support for 1-`log` `SumLogMonoid`
+@inline SymbolicCodegen._is_first_order_ieee_dual(::Dual{TAG,V,N}) where {TAG,V<:Base.IEEEFloat,N} = true
+@inline SymbolicCodegen._dual_primal(x::Dual) = ForwardDiff.value(x)
+@inline SymbolicCodegen._dual_partials(x::Dual) = ForwardDiff.partials(x)
+@inline SymbolicCodegen._dual_reconstruct(::Type{Dual{TAG,V,N}}, primal, partials) where {TAG,V,N} =
+    Dual{TAG}(V(primal), partials)
+
 @inline MeasureTheory._primal_iszero(d::Dual) = MeasureTheory._primal_iszero(ForwardDiff.value(d))
 @inline MeasureTheory._primal_val(d::Dual) = MeasureTheory._primal_val(ForwardDiff.value(d))
 

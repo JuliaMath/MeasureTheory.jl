@@ -238,6 +238,9 @@ include("nonparametrics/sticks.jl")
 include("nonparametrics/processes.jl")
 include("equality.jl")
 
+include("codegen/SymbolicCodegen.jl")
+export SymbolicCodegen
+
 include("symbolic/Symbolic.jl")
 export Symbolic
 
