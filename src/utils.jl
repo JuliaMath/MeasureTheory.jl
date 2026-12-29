@@ -71,12 +71,11 @@ end
 end
 @inline _mul_logp(k, lp) = k * lp
 
+@inline _is_ad_dual(::Any) = false
+@inline _is_ad_dual_type(::Type) = false
+
 @inline function _mul_nonneg_rate(x::Real, r::Real)
     iszero(x) && isinf(r) ? zero(promote_type(typeof(x), typeof(r))) : x * r
-end
-@inline function _mul_nonneg_rate(x::Dual{TAG}, r::Real) where {TAG}
-    val = ForwardDiff.value(x)
-    iszero(val) && isinf(r) ? Dual{TAG}(zero(val * one(r)), ForwardDiff.partials(x) * r) : x * r
 end
 @inline _mul_nonneg_rate(x, r) = x * r
 
@@ -159,18 +158,6 @@ function getU(C::Cholesky)
 end
 
 const Triangular = Union{L,U} where {L<:LowerTriangular,U<:UpperTriangular}
-
-# Ideally we could just add one method smf(μ::$M, x::Dual{TAG}) where TAG
-# But then we have method ambiguities
-macro smfAD(M)
-    quote
-        function MeasureBase.smf(μ::$M, x::Dual{TAG}) where {TAG}
-            val = ForwardDiff.value(x)
-            Δ = ForwardDiff.partials(x)
-            Dual{TAG}(smf(μ, val), Δ * densityof(μ, val))
-        end
-    end
-end
 
 @inline function _dist_rand(rng::AbstractRNG, ::Type{T}, dist) where {T<:AbstractFloat}
     rand(MeasureBase.GenContext{T}(rng), MeasureBase.asmeasure(dist))

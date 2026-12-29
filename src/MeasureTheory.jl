@@ -95,9 +95,6 @@ using ConstantRNGs
 
 using DensityInterface
 
-using ForwardDiff
-using ForwardDiff: Dual
-
 _xlogx(x::Number) = LogExpFunctions.xlogx(x)
 _xlogx(x) = x * log(x)
 

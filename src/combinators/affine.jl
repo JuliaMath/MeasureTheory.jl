@@ -486,7 +486,7 @@ end
 end
 
 @inline function MeasureBase.logdensity_def(d::AffinePushfwd, x)
-    if x isa Real && !(x isa Dual) && isfinite(x) && _affine_domain_compatible(d.f, x) && _is_counting_int_1d(d.parent)
+    if x isa Real && !_is_ad_dual(x) && isfinite(x) && _affine_domain_compatible(d.f, x) && _is_counting_int_1d(d.parent)
         z = _affine_1d_pullback(d.f, x)
         if isfinite(z) && abs(z) < Float64(typemax(Int) ÷ 2)
             k = round(Int, z)
@@ -626,7 +626,7 @@ function _affine_power_lebesgue_base(
     isfinite(lj) || throw(
         ArgumentError("AffinePushfwd basemeasure requires full column/row rank (got logjac = $lj)"),
     )
-    if m_out > n_in && !(_affine_par_eltype(f) <: Dual)
+    if m_out > n_in && !_is_ad_dual_type(_affine_par_eltype(f))
         r = rank(f)
         r == n_in || throw(
             ArgumentError(
@@ -736,7 +736,7 @@ end
 
 @inline function MeasureBase.insupportof(d::AffinePushfwd, x)
     _affine_domain_compatible(d.f, x) || return false
-    if x isa Real && !(x isa Dual) && isfinite(x) && _is_counting_int_1d(d.parent)
+    if x isa Real && !_is_ad_dual(x) && isfinite(x) && _is_counting_int_1d(d.parent)
         z1 = _affine_1d_pullback(d.f, x)
         isfinite(z1) && abs(z1) < Float64(typemax(Int) ÷ 2) || return false
         k = round(Int, z1)
@@ -874,7 +874,7 @@ function _neg_scale_smf(d::AffinePushfwd, x)
     f = getfield(d, :f)
     p_d = parent(d)
     z = _affine_1d_pullback(f, x)
-    if _is_counting_int_1d(p_d) && !(x isa Dual)
+    if _is_counting_int_1d(p_d) && !_is_ad_dual(x)
         s0 = smf(p_d, 0)
         s0 isa MeasureBase.NoSMF && return s0
         T = float(typeof(s0))
@@ -900,7 +900,7 @@ function _neg_scale_invsmf(d::AffinePushfwd, p)
     q = _flip_smf(p_d, p)
     z = invsmf(p_d, q)
     z isa MeasureBase.NoSMFInverse && return z
-    if _is_counting_int_1d(p_d) && !(p isa Dual) && p isa Real
+    if _is_counting_int_1d(p_d) && !_is_ad_dual(p) && p isa Real
         isnan(p) && return f(z)
         isfinite(z) || return f(z)
         k = Int(z)
