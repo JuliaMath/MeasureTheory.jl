@@ -11,7 +11,7 @@ using MeasureTheory
 using MeasureBase.Interface
 using Aqua
 using IfElse
-using JET
+# using JET
 
 @testset "Code quality (Aqua.jl)" begin
     Aqua.test_all(MeasureTheory, ambiguities = false)
