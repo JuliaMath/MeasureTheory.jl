@@ -229,9 +229,11 @@ end
 
 MeasureBase.preferred_stdmeasure(::Type{<:Normal}) = StdNormal
 
-MeasureBase.transport_to_std(::Type{StdNormal}, ::Normal{()}, x) = float(x)
+MeasureBase.transport_to_std(::Type{StdNormal}, d::Normal{()}, x) =
+    MeasureBase._nan_outside(d, x, float(x))
 MeasureBase.transport_from_std(::Type{StdNormal}, ::Normal{()}, z) = float(z)
-MeasureBase.transport_to_std(::Type{StdNormal}, d::Normal, x) = float((x - mean(d)) / std(d))
+MeasureBase.transport_to_std(::Type{StdNormal}, d::Normal, x) =
+    MeasureBase._nan_outside(d, x, float((x - mean(d)) / std(d)))
 MeasureBase.transport_from_std(::Type{StdNormal}, d::Normal, z) = float(muladd(std(d), z, mean(d)))
 
 MeasureBase.smf(::Normal{()}, x) = Φ(x)

@@ -123,3 +123,87 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, d::LKJCholesky{(:k, :logη)}) wh
 end;
 
 ConstructionBase.constructorof(::Type{L}) where {L<:LKJCholesky} = LKJCholesky
+
+@inline _lkj_eta(d::LKJCholesky{(:k, :η)}) = d.η
+@inline _lkj_eta(d::LKJCholesky{(:k, :logη)}) = exp(d.logη)
+
+@inline _lkj_upper(C::Cholesky) = C.U
+@inline _lkj_upper(U::UpperTriangular) = U
+@inline _lkj_upper(L::LowerTriangular) = UpperTriangular(L')
+@inline _lkj_upper(D::Diagonal) = UpperTriangular(D)
+
+@inline MeasureBase.getdof(d::LKJCholesky) = (d.k * (d.k - 1)) ÷ 2
+@inline MeasureBase.fast_dof(d::LKJCholesky) = MeasureBase.getdof(d)
+MeasureBase.preferred_stdmeasure(::Type{<:LKJCholesky}) = MeasureBase.StdLogistic
+
+function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::LKJCholesky, C)
+    k = d.k
+    m = MeasureBase.getdof(d)
+    η = _lkj_eta(d)
+    if !(C isa Union{Cholesky,UpperTriangular,LowerTriangular,Diagonal}) || !insupportof(d, C)
+        T_bad = float(typeof(η))
+        return fill(T_bad(NaN), m)
+    end
+    U = _lkj_upper(C)
+    T = float(promote_type(eltype(U), typeof(η)))
+    out = Vector{T}(undef, m)
+    m == 0 && return out
+    rtol = sqrt(eps(float(MeasureBase._logd_realtype(T))))
+    isapprox(U[1, 1], one(T); atol = rtol) || return fill(T(NaN), m)
+    idx = 1
+    @inbounds for j in 2:k
+        r = one(T)
+        for i in 1:(j - 1)
+            r > zero(T) || return fill(T(NaN), m)
+            c_ij = U[i, j] / r
+            (isfinite(c_ij) && abs(c_ij) < one(T)) || return fill(T(NaN), m)
+            α_i = η + (k - 1 - i) / 2
+            b_ij = (c_ij + one(T)) / 2
+            out[idx] = MeasureBase.transport_to_std(
+                MeasureBase.StdLogistic,
+                Dists.Beta(α_i, α_i; check_args = false),
+                b_ij,
+            )
+            r *= sqrt(one(T) - c_ij^2)
+            idx += 1
+        end
+        isapprox(U[j, j], r; atol = rtol) || return fill(T(NaN), m)
+    end
+    return out
+end
+
+function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::LKJCholesky,
+    l::AbstractVector,
+)
+    k = d.k
+    m = MeasureBase.getdof(d)
+    length(l) == m || MeasureBase._throw_std_length_mismatch()
+    η = _lkj_eta(d)
+    T = float(promote_type(eltype(l), typeof(η)))
+    if any(isnan, l)
+        return Cholesky(UpperTriangular(fill(T(NaN), k, k)), 'U', 0)
+    end
+    U = zeros(T, k, k)
+    k == 0 && return Cholesky(UpperTriangular(U), 'U', 0)
+    U[1, 1] = one(T)
+    idx = 1
+    @inbounds for j in 2:k
+        r = one(T)
+        for i in 1:(j - 1)
+            α_i = η + (k - 1 - i) / 2
+            b_ij = MeasureBase.transport_from_std(
+                MeasureBase.StdLogistic,
+                Dists.Beta(α_i, α_i; check_args = false),
+                l[idx],
+            )
+            c_ij = 2 * b_ij - one(b_ij)
+            U[i, j] = c_ij * r
+            r *= sqrt(max(zero(T), 4 * b_ij * (one(b_ij) - b_ij)))
+            idx += 1
+        end
+        U[j, j] = r
+    end
+    return Cholesky(UpperTriangular(U), 'U', 0)
+end

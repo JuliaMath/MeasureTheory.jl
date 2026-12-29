@@ -54,7 +54,32 @@ function MeasureBase.smf(::Cauchy{()}, x)
 end
 
 function MeasureBase.invsmf(::Cauchy{()}, p)
-    tan(π * (p - 0.5))
+    MeasureBase._nan_outside(MeasureBase.StdUniform(), p, tan(π * (p - 0.5)))
 end
 
 distproxy(d::Cauchy{()}) = Dists.Cauchy()
+
+MeasureBase.preferred_stdmeasure(::Type{<:Cauchy}) = MeasureBase.StdLogistic
+
+@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Cauchy{()}, x)
+    z = float(x)
+    zf = ifelse(isfinite(z), z, zero(z))
+    p = atan(one(zf), -zf) * invπ
+    q = atan(one(zf), zf) * invπ
+    l = log(MeasureBase._positive_prob(p)) - log(MeasureBase._positive_prob(q))
+    MeasureBase._nan_outside(d, x, l)
+end
+
+@inline function MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, ::Cauchy{()}, l)
+    fl = float(l)
+    p, q = logistic(fl), logistic(-fl)
+    lower = p < q
+    r = MeasureBase._unit_interior(ifelse(lower, p, q))
+    t = cospi(r) / sinpi(r)
+    ifelse(isnan(fl), oftype(t, NaN), ifelse(lower, -t, t))
+end
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Cauchy, x) =
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, proxy(d), x)
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::Cauchy, l) =
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, proxy(d), l)

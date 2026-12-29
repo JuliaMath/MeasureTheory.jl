@@ -40,3 +40,33 @@ end
 
 distproxy(d::InverseGamma{(:shape,)}) = Dists.InverseGamma(d.shape, one(d.shape))
 distproxy(d::InverseGamma{(:shape, :σ)}) = Dists.InverseGamma(d.shape, d.σ)
+
+MeasureBase.preferred_stdmeasure(::Type{<:InverseGamma}) = MeasureBase.StdLogistic
+
+@inline function MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::InverseGamma{(:shape,)},
+    x,
+)
+    MeasureBase.transport_to_std(
+        MeasureBase.StdLogistic,
+        Dists.InverseGamma(d.shape, one(d.shape); check_args = false),
+        x,
+    )
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::InverseGamma{(:shape,)},
+    l,
+)
+    MeasureBase.transport_from_std(
+        MeasureBase.StdLogistic,
+        Dists.InverseGamma(d.shape, one(d.shape); check_args = false),
+        l,
+    )
+end
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::InverseGamma, x) =
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, proxy(d), x)
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::InverseGamma, l) =
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, proxy(d), l)

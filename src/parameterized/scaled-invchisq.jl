@@ -37,3 +37,10 @@ end
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::ScaledInvChiSq) where {T}
     return _dist_rand(rng, T, distproxy(d))
 end
+
+MeasureBase.preferred_stdmeasure(::Type{<:ScaledInvChiSq}) = MeasureBase.StdLogistic
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::ScaledInvChiSq, x) =
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, distproxy(d), x)
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::ScaledInvChiSq, l) =
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, distproxy(d), l)

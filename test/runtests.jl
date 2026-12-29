@@ -1321,4 +1321,147 @@ end
     @test cov(c_mv) ≈ Diagonal([5.0, 10.0])
 end
 
+@testset "Transport across MeasureTheory distributions (#277)" begin
+    univariate_measures = [
+        Uniform(),
+        Uniform(2.0, 5.0),
+        Exponential(),
+        Exponential(β = 2.5),
+        Exponential(logβ = 0.7),
+        Exponential(λ = 1.5),
+        Exponential(logλ = -0.4),
+        Gumbel(),
+        Gumbel(μ = 1.5),
+        Gumbel(β = 2.0),
+        Gumbel(μ = 1.5, β = 2.0),
+        Cauchy(),
+        Cauchy(1.0, 2.5),
+        Cauchy(μ = -0.5, λ = 1.5),
+        HalfCauchy(2.0),
+        Laplace(),
+        Laplace(1.0, 2.5),
+        Laplace(μ = -0.5, λ = 1.5),
+        StudentT(3.5),
+        StudentT(3.5, 1.0, 2.0),
+        StudentT(ν = 4.0, μ = -1.0, λ = 0.8),
+        HalfStudentT(3.5, 2.0),
+        Normal(),
+        Normal(1.0, 2.0),
+        Normal(σ² = 4.0),
+        Normal(μ = 1.0, τ = 0.25),
+        Normal(μ = 1.0, logσ = 0.5),
+        HalfNormal(2.0),
+        Gamma(),
+        Gamma(2.5),
+        Gamma(k = 2.5, σ = 1.8),
+        Gamma(k = 2.5, λ = 0.7),
+        Gamma(μ = 2.0, ϕ = 0.4),
+        InverseGamma(2.5),
+        InverseGamma(2.5, 1.8),
+        ScaledInvChiSq(3.0, 1.5),
+        Beta(2.0, 3.5),
+        Beta(0.5, 0.7),
+        BetaPrime(2.0, 3.5),
+        SnedecorF(3.0, 5.0),
+    ]
+
+    for d in univariate_measures
+        test_transport(d, Normal())
+        f_from_norm = transport_to(d, Normal())
+        z0 = 0.35
+        _, ladj = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_from_norm, z0)
+        @test log(abs(ForwardDiff.derivative(f_from_norm, z0))) ≈ ladj atol = 1e-6 rtol = 1e-6
+    end
+
+    # Out-of-support NaN checks
+    @test isnan(transport_to(Normal(), Uniform(2.0, 5.0))(1.0))
+    @test isnan(transport_to(Normal(), Exponential(2.0))(-0.5))
+    @test isnan(transport_to(Normal(), Beta(2.0, 3.0))(1.5))
+    @test isnan(transport_to(Normal(), Gamma(2.0))(-1.0))
+    @test isnan(transport_to(Normal(), InverseGamma(2.0))(-1.0))
+    @test isnan(transport_to(Normal(), Cauchy())(Inf))
+
+    # MvNormal transports across all parameterizations (including subspace)
+    Σ2 = Symmetric([4.0 1.0; 1.0 2.0])
+    Λ2 = Symmetric([5.0 2.0; 2.0 1.0])
+    for d_mv in [
+        MvNormal(μ = [0.5, -1.0]),
+        MvNormal(μ = [0.5, -1.0], σ = [2.0 0.0; -0.4 1.5]),
+        MvNormal(μ = [0.5, -1.0], λ = [1.5 0.3; 0.0 0.8]),
+        MvNormal(Σ = cholesky(Σ2)),
+        MvNormal(Λ = cholesky(Λ2)),
+    ]
+        test_transport(d_mv, Normal()^2)
+    end
+    d_mv_sub = MvNormal(μ = [1.0, 2.0], σ = reshape([1.0, -0.5], 2, 1))
+    test_transport(d_mv_sub, Normal()^1)
+
+    # Dirichlet transport + simplex chart Jacobian check
+    for d_dir in [Dirichlet([2.0, 3.0, 4.0]), Dirichlet(3, 1.5)]
+        test_transport(d_dir, Normal()^2)
+        f_dir = transport_to(d_dir, MeasureBase.StdLogistic()^2)
+        l0 = [0.3, -0.6]
+        _, ladj_dir = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_dir, l0)
+        J_dir = ForwardDiff.jacobian(l -> f_dir(l)[1:2], l0)
+        @test first(logabsdet(J_dir)) ≈ ladj_dir atol = 1e-6 rtol = 1e-6
+        @test all(isnan, transport_to(MeasureBase.StdLogistic()^2, d_dir)([0.5, 0.5, 0.5]))
+    end
+
+    # NormalInvChiSq transport + 2D Jacobian check
+    d_nic = NormalInvChiSq(1.0, 2.0, 0.5, 4.0)
+    test_transport(d_nic, Normal()^2)
+    f_nic = transport_to(d_nic, MeasureBase.StdLogistic()^2)
+    l_nic = [0.25, -0.4]
+    _, ladj_nic = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_nic, l_nic)
+    J_nic = ForwardDiff.jacobian(l -> (y = f_nic(l); [y.μ, y.σ]), l_nic)
+    @test first(logabsdet(J_nic)) ≈ ladj_nic atol = 1e-6 rtol = 1e-6
+    @test all(isnan, transport_to(Normal()^2, d_nic)((μ = 1.0, σ = -1.0)))
+
+    # Sorted order-statistic Rényi transport + Jacobian check
+    for d_sort in [
+        Sorted(Normal(1.0, 2.0), 3),
+        Sorted(Uniform(2.0, 5.0), 4),
+        Sorted(Exponential(1.5), 3),
+    ]
+        k_s = getdof(d_sort)
+        test_transport(d_sort, Normal()^k_s)
+        f_sort = transport_to(d_sort, MeasureBase.StdExponential()^k_s)
+        e0 = fill(0.4, k_s)
+        _, ladj_sort = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_sort, e0)
+        J_sort = ForwardDiff.jacobian(f_sort, e0)
+        @test first(logabsdet(J_sort)) ≈ ladj_sort atol = 1e-6 rtol = 1e-6
+    end
+    @test all(isnan, transport_to(Normal()^3, Sorted(Normal(), 3))([2.0, 1.0, 3.0]))
+
+    # LKJCholesky canonical-partial-correlation Beta transport + Jacobian check
+    for d_lkj in [LKJCholesky(3, 2.0), LKJCholesky(k = 4, logη = 0.5)]
+        m_lkj = getdof(d_lkj)
+        f_lkj = transport_to(d_lkj, MeasureBase.StdLogistic()^m_lkj)
+        z_lkj = collect(range(-0.6, 0.5; length = m_lkj))
+        C_lkj = @inferred f_lkj(z_lkj)
+        @test C_lkj isa Cholesky
+        @test C_lkj.U' * C_lkj.U ≈ Symmetric(C_lkj.U' * C_lkj.U)
+        @test diag(C_lkj.U' * C_lkj.U) ≈ ones(d_lkj.k)
+        @test @inferred(inverse(f_lkj)(C_lkj)) ≈ z_lkj
+        C2_lkj, ladj_fwd = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_lkj, z_lkj)
+        z2_lkj, ladj_inv = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(inverse(f_lkj), C_lkj)
+        @test C2_lkj.U ≈ C_lkj.U
+        @test z2_lkj ≈ z_lkj
+        @test ladj_fwd ≈ -ladj_inv
+        strict_upper(z) = [f_lkj(z).U[i, j] for j in 2:d_lkj.k for i in 1:(j - 1)]
+        J_lkj = ForwardDiff.jacobian(strict_upper, z_lkj)
+        @test first(logabsdet(J_lkj)) ≈ ladj_fwd atol = 1e-6 rtol = 1e-6
+
+        Z_batch = rand((MeasureBase.StdLogistic()^m_lkj)^3)
+        Cs = MeasureBase.transports(f_lkj, Z_batch)
+        @test length(Cs) == 3 && all(c -> c isa Cholesky, Cs)
+        @test MeasureBase.transports(inverse(f_lkj), Cs) ≈ Z_batch
+    end
+    d_lkj1 = LKJCholesky(1, 2.0)
+    @test getdof(d_lkj1) == 0
+    @test (transport_to(d_lkj1, MeasureBase.StdLogistic()^0)(Float64[])).U ≈ ones(1, 1)
+    bad_U = UpperTriangular([1.0 2.0; 0.0 1.0])
+    @test all(isnan, transport_to(MeasureBase.StdLogistic()^1, LKJCholesky(2, 1.0))(bad_U))
+end
+
 include("supposition.jl")

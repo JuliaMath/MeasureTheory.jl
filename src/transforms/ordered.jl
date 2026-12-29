@@ -161,6 +161,140 @@ end
     _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
+@inline MeasureBase.getdof(d::Sorted) = d.n * MeasureBase.getdof(d.μ)
+@inline MeasureBase.fast_dof(d::Sorted) = d.n * MeasureBase.fast_dof(d.μ)
+
+@inline function MeasureBase.preferred_stdmeasure(::Type{Sorted{M}}) where {M}
+    if MeasureBase.mspace_ndims(M) === 0 &&
+       MeasureBase.preferred_stdmeasure(M) <: MeasureBase.StdMeasure
+        return MeasureBase.StdExponential
+    end
+    return MeasureBase.NoStdTransport{Sorted{M}}
+end
+
+function MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdExponential},
+    d::Sorted,
+    x::AbstractVector,
+)
+    n = d.n
+    length(x) == n || MeasureBase._throw_size_mismatch()
+    E = map(xi -> MeasureBase.transport_to_std(MeasureBase.StdExponential, d.μ, xi), x)
+    T = float(eltype(E))
+    insupportof(d, x) || return fill(T(NaN), n)
+    out = similar(E, T, n)
+    n == 0 && return out
+    out[1] = n * E[1]
+    @inbounds for i in 2:n
+        out[i] = (n - i + 1) * max(zero(T), E[i] - E[i - 1])
+    end
+    return out
+end
+
+function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdExponential},
+    d::Sorted,
+    e::AbstractVector,
+)
+    n = d.n
+    length(e) == n || MeasureBase._throw_std_length_mismatch()
+    if n == 0
+        x0 = MeasureBase.transport_from_std(
+            MeasureBase.StdExponential,
+            d.μ,
+            zero(float(eltype(e))),
+        )
+        return similar(e, float(typeof(x0)), 0)
+    end
+    valid = all(ei -> !isnan(ei) && ei ≥ zero(ei), e)
+    acc = float(e[1]) / n
+    x1 = MeasureBase.transport_from_std(MeasureBase.StdExponential, d.μ, acc)
+    T = float(typeof(x1))
+    valid || return fill(T(NaN), n)
+    out = Vector{T}(undef, n)
+    out[1] = x1
+    @inbounds for i in 2:n
+        acc += float(e[i]) / (n - i + 1)
+        out[i] = MeasureBase.transport_from_std(MeasureBase.StdExponential, d.μ, acc)
+    end
+    return out
+end
+
+function MeasureBase.batched_transport_to_std(
+    ::Type{S},
+    d::Sorted,
+    X::AbstractArray,
+) where {S<:MeasureBase.StdMeasure}
+    if MeasureBase.preferred_stdmeasure(typeof(d)) !== MeasureBase.StdExponential
+        throw(ArgumentError("Measures of type $(typeof(d)) have no transport via standard measures"))
+    end
+    if X isa AbstractVector
+        e = MeasureBase.transport_to_std(MeasureBase.StdExponential, d, X)
+        return S === MeasureBase.StdExponential ? e :
+               MeasureBase.stdconvert(S, MeasureBase.StdExponential, e)
+    end
+    n = d.n
+    ndims(X) >= 1 && size(X, 1) == n || MeasureBase._throw_size_mismatch()
+    E_ord = broadcast(
+        xi -> MeasureBase.transport_to_std(MeasureBase.StdExponential, d.μ, xi),
+        X,
+    )
+    T = float(eltype(E_ord))
+    out = similar(E_ord, T, size(X))
+    if n > 0
+        Xc = reshape(X, n, :)
+        Ec = reshape(E_ord, n, :)
+        Oc = reshape(out, n, :)
+        Oc[1, :] .= n .* @view(Ec[1, :])
+        @inbounds for i in 2:n
+            Oc[i, :] .= (n - i + 1) .* max.(zero(T), @view(Ec[i, :]) .- @view(Ec[i - 1, :]))
+        end
+        @inbounds for j in axes(Xc, 2)
+            if !insupportof(d, @view(Xc[:, j]))
+                Oc[:, j] .= T(NaN)
+            end
+        end
+    end
+    return S === MeasureBase.StdExponential ? out :
+           MeasureBase.stdconvert(S, MeasureBase.StdExponential, out)
+end
+
+function MeasureBase.batched_transport_from_std(
+    ::Type{S},
+    d::Sorted,
+    U::AbstractArray,
+) where {S<:MeasureBase.StdMeasure}
+    if MeasureBase.preferred_stdmeasure(typeof(d)) !== MeasureBase.StdExponential
+        throw(ArgumentError("Measures of type $(typeof(d)) have no transport via standard measures"))
+    end
+    Z = S === MeasureBase.StdExponential ? U :
+        MeasureBase.stdconvert(MeasureBase.StdExponential, S, U)
+    Z isa AbstractVector &&
+        return MeasureBase.transport_from_std(MeasureBase.StdExponential, d, Z)
+    n = d.n
+    ndims(Z) >= 1 && size(Z, 1) == n || MeasureBase._throw_std_length_mismatch()
+    Zc = reshape(Z, n, :)
+    TZ = float(eltype(Z))
+    Ec = Matrix{TZ}(undef, size(Zc))
+    if n > 0
+        Ec[1, :] .= @view(Zc[1, :]) ./ n
+        @inbounds for i in 2:n
+            Ec[i, :] .= @view(Ec[i - 1, :]) .+ @view(Zc[i, :]) ./ (n - i + 1)
+        end
+        @inbounds for j in axes(Zc, 2)
+            col = @view(Zc[:, j])
+            if !all(ei -> !isnan(ei) && ei ≥ zero(ei), col)
+                Ec[:, j] .= TZ(NaN)
+            end
+        end
+    end
+    E_shaped = reshape(Ec, size(Z))
+    return broadcast(
+        ei -> MeasureBase.transport_from_std(MeasureBase.StdExponential, d.μ, ei),
+        E_shaped,
+    )
+end
+
 # logdensity_def(d, rand(d))
 
 # TV.transform_with(TV.LogJac(), Ordered(asℝ, 4), zeros(4), 1)

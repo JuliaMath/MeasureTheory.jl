@@ -51,3 +51,24 @@ function MeasureBase.invcsmf(d::Beta{(:α, :β)}, q)
 end
 
 distproxy(d::Beta{(:α, :β)}) = Dists.Beta(d.α, d.β)
+
+MeasureBase.preferred_stdmeasure(::Type{<:Beta}) = MeasureBase.StdLogistic
+
+@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Beta{(:α, :β)}, x)
+    MeasureBase.transport_to_std(
+        MeasureBase.StdLogistic,
+        Dists.Beta(d.α, d.β; check_args = false),
+        x,
+    )
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::Beta{(:α, :β)},
+    l,
+)
+    MeasureBase.transport_from_std(
+        MeasureBase.StdLogistic,
+        Dists.Beta(d.α, d.β; check_args = false),
+        l,
+    )
+end
