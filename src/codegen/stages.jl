@@ -276,6 +276,15 @@ function _estimate_trip_count_eclass(g::EGraph{SymTerm}, cid::Id, senv::StageEnv
     return Float64(wl.default_loop_trip)
 end
 
+# Loop length used to price a `Reduction`. `senv.dims` describes the first data a plan is
+# compiled for, but the plan may be rebound to data of any size, so a hint can raise the
+# estimate and never lower it. Literal domains such as `1:3` keep their exact length.
+function _loop_trip_count(g::EGraph{SymTerm}, cid::Id, senv::StageEnv, unhinted::StageEnv, wl::Workload)::Float64
+    return max(_estimate_trip_count_eclass(g, cid, senv, wl), _estimate_trip_count_eclass(g, cid, unhinted, wl))
+end
+
+_without_size_hints(senv::StageEnv) = StageEnv(senv.stages, senv.default_stage, Dict{Variable,Any}())
+
 function _estimate_mat_dims_eclass(
     g::EGraph{SymTerm},
     cid::Id,
@@ -537,6 +546,7 @@ function analyze_egraph_stages(
     senv::StageEnv,
     workload::Workload = Workload(),
 )::EGraphStageAnalysis
+    unhinted = _without_size_hints(senv)
     class_ids = sorted_class_ids(g)
 
     # 1. Identify all binder `Variable`s (`Lambda` / `LetTerm` var tuples) present in `g`
@@ -660,7 +670,7 @@ function analyze_egraph_stages(
                     mon_cid = Metatheory.find(g, ch[1])
                     dom_cid = Metatheory.find(g, ch[2])
                     map_cid = Metatheory.find(g, ch[3])
-                    trip = _estimate_trip_count_eclass(g, dom_cid, senv, workload)
+                    trip = _loop_trip_count(g, dom_cid, senv, unhinted, workload)
                     mon_factor = 1.0
                     for mn in g.classes[IdKey(mon_cid)].nodes
                         if !v_isexpr(mn) && get_constant(g, v_head(mn)) isa Union{WelfordMonoid,WelfordCovMonoid,SumLogMonoid}
@@ -835,6 +845,7 @@ function extract_workload_optimal(
     root_raw::Id = ana.g.root,
 )
     g = ana.g
+    unhinted = _without_size_hints(ana.senv)
     N_eval = Float64(workload.expected_evaluations)
     class_ids = sorted_class_ids(g)
     best_total = Dict{Id,Float64}()
@@ -892,7 +903,7 @@ function extract_workload_optimal(
                 all_ready || continue
 
                 c_node = if op === Reduction && length(ch_ids) == 3
-                    trip = _estimate_trip_count_eclass(g, ch_ids[2], ana.senv, workload)
+                    trip = _loop_trip_count(g, ch_ids[2], ana.senv, unhinted, workload)
                     best_total[ch_ids[2]] + trip * best_total[ch_ids[3]]
                 elseif op === GroupedSum && length(ch_ids) == 2
                     m_trip = _estimate_groupbuild_trip(g, ch_ids[1], ana.senv, workload)

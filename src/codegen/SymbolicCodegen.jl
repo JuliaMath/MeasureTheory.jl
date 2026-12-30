@@ -6,6 +6,9 @@
 
 module SymbolicCodegen
 
+import RuntimeGeneratedFunctions
+RuntimeGeneratedFunctions.init(@__MODULE__)
+
 include("core.jl")
 include("monoids.jl")
 include("reductions.jl")
