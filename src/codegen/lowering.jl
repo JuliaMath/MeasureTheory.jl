@@ -8,31 +8,9 @@
 # 6. Executable `StagedPlan`, cache-invalidating `StagedRunner`, `BoundStagedCallable`,
 #    and native Julia `Expr` code generation (`emit_julia_expr`, `emit_staged_function_expr`).
 
-const SCALAR_ALGEBRA_THEORY = @theory x y a b begin
-    x + 0 --> x
-    0 + x --> x
-    x - 0 --> x
-    x + 0.0 --> x
-    0.0 + x --> x
-    x - 0.0 --> x
-    x - x --> 0
-    x * 1 --> x
-    1 * x --> x
-    x / 1 --> x
-    x * 0 --> 0
-    0 * x --> 0
-    -(-x) --> x
-    exp(log(x)) --> x
-    exp(0) --> 1
-    exp(0.0) --> 1.0
-    log(1) --> 0
-    log(1.0) --> 0.0
-    inv(1 + exp(-x)) == logistic(x)
-    1 / (1 + exp(-x)) == logistic(x)
-    exp(x) / (1 + exp(x)) == logistic(x)
-    log(1 + exp(x)) == log1pexp(x)
-    log(exp(x) + 1) == log1pexp(x)
-end
+#Scalar algebra theory (`SCALAR_ALGEBRA_THEORY`) and modular codegen theories
+# (`LINEAR_OP_THEORY`, `REDUCTION_THEORY`, `FUBINI_THEORY`, `SEPARATION_THEORY`,
+# `CONTRACTION_THEORY`, `STABILIZATION_THEORY`, `GROUPING_THEORY`) are defined in `theories.jl`.
 
 ###############################################################################
 # Pass 1: Extract top-level support guard `IfTerm(cond, val_expr, -Inf)` safely
@@ -111,46 +89,48 @@ function optimize_scalar(
     stabilize::Bool = true,
     group_covariates::Bool = false,
     budget::SaturationParams = SaturationParams(
-        timeout = 6,
-        eclasslimit = 1200,
-        enodelimit = 5000,
+        timeout = 12,
+        eclasslimit = 2000,
+        enodelimit = 8000,
         timer = false,
     ),
 )
     t0 = fold_scalar_constants(beta_reduce(tosym(raw_expr)))
     guards, core = _split_top_support_guard(t0)
 
-    cand_compact = simplify_reductions(core; fission = false)
-    sep = separate(cand_compact, senv; data_stage = STAGE_CONDITION, workload, stabilize)
-    cand_sep = fold_scalar_constants(separated_to_expr(sep))
-
-    if !(cand_compact isa SymTerm && TI.isexpr(cand_compact)) &&
-       !(cand_sep isa SymTerm && TI.isexpr(cand_sep))
-        res_core = cand_sep
+    res_core = if !(core isa SymTerm && TI.isexpr(core))
+        core
     else
-        g = EGraph{SymTerm}(cand_compact)
+        g = EGraph{SymTerm}(core)
         root_id = g.root
-        if cand_sep != cand_compact
-            id_sep = addexpr!(g, cand_sep)
-            union!(g, root_id, id_sep)
-        end
-        if group_covariates
-            cand_grp = fold_scalar_constants(group_by_known_covariates(cand_sep, senv; data_stage = STAGE_CONDITION))
-            if cand_grp != cand_sep
-                id_grp = addexpr!(g, cand_grp)
-                union!(g, root_id, id_grp)
-            end
-        end
+        theory = assemble_codegen_theory(
+            senv;
+            workload,
+            stabilize,
+            group_covariates,
+            data_stage = STAGE_CONDITION,
+        )
+        saturate!(g, theory, budget)
         Metatheory.rebuild!(g)
-        saturate!(g, SCALAR_ALGEBRA_THEORY, budget)
-        Metatheory.rebuild!(g)
-
         ana = analyze_egraph_stages(g, senv, workload)
-        res_core = fold_scalar_constants(beta_reduce(extract_workload_optimal(ana, workload, root_id)))
+        fold_scalar_constants(beta_reduce(extract_workload_optimal(ana, workload, root_id)))
     end
 
     isempty(guards) && return res_core
-    simp_guards = Any[simplify_reductions(gd; fission = false) for gd in guards]
+    guard_rules = RewriteRule[SCALAR_ALGEBRA_THEORY...; REDUCTION_THEORY...]
+    simp_guards = Any[]
+    for gd in guards
+        if gd isa SymTerm && TI.isexpr(gd)
+            gg = EGraph{SymTerm}(gd)
+            gr_id = gg.root
+            saturate!(gg, guard_rules, budget)
+            Metatheory.rebuild!(gg)
+            gana = analyze_egraph_stages(gg, senv, workload)
+            push!(simp_guards, fold_scalar_constants(beta_reduce(extract_workload_optimal(gana, workload, gr_id))))
+        else
+            push!(simp_guards, gd)
+        end
+    end
     g_pred = _combine_bool_preds(simp_guards)
     g_pred === true && return res_core
     return IfTerm(g_pred, res_core, -Inf)
@@ -471,7 +451,7 @@ end
 # can fuse them into a single loop pass!
 function _collect_unconditional_reductions!(out::Vector{Any}, t)
     t isa SymTerm && TI.isexpr(t) || return nothing
-    if t isa Reduction || t isa ScatterWelfordBuild || t isa GroupBuild
+    if t isa Reduction || t isa ScatterWelfordBuild || t isa GroupBuild || t isa Tabulate
         any(e -> e == t, out) || push!(out, t)
         return nothing
     elseif t isa Lambda
@@ -489,7 +469,7 @@ end
 function _lift_stage_reductions(bindings::Vector{Pair{Variable,Any}}, prefix::Symbol)::Vector{Pair{Variable,Any}}
     nested = Any[]
     for (_, rhs) in bindings
-        if !(rhs isa Reduction || rhs isa ScatterWelfordBuild || rhs isa GroupBuild)
+        if !(rhs isa Reduction || rhs isa ScatterWelfordBuild || rhs isa GroupBuild || rhs isa Tabulate)
             _collect_unconditional_reductions!(nested, rhs)
         end
     end
@@ -512,7 +492,7 @@ function _lift_stage_reductions(bindings::Vector{Pair{Variable,Any}}, prefix::Sy
     updated = Pair{Variable,Any}[]
     append!(updated, lifted)
     for (v, rhs) in bindings
-        if rhs isa Reduction || rhs isa ScatterWelfordBuild || rhs isa GroupBuild
+        if rhs isa Reduction || rhs isa ScatterWelfordBuild || rhs isa GroupBuild || rhs isa Tabulate
             push!(updated, v => rhs)
         else
             push!(updated, v => _replace_exact_subterms(rhs, rep_pairs))
@@ -691,6 +671,8 @@ function _collect_schedule_info!(out::Vector{LoopScheduleInfo}, t, st::Stage; un
         push!(out, LoopScheduleInfo(st, :grouped_unique, "GroupedSum", t.table))
     elseif t isa ScatterWelfordBuild
         push!(out, LoopScheduleInfo(st, :scatter_group, "ScatterWelfordBuild", t.domain))
+    elseif t isa Tabulate
+        push!(out, LoopScheduleInfo(st, :tabulate, "Tabulate", Tuple(t.domains)))
     elseif t isa SymTerm && TI.isexpr(t)
         for a in TI.arguments(t)
             _collect_schedule_info!(out, a, st; unroll_threshold)
@@ -1075,6 +1057,9 @@ end
 ###############################################################################
 # Native Julia `Expr` Code Generator (`emit_julia_expr`, `emit_staged_exprs`)
 
+@inline _as_indexable_domain(d::Union{AbstractRange,AbstractArray,Tuple}) = d
+@inline _as_indexable_domain(d) = collect(d)
+
 emit_ext_julia_expr(t, _var_syms::Dict{Variable,Any}; unroll_threshold::Int = 16) =
     error("Cannot emit Julia Expr for symbolic node $(typeof(t))")
 
@@ -1263,6 +1248,44 @@ function emit_julia_expr(raw_t, var_syms::Dict{Variable,Any}; unroll_threshold::
                         $acc_s = $acc_s + (@inbounds $tbl_s.counts[$j_s]) * ($k_ex)
                     end
                     $acc_s
+                end
+            end
+        end
+    elseif t isa Tabulate && t.map isa Lambda && length(t.map.vars) == length(t.domains)
+        R = length(t.domains)
+        dom_exs = Any[emit_julia_expr(d, var_syms; unroll_threshold) for d in t.domains]
+        dom_syms = Symbol[gensym(:tdom) for _ in 1:R]
+        idx_syms = Symbol[gensym(:tidx) for _ in 1:R]
+        sub_syms = copy(var_syms)
+        for m in 1:R
+            sub_syms[t.map.vars[m]] = idx_syms[m]
+        end
+        body_ex = emit_julia_expr(t.map.body, sub_syms; unroll_threshold)
+        @gensym dims_s ci_s it_s I_s st_s first_s out_s
+        let_binds = Any[:($(dom_syms[m]) = $_as_indexable_domain($(dom_exs[m]))) for m in 1:R]
+        dim_tup_ex = Expr(:tuple, Any[:($Base.length($(dom_syms[m]))) for m in 1:R]...)
+        bind_first_idxs = Expr(:block, Any[:($(idx_syms[m]) = @inbounds $(dom_syms[m])[$I_s[$m]]) for m in 1:R]...)
+        return quote
+            let $(let_binds...)
+                $dims_s = $dim_tup_ex
+                $ci_s = $Base.CartesianIndices($dims_s)
+                $it_s = $Base.iterate($ci_s)
+                if $it_s === nothing
+                    $Base.Array{Float64}(undef, $dims_s...)
+                else
+                    $I_s, $st_s = $it_s
+                    $bind_first_idxs
+                    $first_s = $body_ex
+                    $out_s = $Base.Array{typeof($first_s)}(undef, $dims_s...)
+                    @inbounds $out_s[$I_s] = $first_s
+                    $it_s = $Base.iterate($ci_s, $st_s)
+                    while $it_s !== nothing
+                        $I_s, $st_s = $it_s
+                        $bind_first_idxs
+                        @inbounds $out_s[$I_s] = $body_ex
+                        $it_s = $Base.iterate($ci_s, $st_s)
+                    end
+                    $out_s
                 end
             end
         end

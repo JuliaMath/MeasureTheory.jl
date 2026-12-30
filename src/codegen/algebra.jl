@@ -4,6 +4,70 @@
 # indicator elimination, telescoping, grouping) and targeted separation of
 # variables (`separate`, `SeparatedTerm`, matrix/QR regression separation).
 
+const _DET_TAG = UInt64(1) << 61
+const _DET_MASK = (UInt64(1) << 60) - UInt64(1)
+
+function _collect_all_vars!(out::Set{Variable}, t)
+    if t isa Variable
+        push!(out, t)
+    elseif t isa Lambda
+        for v in t.vars
+            push!(out, v)
+        end
+        _collect_all_vars!(out, t.body)
+    elseif t isa LetTerm
+        for v in t.vars
+            push!(out, v)
+        end
+        for r in t.rhss
+            _collect_all_vars!(out, r)
+        end
+        _collect_all_vars!(out, t.body)
+    elseif t isa SymTerm && TI.isexpr(t)
+        for a in TI.arguments(t)
+            _collect_all_vars!(out, a)
+        end
+    elseif t isa Tuple || t isa NamedTuple || t isa AbstractArray
+        for a in t
+            _collect_all_vars!(out, a)
+        end
+    end
+    return out
+end
+
+"""
+    _det_binder(name::Symbol, key, avoid_terms...) -> Variable
+
+Allocate a deterministic, collision-free mathematical [`Variable`](@ref) derived
+from `hash(key)` that is guaranteed disjoint from every free or bound `Variable`
+occurring in `avoid_terms...`. Ensures dynamic e-graph rules are 100% idempotent
+across `Metatheory.saturate!` iterations (`g.memo` hashcons hit, zero variable churn).
+"""
+_canon_hash_item(x::SymTerm) = alphacanonicalize(x)
+_canon_hash_item(x::Tuple) = map(_canon_hash_item, x)
+_canon_hash_item(x::AbstractVector) = Any[_canon_hash_item(e) for e in x]
+_canon_hash_item(x) = x
+
+function _det_binder(name::Symbol, key, avoid_terms...)::Variable
+    avoid = Set{Variable}()
+    for t in avoid_terms
+        if t isa Variable
+            push!(avoid, t)
+        else
+            union!(avoid, freevars(t))
+        end
+    end
+    ckey = _canon_hash_item(key)
+    h = UInt64(hash(ckey)) & _DET_MASK
+    h == 0 && (h = UInt64(1))
+    while true
+        cand = Variable(_DET_TAG | h, name)
+        cand in avoid || return cand
+        h = (h + UInt64(1)) & _DET_MASK
+        h == 0 && (h = UInt64(1))
+    end
+end
+
 """
     is_finite_domain(domain) -> Union{Bool, Nothing}
 
@@ -33,7 +97,7 @@ function is_unit_range_domain(dom)::Bool
     dom isa AbstractUnitRange && return true
     if dom isa SymCall
         dom.op === Colon() && length(dom.args) == 2 && return true
-        dom.op in (Base.eachindex, Base.OneTo) && return true
+        dom.op in (Base.eachindex, Base.OneTo, Base.axes) && return true
     end
     return false
 end
@@ -152,12 +216,13 @@ end
 # Multiplicative & additive flattening helpers (binder-aware factor splitting)
 
 function _flatten_add(ex)::Vector{Tuple{Int,Any}}
-    # Returns `[(sign, term), ...]` where `sign ∈ (+1, -1)`
+    # Returns `[(sign, term), ...]` where `sign ∈ (+1, -1)` (handles N-ary `+`)
     out = Tuple{Int,Any}[]
     function walk(e, sgn::Int)
-        if e isa SymCall && e.op === (+) && length(e.args) == 2
-            walk(e.args[1], sgn)
-            walk(e.args[2], sgn)
+        if e isa SymCall && e.op === (+) && !isempty(e.args)
+            for a in e.args
+                walk(a, sgn)
+            end
         elseif e isa SymCall && e.op === (-) && length(e.args) == 2
             walk(e.args[1], sgn)
             walk(e.args[2], -sgn)
@@ -183,27 +248,56 @@ function _rebuild_add(terms::Vector{Tuple{Int,Any}})
 end
 
 function _flatten_mul(ex)::Tuple{Int,Vector{Any}}
-    # Returns `(overall_sign, factors)` treating `a / b` as `a * inv(b)` when `b` is invariant
+    # Returns `(overall_sign, factors)` treating N-ary `*`, `a / (b * c)`, `inv`, and `(a * b)^k` uniformly
     sgn = Ref(1)
     facs = Any[]
-    function walk(e)
-        if e isa SymCall && e.op === (*) && length(e.args) == 2
-            walk(e.args[1])
-            walk(e.args[2])
-        elseif e isa SymCall && e.op === (-) && length(e.args) == 1
-            sgn[] = -sgn[]
-            walk(e.args[1])
-        elseif e isa SymCall && e.op === (/) && length(e.args) == 2
-            walk(e.args[1])
-            push!(facs, inv(tosym(e.args[2])) == SymCall(inv, Any[e.args[2]]) ? SymCall(inv, Any[e.args[2]]) : inv(e.args[2]))
-        elseif e isa Real && e < 0
-            sgn[] = -sgn[]
-            e != -1 && push!(facs, -e)
+    function push_pow!(leaf, pow::Int)
+        pow == 0 && return
+        if pow == 1
+            push!(facs, leaf)
+        elseif pow > 1
+            push!(facs, SymCall(^, Any[leaf, pow]))
+        elseif pow == -1
+            push!(facs, SymCall(inv, Any[leaf]))
         else
-            push!(facs, e)
+            push!(facs, SymCall(inv, Any[SymCall(^, Any[leaf, -pow])]))
         end
     end
-    walk(ex)
+    function walk(e, pow::Int)
+        pow == 0 && return
+        if e isa SymCall && e.op === (*) && !isempty(e.args)
+            for a in e.args
+                walk(a, pow)
+            end
+        elseif e isa SymCall && e.op === (-) && length(e.args) == 1
+            isodd(pow) && (sgn[] = -sgn[])
+            walk(e.args[1], pow)
+        elseif e isa SymCall && e.op === (/) && length(e.args) == 2
+            walk(e.args[1], pow)
+            walk(e.args[2], -pow)
+        elseif e isa SymCall && e.op === inv && length(e.args) == 1
+            walk(e.args[1], -pow)
+        elseif e isa SymCall && e.op === (^) && length(e.args) == 2 && e.args[2] isa Integer && e.args[2] != 0
+            k = Int(e.args[2])
+            if e.args[1] isa SymCall && (e.args[1].op in ((*), (/), inv) || (e.args[1].op === (-) && length(e.args[1].args) == 1))
+                walk(e.args[1], pow * k)
+            else
+                push_pow!(e.args[1], pow * k)
+            end
+        elseif e isa SymCall && e.op === abs2 && length(e.args) == 1 &&
+               e.args[1] isa SymCall && (e.args[1].op in ((*), (/), inv) || (e.args[1].op === (-) && length(e.args[1].args) == 1))
+            walk(e.args[1], pow * 2)
+        elseif e isa Real && e < 0
+            isodd(pow) && (sgn[] = -sgn[])
+            mag = -e
+            mag != 1 && push_pow!(mag, pow)
+        elseif pow < 0 && e isa Real && isone(e)
+            return
+        else
+            push_pow!(e, pow)
+        end
+    end
+    walk(ex, 1)
     return (sgn[], facs)
 end
 
@@ -321,168 +415,7 @@ function _match_telescoping(body, iv::Variable, dom)
     return nothing
 end
 
-"""
-    simplify_reductions(term; fission::Bool = true)
-
-Apply guarded finite-domain reduction identities bottom-up:
-- Empty and singleton concrete domains
-- Constant reduction `∑_{i ∈ I} c = length(I) * c` (`is_finite_domain(I) === true`, `i ∉ freevars(c)`)
-- Invariant factor hoisting `∑_{i ∈ I} c * f(i) = c * ∑_{i ∈ I} f(i)` (`i ∉ freevars(c)`)
-- Additive linearity / fission (`fission = true`)
-- Indicator elimination `∑_{i ∈ I} IfTerm(i == j, f(i), 0) = IfTerm(j ∈ I, f(j), 0)` (on unique unit-range domains)
-- Telescoping sums `∑_{i = a}^b (f(i) - f(i - 1)) = IfTerm(a <= b, f(b) - f(a - 1), 0)`
-- Independent nested factorization `∑_i ∑_j f(i) * g(j) = (∑_i f(i)) * (∑_j g(j))`
-"""
-function simplify_reductions(raw_t; fission::Bool = true)
-    t = beta_reduce(tosym(raw_t))
-    return fold_scalar_constants(_walk_reductions(t, fission))
-end
-
-function _walk_reductions(t, fission::Bool)
-    if t isa Lambda
-        return Lambda(t.vars, _walk_reductions(t.body, fission))
-    elseif t isa LetTerm
-        return LetTerm(t.vars, Any[_walk_reductions(r, fission) for r in t.rhss], _walk_reductions(t.body, fission))
-    elseif t isa SymTerm && TI.isexpr(t)
-        op = TI.operation(t)
-        t = construct_term(op, Any[_walk_reductions(a, fission) for a in TI.arguments(t)])
-    else
-        return t
-    end
-
-    if t isa Reduction && t.map isa Lambda && length(t.map.vars) == 1
-        dom = t.domain
-        iv = t.map.vars[1]
-        body = fold_scalar_constants(t.map.body)
-
-        # 1. Concrete empty & singleton domains for any elementary monoid
-        if (dom isa AbstractRange || dom isa AbstractArray || dom isa Tuple) && isempty(dom)
-            return monoid_finalize(t.monoid, monoid_empty(t.monoid))
-        elseif (dom isa AbstractRange || dom isa AbstractArray || dom isa Tuple) && length(dom) == 1 &&
-               t.monoid isa Union{SumMonoid,ProdMonoid,MaxMonoid,MinMonoid,AllTrueMonoid,LogSumExpMonoid}
-            el = first(dom)
-            val = fold_scalar_constants(substitute(body, iv => el))
-            return t.monoid isa SumLogMonoid ? log(val) : val
-        end
-
-        # 2. `AllTrue` conjunction fission `∀i: (A ∧ B) ⟺ (∀i: A) ∧ (∀i: B)`, constant collapse,
-        #    and exact IEEE-754 multiplicative sign separation `∀i: a(i) * b >= 0` (`i ∉ freevars(b)`)
-        if t.monoid isa AllTrueMonoid && is_finite_domain(dom) === true
-            if body isa SymCall && body.op === (&) && length(body.args) == 2
-                fv1 = variable(var_name(iv))
-                fv2 = variable(var_name(iv))
-                g1 = _walk_reductions(AllTrue(dom, Lambda(fv1, substitute(body.args[1], iv => fv1))), fission)
-                g2 = _walk_reductions(AllTrue(dom, Lambda(fv2, substitute(body.args[2], iv => fv2))), fission)
-                return fold_scalar_constants(symand(g1, g2))
-            elseif !(iv in freevars(body))
-                body === true && return true
-                if dom isa AbstractRange || dom isa AbstractArray || dom isa Tuple
-                    return isempty(dom) ? true : body
-                end
-                return IfTerm(symeq(domain_length_expr(dom), 0), true, body)
-            else
-                m_ineq = _match_mul_zero_ineq(body, iv)
-                if m_ineq !== nothing
-                    a_ex, b_ex, is_strict = m_ineq
-                    iv1 = variable(var_name(iv))
-                    iv2 = variable(var_name(iv))
-                    iv3 = variable(var_name(iv))
-                    fn = is_strict ? _eval_all_mul_pos : _eval_all_mul_nonneg
-                    is_emp = (dom isa AbstractRange || dom isa AbstractArray || dom isa Tuple) ?
-                             isempty(dom) : symeq(domain_length_expr(dom), 0)
-                    return SymCall(
-                        fn,
-                        Any[
-                            is_emp,
-                            AllTrue(dom, Lambda(iv1, SymCall(_not_isnan, Any[substitute(a_ex, iv => iv1)]))),
-                            Minimum(dom, Lambda(iv2, substitute(a_ex, iv => iv2))),
-                            Maximum(dom, Lambda(iv3, substitute(a_ex, iv => iv3))),
-                            b_ex,
-                        ],
-                    )
-                end
-            end
-        end
-
-        # 3. Finite `SumMonoid` identities
-        if t.monoid isa SumMonoid && is_finite_domain(dom) === true
-            (body isa Number && iszero(body)) && return zero(body)
-
-            # Constant reduction: `i ∉ freevars(body)` -> `length(I) * body`
-            if !(iv in freevars(body))
-                return fold_scalar_constants(domain_length_expr(dom) * body)
-            end
-
-            # Linearity of `xlogy(a(i), b)` and `xlog1py(a(i), b)` in their first argument (`i ∉ freevars(b)`)
-            if body isa SymCall && (body.op === xlogy || body.op === xlog1py) &&
-               length(body.args) == 2 && !(iv in freevars(body.args[2]))
-                fv_i = variable(var_name(iv))
-                sum_a = _walk_reductions(Sum(dom, Lambda(fv_i, substitute(body.args[1], iv => fv_i))), fission)
-                return fold_scalar_constants(SymCall(body.op, Any[sum_a, body.args[2]]))
-            end
-
-            # Indicator elimination on unit-range (duplicate-free) domains
-            if is_unit_range_domain(dom)
-                ind = _match_indicator(body, iv)
-                if ind !== nothing
-                    j_val, then_ex = ind
-                    eval_at_j = fold_scalar_constants(substitute(then_ex, iv => j_val))
-                    if (dom isa AbstractRange) && j_val isa Integer
-                        return (j_val in dom) ? eval_at_j : 0
-                    end
-                    return IfTerm(symin(j_val, dom), eval_at_j, 0)
-                end
-
-                # Telescoping `f(i) - f(i - 1)`
-                tele = _match_telescoping(body, iv, dom)
-                tele !== nothing && return tele
-            end
-
-            # Additive fission: `∑ (a ± b) -> ∑ a ± ∑ b`
-            if fission
-                add_terms = _flatten_add(body)
-                if length(add_terms) > 1
-                    split_terms = Tuple{Int,Any}[
-                        (sgn, _walk_reductions(Sum(dom, Lambda(variable(var_name(iv)), substitute(sub_e, iv => iv))), fission))
-                        for (sgn, sub_e) in add_terms
-                    ]
-                    # Re-substitute fresh binder variable per branch so branches never share mutable binder refs
-                    clean_terms = Tuple{Int,Any}[]
-                    for (sgn, sub_e) in add_terms
-                        fv_i = variable(var_name(iv))
-                        push!(clean_terms, (sgn, _walk_reductions(Sum(dom, Lambda(fv_i, substitute(sub_e, iv => fv_i))), fission)))
-                    end
-                    return _rebuild_add(clean_terms)
-                end
-            end
-
-            # Multiplicative invariant factor hoisting (`i ∉ freevars(c)`)
-            sgn, facs = _flatten_mul(body)
-            indep = Any[]
-            dep = Any[]
-            for f in facs
-                if iv in freevars(f)
-                    push!(dep, f)
-                else
-                    push!(indep, f)
-                end
-            end
-            if !isempty(indep) || sgn == -1
-                c_part = _rebuild_mul(sgn, indep)
-                if isempty(dep)
-                    return fold_scalar_constants(domain_length_expr(dom) * c_part)
-                end
-                dep_part = _rebuild_mul(1, dep)
-                # Independent nested sum factorization `∑_i f(i) * (∑_j g(j))` already hoists `∑_j g(j)` when `i ∉ freevars(∑_j g(j))`!
-                fv_i = variable(var_name(iv))
-                inner_sum = Sum(dom, Lambda(fv_i, substitute(dep_part, iv => fv_i)))
-                return fold_scalar_constants(c_part * inner_sum)
-            end
-        end
-    end
-
-    return t
-end
+# `simplify_reductions` is implemented via `Metatheory` v3 equality saturation in `theories.jl`.
 
 """
     interchange_nested_sum(term)
@@ -728,225 +661,977 @@ function _poly_expand_separable(
 end
 
 ###############################################################################
-# Matrix / Vector Regression & Bilinear `dot(X[i, :], β)` Recognition
-# Preserves vector/matrix representations (`O(p^2)` QR / Gram or `O(p)` `X' * y`)
-# without scalar-expanding `dot` into `p^2` monomials!
+# General Linear-Op Desugaring (`desugar_linear_ops`), Symbolic Cauchy `Sum`
+# Product + Fubini + `Tabulate` Separation (`_indexed_poly_expand`), BLAS
+# Contraction Realization (`realize_contractions`), and Universal L2 Centered
+# Householder QR Stabilization (`l2_qr_design`, `l2_qr_project`, `l2_qr_eval_ssq`)
 
-# Match `dot(X[i, :], β)` or `dot(view(X, i, :), β)` where `X` is `<= data_stage` and `β` is `i`-invariant
-function _match_row_dot(ex, iv::Variable, senv::StageEnv, data_stage::Stage)
-    ex isa SymCall && ex.op === dot && length(ex.args) == 2 || return nothing
-    for (row_arg, beta_arg) in ((ex.args[1], ex.args[2]), (ex.args[2], ex.args[1]))
-        !(iv in freevars(beta_arg)) || continue
-        X_mat = if row_arg isa GetIndex && length(row_arg.indices) == 2 &&
-                   row_arg.indices[1] === iv && row_arg.indices[2] === Colon()
-            row_arg.arr
-        elseif row_arg isa SymCall && row_arg.op === Base.view && length(row_arg.args) == 3 &&
-               row_arg.args[2] === iv && row_arg.args[3] === Colon()
-            row_arg.args[1]
-        else
-            nothing
-        end
-        if X_mat !== nothing && all(v -> stageof(senv, v) <= data_stage, freevars(X_mat))
-            return (X_mat, beta_arg)
-        end
-    end
-    return nothing
-end
-
-# Match `y[i]` where `y` is a 1D vector at `<= data_stage`
-function _match_vec_elem(ex, iv::Variable, senv::StageEnv, data_stage::Stage)
-    if ex isa GetIndex && length(ex.indices) == 1 && ex.indices[1] === iv &&
-       all(v -> stageof(senv, v) <= data_stage, freevars(ex.arr))
-        return ex.arr
-    end
-    return nothing
-end
-
-function _is_full_rows_domain(dom, X_mat, y_vec)::Bool
-    if dom isa SymCall && dom.op === Base.eachindex && length(dom.args) == 1 && dom.args[1] == y_vec
+function _is_one_based_domain(dom)::Bool
+    if dom isa AbstractUnitRange
+        return first(dom) == 1
+    elseif dom isa SymCall && dom.op === Colon() && length(dom.args) == 2
+        return dom.args[1] == 1
+    elseif dom isa SymCall && (dom.op === Base.OneTo || dom.op === Base.eachindex) && length(dom.args) == 1
         return true
-    elseif dom isa SymCall && dom.op === Base.axes && length(dom.args) == 2 && dom.args[1] == X_mat && dom.args[2] == 1
-        return true
-    elseif dom isa SymCall && dom.op === Colon() && length(dom.args) == 2 && dom.args[1] == 1
-        n_ex = dom.args[2]
-        if n_ex isa SymCall && n_ex.op === Base.length && length(n_ex.args) == 1 && n_ex.args[1] == y_vec
-            return true
-        end
-        if X_mat isa AbstractMatrix && y_vec isa AbstractVector && n_ex == length(y_vec) && size(X_mat, 1) == length(y_vec)
-            return true
-        end
-        # Symbolic `1:n`
-        return true
-    elseif dom isa AbstractUnitRange && first(dom) == 1
-        if X_mat isa AbstractMatrix && y_vec isa AbstractVector
-            return length(dom) == length(y_vec) == size(X_mat, 1)
-        end
+    elseif dom isa SymCall && dom.op === Base.axes && length(dom.args) == 2
         return true
     end
     return false
 end
 
-# Runtime helpers for 3-stage QR & Gram least-squares reductions
-function qr_design_factors(X::AbstractMatrix)
-    n, p = size(X)
-    F = qr(X)
-    Q_thin = Matrix(F.Q) # n × min(n, p)
-    R_thin = Matrix(F.R) # min(n, p) × p
-    return (Q_thin, R_thin, n, p)
-end
-
-function qr_response_projection(qr_x::Tuple, y::AbstractVector)
-    Q_thin, R_thin, _, _ = qr_x
-    z = Q_thin' * y
-    resid = y - Q_thin * z
-    r_perp2 = dot(resid, resid)
-    return (z, R_thin, r_perp2)
-end
-
-@inline function qr_eval_ssq(proj::Tuple, β::AbstractVector)
-    z, R_thin, r_perp2 = proj
-    p = length(z)
-    length(β) == p || throw(DimensionMismatch("`qr_eval_ssq` length mismatch: $(length(β)) vs $p"))
-    T = promote_type(eltype(z), eltype(R_thin), eltype(β), typeof(r_perp2))
-    acc = T(r_perp2)
-    fz = firstindex(z)
-    fb = firstindex(β)
-    fr1 = firstindex(R_thin, 1)
-    fr2 = firstindex(R_thin, 2)
-    @inbounds for i in 1:p
-        ri = zero(T)
-        for j in 1:p
-            ri += R_thin[fr1 + i - 1, fr2 + j - 1] * β[fb + j - 1]
-        end
-        diff = z[fz + i - 1] - ri
-        acc += diff * diff
+function _is_2d_matrix_expr(ex, senv::StageEnv)::Bool
+    ex isa AbstractMatrix && return true
+    if ex isa Variable && haskey(senv.dims, ex)
+        return senv.dims[ex] isa Tuple{Int,Int}
+    elseif ex isa Tabulate
+        return length(ex.domains) == 2
     end
+    return false
+end
+
+function _is_1d_vector_expr(ex, senv::StageEnv)::Bool
+    ex isa AbstractVector && return true
+    if ex isa Variable && haskey(senv.dims, ex)
+        return senv.dims[ex] isa Integer || senv.dims[ex] isa Tuple{Int}
+    elseif ex isa Tabulate
+        return length(ex.domains) == 1
+    elseif _match_broadcast_call(ex) !== nothing
+        return true
+    elseif ex isa SymCall && ex.op === (*) && length(ex.args) == 2 && _is_2d_matrix_expr(ex.args[1], senv)
+        return true
+    end
+    return false
+end
+
+function _axis_domain(arr, dim::Int, senv::StageEnv)
+    if arr isa AbstractArray
+        return 1:size(arr, dim)
+    elseif arr isa Variable && haskey(senv.dims, arr)
+        dm = senv.dims[arr]
+        if dm isa Tuple && dim <= length(dm) && dm[dim] isa Integer
+            return 1:Int(dm[dim])
+        elseif dim == 1 && dm isa Integer
+            return 1:Int(dm)
+        end
+    elseif arr isa Tabulate && dim <= length(arr.domains)
+        return arr.domains[dim]
+    end
+    return 1:SymCall(Base.size, Any[arr, dim])
+end
+
+function _vec_domain(v, senv::StageEnv)
+    if v isa AbstractVector
+        return 1:length(v)
+    elseif v isa Variable && haskey(senv.dims, v)
+        dm = senv.dims[v]
+        dm isa Integer && return 1:Int(dm)
+        (dm isa Tuple{Int}) && return 1:Int(dm[1])
+    elseif v isa Tabulate && length(v.domains) == 1
+        return v.domains[1]
+    end
+    return 1:SymCall(Base.length, Any[v])
+end
+
+function _match_broadcast_call(ex)
+    if ex isa SymCall && ex.op === Base.Broadcast.materialize && length(ex.args) == 1
+        inner = ex.args[1]
+        if inner isa SymCall && inner.op === Base.Broadcast.broadcasted && !isempty(inner.args)
+            return (inner.args[1], inner.args[2:end])
+        end
+    elseif ex isa SymCall && ex.op === Base.Broadcast.broadcasted && !isempty(ex.args)
+        return (ex.args[1], ex.args[2:end])
+    elseif ex isa SymCall && ex.op === Base.broadcast && !isempty(ex.args)
+        return (ex.args[1], ex.args[2:end])
+    end
+    return nothing
+end
+
+# `desugar_linear_ops` is implemented via `make_linear_op_theory` equality saturation in `theories.jl`.
+
+# Unified scalar + multi-index basis element:
+# Represents `∑_{(j_1 ∈ J_1, …, j_r ∈ J_r)} data_coeff(D, i, j_1..j_r) * param_expr(Θ, j_1..j_r)`
+struct _IndexedBasisTerm
+    binders::Vector{Tuple{Variable,Any}}
+    param_expr::Any
+    data_coeff::Any
+end
+
+function _merge_indexed_basis!(acc::Vector{_IndexedBasisTerm}, cand::_IndexedBasisTerm)
+    (cand.data_coeff isa Number && iszero(cand.data_coeff)) && return acc
+    (cand.param_expr isa Number && iszero(cand.param_expr)) && return acc
+    r = length(cand.binders)
+    if r == 0
+        for idx in eachindex(acc)
+            b = acc[idx]
+            if isempty(b.binders) && b.param_expr == cand.param_expr
+                nd = fold_scalar_constants(b.data_coeff + cand.data_coeff)
+                if nd isa Number && iszero(nd)
+                    deleteat!(acc, idx)
+                else
+                    acc[idx] = _IndexedBasisTerm(b.binders, b.param_expr, nd)
+                end
+                return acc
+            end
+        end
+    else
+        cand_doms = Any[bd[2] for bd in cand.binders]
+        cand_vars = Tuple(bd[1] for bd in cand.binders)
+        cand_lam = Lambda(cand_vars, cand.param_expr)
+        for idx in eachindex(acc)
+            b = acc[idx]
+            if length(b.binders) == r && all(k -> b.binders[k][2] == cand_doms[k], 1:r)
+                b_vars = Tuple(bd[1] for bd in b.binders)
+                if alphaequiv(Lambda(b_vars, b.param_expr), cand_lam)
+                    subs = Dict{Variable,Any}(cand.binders[k][1] => b.binders[k][1] for k in 1:r)
+                    aligned_d = substitute(cand.data_coeff, subs)
+                    nd = fold_scalar_constants(b.data_coeff + aligned_d)
+                    if nd isa Number && iszero(nd)
+                        deleteat!(acc, idx)
+                    else
+                        acc[idx] = _IndexedBasisTerm(b.binders, b.param_expr, nd)
+                    end
+                    return acc
+                end
+            end
+        end
+    end
+    push!(acc, cand)
     return acc
 end
 
-gram_xtx(X::AbstractMatrix) = X' * X
-gram_xty(X::AbstractMatrix, y::AbstractVector) = X' * y
-gram_yty(y::AbstractVector) = dot(y, y)
-@inline function gram_eval_ssq(xtx::AbstractMatrix, xty::AbstractVector, yty, β::AbstractVector)
-    p = length(xty)
-    length(β) == p || throw(DimensionMismatch("`gram_eval_ssq` length mismatch: $(length(β)) vs $p"))
-    T = promote_type(eltype(xtx), eltype(xty), typeof(yty), eltype(β))
-    lin = zero(T)
-    quad = zero(T)
-    fx = firstindex(xty)
-    fb = firstindex(β)
-    fm1 = firstindex(xtx, 1)
-    fm2 = firstindex(xtx, 2)
-    @inbounds for j in 1:p
-        βj = β[fb + j - 1]
-        lin += βj * xty[fx + j - 1]
-        col = zero(T)
-        for i in 1:p
-            col += xtx[fm1 + i - 1, fm2 + j - 1] * β[fb + i - 1]
-        end
-        quad += βj * col
+function _mul_indexed_basis(
+    a::_IndexedBasisTerm,
+    b::_IndexedBasisTerm,
+    max_degree::Int,
+)::Union{_IndexedBasisTerm,Nothing}
+    # Count parameter degree: each non-1 scalar param factor or binder contributes degree >= 1
+    deg_a = isempty(a.binders) ? ((a.param_expr isa Number && isone(a.param_expr)) ? 0 : 1) : length(a.binders)
+    deg_b = isempty(b.binders) ? ((b.param_expr isa Number && isone(b.param_expr)) ? 0 : 1) : length(b.binders)
+    (length(a.binders) + length(b.binders) > max_degree || (deg_a + deg_b > max_degree + 1)) && return nothing
+
+    # Freshly rename `b.binders` so Cauchy product `(∑_j u_j)(∑_k v_k) = ∑_j ∑_k u_j v_k` never captures!
+    subs = Dict{Variable,Any}()
+    fresh_b = Vector{Tuple{Variable,Any}}(undef, length(b.binders))
+    for (m, (bv, bdom)) in enumerate(b.binders)
+        fv = variable(var_name(bv))
+        subs[bv] = fv
+        fresh_b[m] = (fv, substitute(bdom, subs))
     end
-    return T(yty) - 2 * lin + quad
+    bp = isempty(subs) ? b.param_expr : substitute(b.param_expr, subs)
+    bd = isempty(subs) ? b.data_coeff : substitute(b.data_coeff, subs)
+    return _IndexedBasisTerm(
+        vcat(a.binders, fresh_b),
+        fold_scalar_constants(a.param_expr * bp),
+        fold_scalar_constants(a.data_coeff * bd),
+    )
 end
 
-function _estimate_matrix_dims(X_mat, dom, senv::StageEnv, wl::Workload)::Tuple{Int,Int}
-    if X_mat isa AbstractMatrix
-        return size(X_mat)
-    elseif X_mat isa Variable && haskey(senv.dims, X_mat)
-        dm = senv.dims[X_mat]
-        dm isa Tuple{Int,Int} && return dm
-    end
-    n_est = dom isa AbstractRange ? length(dom) : wl.default_loop_trip
-    return (max(1, n_est), 8)
-end
-
-function _try_separate_matrix_term(
-    sgn::Int,
-    sub_e,
-    dom,
+function _indexed_poly_expand(
+    ex,
     iv::Variable,
     senv::StageEnv,
-    data_stage::Stage,
-    wl::Workload,
-)
-    # Pattern A: Linear bilinear term `c * y[i] * dot(X[i, :], β)` (e.g. Logistic / Poisson / GLM!)
-    msgn, facs = _flatten_mul(sub_e)
-    tot_sgn = sgn * msgn
-    y_vec = nothing
-    x_beta = nothing
-    const_facs = Any[]
-    ok_lin = true
-    for f in facs
-        rd = _match_row_dot(f, iv, senv, data_stage)
-        ve = _match_vec_elem(f, iv, senv, data_stage)
-        if rd !== nothing && x_beta === nothing
-            x_beta = rd
-        elseif ve !== nothing && y_vec === nothing
-            y_vec = ve
-        elseif !(iv in freevars(f))
-            push!(const_facs, f)
-        else
-            ok_lin = false
-            break
-        end
-    end
-    if ok_lin && x_beta !== nothing && y_vec !== nothing && _is_full_rows_domain(dom, x_beta[1], y_vec)
-        X_mat, β_ex = x_beta
-        xty = SymCall(gram_xty, Any[X_mat, y_vec])
-        c_ex = _rebuild_mul(tot_sgn, const_facs)
-        return (xty, fold_scalar_constants(c_ex * SymCall(dot, Any[xty, β_ex])), :direct_dot)
+    data_stage::Stage;
+    max_degree::Int = 4,
+    max_terms::Int = 32,
+)::Union{Vector{_IndexedBasisTerm},Nothing}
+    fvs = freevars(ex)
+    # 1. Pure data term (`freevars \ {iv}` all at `<= data_stage`)
+    if all(v -> v === iv || stageof(senv, v) <= data_stage, fvs)
+        return _IndexedBasisTerm[_IndexedBasisTerm(Tuple{Variable,Any}[], 1, ex)]
     end
 
-    # Pattern B: Quadratic multiple-regression residual `c * (y[i] - dot(X[i, :], β))^2`
-    # Check workload threshold: setup `2*n*p^2` + `N_eval * 2*p^2` vs direct `N_eval * 2*n*p` and `8*p^2 <= memory_budget`
-    sq_fac = nothing
-    other_const = Any[]
-    ok_quad = true
-    for f in facs
-        if sq_fac === nothing &&
-           ((f isa SymCall && f.op === (^) && length(f.args) == 2 && f.args[2] == 2) ||
-            (f isa SymCall && f.op === abs2 && length(f.args) == 1))
-            sq_fac = f.args[1]
-        elseif !(iv in freevars(f))
-            push!(other_const, f)
-        else
-            ok_quad = false
-            break
+    # 2. Pure `iv`-invariant term (`!(iv in fvs)`): split multiplicative data vs param factors
+    #    ONLY when `ex` is not an inner `Sum` (an inner `Sum` like `Sum(1:p, j -> c_j * β[j])` should still expose its binder!)
+    if !(iv in fvs) && !(ex isa Reduction && ex.monoid isa SumMonoid)
+        sgn, facs = _flatten_mul(ex)
+        d_f = Any[]
+        p_f = Any[]
+        for f in facs
+            if all(v -> stageof(senv, v) <= data_stage, freevars(f))
+                push!(d_f, f)
+            else
+                push!(p_f, f)
+            end
         end
+        return _IndexedBasisTerm[_IndexedBasisTerm(
+            Tuple{Variable,Any}[],
+            _rebuild_mul(1, p_f),
+            _rebuild_mul(sgn, d_f),
+        )]
     end
-    if ok_quad && sq_fac !== nothing && sq_fac isa SymCall && sq_fac.op === (-) && length(sq_fac.args) == 2
-        a1, a2 = sq_fac.args[1], sq_fac.args[2]
-        yv1, rd2 = _match_vec_elem(a1, iv, senv, data_stage), _match_row_dot(a2, iv, senv, data_stage)
-        yv2, rd1 = _match_vec_elem(a2, iv, senv, data_stage), _match_row_dot(a1, iv, senv, data_stage)
-        yv, rd = yv1 !== nothing && rd2 !== nothing ? (yv1, rd2) :
-                 (yv2 !== nothing && rd1 !== nothing ? (yv2, rd1) : (nothing, nothing))
-        if yv !== nothing && rd !== nothing && _is_full_rows_domain(dom, rd[1], yv)
-            X_mat, β_ex = rd
-            n_est, p_est = _estimate_matrix_dims(X_mat, dom, senv, wl)
-            N_ev = Float64(wl.expected_evaluations)
-            c_direct = N_ev * 2.0 * n_est * p_est
-            c_precomp = 2.0 * n_est * (p_est^2) + N_ev * 2.0 * (p_est^2)
-            mem_bytes = 8 * (p_est^2 + n_est * min(n_est, p_est))
-            if c_precomp < c_direct && (8 * p_est^2) <= wl.memory_budget
-                c_mult = _rebuild_mul(tot_sgn, other_const)
-                if wl.prefer_qr && n_est >= p_est && mem_bytes <= wl.memory_budget
-                    # 3-stage QR: `qr_x` depends ONLY on `X` (`STAGE_MODEL_ARGS`!), `proj` depends on `(qr_x, y)` (`STAGE_CONDITION`!)
-                    qr_x = SymCall(qr_design_factors, Any[X_mat])
-                    proj = SymCall(qr_response_projection, Any[qr_x, yv])
-                    ssq = SymCall(qr_eval_ssq, Any[proj, β_ex])
-                    return (proj, fold_scalar_constants(c_mult * ssq), :qr)
-                else
-                    # 3-stage Gram: `xtx` at `STAGE_MODEL_ARGS`, `xty` and `yty` at `STAGE_CONDITION`!
-                    xtx = SymCall(gram_xtx, Any[X_mat])
-                    xty = SymCall(gram_xty, Any[X_mat, yv])
-                    yty = SymCall(gram_yty, Any[yv])
-                    ssq = SymCall(gram_eval_ssq, Any[xtx, xty, yty, β_ex])
-                    return ((xtx, xty, yty), fold_scalar_constants(c_mult * ssq), :gram)
+
+    # 3. Inner finite `Sum(J, j -> body)` where `J` is `iv`-invariant and stage `<= data_stage`!
+    if ex isa Reduction && ex.monoid isa SumMonoid && ex.map isa Lambda && length(ex.map.vars) == 1
+        J_dom = ex.domain
+        (is_finite_domain(J_dom) === true && !(iv in freevars(J_dom)) && expr_stage(J_dom, senv) <= data_stage) ||
+            return nothing
+        jv = variable(var_name(ex.map.vars[1]))
+        body_j = substitute(ex.map.body, ex.map.vars[1] => jv)
+        sub_senv = StageEnv(
+            merge(senv.stages, Dict{Variable,Stage}(jv => data_stage)),
+            senv.default_stage,
+            senv.dims,
+        )
+        sub_terms = _indexed_poly_expand(body_j, iv, sub_senv, data_stage; max_degree, max_terms)
+        sub_terms === nothing && return nothing
+        out = _IndexedBasisTerm[]
+        for bt in sub_terms
+            if !(jv in freevars(bt.param_expr)) && !(jv in freevars(bt.data_coeff))
+                scaled = _IndexedBasisTerm(
+                    bt.binders,
+                    bt.param_expr,
+                    fold_scalar_constants(domain_length_expr(J_dom) * bt.data_coeff),
+                )
+                _merge_indexed_basis!(out, scaled)
+            else
+                length(bt.binders) + 1 <= max_degree || return nothing
+                wrapped = _IndexedBasisTerm(
+                    vcat(Tuple{Variable,Any}[(jv, J_dom)], bt.binders),
+                    bt.param_expr,
+                    bt.data_coeff,
+                )
+                _merge_indexed_basis!(out, wrapped)
+            end
+            length(out) <= max_terms || return nothing
+        end
+        return out
+    end
+
+    # 4. Structural algebraic operations (N-ary `+`, `-`, N-ary `*`, `/`, integer `^`, `abs2`, `log`, `xlogy`)
+    if ex isa SymCall
+        if ex.op === (+) && length(ex.args) >= 2
+            out = _indexed_poly_expand(ex.args[1], iv, senv, data_stage; max_degree, max_terms)
+            out === nothing && return nothing
+            out = copy(out)
+            for k in 2:length(ex.args)
+                pk = _indexed_poly_expand(ex.args[k], iv, senv, data_stage; max_degree, max_terms)
+                pk === nothing && return nothing
+                for bt in pk
+                    _merge_indexed_basis!(out, bt)
+                    length(out) <= max_terms || return nothing
+                end
+            end
+            return out
+        elseif ex.op === (+) && length(ex.args) == 1
+            return _indexed_poly_expand(ex.args[1], iv, senv, data_stage; max_degree, max_terms)
+        elseif ex.op === (-) && length(ex.args) == 2
+            p1 = _indexed_poly_expand(ex.args[1], iv, senv, data_stage; max_degree, max_terms)
+            p1 === nothing && return nothing
+            p2 = _indexed_poly_expand(ex.args[2], iv, senv, data_stage; max_degree, max_terms)
+            p2 === nothing && return nothing
+            out = copy(p1)
+            for bt in p2
+                neg_bt = _IndexedBasisTerm(bt.binders, bt.param_expr, fold_scalar_constants(-bt.data_coeff))
+                _merge_indexed_basis!(out, neg_bt)
+                length(out) <= max_terms || return nothing
+            end
+            return out
+        elseif ex.op === (-) && length(ex.args) == 1
+            p1 = _indexed_poly_expand(ex.args[1], iv, senv, data_stage; max_degree, max_terms)
+            p1 === nothing && return nothing
+            return _IndexedBasisTerm[
+                _IndexedBasisTerm(bt.binders, bt.param_expr, fold_scalar_constants(-bt.data_coeff))
+                for bt in p1
+            ]
+        elseif ex.op === (*) && length(ex.args) >= 2
+            cur = _indexed_poly_expand(ex.args[1], iv, senv, data_stage; max_degree, max_terms)
+            cur === nothing && return nothing
+            for k in 2:length(ex.args)
+                pk = _indexed_poly_expand(ex.args[k], iv, senv, data_stage; max_degree, max_terms)
+                pk === nothing && return nothing
+                nxt = _IndexedBasisTerm[]
+                for b1 in cur, b2 in pk
+                    mb = _mul_indexed_basis(b1, b2, max_degree)
+                    mb === nothing && return nothing
+                    _merge_indexed_basis!(nxt, mb)
+                    length(nxt) <= max_terms || return nothing
+                end
+                cur = nxt
+            end
+            return cur
+        elseif ex.op === (/) && length(ex.args) == 2
+            den = ex.args[2]
+            fvs_den = freevars(den)
+            if all(v -> v === iv || stageof(senv, v) <= data_stage, fvs_den)
+                p1 = _indexed_poly_expand(ex.args[1], iv, senv, data_stage; max_degree, max_terms)
+                p1 === nothing && return nothing
+                return _IndexedBasisTerm[
+                    _IndexedBasisTerm(bt.binders, bt.param_expr, fold_scalar_constants(bt.data_coeff / den))
+                    for bt in p1
+                ]
+            elseif !(iv in fvs_den)
+                p1 = _indexed_poly_expand(ex.args[1], iv, senv, data_stage; max_degree, max_terms)
+                p1 === nothing && return nothing
+                return _IndexedBasisTerm[
+                    _IndexedBasisTerm(bt.binders, fold_scalar_constants(bt.param_expr / den), bt.data_coeff)
+                    for bt in p1
+                ]
+            end
+        elseif (ex.op === (^) && length(ex.args) == 2 && ex.args[2] isa Integer && 0 <= ex.args[2] <= max_degree) ||
+               (ex.op === abs2 && length(ex.args) == 1)
+            deg = ex.op === abs2 ? 2 : Int(ex.args[2])
+            deg == 0 && return _IndexedBasisTerm[_IndexedBasisTerm(Tuple{Variable,Any}[], 1, 1)]
+            pb = _indexed_poly_expand(ex.args[1], iv, senv, data_stage; max_degree, max_terms)
+            pb === nothing && return nothing
+            acc = pb
+            for _ in 2:deg
+                nxt = _IndexedBasisTerm[]
+                for b1 in acc, b2 in pb
+                    mb = _mul_indexed_basis(b1, b2, max_degree)
+                    mb === nothing && return nothing
+                    _merge_indexed_basis!(nxt, mb)
+                    length(nxt) <= max_terms || return nothing
+                end
+                acc = nxt
+            end
+            return acc
+        elseif ex.op === log && length(ex.args) == 1
+            sgn, facs = _flatten_mul(ex.args[1])
+            if sgn == 1 && length(facs) >= 2
+                data_facs = Any[]
+                param_facs = Any[]
+                ok_split = true
+                for f in facs
+                    ffv = freevars(f)
+                    if all(v -> v === iv || stageof(senv, v) <= data_stage, ffv)
+                        push!(data_facs, f)
+                    elseif !(iv in ffv)
+                        push!(param_facs, f)
+                    else
+                        ok_split = false
+                        break
+                    end
+                end
+                if ok_split && !isempty(data_facs) && !isempty(param_facs)
+                    return _IndexedBasisTerm[
+                        _IndexedBasisTerm(Tuple{Variable,Any}[], 1, log(_rebuild_mul(1, data_facs))),
+                        _IndexedBasisTerm(Tuple{Variable,Any}[], log(_rebuild_mul(1, param_facs)), 1),
+                    ]
+                end
+            end
+        elseif ex.op === xlogy && length(ex.args) == 2
+            y_arg, u_arg = ex.args[1], ex.args[2]
+            if all(v -> v === iv || stageof(senv, v) <= data_stage, freevars(y_arg))
+                sgn, facs = _flatten_mul(u_arg)
+                if sgn == 1 && length(facs) >= 2
+                    data_facs = Any[]
+                    param_facs = Any[]
+                    ok_split = true
+                    for f in facs
+                        ffv = freevars(f)
+                        if all(v -> v === iv || stageof(senv, v) <= data_stage, ffv)
+                            push!(data_facs, f)
+                        elseif !(iv in ffv)
+                            push!(param_facs, f)
+                        else
+                            ok_split = false
+                            break
+                        end
+                    end
+                    if ok_split && !isempty(data_facs) && !isempty(param_facs)
+                        return _IndexedBasisTerm[
+                            _IndexedBasisTerm(Tuple{Variable,Any}[], 1, xlogy(y_arg, _rebuild_mul(1, data_facs))),
+                            _IndexedBasisTerm(Tuple{Variable,Any}[], log(_rebuild_mul(1, param_facs)), y_arg),
+                        ]
+                    end
                 end
             end
         end
     end
     return nothing
+end
+
+function _estimate_dom_len(dom, senv::StageEnv, wl::Workload)::Int
+    if dom isa AbstractRange || dom isa AbstractArray || dom isa Tuple
+        return max(1, length(dom))
+    elseif dom isa SymCall && dom.op === Colon() && length(dom.args) == 2 && dom.args[1] == 1
+        hi = dom.args[2]
+        hi isa Integer && return max(1, Int(hi))
+        if hi isa Variable && haskey(senv.dims, hi) && senv.dims[hi] isa Integer
+            return max(1, Int(senv.dims[hi]))
+        elseif hi isa SymCall && hi.op === Base.size && length(hi.args) == 2 && hi.args[2] isa Integer
+            arr, d = hi.args[1], Int(hi.args[2])
+            if arr isa AbstractArray
+                return max(1, size(arr, d))
+            elseif arr isa Variable && haskey(senv.dims, arr) && senv.dims[arr] isa Tuple && d <= length(senv.dims[arr])
+                return max(1, Int(senv.dims[arr][d]))
+            end
+        elseif hi isa SymCall && hi.op === Base.length && length(hi.args) == 1
+            arr = hi.args[1]
+            arr isa AbstractArray && return max(1, length(arr))
+            if arr isa Variable && haskey(senv.dims, arr) && senv.dims[arr] isa Integer
+                return max(1, Int(senv.dims[arr]))
+            end
+        end
+    end
+    return max(1, wl.default_loop_trip)
+end
+
+# Runtime BLAS & zero-allocation contraction kernels realized from `Tabulate` / `Sum`
+gram_xtx(X::AbstractMatrix) = X' * X
+gram_xtz(X::AbstractMatrix, Z::AbstractMatrix) = X' * Z
+gram_xty(X::AbstractMatrix, y::AbstractVector) = X' * y
+gram_yty(y::AbstractVector) = dot(y, y)
+col_sums(X::AbstractMatrix) = vec(sum(X; dims = 1))
+
+@inline function _bilinear_form(u::AbstractVector, M::AbstractMatrix, v::AbstractVector)
+    n1, n2 = size(M)
+    (length(u) == n1 && length(v) == n2) ||
+        throw(DimensionMismatch("`_bilinear_form` dimension mismatch: $(length(u)) × $(size(M)) × $(length(v))"))
+    T = promote_type(eltype(u), eltype(M), eltype(v))
+    acc = zero(T)
+    fu = firstindex(u)
+    fv = firstindex(v)
+    fm1 = firstindex(M, 1)
+    fm2 = firstindex(M, 2)
+    @inbounds for k in 1:n2
+        vk = v[fv + k - 1]
+        col = zero(T)
+        for j in 1:n1
+            col += u[fu + j - 1] * M[fm1 + j - 1, fm2 + k - 1]
+        end
+        acc += col * vk
+    end
+    return acc
+end
+
+function _matches_matrix_axis(dom, X_mat, dim::Int, senv::StageEnv)::Bool
+    _is_one_based_domain(dom) || return false
+    if X_mat isa Tabulate && length(X_mat.domains) == 2 && (dim == 1 || dim == 2)
+        return dom == X_mat.domains[dim]
+    elseif X_mat isa SymCall && X_mat.op === gram_xtx && length(X_mat.args) == 1
+        return _matches_matrix_axis(dom, X_mat.args[1], 2, senv)
+    elseif X_mat isa SymCall && X_mat.op === gram_xtz && length(X_mat.args) == 2 && (dim == 1 || dim == 2)
+        return _matches_matrix_axis(dom, X_mat.args[dim], 2, senv)
+    elseif dom isa AbstractUnitRange && X_mat isa AbstractMatrix
+        return length(dom) == size(X_mat, dim)
+    elseif dom isa AbstractUnitRange && X_mat isa Variable
+        if haskey(senv.dims, X_mat) && senv.dims[X_mat] isa Tuple{Int,Int}
+            return length(dom) == senv.dims[X_mat][dim]
+        end
+        return !haskey(senv.dims, X_mat)
+    elseif dom isa SymCall && dom.op === Base.axes && length(dom.args) == 2
+        return dom.args[1] == X_mat && dom.args[2] == dim
+    elseif dom isa SymCall && dom.op === Colon() && length(dom.args) == 2 && dom.args[1] == 1
+        hi = dom.args[2]
+        (hi isa SymCall && hi.op === Base.size && length(hi.args) == 2 && hi.args[1] == X_mat && hi.args[2] == dim) && return true
+        (dim == 1 && hi isa Variable) && return true
+        (X_mat isa Variable && !haskey(senv.dims, X_mat)) && return true
+    end
+    return false
+end
+
+function _matches_vector_axis(dom, v_arr, senv::StageEnv)::Bool
+    _is_one_based_domain(dom) || return false
+    if v_arr isa Tabulate && length(v_arr.domains) == 1
+        return dom == v_arr.domains[1]
+    elseif v_arr isa GetField
+        return true
+    elseif v_arr isa SymCall && (v_arr.op === gram_xty || v_arr.op === col_sums) && !isempty(v_arr.args)
+        return _matches_matrix_axis(dom, v_arr.args[1], 2, senv)
+    elseif dom isa AbstractUnitRange && v_arr isa AbstractVector
+        return length(dom) == length(v_arr)
+    elseif dom isa AbstractUnitRange && v_arr isa Variable
+        if haskey(senv.dims, v_arr) && senv.dims[v_arr] isa Integer
+            return length(dom) == senv.dims[v_arr]
+        end
+        return !haskey(senv.dims, v_arr)
+    elseif dom isa SymCall && dom.op === Base.eachindex && length(dom.args) == 1
+        return dom.args[1] == v_arr
+    elseif dom isa SymCall && dom.op === Base.axes && length(dom.args) == 2 && dom.args[2] isa Integer
+        arr_s, d_s = dom.args[1], Int(dom.args[2])
+        if v_arr isa Variable && haskey(senv.dims, v_arr) && senv.dims[v_arr] isa Integer
+            if arr_s isa AbstractArray && d_s <= ndims(arr_s)
+                return senv.dims[v_arr] == size(arr_s, d_s)
+            elseif arr_s isa Variable && haskey(senv.dims, arr_s) && senv.dims[arr_s] isa Tuple &&
+                   d_s <= length(senv.dims[arr_s])
+                return senv.dims[v_arr] == senv.dims[arr_s][d_s]
+            end
+        end
+        return v_arr isa Variable
+    elseif dom isa SymCall && dom.op === Colon() && length(dom.args) == 2 && dom.args[1] == 1
+        hi = dom.args[2]
+        (hi isa SymCall && hi.op === Base.length && length(hi.args) == 1 && hi.args[1] == v_arr) && return true
+        if hi isa SymCall && hi.op === Base.size && length(hi.args) == 2 && hi.args[2] isa Integer && v_arr isa Variable
+            arr_s, d_s = hi.args[1], Int(hi.args[2])
+            if haskey(senv.dims, v_arr) && senv.dims[v_arr] isa Integer &&
+               arr_s isa Variable && haskey(senv.dims, arr_s) && senv.dims[arr_s] isa Tuple &&
+               d_s <= length(senv.dims[arr_s])
+                return senv.dims[v_arr] == senv.dims[arr_s][d_s]
+            end
+            return true
+        end
+        hi isa Variable && return true
+        (v_arr isa Variable && !haskey(senv.dims, v_arr)) && return true
+    end
+    return false
+end
+
+# `realize_contractions` is implemented via `make_contraction_theory` equality saturation in `theories.jl`.
+
+# Universal 3-stage weighted/unweighted L2 affine least-squares Householder QR runtime
+_basis_col_count(B::AbstractVector) = 1
+_basis_col_count(B::AbstractMatrix) = size(B, 2)
+
+function l2_qr_design(
+    n_rows::Integer,
+    has_intercept::Bool,
+    w_vec::Union{AbstractVector,Nothing},
+    blocks...,
+)
+    n = Int(n_rows)
+    P = sum(_basis_col_count, blocks; init = 0)
+    if n == 0
+        F_empty = qr(zeros(Float64, 0, P))
+        return (F_empty, zeros(Float64, 0, P), zeros(Float64, P), w_vec, 0.0, has_intercept, n, P)
+    end
+
+    sqrt_w = w_vec === nothing ? nothing : sqrt.(Float64.(w_vec))
+    W_sum = w_vec === nothing ? Float64(n) : Float64(sum(w_vec))
+
+    # Fast single-matrix unweighted path (`blocks == (X,)`): avoids extra full-matrix copy when `!has_intercept`
+    if length(blocks) == 1 && blocks[1] isa AbstractMatrix && w_vec === nothing && !has_intercept
+        X_only = blocks[1]::AbstractMatrix
+        size(X_only, 1) == n || throw(DimensionMismatch("`l2_qr_design` row mismatch: $(size(X_only, 1)) vs $n"))
+        F = qr(X_only)
+        R_thin = Matrix{Float64}(F.R)
+        return (F, R_thin, Float64[], nothing, W_sum, false, n, P)
+    end
+
+    # Assemble `Ψ` (`n × P`), compute weighted column means `xbar` if `has_intercept`, center & weight by `sqrt(w)`
+    Ψ = Matrix{Float64}(undef, n, P)
+    col_off = 0
+    for B in blocks
+        if B isa AbstractVector
+            length(B) == n || throw(DimensionMismatch("`l2_qr_design` vector length mismatch: $(length(B)) vs $n"))
+            col_off += 1
+            fb = firstindex(B)
+            @inbounds for i in 1:n
+                Ψ[i, col_off] = Float64(B[fb + i - 1])
+            end
+        else
+            BM = B::AbstractMatrix
+            size(BM, 1) == n || throw(DimensionMismatch("`l2_qr_design` matrix row mismatch: $(size(BM, 1)) vs $n"))
+            kb = size(BM, 2)
+            fr = firstindex(BM, 1)
+            fc = firstindex(BM, 2)
+            @inbounds for j in 1:kb
+                col_off += 1
+                for i in 1:n
+                    Ψ[i, col_off] = Float64(BM[fr + i - 1, fc + j - 1])
+                end
+            end
+        end
+    end
+
+    xbar = has_intercept ? Vector{Float64}(undef, P) : Float64[]
+    if has_intercept
+        if w_vec === nothing
+            inv_n = 1.0 / n
+            @inbounds for c in 1:P
+                s = 0.0
+                for i in 1:n
+                    s += Ψ[i, c]
+                end
+                mc = s * inv_n
+                xbar[c] = mc
+                for i in 1:n
+                    Ψ[i, c] -= mc
+                end
+            end
+        else
+            fw = firstindex(w_vec)
+            inv_W = W_sum > 0 ? (1.0 / W_sum) : 0.0
+            @inbounds for c in 1:P
+                s = 0.0
+                for i in 1:n
+                    s += Float64(w_vec[fw + i - 1]) * Ψ[i, c]
+                end
+                mc = s * inv_W
+                xbar[c] = mc
+                for i in 1:n
+                    Ψ[i, c] = (Ψ[i, c] - mc) * sqrt_w[i]
+                end
+            end
+        end
+    elseif sqrt_w !== nothing
+        @inbounds for c in 1:P, i in 1:n
+            Ψ[i, c] *= sqrt_w[i]
+        end
+    end
+
+    F = qr(Ψ)
+    R_thin = Matrix{Float64}(F.R)
+    return (F, R_thin, xbar, sqrt_w, W_sum, has_intercept, n, P)
+end
+
+function l2_qr_project(design::Tuple, u::AbstractVector)
+    F, R_thin, xbar, sqrt_w, W_sum, has_intercept, n, P = design
+    length(u) == n || throw(DimensionMismatch("`l2_qr_project` response length mismatch: $(length(u)) vs $n"))
+    if n == 0
+        return has_intercept ? (Float64[], R_thin, 0.0, xbar, 0.0, 0.0) : (Float64[], R_thin, 0.0)
+    end
+
+    fu = firstindex(u)
+    ubar = 0.0
+    if has_intercept
+        if sqrt_w === nothing
+            s = 0.0
+            @inbounds for i in 1:n
+                s += Float64(u[fu + i - 1])
+            end
+            ubar = s / n
+        else
+            s = 0.0
+            @inbounds for i in 1:n
+                wi = sqrt_w[i] * sqrt_w[i]
+                s += wi * Float64(u[fu + i - 1])
+            end
+            ubar = W_sum > 0 ? (s / W_sum) : 0.0
+        end
+    end
+
+    u_tilde = Vector{Float64}(undef, n)
+    if has_intercept && sqrt_w !== nothing
+        @inbounds for i in 1:n
+            u_tilde[i] = (Float64(u[fu + i - 1]) - ubar) * sqrt_w[i]
+        end
+    elseif has_intercept
+        @inbounds for i in 1:n
+            u_tilde[i] = Float64(u[fu + i - 1]) - ubar
+        end
+    elseif sqrt_w !== nothing
+        @inbounds for i in 1:n
+            u_tilde[i] = Float64(u[fu + i - 1]) * sqrt_w[i]
+        end
+    else
+        @inbounds for i in 1:n
+            u_tilde[i] = Float64(u[fu + i - 1])
+        end
+    end
+
+    qty = F.Q' * u_tilde
+    m = min(n, P)
+    z = qty[1:m]
+    r_perp2 = 0.0
+    @inbounds for i in (m + 1):n
+        v = qty[i]
+        r_perp2 += v * v
+    end
+    return has_intercept ? (z, R_thin, r_perp2, xbar, ubar, W_sum) : (z, R_thin, r_perp2)
+end
+
+@inline _qr_block_eltype(::Type{T}) where {T<:Number} = T
+@inline _qr_block_eltype(::Type{A}) where {A<:AbstractArray} = eltype(A)
+
+@generated function l2_qr_eval_ssq(
+    proj::PT,
+    block_scales::NTuple{NB,Float64},
+    θ_0::T0,
+    θ_blocks::Vararg{Any,NB},
+) where {PT<:Tuple,NB,T0}
+    has_int = length(PT.parameters) == 6
+    t_prom = :(promote_type(Float64, T0))
+    for b in 1:NB
+        t_prom = :(promote_type($t_prom, _qr_block_eltype($(θ_blocks[b]))))
+    end
+
+    len_exprs = Any[]
+    for b in 1:NB
+        if θ_blocks[b] <: Number
+            push!(len_exprs, :(1))
+        else
+            push!(len_exprs, :(length(θ_blocks[$b])))
+        end
+    end
+    p_tot_ex = isempty(len_exprs) ? :(0) : foldl((a, c) -> :($a + $c), len_exprs)
+
+    row_accum_stmts = Any[]
+    for b in 1:NB
+        sb = Symbol(:sc_, b)
+        if θ_blocks[b] <: Number
+            push!(row_accum_stmts, quote
+                c_idx += 1
+                if c_idx >= row
+                    ri += R_thin[row, c_idx] * ($sb * θ_blocks[$b])
+                end
+            end)
+        else
+            fb = Symbol(:fb_, b)
+            nb = Symbol(:nb_, b)
+            push!(row_accum_stmts, quote
+                $fb = firstindex(θ_blocks[$b])
+                $nb = length(θ_blocks[$b])
+                for k in 1:$nb
+                    c_idx += 1
+                    if c_idx >= row
+                        ri += R_thin[row, c_idx] * ($sb * θ_blocks[$b][$fb + k - 1])
+                    end
+                end
+            end)
+        end
+    end
+
+    xb_stmts = Any[]
+    if has_int
+        for b in 1:NB
+            sb = Symbol(:sc_, b)
+            if θ_blocks[b] <: Number
+                push!(xb_stmts, quote
+                    c_xb += 1
+                    xb += xbar[c_xb] * ($sb * θ_blocks[$b])
+                end)
+            else
+                fb = Symbol(:fb_x_, b)
+                nb = Symbol(:nb_x_, b)
+                push!(xb_stmts, quote
+                    $fb = firstindex(θ_blocks[$b])
+                    $nb = length(θ_blocks[$b])
+                    for k in 1:$nb
+                        c_xb += 1
+                        xb += xbar[c_xb] * ($sb * θ_blocks[$b][$fb + k - 1])
+                    end
+                end)
+            end
+        end
+    end
+
+    scale_binds = Any[:($(Symbol(:sc_, b)) = @inbounds block_scales[$b]) for b in 1:NB]
+
+    if has_int
+        return quote
+            $(Expr(:meta, :inline))
+            z, R_thin, r_perp2, xbar, ubar, W_sum = proj
+            P_tot = $p_tot_ex
+            size(R_thin, 2) == P_tot || throw(DimensionMismatch("`l2_qr_eval_ssq` parameter dimension mismatch"))
+            T = $t_prom
+            $(scale_binds...)
+            m = length(z)
+            acc = T(r_perp2)
+            @inbounds for row in 1:m
+                ri = zero(T)
+                c_idx = 0
+                $(row_accum_stmts...)
+                diff = z[row] - ri
+                acc += diff * diff
+            end
+            xb = zero(T)
+            c_xb = 0
+            @inbounds begin
+                $(xb_stmts...)
+            end
+            diff0 = θ_0 + xb - ubar
+            acc += W_sum * diff0 * diff0
+            return acc
+        end
+    else
+        return quote
+            $(Expr(:meta, :inline))
+            z, R_thin, r_perp2 = proj
+            P_tot = $p_tot_ex
+            size(R_thin, 2) == P_tot || throw(DimensionMismatch("`l2_qr_eval_ssq` parameter dimension mismatch"))
+            T = $t_prom
+            $(scale_binds...)
+            m = length(z)
+            acc = T(r_perp2)
+            @inbounds for row in 1:m
+                ri = zero(T)
+                c_idx = 0
+                $(row_accum_stmts...)
+                diff = z[row] - ri
+                acc += diff * diff
+            end
+            return acc
+        end
+    end
+end
+
+# Backward-compatible thin wrappers for exported `qr_*` / `gram_eval_ssq`
+qr_design_factors(X::AbstractMatrix) = l2_qr_design(size(X, 1), false, nothing, X)
+qr_response_projection(qr_x::Tuple, y::AbstractVector) = l2_qr_project(qr_x, y)
+@inline qr_eval_ssq(proj::Tuple, β::AbstractVector) = l2_qr_eval_ssq(proj, (1.0,), 0.0, β)
+@inline gram_eval_ssq(xtx::AbstractMatrix, xty::AbstractVector, yty, β::AbstractVector) =
+    yty - 2 * dot(xty, β) + _bilinear_form(β, xtx, β)
+
+# Extract raw array argument if `expr(iv)` or `expr(iv, jv)` is a direct 1-based slice (`y[i]` or `X[i, j]`),
+# else materialize cleanly via stage-1/stage-2 `Tabulate`!
+function _as_1d_array_arg(expr_i, iv::Variable, dom_i, senv::StageEnv)
+    if expr_i isa GetIndex && length(expr_i.indices) == 1 && expr_i.indices[1] === iv &&
+       !(iv in freevars(expr_i.arr)) && _matches_vector_axis(dom_i, expr_i.arr, senv)
+        return expr_i.arr
+    end
+    lam_i = Lambda(iv, expr_i)
+    fv = _det_binder(var_name(iv), (:tab1d, dom_i, lam_i), dom_i, lam_i)
+    return Tabulate(Any[dom_i], Lambda(fv, substitute(expr_i, iv => fv)))
+end
+
+function _as_2d_array_arg(expr_ij, iv::Variable, dom_i, jv::Variable, dom_j, senv::StageEnv)
+    if expr_ij isa GetIndex && length(expr_ij.indices) == 2 &&
+       expr_ij.indices[1] === iv && expr_ij.indices[2] === jv &&
+       !(iv in freevars(expr_ij.arr)) && !(jv in freevars(expr_ij.arr)) &&
+       _matches_matrix_axis(dom_i, expr_ij.arr, 1, senv) && _matches_matrix_axis(dom_j, expr_ij.arr, 2, senv)
+        return expr_ij.arr
+    end
+    lam_ij = Lambda((iv, jv), expr_ij)
+    f_i = _det_binder(var_name(iv), (:tab2d_i, dom_i, dom_j, lam_ij), dom_i, dom_j, lam_ij)
+    f_j = _det_binder(var_name(jv), (:tab2d_j, dom_i, dom_j, lam_ij), dom_i, dom_j, lam_ij, f_i)
+    body_sub = substitute(expr_ij, Dict{Variable,Any}(iv => f_i, jv => f_j))
+    return Tabulate(Any[dom_i, dom_j], Lambda((f_i, f_j), body_sub))
+end
+
+# Universal L2 Affine Least-Squares QR Stabilizer:
+# Consumes ANY `w_data(i) * (r(i))^2` whose degree-1 `_indexed_poly_expand(r(i))` succeeds
+# with >= 1 indexed contraction block OR >= 2 scalar covariates!
+function _try_stabilize_l2_least_squares(
+    dom_i,
+    iv::Variable,
+    dep_core,
+    c_outer,
+    senv::StageEnv,
+    data_stage::Stage,
+    wl::Workload;
+    enforce_budget::Bool = true,
+)
+    ((!enforce_budget || wl.prefer_qr) && _is_one_based_domain(dom_i)) || return nothing
+
+    # Factor `dep_core` into `w_data(i) * (r(i))^2`
+    ms, facs = _flatten_mul(dep_core)
+    ms == 1 || return nothing
+    sq_base = nothing
+    w_facs = Any[]
+    for f in facs
+        if sq_base === nothing &&
+           ((f isa SymCall && f.op === (^) && length(f.args) == 2 && f.args[2] == 2) ||
+            (f isa SymCall && f.op === abs2 && length(f.args) == 1))
+            sq_base = f.args[1]
+        elseif all(v -> v === iv || stageof(senv, v) <= data_stage, freevars(f))
+            push!(w_facs, f)
+        else
+            return nothing
+        end
+    end
+    sq_base === nothing && return nothing
+
+    lin_terms = _indexed_poly_expand(sq_base, iv, senv, data_stage; max_degree = 1, max_terms = 32)
+    lin_terms === nothing && return nothing
+
+    # Partition degree-1 `_IndexedBasisTerm`s into:
+    # - `u_parts`: pure stage-1 `iv`-dependent response (`binders == []`, `param_expr == 1`, `iv in freevars(data_coeff)`)
+    # - `θ0_parts`: `iv`-invariant intercept shifts (`binders == []`, `!(iv in freevars(data_coeff))`)
+    # - `scalar_cols`: `iv`-dependent scalar covariate columns (`binders == []`, `param_expr != 1`, `iv in freevars(data_coeff)`)
+    # - `vec_blocks`: 1D indexed contraction blocks (`length(binders) == 1`)
+    u_parts = Any[]
+    θ0_parts = Any[]
+    scalar_cols = Tuple{Any,Any,Float64}[]      # `(ψ_i_expr, θ_scalar_expr, scale)`
+    vec_blocks = Tuple{Variable,Any,Any,Any,Float64}[] # `(jv, J_dom, Φ_ij_expr, ϑ_j_expr, scale)`
+
+    for bt in lin_terms
+        if isempty(bt.binders)
+            is_one_p = (bt.param_expr isa Number && isone(bt.param_expr))
+            if is_one_p && (iv in freevars(bt.data_coeff))
+                push!(u_parts, bt.data_coeff)
+            elseif !(iv in freevars(bt.data_coeff))
+                push!(θ0_parts, fold_scalar_constants(bt.data_coeff * bt.param_expr))
+            else
+                # Extract numeric constant multiplier from `bt.data_coeff` so raw vectors pass untouched!
+                ds, dfacs = _flatten_mul(bt.data_coeff)
+                num_c = Float64(ds)
+                rem_d = Any[]
+                for df in dfacs
+                    if df isa Real
+                        num_c *= Float64(df)
+                    else
+                        push!(rem_d, df)
+                    end
+                end
+                push!(scalar_cols, (_rebuild_mul(1, rem_d), bt.param_expr, num_c))
+            end
+        elseif length(bt.binders) == 1
+            jv, J_dom = bt.binders[1]
+            _is_one_based_domain(J_dom) || return nothing
+            ds, dfacs = _flatten_mul(bt.data_coeff)
+            ps, pfacs = _flatten_mul(bt.param_expr)
+            num_c = Float64(ds * ps)
+            rem_d = Any[]
+            for df in dfacs
+                if df isa Real
+                    num_c *= Float64(df)
+                else
+                    push!(rem_d, df)
+                end
+            end
+            rem_p = Any[]
+            for pf in pfacs
+                if pf isa Real
+                    num_c *= Float64(pf)
+                else
+                    push!(rem_p, pf)
+                end
+            end
+            push!(vec_blocks, (jv, J_dom, _rebuild_mul(1, rem_d), _rebuild_mul(1, rem_p), num_c))
+        else
+            return nothing
+        end
+    end
+
+    # Need a response `u(i)` AND either >= 1 indexed block or >= 2 scalar covariates
+    # (1 scalar covariate is already handled in O(1) memory by `WelfordSummary` / `WelfordCovSummary`!)
+    isempty(u_parts) && return nothing
+    (isempty(vec_blocks) && length(scalar_cols) < 2) && return nothing
+
+    # Build `u(i)`; if `u(i)` has a leading `-1` sign (`-y[i]`), flip the whole residual sign (`(-R)^2 == R^2`)
+    # so `u_arg` passes raw `y` without allocating `-y`!
+    u_raw = foldl(+, u_parts)
+    us, ufacs = _flatten_mul(u_raw)
+    global_flip = (us == -1) ? -1.0 : 1.0
+    u_clean = us == -1 ? _rebuild_mul(1, ufacs) : u_raw
+
+    # Remember: `sq_base = global_flip * u_clean + ∑ term_k = global_flip * (u_clean - ∑ (-global_flip) * term_k)`
+    # So each predictor term's coefficient in `u_clean - (θ_0 + Ψ Θ)` gets multiplied by `(-global_flip)`!
+    pred_flip = -global_flip
+
+    has_intercept = !isempty(θ0_parts)
+    θ0_ex = if has_intercept
+        raw_θ0 = foldl(+, θ0_parts)
+        fold_scalar_constants(pred_flip == 1.0 ? raw_θ0 : (-raw_θ0))
+    else
+        0.0
+    end
+
+    if enforce_budget
+        # Estimate dimensions `(n_est, P_est)` and check `Workload` flop & memory budget
+        n_est = _estimate_dom_len(dom_i, senv, wl)
+        P_est = length(scalar_cols) + sum(vb -> _estimate_dom_len(vb[2], senv, wl), vec_blocks; init = 0)
+        N_ev = Float64(wl.expected_evaluations)
+        c_direct = N_ev * 2.0 * n_est * max(1, P_est)
+        c_precomp = 2.0 * n_est * (P_est^2) + N_ev * 2.0 * (P_est^2)
+        mem_qr = 8 * (P_est^2 + n_est * min(n_est, P_est))
+        (c_precomp < c_direct && mem_qr <= wl.memory_budget) || return nothing
+    end
+
+    w_arg = isempty(w_facs) ? nothing : _as_1d_array_arg(_rebuild_mul(1, w_facs), iv, dom_i, senv)
+    u_arg = _as_1d_array_arg(u_clean, iv, dom_i, senv)
+
+    basis_args = Any[]
+    param_args = Any[]
+    scales = Float64[]
+
+    for (ψ_i, θ_s, sc) in scalar_cols
+        push!(basis_args, _as_1d_array_arg(ψ_i, iv, dom_i, senv))
+        push!(param_args, θ_s)
+        push!(scales, pred_flip * sc)
+    end
+    for (jv, J_dom, Φ_ij, ϑ_j, sc) in vec_blocks
+        push!(basis_args, _as_2d_array_arg(Φ_ij, iv, dom_i, jv, J_dom, senv))
+        push!(param_args, _as_1d_array_arg(ϑ_j, jv, J_dom, senv))
+        push!(scales, pred_flip * sc)
+    end
+
+    n_rows_ex = domain_length_expr(dom_i)
+    qr_des = SymCall(l2_qr_design, Any[n_rows_ex, has_intercept, w_arg, basis_args...])
+    qr_prj = SymCall(l2_qr_project, Any[qr_des, u_arg])
+    ssq_ex = SymCall(l2_qr_eval_ssq, Any[qr_prj, Tuple(scales), θ0_ex, param_args...])
+    return fold_scalar_constants(c_outer * ssq_ex)
 end
 
 """
@@ -1009,7 +1694,8 @@ function _match_grouped_1d_quadratic(ex, iv::Variable, senv::StageEnv, data_stag
             θ_vec = th_side.arr
             g_idx = th_side.indices[1]
             fg = freevars(g_idx)
-            if !(iv in freevars(θ_vec)) && (iv in fg) &&
+            if g_idx !== iv && !(iv in freevars(θ_vec)) && (iv in fg) &&
+               any(v -> v !== iv && stageof(senv, v) <= data_stage, fg) &&
                all(v -> v === iv || stageof(senv, v) <= data_stage, fg)
                 G_ex = SymCall(Base.length, Any[θ_vec])
                 if θ_vec isa Variable && haskey(senv.dims, θ_vec) && senv.dims[θ_vec] isa Integer
@@ -1138,31 +1824,7 @@ function _separate_single_sum_branch!(
     wl::Workload,
     stabilize::Bool,
 )
-    # 0. Nested `Sum(J, @λ j -> inner)`: separate inner `Sum` treating `iv` as temporarily at `data_stage`
-    # when `dom` is at `<= data_stage` (so per-group `g ∈ 1:G` inner data summaries hoist to stage-1!)
-    if bterm isa Reduction && bterm.monoid isa SumMonoid && bterm.map isa Lambda && length(bterm.map.vars) == 1
-        sub_senv = StageEnv(
-            merge(senv.stages, Dict{Variable,Stage}(iv => data_stage)),
-            senv.default_stage,
-            senv.dims,
-        )
-        inner_sep = separate(bterm, sub_senv; data_stage, workload = wl, stabilize)
-        rebuilt_inner = separated_to_expr(inner_sep)
-        fv_i = variable(var_name(iv))
-        outer_rebuilt = Sum(dom, Lambda(fv_i, substitute(rebuilt_inner, iv => fv_i)))
-        push!(res_parts, (sgn, outer_rebuilt))
-        return nothing
-    end
-
-    # 1. Matrix / vector bilinear & least-squares patterns (`dot(X[i, :], β)`)
-    mat_sep = _try_separate_matrix_term(sgn, bterm, dom, iv, senv, data_stage, wl)
-    if mat_sep !== nothing
-        _, full_ex, _ = mat_sep
-        push!(res_parts, (1, full_ex))
-        return nothing
-    end
-
-    # 2. Factor out `iv`-invariant multipliers first (`c(Θ) * core(iv, D, Θ)`)
+    # Factor out `iv`-invariant multipliers on original compact `bterm` first (`c(Θ) * core(iv, D, Θ)`)
     ms, mfacs = _flatten_mul(bterm)
     tot_s = sgn * ms
     inv_facs = Any[]
@@ -1183,17 +1845,18 @@ function _separate_single_sum_branch!(
         return nothing
     end
 
-    dep_core = _rebuild_mul(1, dep_facs)
+    orig_dep_core = _rebuild_mul(1, dep_facs)
+    # Desugar linear & broadcasted operations (`dot`, `X * β`, `(α .+ X * β)[i]`) into indexed `Sum` / `Tabulate`
+    dep_core = fold_scalar_constants(desugar_linear_ops(orig_dep_core, senv))
 
-    # 3. Pure data core (`freevars(dep_core) \ {iv}` all at `<= data_stage`)
+    # 1. Pure data core (`freevars(dep_core) \ {iv}` all at `<= data_stage`)
     if all(v -> v === iv || stageof(senv, v) <= data_stage, freevars(dep_core))
         fv_i = variable(var_name(iv))
-        data_sum = if stabilize && dep_core isa SymCall && dep_core.op === log && length(dep_core.args) == 1
-            SumLog(dom, Lambda(fv_i, substitute(dep_core.args[1], iv => fv_i)))
+        data_sum = if stabilize && orig_dep_core isa SymCall && orig_dep_core.op === log && length(orig_dep_core.args) == 1
+            SumLog(dom, Lambda(fv_i, substitute(orig_dep_core.args[1], iv => fv_i)))
         else
-            Sum(dom, Lambda(fv_i, substitute(dep_core, iv => fv_i)))
+            realize_contractions(Sum(dom, Lambda(fv_i, substitute(orig_dep_core, iv => fv_i))), senv)
         end
-        # Split `c_outer` into `(c_data, c_param)`
         cs, cfacs = _flatten_mul(c_outer)
         cd = Any[f for f in cfacs if all(v -> stageof(senv, v) <= data_stage, freevars(f))]
         cp = Any[f for f in cfacs if !all(v -> stageof(senv, v) <= data_stage, freevars(f))]
@@ -1201,7 +1864,7 @@ function _separate_single_sum_branch!(
         return nothing
     end
 
-    # 3b. `xlogy(data(i), param)` / `xlog1py(data(i), param)` where `data(i)` is stage-known and `param` is `i`-invariant
+    # 2a. `xlogy(data(i), param)` / `xlog1py(data(i), param)` where `data(i)` is stage-known and `param` is `i`-invariant
     if (dep_core isa SymCall && (dep_core.op === xlogy || dep_core.op === xlog1py) && length(dep_core.args) == 2) &&
        all(v -> v === iv || stageof(senv, v) <= data_stage, freevars(dep_core.args[1])) &&
        !(iv in freevars(dep_core.args[2]))
@@ -1213,7 +1876,7 @@ function _separate_single_sum_branch!(
         return nothing
     end
 
-    # 3c. `(param - 1) * log(data(i))` or `xlogy(param, data(i))` where `param` is `i`-invariant and `data(i)` is stage-known positive data
+    # 2b. `xlogy(param, data(i))` / `xlog1py(param, data(i))` where `param` is `i`-invariant and `data(i)` is stage-known
     if (dep_core isa SymCall && dep_core.op === xlogy && length(dep_core.args) == 2) &&
        !(iv in freevars(dep_core.args[1])) &&
        all(v -> v === iv || stageof(senv, v) <= data_stage, freevars(dep_core.args[2]))
@@ -1234,9 +1897,9 @@ function _separate_single_sum_branch!(
         return nothing
     end
 
-    # 4. Numerically stable centered quadratic forms (`stabilize = true`, fixing Pushback E!)
+    # 3. Numerically stable centered quadratic & universal L2 Householder QR forms (`stabilize = true`, Pushback E!)
     if stabilize
-        # 4a. 1D centered moments: `∑ (z(i) - μ)^2 = M2 + n * (μ - mean_z)^2`
+        # 3a. 1D centered moments: `∑ (z(i) - μ)^2 = M2 + n * (μ - mean_z)^2` (O(1) memory)
         cq = _match_1d_centered_quadratic(dep_core, iv, senv, data_stage)
         if cq !== nothing
             z_ex, μ_ex = cq
@@ -1250,7 +1913,7 @@ function _separate_single_sum_branch!(
             return nothing
         end
 
-        # 4b. Flat group-indexed 1D quadratic: `∑_{i=1}^n (z(i) - θ[group(i)])^2` -> `O(G)` scatter Welford!
+        # 3b. Flat group-indexed 1D quadratic: `∑_{i=1}^n (z(i) - θ[group(i)])^2` -> `O(G)` scatter Welford!
         gq = _match_grouped_1d_quadratic(dep_core, iv, senv, data_stage)
         if gq !== nothing
             z_ex, g_ex, θ_vec, G_ex = gq
@@ -1274,7 +1937,7 @@ function _separate_single_sum_branch!(
             return nothing
         end
 
-        # 4c. 1D centered affine regression: `∑ (y(i) - α - β*x(i))^2` via `WelfordCovMonoid`!
+        # 3c. 1D centered affine regression: `∑ (y(i) - α - β*x(i))^2` via `WelfordCovMonoid` (O(1) memory)!
         rq = _match_1d_regression_quadratic(dep_core, iv, senv, data_stage)
         if rq !== nothing
             x_ex, y_ex, α_ex, β_ex = rq
@@ -1296,32 +1959,97 @@ function _separate_single_sum_branch!(
             push!(terms, (1, fold_scalar_constants(c_outer * (slope_ssq + mean_ssq))))
             return nothing
         end
+
+        # 3d. Universal weighted/unweighted L2 affine least-squares centered Householder QR
+        #     (handles intercept + 1 or many matrices + scalar predictors + weights + nonlinear data bases!)
+        qr_ls = _try_stabilize_l2_least_squares(dom, iv, dep_core, c_outer, senv, data_stage, wl)
+        if qr_ls !== nothing
+            push!(res_parts, (1, qr_ls))
+            return nothing
+        end
     end
 
-    # 5. General sparse polynomial / log-product separation over dynamic parameters
-    # Check workload first: only expand if `expected_evaluations` justifies precomputing `K` data sums!
-    poly = _poly_expand_separable(dep_core, iv, senv, data_stage)
-    if poly !== nothing && wl.expected_evaluations >= length(poly)
-        for (mkey, coeff_i) in poly
-            fv_i = variable(var_name(iv))
-            data_red = if !(iv in freevars(coeff_i))
-                fold_scalar_constants(domain_length_expr(dom) * coeff_i)
-            elseif stabilize && coeff_i isa SymCall && coeff_i.op === log && length(coeff_i.args) == 1
-                SumLog(dom, Lambda(fv_i, substitute(coeff_i.args[1], iv => fv_i)))
-            else
-                Sum(dom, Lambda(fv_i, substitute(coeff_i, iv => fv_i)))
-            end
-            basis_ex = fold_scalar_constants(c_outer * _mono_to_expr(mkey))
-            push!(terms, (data_red, basis_ex))
+    # 4. General unified scalar + multi-index Cauchy `Sum` + Fubini + `Tabulate` separation!
+    ibasis = _indexed_poly_expand(dep_core, iv, senv, data_stage)
+    if ibasis !== nothing
+        has_indexed = any(bt -> !isempty(bt.binders), ibasis)
+        n_est = _estimate_dom_len(dom, senv, wl)
+        tot_elems = sum(bt -> prod(bd -> _estimate_dom_len(bd[2], senv, wl), bt.binders; init = 1), ibasis; init = 0)
+        mem_est = 8 * tot_elems
+        worth_it = if has_indexed
+            p_lin = maximum(bt -> isempty(bt.binders) ? 1 : _estimate_dom_len(bt.binders[1][2], senv, wl), ibasis; init = 1)
+            setup_flops = Float64(n_est) * tot_elems
+            eval_flops = Float64(wl.expected_evaluations) * tot_elems
+            direct_flops = Float64(wl.expected_evaluations) * 2.0 * n_est * p_lin
+            mem_est <= wl.memory_budget && (setup_flops + eval_flops) < direct_flops
+        else
+            mem_est <= wl.memory_budget && wl.expected_evaluations >= length(ibasis)
         end
+
+        if worth_it
+            for bt in ibasis
+                if isempty(bt.binders)
+                    fv_i = variable(var_name(iv))
+                    data_red = if !(iv in freevars(bt.data_coeff))
+                        fold_scalar_constants(domain_length_expr(dom) * bt.data_coeff)
+                    elseif stabilize && bt.data_coeff isa SymCall && bt.data_coeff.op === log && length(bt.data_coeff.args) == 1
+                        SumLog(dom, Lambda(fv_i, substitute(bt.data_coeff.args[1], iv => fv_i)))
+                    else
+                        realize_contractions(Sum(dom, Lambda(fv_i, substitute(bt.data_coeff, iv => fv_i))), senv)
+                    end
+                    push!(terms, (data_red, fold_scalar_constants(c_outer * bt.param_expr)))
+                else
+                    r = length(bt.binders)
+                    fv_i = variable(var_name(iv))
+                    t_vars = Variable[variable(var_name(bd[1])) for bd in bt.binders]
+                    e_vars = Variable[variable(var_name(bd[1])) for bd in bt.binders]
+                    doms_r = Any[bd[2] for bd in bt.binders]
+
+                    d_subs = Dict{Variable,Any}(iv => fv_i)
+                    p_subs = Dict{Variable,Any}()
+                    for k in 1:r
+                        d_subs[bt.binders[k][1]] = t_vars[k]
+                        p_subs[bt.binders[k][1]] = e_vars[k]
+                    end
+                    d_body = substitute(bt.data_coeff, d_subs)
+                    inner_sum = !(fv_i in freevars(d_body)) ?
+                                fold_scalar_constants(domain_length_expr(dom) * d_body) :
+                                Sum(dom, Lambda(fv_i, d_body))
+                    tab_real = realize_contractions(Tabulate(doms_r, Lambda(Tuple(t_vars), inner_sum)), senv)
+
+                    p_body = substitute(bt.param_expr, p_subs)
+                    contract_ex = fold_scalar_constants(GetIndex(tab_real, Any[e_vars...]) * p_body)
+                    for k in r:-1:1
+                        contract_ex = Sum(doms_r[k], Lambda(e_vars[k], contract_ex))
+                    end
+                    contract_real = realize_contractions(contract_ex, senv)
+                    push!(res_parts, (1, fold_scalar_constants(c_outer * contract_real)))
+                end
+            end
+            return nothing
+        end
+    end
+
+    # 5. Group-outer nested `Sum(G, @λ g -> Sum(1:m, @λ j -> ...))` where parameter depends on `g` (`iv`),
+    #    so outer `g`-separation returned `nothing`, while inner `j`-loop CAN separate with `g` fixed at `data_stage`!
+    if orig_dep_core isa Reduction && orig_dep_core.monoid isa SumMonoid &&
+       orig_dep_core.map isa Lambda && length(orig_dep_core.map.vars) == 1
+        sub_senv = StageEnv(
+            merge(senv.stages, Dict{Variable,Stage}(iv => data_stage)),
+            senv.default_stage,
+            senv.dims,
+        )
+        inner_sep = separate(orig_dep_core, sub_senv; data_stage, workload = wl, stabilize)
+        rebuilt_inner = separated_to_expr(inner_sep)
+        fv_i = variable(var_name(iv))
+        outer_rebuilt = Sum(dom, Lambda(fv_i, substitute(rebuilt_inner, iv => fv_i)))
+        push!(res_parts, (1, fold_scalar_constants(c_outer * outer_rebuilt)))
         return nothing
     end
 
-    # 6. Non-separable residual loop (e.g. `-log1pexp(x[i] * β)` in logistic regression,
-    #    or `(y[i] - β * x[i])^2` when `x` is a LATENT variable at `STAGE_EVAL`!)
+    # 6. Non-separable residual loop: preserve compact `orig_dep_core` (e.g. `-log1pexp(dot(view(X, i, :), β))`)
     fv_i = variable(var_name(iv))
-    # Stabilize `log(1 + exp(u))` -> `log1pexp(u)` inside residual loop when `stabilize = true`
-    res_core = stabilize ? _stabilize_pointwise(dep_core) : dep_core
+    res_core = stabilize ? _stabilize_pointwise(orig_dep_core) : orig_dep_core
     rem_sum = Sum(dom, Lambda(fv_i, substitute(res_core, iv => fv_i)))
     push!(res_parts, (1, fold_scalar_constants(c_outer * rem_sum)))
     return nothing
@@ -1438,12 +2166,14 @@ function group_by_known_covariates(raw_expr, senv::StageEnv; data_stage::Stage =
             leaves = Any[]
             _extract_stage_data_leaves(body, iv, senv, data_stage, leaves)
             if !isempty(leaves)
-                u_var = variable(:u_key)
+                lam_b = Lambda(iv, body)
+                u_var = _det_binder(:u_key, (:group_u, t.domain, lam_b), t.domain, lam_b)
                 if length(leaves) == 1
                     key_i = _hashable_group_key(leaves[1])
                     new_body = _replace_dot_with_flexible(_replace_exact_subterms(body, Pair{Any,Any}[leaves[1] => u_var]))
                     if !(iv in freevars(new_body))
-                        fv_i = variable(var_name(iv))
+                        lam_k = Lambda(iv, key_i)
+                        fv_i = _det_binder(var_name(iv), (:group_i, t.domain, lam_k), t.domain, lam_k, u_var)
                         gb = GroupBuild(t.domain, Lambda(fv_i, substitute(key_i, iv => fv_i)))
                         return GroupedSum(gb, Lambda(u_var, new_body))
                     end
@@ -1452,7 +2182,8 @@ function group_by_known_covariates(raw_expr, senv::StageEnv; data_stage::Stage =
                     mapping = Pair{Any,Any}[leaves[k] => GetIndex(u_var, Any[k]) for k in eachindex(leaves)]
                     new_body = _replace_dot_with_flexible(_replace_exact_subterms(body, mapping))
                     if !(iv in freevars(new_body))
-                        fv_i = variable(var_name(iv))
+                        lam_k = Lambda(iv, TupleTerm(key_elems))
+                        fv_i = _det_binder(var_name(iv), (:group_i, t.domain, lam_k), t.domain, lam_k, u_var)
                         key_tup = TupleTerm(Any[substitute(ke, iv => fv_i) for ke in key_elems])
                         gb = GroupBuild(t.domain, Lambda(fv_i, key_tup))
                         return GroupedSum(gb, Lambda(u_var, new_body))

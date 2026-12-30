@@ -30,13 +30,14 @@ export freevars, substitute, symrename, beta_reduce, alphacanonicalize, alphaequ
 export AbstractMonoid, SumMonoid, ProdMonoid, MaxMonoid, MinMonoid, LogSumExpMonoid, AllTrueMonoid
 export WelfordMonoid, WelfordCovMonoid, SumLogMonoid, ProductMonoid, GuardedProductMonoid
 export Reduction, Sum, Prod, Maximum, Minimum, LogSumExp, AllTrue, SumLog, WelfordSummary, WelfordCovSummary
-export GuardedReduction, GroupedTable, GroupBuild, GroupedSum, ScatterWelfordBuild
+export GuardedReduction, GroupedTable, GroupBuild, GroupedSum, ScatterWelfordBuild, Tabulate
 export eval_scalar
 export Stage, STAGE_COMPILE, STAGE_MODEL_ARGS, STAGE_CONDITION, STAGE_BLOCK, STAGE_EVAL, STAGE_LOOP
 export StageEnv, stageof, available_variables, expr_stage, is_available_at, Workload
 export EGraphStageAnalysis, analyze_egraph_stages, eclass_available_at, extract_stage_witness, extract_workload_optimal
 export is_finite_domain, domain_length_expr, fold_scalar_constants, simplify_reductions, interchange_nested_sum
-export SeparatedTerm, separated_to_expr, separate, group_by_known_covariates
+export SeparatedTerm, separated_to_expr, separate, group_by_known_covariates, desugar_linear_ops, realize_contractions
+export l2_qr_design, l2_qr_project, l2_qr_eval_ssq
 export fuse_residual_sums, scoped_cse_and_licm, fuse_stage_bindings
 export LoopScheduleInfo, StagedPlan, local_schedule, compile_staged
 export BoundStagedCallable, StagedRunner, bind_stages!

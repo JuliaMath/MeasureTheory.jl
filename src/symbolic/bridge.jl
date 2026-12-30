@@ -9,6 +9,8 @@ using SpecialFunctions: loggamma, logbeta
 
 @inline _is_bernoulli_val(y) = y isa Real && (y == true || y == false)
 @inline _axes_compatible(dom, x) = (x isa AbstractArray || x isa Tuple) && length(dom) == length(x)
+@inline _scan_axes_compatible(dom, x) =
+    (x isa AbstractArray || x isa Tuple) && length(x) == (isempty(dom) ? 1 : 1 + length(dom))
 @inline _is_binom_support(n, k) =
     (n isa Real && isfinite(n) && isinteger(n) && n >= 0) &&
     (k isa Real && isfinite(k) && isinteger(k) && 0 <= k <= n)
@@ -80,6 +82,23 @@ function expand_dist_logdensity(d::Dist, x)
         nd === nothing && return nothing
         g_n, v_n = nd
         return (_and_guard(g_n, symge(x, 0)), Float64(MeasureTheory.logtwo) + v_n)
+    elseif c === MeasureTheory.Cauchy
+        fin_x = SymCall(MeasureTheory._isfinite_real, Any[x])
+        μ_v = get(kws, :μ, 0.0)
+        c0 = -Float64(MeasureTheory.logπ)
+        if ks == () || ks == (:μ,)
+            return (fin_x, c0 - log1p((x - μ_v)^2))
+        elseif ks == (:σ,) || ks == (:μ, :σ)
+            σ = kws[:σ]
+            return (_and_guard(symgt(σ, 0), fin_x), c0 - log(σ) - log1p(((x - μ_v) / σ)^2))
+        end
+    elseif c === MeasureTheory.Uniform
+        a_u = get(kws, :a, 0.0)
+        b_u = get(kws, :b, 1.0)
+        if issubset(ks, (:a, :b))
+            g_u = _and_guard(_and_guard(symlt(a_u, b_u), symge(x, a_u)), symle(x, b_u))
+            return (g_u, -log(b_u - a_u))
+        end
     elseif c === MeasureTheory.Gamma
         pos_x = SymCall(MeasureTheory._ispos_real, Any[x])
         if ks == ()
@@ -166,8 +185,8 @@ Recursively lower `(measure, point)` into `(support_predicate, logdensity_expr)`
 Refuses to rewrite infinite products (`is_finite_domain(I) !== true`).
 """
 function expand_measure_logdensity(raw_m, raw_x)
-    m = tosym(raw_m)
-    x = tosym(raw_x)
+    m = fold_scalar_constants(tosym(raw_m))
+    x = fold_scalar_constants(tosym(raw_x))
 
     if m isa Dist
         ed = expand_dist_logdensity(m, x)
@@ -249,6 +268,42 @@ function expand_measure_logdensity(raw_m, raw_x)
             inv_g, obs_g = _partition_loop_guards(gi, iv_g, dom)
             return (_and_guard(_and_guard(ax_ok, obs_g), inv_g), Sum(dom, Lambda(iv_v, vi)))
         end
+    elseif m isa Scan && is_finite_domain(m.index_set) === true &&
+           m.kernel isa Lambda && (length(m.kernel.vars) == 1 || length(m.kernel.vars) == 2)
+        dom = m.index_set
+        g_init, v_init = expand_measure_logdensity(m.init, GetIndex(x, Any[1]))
+        iv_g = variable(:t)
+        iv_v = variable(:t)
+        d_g = if length(m.kernel.vars) == 2
+            substitute(
+                m.kernel.body,
+                Dict{Variable,Any}(
+                    m.kernel.vars[1] => iv_g,
+                    m.kernel.vars[2] => GetIndex(x, Any[iv_g - 1]),
+                ),
+            )
+        else
+            substitute(m.kernel.body, m.kernel.vars[1] => GetIndex(x, Any[iv_g - 1]))
+        end
+        d_v = if length(m.kernel.vars) == 2
+            substitute(
+                m.kernel.body,
+                Dict{Variable,Any}(
+                    m.kernel.vars[1] => iv_v,
+                    m.kernel.vars[2] => GetIndex(x, Any[iv_v - 1]),
+                ),
+            )
+        else
+            substitute(m.kernel.body, m.kernel.vars[1] => GetIndex(x, Any[iv_v - 1]))
+        end
+        gi, _ = expand_measure_logdensity(d_g, GetIndex(x, Any[iv_g]))
+        _, vi = expand_measure_logdensity(d_v, GetIndex(x, Any[iv_v]))
+        ax_ok = SymCall(_scan_axes_compatible, Any[dom, x])
+        inv_g, obs_g = _partition_loop_guards(gi, iv_g, dom)
+        return (
+            _and_guard(_and_guard(_and_guard(ax_ok, g_init), obs_g), inv_g),
+            v_init + Sum(dom, Lambda(iv_v, vi)),
+        )
     end
 
     return (true, LogDensity(m, x))

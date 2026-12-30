@@ -9,7 +9,7 @@ using MeasureTheory.SymbolicCodegen:
     Lambda, @λ, Apply, LetTerm, SymCall, GetIndex, TupleTerm, IfTerm,
     symeq, symgt, symge, symle, freevars, substitute, beta_reduce, alphacanonicalize, alphaequiv,
     Sum, Prod, Maximum, Minimum, LogSumExp, AllTrue, SumLog, WelfordSummary, WelfordCovSummary,
-    Reduction, GuardedReduction, GroupedSum,
+    Reduction, GuardedReduction, GroupedSum, Tabulate,
     Stage, STAGE_COMPILE, STAGE_MODEL_ARGS, STAGE_CONDITION, STAGE_BLOCK, STAGE_EVAL,
     StageEnv, stageof, Workload,
     analyze_egraph_stages, eclass_available_at, extract_stage_witness,
@@ -242,5 +242,148 @@ using Random
                 @test eval_scalar(g_gt, env_ab) === all(x -> (x * b_val) > 0, arr)
             end
         end
+    end
+
+    @testset "6. General Tabulate + Cauchy Sum + Fubini + Universal L2 Centered QR (nonlinear bases, weights, multi-matrix)" begin
+        rng = Random.Xoshiro(1234)
+        N, P, Q = 300, 3, 2
+        # Large 1e7 offsets to test numerical stability of centered Householder QR vs raw Gram!
+        X_mat = 1.0e7 .+ randn(rng, N, P)
+        Z_mat = -5.0e6 .+ randn(rng, N, Q)
+        t_vec = rand(rng, N)
+        ω_vec = [1.5, 3.0, 4.5]
+        w_vec = 0.5 .+ rand(rng, N)
+
+        α_true = 10.0
+        β_true = [0.4, -0.7, 1.1]
+        γ_true = [-0.3, 0.8]
+        y_vec = [
+            α_true + dot(@view(X_mat[i, :]), β_true) + dot(@view(Z_mat[i, :]), γ_true) + 0.2 * randn(rng)
+            for i in 1:N
+        ]
+
+        n_v, p_v, q_v = variable(:n), variable(:p), variable(:q)
+        X_v, Z_v, y_v, w_v, t_v, ω_v = variable(:X), variable(:Z), variable(:y), variable(:w), variable(:t), variable(:ω)
+        α_v, β_v, γ_v = variable(:α), variable(:β), variable(:γ)
+
+        senv = StageEnv(
+            model_args = [n_v, p_v, q_v, X_v, Z_v, w_v, t_v, ω_v],
+            conditioned = [y_v],
+            eval_vars = [α_v, β_v, γ_v],
+            dims = Dict{Variable,Any}(
+                n_v => N, p_v => P, q_v => Q,
+                X_v => (N, P), Z_v => (N, Q), w_v => N, t_v => N, ω_v => P, y_v => N,
+                β_v => P, γ_v => Q,
+            ),
+        )
+
+        # 6a. Weighted multi-matrix + intercept sum of squares using explicit inner `Sum`s (no `dot` needed!)
+        wls_expr = Sum(
+            1:n_v,
+            (@λ i -> w_v[i] * (
+                y_v[i] - α_v -
+                Sum(1:p_v, @λ j -> X_v[i, j] * β_v[j]) -
+                Sum(1:q_v, @λ l -> Z_v[i, l] * γ_v[l])
+            )^2),
+        )
+        plan_qr = compile_staged(wls_expr, senv)
+        @test count(s -> s.stage == STAGE_EVAL, plan_qr.schedules) == 0
+
+        b_qr = bind_stages!(
+            StagedRunner(plan_qr);
+            n = N, p = P, q = Q, X = X_mat, Z = Z_mat, w = w_vec, y = y_vec,
+        )
+        α_q = 9.8
+        β_q = [0.400001, -0.699999, 1.100002]
+        γ_q = [-0.300001, 0.799998]
+        val_qr = b_qr(; α = α_q, β = β_q, γ = γ_q)
+        val_big = Float64(sum(1:N) do i
+            ri = BigFloat(y_vec[i]) - BigFloat(α_q) -
+                 sum(j -> BigFloat(X_mat[i, j]) * BigFloat(β_q[j]), 1:P) -
+                 sum(l -> BigFloat(Z_mat[i, l]) * BigFloat(γ_q[l]), 1:Q)
+            BigFloat(w_vec[i]) * ri * ri
+        end)
+        @test isapprox(val_qr, val_big; rtol = 1e-6)
+
+        # 6b. Nonlinear data basis `Sum(1:p, j -> sin(ω[j] * t[i]) * cos(β[j]))` (both `prefer_qr = true` and `prefer_qr = false`!)
+        y_trig = [sum(j -> sin(ω_vec[j] * t_vec[i]) * cos(β_true[j]), 1:P) + 0.1 * randn(rng) for i in 1:N]
+        trig_expr = Sum(
+            1:n_v,
+            (@λ i -> (y_v[i] - Sum(1:p_v, @λ j -> SymCall(sin, Any[ω_v[j] * t_v[i]]) * SymCall(cos, Any[β_v[j]])))^2),
+        )
+        for pref_qr in (true, false)
+            pl = compile_staged(trig_expr, senv; workload = Workload(prefer_qr = pref_qr))
+            # Observation loop `1:N` is completely eliminated at `STAGE_EVAL`!
+            @test !any(s -> s.stage == STAGE_EVAL && s.domain == (1:N), pl.schedules)
+            bt = bind_stages!(StagedRunner(pl); n = N, p = P, t = t_vec, ω = ω_vec, y = y_trig)
+            ref_trig = sum(i -> (y_trig[i] - sum(j -> sin(ω_vec[j] * t_vec[i]) * cos(β_q[j]), 1:P))^2, 1:N)
+            @test isapprox(bt(; β = β_q), ref_trig; rtol = 1e-11)
+        end
+    end
+
+    @testset "7. Direct Metatheory v3 @theory equality saturation & e-class coexistence" begin
+        using MeasureTheory.SymbolicCodegen:
+            SCALAR_ALGEBRA_THEORY, LINEAR_OP_THEORY, make_linear_op_theory,
+            REDUCTION_THEORY, FUBINI_THEORY, make_contraction_theory,
+            make_stabilization_theory, assemble_codegen_theory,
+            gram_xtx, gram_xty, gram_yty, l2_qr_eval_ssq, symview
+        using MeasureTheory.SymbolicCodegen.Metatheory: saturate!, in_same_class, SaturationParams
+
+        n_v, X_v, y_v, β_v = variable(:n), variable(:X), variable(:y), variable(:β)
+        senv = StageEnv(
+            model_args = [n_v, X_v],
+            conditioned = [y_v],
+            eval_vars = [β_v],
+            dims = Dict{Variable,Any}(n_v => 200, X_v => (200, 4), y_v => 200, β_v => 4),
+        )
+
+        # 7a. `dot` + Fubini + Hoisting + Contraction saturate cleanly (`:saturated`, zero binder churn!)
+        #     and place `∑_{i=1}^n y_i ⟨X_{i,·}, β⟩` and `⟨X'y, β⟩` in the EXACT SAME e-class!
+        lin_term = Sum(1:n_v, @λ i -> y_v[i] * dot(symview(X_v, i, :), β_v))
+        g_lin = EGraph{SymTerm}(lin_term)
+        th_lin = assemble_codegen_theory(
+            senv;
+            theories = (:scalar_algebra, :linear_ops, :reductions, :fubini, :contractions),
+            stabilize = false,
+        )
+        rep_lin = saturate!(g_lin, th_lin, SaturationParams(timeout = 16, eclasslimit = 2000, enodelimit = 8000, timer = false))
+        rebuild!(g_lin)
+        @test rep_lin.reason === :saturated
+        id_xty_dot = addexpr!(g_lin, dot(SymCall(gram_xty, Any[X_v, y_v]), β_v))
+        id_xty_dot_comm = addexpr!(g_lin, dot(β_v, SymCall(gram_xty, Any[X_v, y_v])))
+        rebuild!(g_lin)
+        @test in_same_class(g_lin, g_lin.root, id_xty_dot) || in_same_class(g_lin, g_lin.root, id_xty_dot_comm)
+
+        # 7b. Broadcast `(X * β)[i]`, `dot(view(X, i, :), β)`, Gram sufficient stats, and Householder QR
+        #     ALL coexist in the same saturated e-graph and extract according to `Workload`!
+        iv = variable(:i)
+        bcast_i = GetIndex(SymCall(Base.Broadcast.materialize, Any[SymCall(Base.Broadcast.broadcasted, Any[+, 1.5, X_v * β_v])]), Any[iv])
+        g_bc = EGraph{SymTerm}(bcast_i)
+        rep_bc = saturate!(g_bc, vcat(SCALAR_ALGEBRA_THEORY, make_linear_op_theory(senv)), SaturationParams(timeout = 8, timer = false))
+        rebuild!(g_bc)
+        @test rep_bc.reason === :saturated
+        desug_bc = SC.desugar_linear_ops(bcast_i, senv)
+        @test desug_bc isa SymCall && desug_bc.op === (+) && any(a -> a isa Reduction, desug_bc.args)
+
+        # 7c. Multi-representation OLS e-graph: Direct `O(np)` loop, Gram `X'X`, and QR `l2_qr_eval_ssq`
+        #     coexist in `g_ols.root` so three different `Workload`s extract all three distinct plans
+        #     from the EXACT SAME saturated e-graph!
+        ols_term = Sum(1:n_v, @λ i -> (y_v[i] - dot(symview(X_v, i, :), β_v))^2)
+        g_ols = EGraph{SymTerm}(ols_term)
+        rep_ols = saturate!(g_ols, assemble_codegen_theory(senv), SaturationParams(timeout = 16, eclasslimit = 2000, enodelimit = 8000, timer = false))
+        rebuild!(g_ols)
+        @test rep_ols.reason === :saturated
+
+        wl_qr = Workload(expected_evaluations = 1000, prefer_qr = true)
+        wl_gram = Workload(expected_evaluations = 1000, prefer_qr = false)
+        wl_direct = Workload(expected_evaluations = 1, memory_budget = 32)
+
+        ex_qr = SC.extract_workload_optimal(analyze_egraph_stages(g_ols, senv, wl_qr), wl_qr, g_ols.root)
+        ex_gram = SC.extract_workload_optimal(analyze_egraph_stages(g_ols, senv, wl_gram), wl_gram, g_ols.root)
+        ex_direct = SC.extract_workload_optimal(analyze_egraph_stages(g_ols, senv, wl_direct), wl_direct, g_ols.root)
+
+        @test ex_qr isa SymCall && ex_qr.op === l2_qr_eval_ssq
+        @test !(ex_gram isa SymCall && ex_gram.op === l2_qr_eval_ssq) && !(ex_gram isa Reduction)
+        @test ex_direct isa Reduction
     end
 end
