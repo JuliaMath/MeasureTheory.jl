@@ -208,6 +208,76 @@ asparams(::Type{<:StudentT}, ::StaticSymbol{:μ}) = asℝ
 asparams(::Type{<:StudentT}, ::StaticSymbol{:σ}) = asℝ₊
 asparams(::Type{<:StudentT}, ::StaticSymbol{:λ}) = asℝ₊
 
+asparams(::Type{<:Logistic}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:Logistic}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Logistic}, ::StaticSymbol{:λ}) = asℝ₊
+
+asparams(::Type{<:LogNormal}, ::StaticSymbol{:μ}) = asℝ₊
+asparams(::Type{<:LogNormal}, ::StaticSymbol{:ϕ}) = asℝ₊
+asparams(::Type{<:LogNormal}, ::StaticSymbol{:μ_log}) = asℝ
+asparams(::Type{<:LogNormal}, ::StaticSymbol{:σ_log}) = asℝ₊
+asparams(::Type{<:LogNormal}, ::StaticSymbol{:λ_log}) = asℝ₊
+asparams(::Type{<:LogNormal}, ::StaticSymbol{:σ²_log}) = asℝ₊
+asparams(::Type{<:LogNormal}, ::StaticSymbol{:τ_log}) = asℝ₊
+asparams(::Type{<:LogNormal}, ::StaticSymbol{:logσ_log}) = asℝ
+
+asparams(::Type{<:LogitNormal}, ::StaticSymbol{:μ_logit}) = asℝ
+asparams(::Type{<:LogitNormal}, ::StaticSymbol{:σ_logit}) = asℝ₊
+asparams(::Type{<:LogitNormal}, ::StaticSymbol{:λ_logit}) = asℝ₊
+asparams(::Type{<:LogitNormal}, ::StaticSymbol{:σ²_logit}) = asℝ₊
+asparams(::Type{<:LogitNormal}, ::StaticSymbol{:τ_logit}) = asℝ₊
+asparams(::Type{<:LogitNormal}, ::StaticSymbol{:logσ_logit}) = asℝ
+
+asparams(::Type{<:Weibull}, ::StaticSymbol{:k}) = asℝ₊
+asparams(::Type{<:Weibull}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Weibull}, ::StaticSymbol{:λ}) = asℝ₊
+asparams(::Type{<:Weibull}, ::StaticSymbol{:logσ}) = asℝ
+asparams(::Type{<:Weibull}, ::StaticSymbol{:logλ}) = asℝ
+
+asparams(::Type{<:ChiSq}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(::Type{<:InvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(::Type{<:Chi}, ::StaticSymbol{:ν}) = asℝ₊
+
+asparams(::Type{<:InverseGaussian}, ::StaticSymbol{:μ}) = asℝ₊
+asparams(::Type{<:InverseGaussian}, ::StaticSymbol{:λ}) = asℝ₊
+asparams(::Type{<:InverseGaussian}, ::StaticSymbol{:ϕ}) = asℝ₊
+
+asparams(::Type{<:Pareto}, ::StaticSymbol{:k}) = asℝ₊
+asparams(::Type{<:Pareto}, ::StaticSymbol{:a}) = asℝ₊
+asparams(::Type{<:Lomax}, ::StaticSymbol{:k}) = asℝ₊
+asparams(::Type{<:Lomax}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Lomax}, ::StaticSymbol{:λ}) = asℝ₊
+
+asparams(::Type{<:SkewNormal}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:SkewNormal}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:SkewNormal}, ::StaticSymbol{:λ}) = asℝ₊
+asparams(::Type{<:SkewNormal}, ::StaticSymbol{:α}) = asℝ
+
+asparams(::Type{<:Kumaraswamy}, ::StaticSymbol{:α}) = asℝ₊
+asparams(::Type{<:Kumaraswamy}, ::StaticSymbol{:β}) = asℝ₊
+
+asparams(::Type{<:LogLogistic}, ::StaticSymbol{:k}) = asℝ₊
+asparams(::Type{<:LogLogistic}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:LogLogistic}, ::StaticSymbol{:λ}) = asℝ₊
+
+asparams(::Type{<:Rayleigh}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Rayleigh}, ::StaticSymbol{:λ}) = asℝ₊
+
+asparams(::Type{<:Frechet}, ::StaticSymbol{:k}) = asℝ₊
+asparams(::Type{<:Frechet}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:Frechet}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:Frechet}, ::StaticSymbol{:λ}) = asℝ₊
+
+asparams(::Type{<:VonMises}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:VonMises}, ::StaticSymbol{:κ}) = asℝ₊
+
+asparams(d::TriangularDist, ::StaticSymbol{:c}) = as(Real, d.a, d.b)
+
+asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:λ}) = asℝ₊
+asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:β}) = asℝ₊
+
 function as(d::PowerMeasure)
     as(Array, as(d.parent), length.(d.axes)...)
 end
@@ -253,8 +323,32 @@ as(::Exponential) = asℝ₊
 as(::Gamma) = asℝ₊
 as(::Gumbel) = asℝ
 as(::InverseGamma) = asℝ₊
-# as(::InverseGaussian) = asℝ₊
+as(::InverseGaussian) = asℝ₊
 as(::Laplace) = asℝ
+as(::Logistic) = asℝ
+as(::LogNormal) = asℝ₊
+as(::LogitNormal) = as𝕀
+as(::Weibull) = asℝ₊
+as(::ChiSq) = asℝ₊
+as(::InvChiSq) = asℝ₊
+as(::Chi) = asℝ₊
+as(::Pareto{()}) = as(Real, 1.0, Inf)
+as(::Pareto{(:k,)}) = as(Real, 1.0, Inf)
+as(d::Pareto{(:k, :a)}) = as(Real, d.a, Inf)
+as(::Lomax) = asℝ₊
+as(::SkewNormal) = asℝ
+as(::Kumaraswamy) = as𝕀
+as(::LogLogistic) = asℝ₊
+as(::Rayleigh) = asℝ₊
+as(::Frechet) = asℝ₊
+as(d::Frechet{(:k, :μ, :σ)}) = as(Real, d.μ, Inf)
+as(::VonMises{()}) = as(Real, -π, π)
+as(::VonMises{(:κ,)}) = as(Real, -π, π)
+as(d::VonMises{(:μ, :κ)}) = as(Real, d.μ - π, d.μ + π)
+as(::Arcsine{()}) = as𝕀
+as(d::Arcsine{(:a, :b)}) = as(Real, d.a, d.b)
+as(d::TriangularDist) = as(Real, d.a, d.b)
+as(::GeneralizedNormal) = asℝ
 as(::ScaleFree) = asℝ₊
 as(::ScaledInvChiSq) = asℝ₊
 as(::NormalInvChiSq) = as((μ = asℝ, σ = asℝ₊))

@@ -168,4 +168,12 @@ end
 
 @inline MeasureTheory._probit_log1mp(z::Dual) = MeasureTheory._probit_logp(-z)
 
+@inline function MeasureTheory._besselix_order(ν::Real, z::Dual{TAG}) where {TAG}
+    val = ForwardDiff.value(z)
+    b0 = MeasureTheory._besselix_order(ν, val)
+    bm = MeasureTheory._besselix_order(abs(ν - 1), val)
+    bp = MeasureTheory._besselix_order(ν + 1, val)
+    deriv = (bm + bp) / 2 - b0
+    return Dual{TAG}(b0, ForwardDiff.partials(z) * deriv)
+end
 end # module MeasureTheoryForwardDiffExt
