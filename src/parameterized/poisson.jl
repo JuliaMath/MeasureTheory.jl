@@ -64,7 +64,22 @@ Statistics.std(d::Poisson{(:logλ,)}) = exp(d.logλ / 2)
 
 convolve(μ::Poisson, ν::Poisson) = Poisson(mean(μ) + mean(ν))
 
-MeasureBase.smf(d::Poisson, x) = Dists.cdf(distproxy(d), x)
+function MeasureBase.smf(d::Poisson, x)
+    λ = mean(d)
+    if _is_ad_dual(λ) || _is_ad_dual(x)
+        T = float(promote_type(typeof(λ), typeof(x)))
+        isnan(x) && return convert(T, NaN)
+        x < zero(x) && return zero(T)
+        isinf(x) && return one(T)
+        kmax = trunc(Int, floor(x))
+        acc = zero(T)
+        for k in 0:kmax
+            acc += exp(DensityInterface.logdensityof(d, k))
+        end
+        return clamp(acc, zero(T), one(T))
+    end
+    return Dists.cdf(distproxy(d), x)
+end
 
 function MeasureBase.invsmf(d::Poisson, p::Real)
     isnan(p) && return NaN

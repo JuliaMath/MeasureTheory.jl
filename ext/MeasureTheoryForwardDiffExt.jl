@@ -6,6 +6,7 @@ using MeasureTheory: MeasureTheory, Normal
 
 @inline MeasureTheory._is_ad_dual(::Dual) = true
 @inline MeasureTheory._is_ad_dual_type(::Type{<:Dual}) = true
+@inline MeasureTheory._primal_iszero(d::Dual) = MeasureTheory._primal_iszero(ForwardDiff.value(d))
 
 @inline _all_zero_partials(::Real) = true
 @inline _all_zero_partials(d::Dual) =
