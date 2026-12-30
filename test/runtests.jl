@@ -1464,4 +1464,121 @@ end
     @test all(isnan, transport_to(MeasureBase.StdLogistic()^1, LKJCholesky(2, 1.0))(bad_U))
 end
 
+@testset "For batching, type inference, and zero-allocation semantics (#275)" begin
+    alloc1(f::F, a) where {F} = (f(a); @allocated f(a))
+    alloc2(f::F, a, b) where {F} = (f(a, b); @allocated f(a, b))
+
+    sigmas = [1.0, 2.0, 3.0, 4.0]
+    mkfor(s) = For(j -> Normal(0.0, s[j]), eachindex(s))
+    d1 = @inferred mkfor(sigmas)
+    @test alloc1(mkfor, sigmas) == 0
+    @test @inferred(basemeasure(d1)) isa For
+    @test @inferred(rootmeasure(d1)) == MeasureBase.LebesgueBase()^4
+
+    x1 = [0.2, -0.5, 1.1, -0.3]
+    ℓ1 = @inferred logdensityof(d1, x1)
+    @test ℓ1 ≈ sum(j -> logdensityof(Normal(0.0, sigmas[j]), x1[j]), 1:4)
+    @test alloc2(logdensityof, d1, x1) == 0
+
+    # Type constructor callable, empty tuple guard, & Generator concrete element inference
+    mus = [0.5, -1.5, 2.0]
+    sigs = [1.2, 0.8, 2.5]
+    d_type = @inferred For(Normal, mus, sigs)
+    @test d_type isa For{Normal{(:μ, :σ),Tuple{Float64,Float64}},Type{Normal}}
+    @test_throws DimensionMismatch For(Normal, [1.0, 2.0], [1.0, 2.0, 3.0])
+    @test_throws ArgumentError For(identity, ())
+
+    fg = @inferred For(i -> Normal(σ = i), (j^2 for j in 1:3))
+    @test fg isa For{Normal{(:σ,),Tuple{Int}}}
+    xg = [0.1, -0.2, 0.3]
+    @test isfinite(logdensity_def(fg, xg))
+    @test logdensity_rel(fg, For(i -> Normal(σ = 2 * i), (j^2 for j in 1:3)), xg) ≈
+          logdensityof(fg, xg) - logdensityof(For(i -> Normal(σ = 2 * i), (j^2 for j in 1:3)), xg)
+    @test_throws ArgumentError logdensityof(fg, [0.1])
+    @test_throws ArgumentError logdensity_def(fg, [0.1])
+    @test_throws ArgumentError insupportof(fg, [0.1])
+
+    fg_dirac = For(i -> Dirac(0.1 * i), (j for j in 1:2))
+    @test insupportof(fg_dirac, rand(MeasureBase.GenContext{Float32}(), fg_dirac))
+
+    fg_comp = @inferred For(xs -> MvNormal(μ = xs), ((first ∘ (v -> ([float(v), 0.0],)))(j) for j in 1:2))
+    @test fg_comp isa For{<:MvNormal}
+
+    # O(1) basemeasure collapses preserved
+    d_c5 = For(_ -> Cauchy(), 1:5)
+    @test MeasureBase.basemeasure_depth(d_c5) === MeasureBase.static(2)
+    @test rootmeasure(d_c5) == MeasureBase.LebesgueBase()^5
+    d_hn4 = For(j -> HalfNormal(float(j)), 1:4)
+    @test rootmeasure(d_hn4) == MeasureBase.LebesgueBase()^4
+
+    # Static fast_dof inference without touching marginals
+    @test getdof(d1) == 4 && MeasureBase.fast_dof(d1) == 4
+    d_dirac = For(j -> MeasureBase.Dirac(float(j)), 1:5)
+    @test getdof(d_dirac) == 0 && MeasureBase.fast_dof(d_dirac) == 0
+    d_pois = For(j -> Poisson(float(j)), 1:5)
+    @test getdof(d_pois) isa MeasureBase.NoDOF && MeasureBase.fast_dof(d_pois) isa MeasureBase.NoDOF
+    d_nic_for = For(j -> NormalInvChiSq(0.0, 1.0, 1.0, float(j + 1)), 1:3)
+    @test getdof(d_nic_for) == 6 && MeasureBase.fast_dof(d_nic_for) == 6
+
+    # 1D, 2D, and array-variate For batched densities, sampling, transports, and stream *_with_rest hooks
+    d2d = @inferred For((i, j) -> Normal(float(i - j), 0.5 * j), 2, 3)
+    test_interface(d1)
+    test_interface(d2d)
+    test_transport(d1, Normal()^4)
+    test_transport(d2d, Normal()^(2, 3))
+    @test_throws ArgumentError logdensity_def(d2d, randn(6))
+
+    d_mv_for = For(j -> MvNormal(μ = [float(j), -float(j)]), 1:3)
+    d_mv_for2 = For(j -> MvNormal(μ = [0.0, float(j)]), 1:3)
+    test_transport(d_mv_for, Normal()^6)
+    X_flat_mv = randn(2, 3)
+    @test logdensity_def(d_mv_for, X_flat_mv) ≈
+          sum(j -> logdensity_def(MvNormal(μ = [float(j), -float(j)]), X_flat_mv[:, j]), 1:3)
+    @test logdensity_rel(d_mv_for, d_mv_for2, X_flat_mv) ≈
+          logdensityof(d_mv_for, X_flat_mv) - logdensityof(d_mv_for2, X_flat_mv)
+    d_empty_mv = For(j -> MvNormal(μ = [float(j), 0.0]), 1:0)
+    @test logdensity_def(d_empty_mv, rand(d_empty_mv)) == 0.0
+
+    X_batch = randn(2, 3, 5)
+    @test logdensities(d2d, X_batch) ≈ [logdensityof(d2d, X_batch[:, :, k]) for k in 1:5]
+    @test MeasureBase.batched_logdensity_def(d2d, X_batch) ≈
+          [logdensity_def(d2d, X_batch[:, :, k]) for k in 1:5]
+
+    B32 = MeasureBase.batched_rand_impl(MeasureBase.GenContext{Float32}(), d2d, (4,))
+    @test size(B32) == (2, 3, 4) && eltype(B32) === Float32
+
+    Z_std = randn(6, 4)
+    Y_from = MeasureBase.batched_transport_from_std(MeasureBase.StdNormal, d2d, Z_std)
+    @test size(Y_from) == (2, 3, 4)
+    @test MeasureBase.batched_transport_to_std(MeasureBase.StdNormal, d2d, Y_from) ≈ Z_std
+
+    stream_in = vcat(vec(x1), [9.0, 8.0])
+    ℓ_s, a_s, rest_s = MeasureBase.logdensityof_with_rest(d1, stream_in)
+    @test ℓ_s ≈ ℓ1 && a_s == x1 && rest_s == [9.0, 8.0]
+    z_s, a_ts, rest_ts = MeasureBase.transport_to_std_with_rest(MeasureBase.StdNormal, d1, stream_in)
+    @test rest_ts == [9.0, 8.0] && a_ts == x1
+    y_back, z_rest = MeasureBase.transport_from_std_with_rest(MeasureBase.StdNormal, d1, vcat(z_s, [7.0]))
+    @test y_back ≈ x1 && z_rest == [7.0]
+
+    Z_streams = randn(10, 3)
+    Y_sr, Z_sr_rest = MeasureBase.batched_transport_from_std_with_rest(MeasureBase.StdNormal, d1, Z_streams, (2,))
+    @test size(Y_sr) == (4, 2, 3) && size(Z_sr_rest) == (2, 3)
+    Z_back, X_sr_rest = MeasureBase.batched_transport_to_std_with_rest(
+        MeasureBase.StdNormal,
+        d1,
+        vcat(reshape(Y_sr, 8, 3), Z_sr_rest),
+        (2,),
+    )
+    @test Z_back ≈ Z_streams[1:8, :] && X_sr_rest ≈ Z_sr_rest
+
+    # Argument checking & Adapt
+    @test_throws ArgumentError MeasureBase.checked_arg(d1, [1.0, 2.0])
+    @test_throws ArgumentError insupportof(d1, [1.0, 2.0])
+
+    d_f64_idx = For(x -> Normal(x, 1.0f0), [1.0, 2.0, 3.0])
+    d_f32_idx = MeasureBase.Adapt.adapt(Array{Float32}, d_f64_idx)
+    @test d_f32_idx isa For{Normal{(:μ, :σ),Tuple{Float32,Float32}}}
+    @test eltype(only(d_f32_idx.inds)) === Float32
+end
+
 include("supposition.jl")
