@@ -390,7 +390,9 @@ function _hoist_stage_subtrees!(
 )
     t isa SymTerm && TI.isexpr(t) || return t
     st = expr_stage(t, work_senv)
-    if st == target_stage && !(t isa TupleTerm || t isa NamedTupleTerm)
+    # A `Lambda` is not a summary: hoisting one precomputes nothing and hides its body from
+    # code generation.
+    if st == target_stage && !(t isa TupleTerm || t isa NamedTupleTerm || t isa Lambda)
         if haskey(seen, t)
             return seen[t]
         end
@@ -445,6 +447,17 @@ function _hoist_stage_subtrees!(
     return construct_term(op, new_args)
 end
 
+# `_hoist_stage_subtrees!` never hoists out of a conditional branch, but a subterm already
+# hoisted from elsewhere is computed unconditionally, so branches should reuse it. Without
+# this, `1:n` in a branch and its hoisted `_ma1` in the condition look like different
+# domains, and the same reduction over them is computed twice.
+function _reuse_hoisted(t, seen::Dict{Any,Variable})
+    (isempty(seen) || !(t isa SymTerm && TI.isexpr(t))) && return t
+    haskey(seen, t) && return seen[t]
+    t isa Lambda && return Lambda(t.vars, _reuse_hoisted(t.body, seen))
+    return construct_term(TI.operation(t), Any[_reuse_hoisted(a, seen) for a in TI.arguments(t)])
+end
+
 # Collect unconditional nested `Reduction` / `ScatterWelfordBuild` / `GroupBuild` nodes
 # (never descending into `IfTerm` branches or `Lambda` bodies!) so each stage evaluates
 # shared summaries like `WelfordSummary` / `WelfordCovSummary` ONCE and `fuse_stage_bindings`
@@ -493,12 +506,31 @@ function _lift_stage_reductions(bindings::Vector{Pair{Variable,Any}}, prefix::Sy
     append!(updated, lifted)
     for (v, rhs) in bindings
         if rhs isa Reduction || rhs isa ScatterWelfordBuild || rhs isa GroupBuild || rhs isa Tabulate
-            push!(updated, v => rhs)
+            # Only strictly inside: `rhs` may itself be one of the shared reductions.
+            args = Any[_replace_exact_subterms(a, rep_pairs) for a in TI.arguments(rhs)]
+            push!(updated, v => construct_term(TI.operation(rhs), args))
         else
             push!(updated, v => _replace_exact_subterms(rhs, rep_pairs))
         end
     end
     return updated
+end
+
+# Reorder so that each binding follows the ones it reads, otherwise keeping the given order.
+function _dependency_order(bindings::Vector{Pair{Variable,Any}})
+    index = Dict{Variable,Int}(v => k for (k, (v, _)) in enumerate(bindings))
+    out = Pair{Variable,Any}[]
+    visited = falses(length(bindings))
+    function visit(k)
+        visited[k] && return
+        visited[k] = true
+        deps = Int[index[v] for v in freevars(bindings[k].second) if haskey(index, v)]
+        foreach(visit, sort!(deps))
+        push!(out, bindings[k])
+        return
+    end
+    foreach(visit, eachindex(bindings))
+    return out
 end
 
 """
@@ -517,7 +549,7 @@ function fuse_stage_bindings(
     stage_guards::Vector{Any},
     prefix::Symbol,
 )
-    bindings = _lift_stage_reductions(raw_bindings, prefix)
+    bindings = _dependency_order(_lift_stage_reductions(raw_bindings, prefix))
     # Partition `stage_guards` into `AllTrue(dom, λ)` loop guards vs scalar guards
     dom_guards = Dict{Any,Vector{Lambda}}()
     scalar_guards = Any[]
@@ -682,6 +714,37 @@ function _collect_schedule_info!(out::Vector{LoopScheduleInfo}, t, st::Stage; un
 end
 
 """
+    UnsupportedEmission(node_type)
+
+Thrown when a term contains a node that has no Julia `Expr` form.
+"""
+struct UnsupportedEmission <: Exception
+    node_type::Type
+end
+Base.showerror(io::IO, e::UnsupportedEmission) =
+    print(io, "Cannot emit Julia Expr for symbolic node ", e.node_type)
+
+"""
+    StageKernel
+
+A stage's bindings compiled to one Julia function `f(inputs...) -> outputs`, so that
+preparing data runs as native loops.
+"""
+struct StageKernel
+    inputs::Vector{Variable}
+    outputs::Vector{Variable}
+    f::Any
+end
+
+# Compiled on first use and shared by every runner of the plan. `nothing` means not compiled
+# yet; a stage that cannot be emitted holds its `UnsupportedEmission` and is interpreted.
+mutable struct StageKernels
+    model_args::Union{Nothing,StageKernel,UnsupportedEmission}
+    condition::Union{Nothing,StageKernel,UnsupportedEmission}
+end
+StageKernels() = StageKernels(nothing, nothing)
+
+"""
     StagedPlan
 
 Multi-stage compiled representation separating:
@@ -703,7 +766,9 @@ struct StagedPlan
     eval_guards::Vector{Any}
     eval_expr::Any
     schedules::Vector{LoopScheduleInfo}
+    kernels::StageKernels
 end
+StagedPlan(fields::Vararg{Any,11}) = StagedPlan(fields..., StageKernels())
 
 function Base.show(io::IO, p::StagedPlan)
     n_ev_loops = count(s -> s.stage == STAGE_EVAL, p.schedules)
@@ -811,6 +876,9 @@ function compile_staged(
     core1 = _hoist_stage_subtrees!(raw_ma_bindings, seen_ma, core, STAGE_MODEL_ARGS, work_senv, :_ma)
     cond_guards = Any[_hoist_stage_subtrees!(raw_ma_bindings, seen_ma, gp, STAGE_MODEL_ARGS, work_senv, :_ma) for gp in cond_guards]
     ev_guards = Any[_hoist_stage_subtrees!(raw_ma_bindings, seen_ma, gp, STAGE_MODEL_ARGS, work_senv, :_ma) for gp in ev_guards]
+    core1 = _reuse_hoisted(core1, seen_ma)
+    cond_guards = Any[_reuse_hoisted(gp, seen_ma) for gp in cond_guards]
+    ev_guards = Any[_reuse_hoisted(gp, seen_ma) for gp in ev_guards]
     ma_bindings, ma_ok = fuse_stage_bindings(raw_ma_bindings, ma_guards, :_ma)
 
     # Stage 1B: Hoist `STAGE_CONDITION` summaries (may reference `_ma*` variables!)
@@ -818,6 +886,8 @@ function compile_staged(
     seen_cond = Dict{Any,Variable}()
     core2 = _hoist_stage_subtrees!(raw_cond_bindings, seen_cond, core1, STAGE_CONDITION, work_senv, :_cond)
     ev_guards = Any[_hoist_stage_subtrees!(raw_cond_bindings, seen_cond, gp, STAGE_CONDITION, work_senv, :_cond) for gp in ev_guards]
+    core2 = _reuse_hoisted(core2, seen_cond)
+    ev_guards = Any[_reuse_hoisted(gp, seen_cond) for gp in ev_guards]
     cond_bindings, cond_ok = fuse_stage_bindings(raw_cond_bindings, cond_guards, :_cond)
 
     # Stage 2: Fuse any remaining residual `STAGE_EVAL` loops & run scoped CSE + LICM
@@ -836,21 +906,65 @@ end
 ###############################################################################
 # Mutable-Array-Safe Staged Execution (`StagedRunner`, `BoundStagedCallable`)
 
-function _value_fingerprint(v)::UInt
-    if v isa AbstractArray
-        # Includes `objectid`, `size`, AND content `hash(v)` so even in-place mutation
-        # `y[1] = ...` on the exact same `Vector` invalidates stale cached summaries!
-        return hash(v, hash(size(v), hash(objectid(v), 0x4172724650 % UInt)))
+# Content fingerprints decide whether a cached summary may be reused, so they must cover
+# *every* element: `Base.hash(::AbstractArray)` only samples large arrays, and `hash` of a
+# struct holding an array only sees the array's identity. A value whose contents we cannot
+# fully inspect has no fingerprint (`nothing`), and any stage reading it is recomputed.
+
+# A bijection of `x` for fixed `h` (and of `h` for fixed `x`), so editing one element of an
+# array always changes the lane it feeds.
+@inline _mix64(h::UInt64, x::UInt64) = bitrotate((h ⊻ x) * 0x9e3779b97f4a7c15, 29)
+
+_fingerprint(v::Union{Number,AbstractString,Symbol,Type}, h::UInt) = hash(v, hash(typeof(v), h))
+_fingerprint(v, h::UInt) = isbits(v) ? hash(objectid(v), h) : nothing
+
+function _fingerprint(v::Union{Tuple,NamedTuple}, h::UInt)
+    h = hash(typeof(v), h)
+    for x in v
+        hx = _fingerprint(x, h)
+        hx === nothing && return nothing
+        h = hx
     end
-    return hash(v, hash(typeof(v), 0x56616c4650 % UInt))
+    return h
 end
 
-function _stage_fingerprint(vars::Vector{Variable}, env::Dict{Variable,Any})::UInt
+# `objectid` stays in the array fingerprints because a cached summary may alias its input.
+function _fingerprint(v::AbstractArray, h::UInt)
+    h = hash(objectid(v), hash(size(v), h))
+    isbits(v) && return h
+    for x in v
+        hx = _fingerprint(x, h)
+        hx === nothing && return nothing
+        h = hx
+    end
+    return h
+end
+
+# Four independent lanes keep fingerprinting cheap next to one pass of a fused summary.
+function _fingerprint(v::DenseArray{<:Union{Float64,Int64,UInt64}}, h::UInt)
+    h64 = hash(objectid(v), hash(size(v), h)) % UInt64
+    a, b, c, d = h64, ~h64, bitrotate(h64, 16), bitrotate(h64, 32)
+    n = length(v)
+    n4 = n - n % 4
+    @inbounds for i in 1:4:n4
+        a = _mix64(a, reinterpret(UInt64, v[i]))
+        b = _mix64(b, reinterpret(UInt64, v[i + 1]))
+        c = _mix64(c, reinterpret(UInt64, v[i + 2]))
+        d = _mix64(d, reinterpret(UInt64, v[i + 3]))
+    end
+    @inbounds for i in (n4 + 1):n
+        a = _mix64(a, reinterpret(UInt64, v[i]))
+    end
+    return hash(_mix64(_mix64(_mix64(a, b), c), d), h)
+end
+
+function _stage_fingerprint(vars::Vector{Variable}, env::Dict{Variable,Any})::Union{UInt,Nothing}
     h = 0x5374674650 % UInt
     for v in vars
-        if haskey(env, v)
-            h = hash(var_id(v), hash(_value_fingerprint(env[v]), h))
-        end
+        haskey(env, v) || continue
+        hv = _fingerprint(env[v], hash(var_id(v), h))
+        hv === nothing && return nothing
+        h = hv
     end
     return h
 end
@@ -920,8 +1034,9 @@ end
 Stateful multi-stage executor with content-hash cache invalidation across
 `STAGE_MODEL_ARGS` and `STAGE_CONDITION`. Changing conditioning observations `y`
 reuses cached `STAGE_MODEL_ARGS` summaries (e.g. `qr(X)` / `X'X`) while recomputing
-`STAGE_CONDITION` summaries; mutating an input array in-place automatically
-invalidates the affected stage cache.
+`STAGE_CONDITION` summaries. Every element of an input array, tuple, or `NamedTuple` is
+checked, so mutating one in-place invalidates the affected stage cache. A stage that reads
+any other value with mutable contents (e.g. a mutable struct) is recomputed on every call.
 """
 mutable struct StagedRunner
     const plan::StagedPlan
@@ -978,6 +1093,43 @@ function _resolve_runner_inputs(runner::StagedRunner, env::AbstractDict{Variable
     return out
 end
 
+function _compile_stage(bindings::Vector{Pair{Variable,Any}})
+    outputs = Variable[v for (v, _) in bindings]
+    free = Set{Variable}()
+    foreach(((_, rhs),) -> union!(free, freevars(rhs)), bindings)
+    inputs = sort!(collect(setdiff!(free, outputs)); by = var_id)
+    syms = Dict{Variable,Any}(v => gensym(var_name(v)) for v in Iterators.flatten((inputs, outputs)))
+    body = Expr(:block)
+    try
+        for (v, rhs) in bindings
+            push!(body.args, :($(syms[v]) = $(emit_julia_expr(rhs, syms))))
+        end
+    catch e
+        e isa UnsupportedEmission || rethrow()
+        return e
+    end
+    push!(body.args, Expr(:tuple, Any[syms[v] for v in outputs]...))
+    fexpr = Expr(:->, Expr(:tuple, Any[syms[v] for v in inputs]...), body)
+    mod = @__MODULE__
+    f = RuntimeGeneratedFunctions.RuntimeGeneratedFunction(mod, mod, fexpr; opaque_closures = false)
+    return StageKernel(inputs, outputs, RuntimeGeneratedFunctions.drop_expr(f))
+end
+
+function _run_stage!(env::Dict{Variable,Any}, kernel::StageKernel, _bindings)
+    args = Any[_lookup(env, v) for v in kernel.inputs]
+    for (v, val) in zip(kernel.outputs, kernel.f(args...))
+        env[v] = val
+    end
+    return env
+end
+
+function _run_stage!(env::Dict{Variable,Any}, ::UnsupportedEmission, bindings)
+    for (v, rhs) in bindings
+        env[v] = _eval_core(rhs, env)
+    end
+    return env
+end
+
 """
     bind_stages!(runner::StagedRunner, data_env = Dict{Variable,Any}(); kwargs...) -> BoundStagedCallable
 
@@ -1000,37 +1152,41 @@ function bind_stages!(
     # 1. Check / refresh `STAGE_MODEL_ARGS`
     cur_ma_fp = _stage_fingerprint(runner.ma_input_vars, inp)
     ma_recomputed = false
-    if !runner.ma_valid || cur_ma_fp != runner.ma_fp
+    if !runner.ma_valid || cur_ma_fp === nothing || cur_ma_fp != runner.ma_fp
         ma_env = Dict{Variable,Any}(v => inp[v] for v in runner.ma_input_vars if haskey(inp, v))
-        for (bv, rhs) in plan.model_args_bindings
-            ma_env[bv] = _eval_core(rhs, ma_env)
+        kernels = plan.kernels
+        if kernels.model_args === nothing
+            kernels.model_args = _compile_stage(plan.model_args_bindings)
         end
+        _run_stage!(ma_env, kernels.model_args, plan.model_args_bindings)
         runner.ma_cache = ma_env
         runner.ma_ok = plan.model_args_ok_var === nothing ? true : Bool(ma_env[plan.model_args_ok_var])
-        runner.ma_fp = cur_ma_fp
-        runner.ma_valid = true
+        runner.ma_fp = something(cur_ma_fp, UInt(0))
+        runner.ma_valid = cur_ma_fp !== nothing
         runner.ma_compute_count += 1
         ma_recomputed = true
     end
 
     # 2. Check / refresh `STAGE_CONDITION` (invalidated if `ma_recomputed` OR `cond` inputs changed!)
     cur_cond_fp = _stage_fingerprint(runner.cond_input_vars, inp)
-    if ma_recomputed || !runner.cond_valid || cur_cond_fp != runner.cond_fp
+    if ma_recomputed || !runner.cond_valid || cur_cond_fp === nothing || cur_cond_fp != runner.cond_fp
         c_env = copy(runner.ma_cache)
         for v in runner.cond_input_vars
             haskey(inp, v) && (c_env[v] = inp[v])
         end
         if runner.ma_ok
-            for (bv, rhs) in plan.condition_bindings
-                c_env[bv] = _eval_core(rhs, c_env)
+            kernels = plan.kernels
+            if kernels.condition === nothing
+                kernels.condition = _compile_stage(plan.condition_bindings)
             end
+            _run_stage!(c_env, kernels.condition, plan.condition_bindings)
             runner.cond_ok = plan.condition_ok_var === nothing ? true : Bool(c_env[plan.condition_ok_var])
         else
             runner.cond_ok = false
         end
         runner.cond_cache = c_env
-        runner.cond_fp = cur_cond_fp
-        runner.cond_valid = true
+        runner.cond_fp = something(cur_cond_fp, UInt(0))
+        runner.cond_valid = cur_cond_fp !== nothing
         runner.cond_compute_count += 1
     end
 
@@ -1061,7 +1217,7 @@ end
 @inline _as_indexable_domain(d) = collect(d)
 
 emit_ext_julia_expr(t, _var_syms::Dict{Variable,Any}; unroll_threshold::Int = 16) =
-    error("Cannot emit Julia Expr for symbolic node $(typeof(t))")
+    throw(UnsupportedEmission(typeof(t)))
 
 _quote_lit(x::Union{Number,Bool}) = x
 _quote_lit(s::Symbol) = QuoteNode(s)
@@ -1292,18 +1448,17 @@ function emit_julia_expr(raw_t, var_syms::Dict{Variable,Any}; unroll_threshold::
     elseif t isa ScatterWelfordBuild && t.group_map isa Lambda && t.val_map isa Lambda
         dom_ex = emit_julia_expr(t.domain, var_syms; unroll_threshold)
         ng_ex = emit_julia_expr(t.num_groups, var_syms; unroll_threshold)
-        @gensym idx_s gs_s vs_s
+        @gensym idx_s acc_s
         sg = copy(var_syms); sg[t.group_map.vars[1]] = idx_s
         sv = copy(var_syms); sv[t.val_map.vars[1]] = idx_s
         g_ex = emit_julia_expr(t.group_map.body, sg; unroll_threshold)
         v_ex = emit_julia_expr(t.val_map.body, sv; unroll_threshold)
         return quote
-            let $gs_s = Int[], $vs_s = Float64[]
+            let $acc_s = $scatter_welford_empty($ng_ex)
                 for $idx_s in $dom_ex
-                    $Base.push!($gs_s, Int($g_ex))
-                    $Base.push!($vs_s, Float64($v_ex))
+                    $scatter_welford_step!($acc_s, $g_ex, $v_ex)
                 end
-                $execute_scatter_welford(1:$Base.length($gs_s), $ng_ex, $Base.Fix1($Base.getindex, $gs_s), $Base.Fix1($Base.getindex, $vs_s))
+                $acc_s
             end
         end
     end
