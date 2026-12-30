@@ -1,0 +1,160 @@
+# `StagedRunner` / `bind_stages!`: rebinding a compiled plan to changed data must be
+# correct (never a stale summary) and cheap (preparation is a few passes over the data).
+
+using Test
+using Random
+using MeasureTheory
+using MeasureTheory.Symbolic
+
+# Counts element reads, so the number of passes over the data can be tested directly.
+struct ReadCounter <: AbstractVector{Float64}
+    data::Vector{Float64}
+    reads::Base.RefValue{Int}
+end
+ReadCounter(data) = ReadCounter(data, Ref(0))
+Base.size(a::ReadCounter) = size(a.data)
+Base.getindex(a::ReadCounter, i::Int) = (a.reads[] += 1; a.data[i])
+
+mutable struct Observations
+    y::Vector{Float64}
+end
+
+@testset "StagedRunner rebinding" begin
+    iid_normal_plan() = begin
+        n, y, μ, σ = variable(:n), variable(:y), variable(:μ), variable(:σ)
+        senv = StageEnv(model_args = [n], conditioned = [y], eval_vars = [μ, σ])
+        compile_measure_logdensity(Normal(μ, σ)^n, y, senv)
+    end
+
+    @testset "an in-place edit of any single element of a large array is noticed" begin
+        # `Base.hash(::AbstractArray)` only samples the elements of large arrays, so it
+        # cannot serve as a content fingerprint.
+        N = 50_000
+        y = randn(MersenneTwister(1), N)
+        runner = StagedRunner(iid_normal_plan())
+        bind_stages!(runner; n = N, y)
+        missed = Int[]
+        for i in round.(Int, range(1, N; length = 25))
+            y[i] += 100.0
+            rebound = bind_stages!(runner; n = N, y)
+            fresh = bind_stages!(StagedRunner(runner.plan); n = N, y)
+            rebound(; μ = 0.2, σ = 1.3) ≈ fresh(; μ = 0.2, σ = 1.3) || push!(missed, i)
+        end
+        @test missed == Int[]
+    end
+
+    @testset "an in-place edit inside a nested container is noticed: $label" for (label, wrap, path) in [
+        ("Tuple", y -> (y,), d -> GetIndex(d, Any[1])),
+        ("NamedTuple", y -> (; y), d -> GetField(d, :y)),
+        ("Vector of Vectors", y -> [y], d -> GetIndex(d, Any[1])),
+        ("mutable struct", Observations, d -> GetField(d, :y)),
+    ]
+        N = 50_000
+        d, μ, i = variable(:d), variable(:μ), variable(:i)
+        senv = StageEnv(conditioned = [d], eval_vars = [μ])
+        plan = compile_staged(μ * Sum(1:N, Lambda(i, GetIndex(path(d), Any[i]))), senv)
+        # Not constant: sampling happens to find the odd one out in constant data.
+        y = randn(MersenneTwister(1), N)
+        data = wrap(y)
+        runner = StagedRunner(plan)
+        @test bind_stages!(runner; d = data)(; μ = 1.0) ≈ sum(y)
+        y[2084] += 100.0
+        @test bind_stages!(runner; d = data)(; μ = 1.0) ≈ sum(y)
+    end
+
+    sum_plan(N) = begin
+        d, μ, i = variable(:d), variable(:μ), variable(:i)
+        senv = StageEnv(conditioned = [d], eval_vars = [μ])
+        compile_staged(μ * Sum(1:N, Lambda(i, GetIndex(d, Any[i]))), senv)
+    end
+
+    @testset "every element counts, whatever the length: $T" for T in (Float64, Int64, Float32)
+        for N in 1:9, i in 1:N
+            y = T.(1:N)
+            runner = StagedRunner(sum_plan(N))
+            bind_stages!(runner; d = y)
+            y[i] += 100
+            @test bind_stages!(runner; d = y)(; μ = 1.0) ≈ sum(y)
+        end
+    end
+
+    @testset "unchanged data is not summarized again: $(typeof(data))" for data in (
+        randn(MersenneTwister(1), 50_000), Float32[1, 2, 3], 1:50_000, (1.0, 2.0, 3.0), [big"1.0", big"2.0"],
+    )
+        runner = StagedRunner(sum_plan(length(data)))
+        for _ in 1:3
+            @test bind_stages!(runner; d = data)(; μ = 1.0) ≈ sum(data)
+        end
+        @test runner.cond_compute_count == 1
+    end
+
+    @testset "a summary may be used before the point where it was hoisted" begin
+        d, μ, σ, i = variable(:d), variable(:μ), variable(:σ), variable(:i)
+        senv = StageEnv(conditioned = [d], eval_vars = [μ, σ])
+        total = Sum(1:3, Lambda(i, GetIndex(d, Any[i])))
+        plan = compile_staged(μ * SymCall(sin, Any[total]) + σ * total, senv)
+        bound = bind_stages!(StagedRunner(plan); d = [1.0, 2.0, 3.0])
+        @test bound(; μ = 2.0, σ = 3.0) ≈ 2 * sin(6.0) + 3 * 6.0
+    end
+
+    @testset "a summary with no Julia `Expr` form is still computed" begin
+        # A `Lambda` passed as a value cannot be emitted, so this stage is interpreted.
+        d, μ, z = variable(:d), variable(:μ), variable(:z)
+        senv = StageEnv(conditioned = [d], eval_vars = [μ])
+        plan = compile_staged(μ * SymCall(mapreduce, Any[Lambda(z, z^2), +, d]), senv)
+        runner = StagedRunner(plan)
+        @test bind_stages!(runner; d = [1.0, 2.0, 3.0])(; μ = 2.0) ≈ 28.0
+        @test bind_stages!(runner; d = [1.0, 2.0, 4.0])(; μ = 2.0) ≈ 42.0
+    end
+
+    regression_plan() = begin
+        n, x, y = variable(:n), variable(:x), variable(:y)
+        α, β, σ = variable(:α), variable(:β), variable(:σ)
+        senv = StageEnv(model_args = [n, x], conditioned = [y], eval_vars = [α, β, σ])
+        compile_measure_logdensity(IndexedProduct(1:n, @λ i -> Normal(α + β * x[i], σ)), y, senv)
+    end
+
+    G = 12
+    hierarchical_plan() = begin
+        n, g, y, θ, σ = variable(:n), variable(:g), variable(:y), variable(:θ), variable(:σ)
+        senv = StageEnv(
+            model_args = [n, g], conditioned = [y], eval_vars = [θ, σ], dims = Dict{Variable,Any}(θ => G),
+        )
+        compile_measure_logdensity(IndexedProduct(1:n, @λ i -> Normal(θ[g[i]], σ)), y, senv)
+    end
+    preparation_cases(N) = (
+        "iid Normal" => (iid_normal_plan(), (;)),
+        "regression" => (regression_plan(), (; x = randn(MersenneTwister(2), N))),
+        "hierarchical" => (hierarchical_plan(), (; g = rand(MersenneTwister(2), 1:G, N))),
+    )
+
+    @testset "preparation reads each datum a fixed number of times: $name" for (name, (plan, args)) in preparation_cases(1_000)
+        # One read fingerprints the input, one checks its support, one feeds the fused summary.
+        N = 1_000
+        y = ReadCounter(randn(MersenneTwister(3), N))
+        bind_stages!(StagedRunner(plan); n = N, y, args...)
+        @test y.reads[] <= 3N
+    end
+
+    @testset "preparation does not allocate per datum: $name" for (name, (plan, args)) in preparation_cases(20_000)
+        N = 20_000
+        ys = [randn(MersenneTwister(s), N) for s in 5:7]
+        runner = StagedRunner(plan)
+        foreach(y -> bind_stages!(runner; n = N, y, args...), ys[1:2])
+        @test @allocated(bind_stages!(runner; n = N, y = ys[3], args...)) < N
+    end
+
+    @testset "a plan compiled on $k data points evaluates without a data loop" for k in 0:4
+        # The plan can be rebound to any amount of data, so its first size is no reason to
+        # keep a loop in `STAGE_EVAL`.
+        n, x, y = variable(:n), variable(:x), variable(:y)
+        α, β, σ = variable(:α), variable(:β), variable(:σ)
+        senv = StageEnv(
+            model_args = [n, x], conditioned = [y], eval_vars = [α, β, σ],
+            dims = Dict{Variable,Any}(n => k, x => k, y => k),
+        )
+        m = IndexedProduct(1:n, @λ i -> Normal(α + β * x[i], σ))
+        plan = compile_measure_logdensity(m, y, senv)
+        @test count(s -> s.stage == STAGE_EVAL, plan.schedules) == 0
+    end
+end

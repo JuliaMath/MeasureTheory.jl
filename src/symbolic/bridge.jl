@@ -466,5 +466,5 @@ function SymbolicCodegen.emit_ext_julia_expr(
         x_ex = emit_julia_expr(t.point, var_syms; unroll_threshold)
         return :($MeasureBase.logdensity_rel($μ_ex, $ν_ex, $x_ex))
     end
-    error("Cannot emit Julia Expr for measure node $(typeof(t))")
+    throw(SymbolicCodegen.UnsupportedEmission(typeof(t)))
 end
