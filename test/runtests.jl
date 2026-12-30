@@ -63,6 +63,11 @@ test_measures = Any[
     Normal()^(2, 3)
     3 * Normal()
     Bernoulli(0.2)
+    Categorical([0.2, 0.5, 0.3])
+    Categorical(logp = [-1.2, -0.4, -0.9])
+    Categorical(4)
+    CompoundNormal(1.2, 0.6, 0.9, 4)
+    CompoundNormal(τ = 0.6, σ = 0.9, n = 3)
     Beta(2, 3)
     BetaPrime(2, 3)
     Binomial(10, 0.3)
@@ -813,6 +818,12 @@ smf_measures =
             Normal(μ = 0.5, logσ = 0.3),
         ]
         [Poisson(), Poisson(3.5), Poisson(logλ = 0.7)]
+        [
+            Categorical([0.2, 0.5, 0.3]),
+            Categorical([0.0, 0.4, 0.0, 0.6]),
+            Categorical(logp = [-1.2, 0.0, 0.7]),
+            Categorical(logp = [0.538, 0.321, 2.389, -Inf]),
+        ]
         [Binomial(), Binomial(8, 0.35), Binomial(n = 8, logitp = 0.4), Binomial(n = 8, probitp = -0.3)]
         [
             AffinePushfwd((σ = -1.0,), Binomial(6, 0.35)),
@@ -2033,6 +2044,189 @@ end
     mv_3d1 = MvNormal(σ = reshape([0.1, 0.3, 0.7], 3, 1))
     mv_3d2 = MvNormal(σ = reshape([0.4, -0.2, 0.5], 3, 1))
     @test convolve(mv_3d1, mv_3d2) isa Convolution
+end
+
+@testset "Categorical and CompoundNormal distributions" begin
+    # 1. Categorical: (p,), (logp,), uniform Categorical(k), ForwardDiff.Dual, smf/invsmf, asparams (no as)
+    probs = [0.15, 0.55, 0.30]
+    d_cat = Categorical(probs)
+    d_cat_lp = Categorical(logp = log.(probs) .+ 2.5) # unnormalized logits!
+    d_cat_u = Categorical(4)
+
+    @test d_cat == Categorical(p = probs)
+    @test massof(d_cat) == 1
+    @test basemeasure(d_cat) == MeasureBase.CountingBase()
+    @test testvalue(d_cat) == 2
+    @test testvalue(d_cat_lp) == 2
+    @test all(k -> logdensityof(d_cat_u, k) ≈ -log(4.0), 1:4)
+
+    for k in 1:3
+        @test insupportof(d_cat, k)
+        @test insupportof(d_cat, float(k))
+        @test logdensityof(d_cat, k) ≈ log(probs[k])
+        @test logdensityof(d_cat_lp, k) ≈ log(probs[k])
+        @test logdensityof(d_cat, k) ≈ MeasureTheory.Dists.logpdf(distproxy(d_cat), k)
+    end
+    for bad in (0, 4, -2, 1.5, NaN, Inf, -Inf, true, false, nothing, "a")
+        @test !insupportof(d_cat, bad)
+        if bad isa Real
+            @test logdensityof(d_cat, bad) == -Inf
+            @test logdensityof(d_cat_lp, bad) == -Inf
+        end
+    end
+
+    # Zero-probability categories never sampled, logdensity == -Inf
+    d_cat_z = Categorical([0.0, 0.4, 0.6, 0.0])
+    @test testvalue(d_cat_z) == 3
+    @test logdensityof(d_cat_z, 1) == -Inf
+    @test logdensityof(d_cat_z, 2) ≈ log(0.4)
+    @test logdensityof(d_cat_z, 4) == -Inf
+    draws_z = rand(d_cat_z^200)
+    @test issubset(Set(draws_z), Set((2, 3)))
+    @test logdensities(d_cat, [1, 2, 3, 0, 5]) ≈ [log(0.15), log(0.55), log(0.30), -Inf, -Inf]
+
+    # smf & invsmf (2-arg and 3-arg)
+    @test isnan(smf(d_cat, NaN))
+    @test smf(d_cat, 0.9) == 0.0
+    @test smf(d_cat, 1) ≈ 0.15
+    @test smf(d_cat, 2.4) ≈ 0.70
+    @test smf(d_cat, 3) == 1.0
+    @test invsmf(d_cat, 0.0) == 1
+    @test invsmf(d_cat, 0.10) == 1
+    @test invsmf(d_cat, 0.20) == 2
+    @test invsmf(d_cat, 0.70) == 2
+    @test invsmf(d_cat, 0.71) == 3
+    @test invsmf(d_cat, 1.0) == 3
+    @test invsmf(d_cat_z, 0.1) == 2
+    @test invsmf(d_cat_z, 1e-16) == 2
+    @test invsmf(d_cat_z, 0.0) == 2
+    @test invsmf(d_cat_z, 1.0) == 3
+    @test invsmf(d_cat, 1.0, 0.55) == 2
+    d_cat_tiny = Categorical([0.0, 1e-16, 1.0 - 1e-16])
+    @test invsmf(d_cat_tiny, 3, smf(d_cat_tiny, 3, 2)) == 2
+    d_cat_tail = Categorical(logp = [0.0, 0.0, -50.0])
+    @test smf(d_cat_tail, 2, 3) > 0.0
+    @test_throws ArgumentError Categorical(true)
+    @test logdensityof(Categorical(logp = [Inf, 0.0]), 1) == -Inf
+    d_cat_neginf = Categorical(logp = [-Inf, -0.5, -0.2, -Inf])
+    @test testvalue(d_cat_neginf) == 3
+    @test logdensityof(d_cat_neginf, 1) == -Inf && logdensityof(d_cat_neginf, 4) == -Inf
+    @test issubset(Set(rand(d_cat_neginf^50)), Set((2, 3)))
+
+    # asparams uses TV.UnitSimplex for :p and Array for :logp; as(::Categorical) is intentionally NOT defined!
+    tp_cat = asparams(d_cat)
+    @test TV.dimension(tp_cat) == 2
+    p_tr = TV.transform(tp_cat, [0.3, -0.4]).p
+    @test sum(p_tr) ≈ 1.0 && all(>(0), p_tr)
+    tp_cat_lp = asparams(d_cat_lp)
+    @test TV.dimension(tp_cat_lp) == 3
+    @test_throws MethodError as(d_cat)
+
+    # ForwardDiff.Dual probabilities & logits (no Float64 cast or tight sum-to-1 rejection!)
+    g_cat_p = ForwardDiff.gradient(p -> logdensityof(Categorical(p), 2), probs)
+    @test g_cat_p ≈ [0.0, inv(probs[2]), 0.0]
+    logits0 = [-0.5, 1.1, 0.2]
+    g_cat_lp = ForwardDiff.gradient(l -> logdensityof(Categorical(logp = l), 2), logits0)
+    w_soft = exp.(logits0) ./ sum(exp.(logits0))
+    @test g_cat_lp ≈ [0.0, 1.0, 0.0] .- w_soft
+
+    cat_f32 = MeasureBase.Adapt.adapt(Array{Float32}, d_cat)
+    @test eltype(cat_f32.p) === Float32
+
+    # 2. CompoundNormal: O(n) Sherman-Morrison-Woodbury logdensity, batches, transport_to, moments, AD, large τ/σ stability
+    cn = CompoundNormal(1.2, 0.6, 0.9, 4)
+    cn0 = CompoundNormal(τ = 0.6, σ = 0.9, n = 4)
+    Σ_cn = 0.9^2 .* Matrix{Float64}(I, 4, 4) .+ 0.6^2 .* ones(4, 4)
+    mvn_ref = MvNormal(μ = fill(1.2, 4), Σ = cholesky(Symmetric(Σ_cn)))
+    mvn0_ref = MvNormal(μ = zeros(4), Σ = cholesky(Symmetric(Σ_cn)))
+
+    yg = [1.0, 1.5, 0.8, 1.3]
+    @test logdensityof(cn, yg) ≈ logdensityof(mvn_ref, yg)
+    @test logdensityof(cn0, yg) ≈ logdensityof(mvn0_ref, yg)
+    @test logdensity_rel(cn, Normal()^4, yg) ≈ logdensity_rel(mvn_ref, Normal()^4, yg)
+    @test collect(mean(cn)) ≈ mean(mvn_ref)
+    @test collect(var(cn)) ≈ var(mvn_ref)
+    @test collect(std(cn)) ≈ std(mvn_ref)
+    @test cov(cn) ≈ Matrix(cov(mvn_ref))
+    @test getdof(cn) == 4 && MeasureBase.fast_dof(cn) == 4
+    @test TV.dimension(as(cn)) == 4
+    @test TV.dimension(asparams(cn, (n = 4,))) == 3
+
+    # Batched evaluation, sampling, and transport
+    test_transport(cn, Normal()^4)
+    test_transport(cn0, Normal()^4)
+
+    Y_cn_batch = randn(4, 7)
+    @test logdensities(cn, Y_cn_batch) ≈ [logdensityof(cn, Y_cn_batch[:, j]) for j in 1:7]
+    Y_cn_3d = randn(4, 2, 3)
+    @test logdensities(cn, Y_cn_3d) ≈ [logdensityof(cn, Y_cn_3d[:, i, j]) for i in 1:2, j in 1:3]
+    @test size(logdensities(cn, Matrix{Float64}(undef, 4, 0))) == (0,)
+
+    B_cn32 = MeasureBase.batched_rand_impl(MeasureBase.GenContext{Float32}(), cn, (3, 2))
+    @test size(B_cn32) == (4, 3, 2) && eltype(B_cn32) === Float32
+    @test eltype(testvalue(Float32, cn)) === Float32
+    cn_f32_0 = CompoundNormal(τ = 0.6f0, σ = 0.9f0, n = 3)
+    @test eltype(mean(cn_f32_0)) === Float32 && typeof(logdensityof(cn_f32_0, zeros(Float32, 3))) === Float32
+
+    # n == 1 equivalence with Normal(μ, hypot(τ, σ)) + out-of-support / extreme-scale safety
+    cn1 = CompoundNormal(1.2, 0.6, 0.9, 1)
+    test_transport(cn1, Normal()^1)
+    @test logdensityof(cn1, [1.7]) ≈ logdensityof(Normal(1.2, hypot(0.6, 0.9)), 1.7)
+    for bad_cn in (
+        CompoundNormal(0.0, 0.5, -1.0, 3),
+        CompoundNormal(0.0, -0.5, 1.0, 3),
+        CompoundNormal(0.0, 0.5, 0.0, 1),
+        CompoundNormal(NaN, 0.5, 1.0, 3),
+        CompoundNormal(0.0, 0.5, 1.0, -1),
+    )
+        y_probe = fill(0.2, MeasureTheory._cn_safe_n(bad_cn))
+        @test !insupportof(bad_cn, y_probe)
+        @test logdensityof(bad_cn, y_probe) == -Inf
+        @test_throws DomainError rand(bad_cn)
+        if bad_cn.n == 3
+            @test all(isnan, MeasureBase.transport_from_std(MeasureBase.StdNormal, bad_cn, [0.1, 0.2, 0.3]))
+        end
+    end
+    cn_tiny_σ = CompoundNormal(0.0, 1.0, 1e-200, 3)
+    @test isfinite(logdensityof(cn_tiny_σ, [1.0, 1.0, 1.0]))
+    @test logdensityof(cn_tiny_σ, [1.0, 2.0, 1.0]) == -Inf
+
+    # n == 0 degenerate edge case
+    cn_empty = CompoundNormal(1.2, 0.6, 0.9, 0)
+    @test logdensityof(cn_empty, Float64[]) == 0.0
+    @test rand(cn_empty) == Float64[]
+
+    # Extreme τ ≫ σ (1e5 vs 1e-3): orthogonal sum-of-squares avoids catastrophic cancellation
+    cn_stiff = CompoundNormal(0.0, 1.0e5, 1.0e-3, 3)
+    y_stiff = [1.0e5 + 1.0e-3, 1.0e5 - 2.0e-3, 1.0e5 + 1.0e-3]
+    bf_τ, bf_σ = BigFloat(1.0e5), BigFloat(1.0e-3)
+    bf_y = BigFloat.(y_stiff)
+    bf_Σ = bf_σ^2 .* Matrix{BigFloat}(I, 3, 3) .+ bf_τ^2 .* ones(BigFloat, 3, 3)
+    bf_ld = Float64(-BigFloat(0.5) * (3 * log(2 * BigFloat(π)) + log(det(bf_Σ)) + dot(bf_y, bf_Σ \ bf_y)))
+    @test isapprox(logdensityof(cn_stiff, y_stiff), bf_ld; rtol = 1e-13)
+
+    # ForwardDiff w.r.t. (μ, τ, σ) and y, plus closed-form convolution
+    @test ForwardDiff.gradient(
+        θ -> logdensityof(CompoundNormal(θ[1], θ[2], θ[3], 4), yg),
+        [1.2, 0.6, 0.9],
+    ) ≈ ForwardDiff.gradient(
+        θ -> logdensityof(
+            MvNormal(
+                μ = fill(θ[1], 4),
+                Σ = cholesky(Symmetric(θ[3]^2 .* Matrix{eltype(θ)}(I, 4, 4) .+ θ[2]^2 .* ones(eltype(θ), 4, 4))),
+            ),
+            yg,
+        ),
+        [1.2, 0.6, 0.9],
+    )
+    @test ForwardDiff.gradient(y -> logdensityof(cn, y), yg) ≈
+          ForwardDiff.gradient(y -> logdensityof(mvn_ref, y), yg)
+
+    cn_b = CompoundNormal(-0.4, 0.8, 1.2, 4)
+    cn_conv = convolve(cn, cn_b)
+    @test cn_conv isa CompoundNormal
+    @test collect(mean(cn_conv)) ≈ collect(mean(cn)) + collect(mean(cn_b))
+    @test cov(cn_conv) ≈ cov(cn) + cov(cn_b)
 end
 
 include("supposition.jl")

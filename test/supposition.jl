@@ -126,6 +126,8 @@ using LinearAlgebra
                 NegativeBinomial(r = r, λ = r),
                 NegativeBinomial(r = r, logλ = log(r)),
                 BetaBinomial(n, α, β),
+                Categorical([0.2, 0.5, 0.3]),
+                Categorical(logp = [-1.0, 0.5, -0.2]),
             )
             all(measures) do μ
                 ℓ = logdensityof(μ, x)
@@ -779,7 +781,15 @@ using LinearAlgebra
                 smf(d_pois, kp) ≥ u_pois - 16 * eps(Float64) &&
                 (u_pois == 0.0 || kp == 0 || smf(d_pois, kp - 1) < u_pois + 16 * eps(Float64))
 
-            galois_bern && valid_3arg && galois_bin && galois_pois
+            # Categorical Galois lower adjoint
+            d_cat = Categorical([p / 2, 1.0 - p, p / 2])
+            kc = invsmf(d_cat, u)
+            galois_cat =
+                1 ≤ kc ≤ 3 &&
+                smf(d_cat, kc) ≥ u - 16 * eps(Float64) &&
+                (u == 0.0 || kc == 1 || smf(d_cat, kc - 1) < u + 16 * eps(Float64))
+
+            galois_bern && valid_3arg && galois_bin && galois_pois && galois_cat
         end
 
         @check max_examples = 100 db = false function continuous_smf_monotonicity_roundtrip_and_ad(
