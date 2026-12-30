@@ -1,13 +1,29 @@
 export Convolution, convolve
 
+"""
+    Convolution(μ, ν)
+
+Fallback measure representing the distribution of `X + Y` for independent
+`X ~ μ` and `Y ~ ν` (supporting sampling, `testvalue`, `massof`, and moments).
+Prefer calling [`convolve`](@ref)`(μ, ν)`, which simplifies algebraically for
+closed-form families before falling back to `Convolution(μ, ν)`.
+"""
 struct Convolution{M,N} <: AbstractMeasure
     μ::M
     ν::N
 end
 
 """
-If μ, ν are subtypes of `AbstractMeasure` or satisfy the Measure interface,
-then `convolve(μ, ν)` is a measure, called the convolution of μ and ν.
+    convolve(μ, ν)
+
+Construct the convolution of measures `μ` and `ν` (the distribution of `X + Y`
+for independent `X ~ μ` and `Y ~ ν`).
+
+Closed-form algebraic simplifications are provided for `Dirac`, `Normal`,
+`MvNormal`, `CompoundNormal` (of matching dimension), `ChiSq`, `Poisson`,
+`Skellam`, common-scale/rate `Gamma` & `Exponential`, common-probability
+`Binomial` & `Bernoulli`, and common-ratio `NegativeBinomial` & `Geometric`;
+other pairs return [`Convolution`](@ref)`(μ, ν)`.
 """
 convolve(μ, ν) = Convolution(μ, ν)
 
@@ -32,6 +48,7 @@ MeasureBase.massof(d::Convolution) = massof(d.μ) * massof(d.ν)
 MeasureBase.mspace_flatsize(d::Convolution) = mspace_flatsize(d.μ)
 MeasureBase.mspace_elsize(d::Convolution) = mspace_elsize(d.μ)
 MeasureBase.mspace_ndims(::Type{Convolution{M,N}}) where {M,N} = mspace_ndims(M)
+MeasureBase.stream_ndims(::Type{Convolution{M,N}}) where {M,N} = MeasureBase.stream_ndims(M)
 
 Statistics.mean(d::Convolution) = mean(d.μ) + mean(d.ν)
 Statistics.var(d::Convolution) = var(d.μ) + var(d.ν)

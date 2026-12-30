@@ -1,6 +1,17 @@
 ###############################################################################
 # AffinePushfwd
 
+export affine
+
+"""
+    affine(nt::NamedTuple, μ::AbstractMeasure)
+    affine(f::AffineTransform, μ::AbstractMeasure)
+    affine(f)
+
+Smart constructor for [`AffinePushfwd`](@ref)`(f, μ)` that simplifies weights
+and Lebesgue base measures algebraically before constructing an `AffinePushfwd`.
+Single-argument `affine(f)` returns the curried combinator `μ -> affine(f, μ)`.
+"""
 affine(f::AffineTransform, μ::AbstractMeasure) = AffinePushfwd(f, μ)
 
 affine(nt::NamedTuple, μ::AbstractMeasure) = affine(AffineTransform(nt), μ)

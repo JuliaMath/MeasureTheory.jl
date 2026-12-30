@@ -5,6 +5,35 @@ export Gamma
 
 @parameterized Gamma(k, σ)
 
+@doc """
+    Gamma()
+    Gamma(k)
+    Gamma(k, σ)
+    Gamma(; kwargs...)
+
+Gamma distribution on `(0, ∞)` supporting seven parameterizations:
+
+- `Gamma()`: standard `Gamma(k = 1, σ = 1)` (equivalent to `Exponential()`)
+- `Gamma(k)` / `Gamma(k = k)`: shape `k > 0`, unit scale (`σ = 1`)
+- `Gamma(k, σ)` / `Gamma(k = k, σ = σ)`: shape `k > 0` and scale `σ > 0` (mean `k * σ`)
+- `Gamma(k = k, λ = λ)`: shape `k > 0` and rate `λ = 1/σ > 0` (mean `k / λ`)
+- `Gamma(k = k, logσ = logσ)`: shape `k > 0` and log-scale `logσ ∈ ℝ`
+- `Gamma(k = k, logλ = logλ)`: shape `k > 0` and log-rate `logλ ∈ ℝ`
+- `Gamma(μ = μ, ϕ = ϕ)`: GLM mean `μ > 0` and dispersion `ϕ = 1/k > 0`
+  (variance `ϕ * μ²`)
+
+Keyword aliases: `shape` / `α` / `alpha` → `k`, `scale` → `σ`, `rate` → `λ`.
+Conjugate prior for [`BetaAlphaSuffStat`](@ref), [`BetaBetaSuffStat`](@ref), and
+[`StickBreakingSuffStat`](@ref) via `gamma_prior | stat`.
+""" Gamma
+
+@kwalias Gamma [
+    shape => k
+    α     => k
+    alpha => k
+    scale => σ
+    rate  => λ
+]
 MeasureBase.mspace_flatsize(::Type{<:Gamma}) = ()
 MeasureBase.mspace_elsize(::Gamma) = ()
 MeasureBase.massof(::Gamma) = static(1.0)
@@ -22,7 +51,7 @@ Base.rand(rng::AbstractRNG, T::Type, ::Gamma{()}) = rand(rng, T, Exponential())
 
 Gamma(k) = Gamma((k = k,))
 
-Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k,)}) = _dist_rand(rng, T, Dists.Gamma(d.k))
+Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k,)}) = _rand_gamma(rng, T, d.k)
 
 @inline function MeasureBase.logdensity_def(d::Gamma{(:k,)}, x)
     x isa Real && x == Inf && return oftype(float(d.k * x), -Inf)
@@ -61,6 +90,57 @@ function MeasureBase.proxy(d::Gamma{(:k, :λ)})
     affine((λ = d.λ,), Gamma((k = d.k,)))
 end
 
+@kwstruct Gamma(k, logσ)
+
+function MeasureBase.proxy(d::Gamma{(:k, :logσ)})
+    affine((σ = exp(d.logσ),), Gamma((k = d.k,)))
+end
+
+@inline function MeasureBase.basemeasure(d::Gamma{(:k, :logσ)})
+    weightedmeasure(-d.k * d.logσ - loggamma(d.k), LebesgueBase())
+end
+
+@inline function MeasureBase.logdensity_def(d::Gamma{(:k, :logσ)}, x)
+    x isa Real && x == Inf && return oftype(float(d.k * d.logσ * x), -Inf)
+    _x = _pos(x)
+    return _xlogy(d.k - 1, _x) - _mul_nonneg_rate(_x, exp(-d.logσ))
+end
+
+Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k, :logσ)}) =
+    rand(rng, T, Gamma((k = d.k,))) * exp(d.logσ)
+
+@kwstruct Gamma(k, logλ)
+
+function MeasureBase.proxy(d::Gamma{(:k, :logλ)})
+    affine((λ = exp(d.logλ),), Gamma((k = d.k,)))
+end
+
+@inline function MeasureBase.basemeasure(d::Gamma{(:k, :logλ)})
+    weightedmeasure(d.k * d.logλ - loggamma(d.k), LebesgueBase())
+end
+
+@inline function MeasureBase.logdensity_def(d::Gamma{(:k, :logλ)}, x)
+    x isa Real && x == Inf && return oftype(float(d.k * d.logλ * x), -Inf)
+    _x = _pos(x)
+    return _xlogy(d.k - 1, _x) - _mul_nonneg_rate(_x, exp(d.logλ))
+end
+
+Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k, :logλ)}) =
+    rand(rng, T, Gamma((k = d.k,))) * exp(-d.logλ)
+
+for M_glog in (Gamma{(:k, :logσ)}, Gamma{(:k, :logλ)})
+    @eval begin
+        @inline MeasureBase.smf(d::$M_glog, x) = smf(proxy(d), x)
+        @inline MeasureBase.csmf(d::$M_glog, x) = MeasureBase.csmf(proxy(d), x)
+        @inline MeasureBase.logsmf(d::$M_glog, x) = MeasureBase.logsmf(proxy(d), x)
+        @inline MeasureBase.logcsmf(d::$M_glog, x) = MeasureBase.logcsmf(proxy(d), x)
+        @inline MeasureBase.invsmf(d::$M_glog, p) = invsmf(proxy(d), p)
+        @inline MeasureBase.invcsmf(d::$M_glog, q) = MeasureBase.invcsmf(proxy(d), q)
+        @inline MeasureBase.invlogsmf(d::$M_glog, lp) = MeasureBase.invlogsmf(proxy(d), lp)
+        @inline MeasureBase.invlogcsmf(d::$M_glog, lq) = MeasureBase.invlogcsmf(proxy(d), lq)
+    end
+end
+
 MeasureBase.insupportof(::Gamma, x) = _ispos_real(x)
 
 @kwstruct Gamma(μ, ϕ)
@@ -92,26 +172,47 @@ function MeasureBase.basemeasure(d::Gamma{(:μ, :ϕ),Tuple{M,StaticFloat64{ϕ}}}
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-MeasureBase.smf(::Gamma{()}, x) = smf(Exponential(), x)
-MeasureBase.invsmf(::Gamma{()}, p) = invsmf(Exponential(), p)
+MeasureBase.smf(::Gamma{()}, x) = smf(MeasureBase.StdExponential(), x)
+MeasureBase.csmf(::Gamma{()}, x) = MeasureBase.csmf(MeasureBase.StdExponential(), x)
+MeasureBase.logsmf(::Gamma{()}, x) = MeasureBase.logsmf(MeasureBase.StdExponential(), x)
+MeasureBase.logcsmf(::Gamma{()}, x) = MeasureBase.logcsmf(MeasureBase.StdExponential(), x)
+MeasureBase.invsmf(::Gamma{()}, p) = invsmf(MeasureBase.StdExponential(), p)
+MeasureBase.invcsmf(::Gamma{()}, q) = MeasureBase.invcsmf(MeasureBase.StdExponential(), q)
+MeasureBase.invlogsmf(::Gamma{()}, lp) = MeasureBase.invlogsmf(MeasureBase.StdExponential(), lp)
+MeasureBase.invlogcsmf(::Gamma{()}, lq) = MeasureBase.invlogcsmf(MeasureBase.StdExponential(), lq)
 
-function MeasureBase.smf(d::Gamma{(:k,)}, x::Real)
-    T = float(promote_type(typeof(d.k), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    StatsFuns.gammacdf(d.k, one(d.k), x)
-end
-MeasureBase.invsmf(d::Gamma{(:k,)}, p::Real) = StatsFuns.gammainvcdf(d.k, one(d.k), p)
+MeasureBase.smf(d::Gamma{(:k,)}, x::Real) = _gamma_smf(d.k, one(d.k), x)
+MeasureBase.csmf(d::Gamma{(:k,)}, x::Real) = _gamma_csmf(d.k, one(d.k), x)
+MeasureBase.logsmf(d::Gamma{(:k,)}, x::Real) = _gamma_logsmf(d.k, one(d.k), x)
+MeasureBase.logcsmf(d::Gamma{(:k,)}, x::Real) = _gamma_logcsmf(d.k, one(d.k), x)
+MeasureBase.invsmf(d::Gamma{(:k,)}, p::Real) = _gamma_invsmf(d.k, one(d.k), p)
+MeasureBase.invcsmf(d::Gamma{(:k,)}, q::Real) = _gamma_invcsmf(d.k, one(d.k), q)
 
-function MeasureBase.smf(d::Gamma{(:μ, :ϕ)}, x::Real)
-    T = float(promote_type(typeof(d.μ), typeof(d.ϕ), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    StatsFuns.gammacdf(inv(d.ϕ), d.μ * d.ϕ, x)
-end
-MeasureBase.invsmf(d::Gamma{(:μ, :ϕ)}, p::Real) = StatsFuns.gammainvcdf(inv(d.ϕ), d.μ * d.ϕ, p)
+MeasureBase.smf(d::Gamma{(:μ, :ϕ)}, x::Real) = _gamma_smf(inv(d.ϕ), d.μ * d.ϕ, x)
+MeasureBase.csmf(d::Gamma{(:μ, :ϕ)}, x::Real) = _gamma_csmf(inv(d.ϕ), d.μ * d.ϕ, x)
+MeasureBase.logsmf(d::Gamma{(:μ, :ϕ)}, x::Real) = _gamma_logsmf(inv(d.ϕ), d.μ * d.ϕ, x)
+MeasureBase.logcsmf(d::Gamma{(:μ, :ϕ)}, x::Real) = _gamma_logcsmf(inv(d.ϕ), d.μ * d.ϕ, x)
+MeasureBase.invsmf(d::Gamma{(:μ, :ϕ)}, p::Real) = _gamma_invsmf(inv(d.ϕ), d.μ * d.ϕ, p)
+MeasureBase.invcsmf(d::Gamma{(:μ, :ϕ)}, q::Real) = _gamma_invcsmf(inv(d.ϕ), d.μ * d.ϕ, q)
 
-distproxy(d::Gamma{(:k,)}) = Dists.Gamma(d.k, one(d.k))
-distproxy(d::Gamma{(:k, :σ)}) = Dists.Gamma(d.k, d.σ)
-distproxy(d::Gamma{(:k, :λ)}) = Dists.Gamma(d.k, inv(d.λ))
-distproxy(d::Gamma{(:μ, :ϕ)}) = Dists.Gamma(inv(d.ϕ), d.μ * d.ϕ)
+MeasureBase.preferred_stdmeasure(::Type{<:Gamma}) = MeasureBase.StdLogistic
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, ::Gamma{()}, x) =
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, Exponential(), x)
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, ::Gamma{()}, l) =
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, Exponential(), l)
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Gamma{(:k,)}, x) =
+    MeasureBase._nan_outside(d, x, _gamma_to_stdlogistic(d.k, one(d.k), x))
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::Gamma{(:k,)}, l) =
+    _gamma_from_stdlogistic(d.k, one(d.k), l)
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Gamma{(:μ, :ϕ)}, x) =
+    MeasureBase._nan_outside(d, x, _gamma_to_stdlogistic(inv(d.ϕ), d.μ * d.ϕ, x))
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::Gamma{(:μ, :ϕ)}, l) =
+    _gamma_from_stdlogistic(inv(d.ϕ), d.μ * d.ϕ, l)
+
+@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Gamma, x) =
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, proxy(d), x)
+@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::Gamma, l) =
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, proxy(d), l)

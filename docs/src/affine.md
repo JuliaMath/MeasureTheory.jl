@@ -1,3 +1,8 @@
+```@meta
+CurrentModule = MeasureTheory
+DocTestSetup = :(using MeasureTheory, InverseFunctions)
+```
+
 # Affine Transformations
 
 It's very common for measures to use parameters `μ` and `σ`, for example as in `Normal(μ=3, σ=4)` or `StudentT(ν=1, μ=3, σ=4)`. In this context, `μ` and `σ` need not always refer to the mean and standard deviation (the `StudentT` measure specified above is equivalent to a [Cauchy](https://en.wikipedia.org/wiki/Cauchy_distribution) measure, so both mean and standard deviation are undefined).
@@ -59,10 +64,10 @@ The log-density transformation of a `Normal` with parameters ``\mu, \sigma`` doe
 z = \sigma^{-1}(x - \mu)
 ```
 
-so the normalized log-density (`logdensityof`) is
+so for `d = MvNormal(μ = μ, σ = σ)` with an invertible ``n \times n`` matrix ``\sigma``, the root-relative log-density (`logdensityof`, relative to ``n``-dimensional Lebesgue measure) satisfies
 
 ```julia
-logdensityof(d, x) == logdensityof(Normal()^length(x), d.σ \ (x - d.μ)) - first(logabsdet(d.σ))
+logdensityof(d, x) ≈ logdensityof(Normal()^length(x), d.σ \ (x - d.μ)) - first(logabsdet(d.σ))
 ```
 
 Here ``-\log|\det(\sigma)|`` is the "log absolute Jacobian", required to account for the stretching of the space. (Internally, `AffinePushfwd` places `-logjac(d)` in `basemeasure(d)` so `logdensity_def` only evaluates the standardized quadratic form.)
@@ -71,17 +76,17 @@ The above requires solving a linear system, which adds some overhead. Even with 
 
 In addition to the covariance ``\Sigma``, it's also common to parameterize a multivariate normal by its _precision matrix_, defined as the inverse of the covariance matrix, ``\Lambda = \Sigma^{-1}``. Similar to our use of ``\sigma`` for the lower Cholesky factor of ``\Sigma``, we'll use ``\lambda`` for the upper Cholesky factor of ``\Lambda`` (satisfying ``\lambda^\top \lambda = \Lambda``).
 
-This parameterization enables more efficient calculation of the log-density using only multiplication and addition,
+For `d = MvNormal(μ = μ, λ = λ)` with invertible ``\lambda``, this parameterization enables calculation of the log-density using only multiplication and addition:
 
 ```julia
-logdensityof(d, x) == logdensityof(Normal()^length(x), d.λ * (x - d.μ)) + first(logabsdet(d.λ))
+logdensityof(d, x) ≈ logdensityof(Normal()^length(x), d.λ * (x - d.μ)) + first(logabsdet(d.λ))
 ```
 
 ## `AffineTransform`
 
 Transforms like ``z \mapsto \sigma z + \mu`` and ``z \mapsto \lambda^{-1} z + \mu`` can be specified in `MeasureTheory.jl` using an `AffineTransform`. For example,
 
-```julia
+```jldoctest affine_ex
 julia> f = AffineTransform((μ = 3.0, σ = 2.0))
 AffineTransform(μ = 3.0, σ = 2.0)
 
@@ -93,7 +98,7 @@ In the univariate case this is relatively simple to invert. But if `σ` is a mat
 
 With multiple parameterizations of a given family of measures, we can work around these issues. The inverse transform of a ``(\mu, \sigma)`` transform is expressed in terms of ``(\mu, \lambda)``, and vice-versa. So
 
-```julia
+```jldoctest affine_ex
 julia> f⁻¹ = inverse(f)
 AffineTransform(μ = -1.5, λ = 2.0)
 
@@ -116,3 +121,11 @@ struct AffinePushfwd{N,M,T} <: MeasureBase.AbstractPushforward
     parent::M
 end
 ```
+
+### Relationship to `MeasureBase` and `AffineMaps.jl`
+
+`MeasureBase.jl` provides a package extension for `AffineMaps.jl` (`pushfwd(::AbstractAffineMap, μ)`). `MeasureTheory`'s `AffinePushfwd` complements it with features tailored to parameterized probability distributions (such as `Normal`, `Cauchy`, `StudentT`, `Laplace`, and `MvNormal`):
+
+- **Direct `(μ, σ)` and `(μ, λ)` parameterizations**: Supports both scale (`σ`, e.g. lower Cholesky factor) and precision (`λ`, e.g. upper Cholesky precision factor), as well as `Cholesky` and `LU` `Factorization`s directly, without materializing explicit matrix inverses.
+- **Lower-dimensional affine subspace embeddings**: Full-column-rank tall rectangular transforms ``f : \mathbb{R}^n \to \mathbb{R}^m`` (``m > n``) automatically adapt their root measure to `SubspaceLebesgue` (intrinsic ``n``-dimensional Euclidean volume on the image subspace), enabling support checks and Radon-Nikodym relative densities (`logdensity_rel`) between measures supported on the same affine subspace.
+- **Batched evaluation and `MeasureBase` traits**: `AffinePushfwd` implements `getdof`, `fast_dof`, `Adapt`, and bulk batched kernels (`logdensities`, batched `rand(d^dims)`, and batched `transport_to`).

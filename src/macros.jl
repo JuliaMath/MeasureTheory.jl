@@ -1,69 +1,40 @@
-
-using MLStyle
 using Random: AbstractRNG
 using KeywordCalls
 using ConstructionBase
 export @parameterized, @half
 
-# A fold over ASTs. Example usage in `replace`
-function foldast(leaf, branch; kwargs...)
-    function go(ast)
-        MLStyle.@match ast begin
-            Expr(head, args...) => branch(head, map(go, args); kwargs...)
-            x                   => leaf(x; kwargs...)
-        end
-    end
-
-    return go
-end
-
-# function replace(p, f, expr)
-#     leaf(s) = p(s) ? f(s) : s
-#     branch(head, newargs) = Expr(head, newargs...)
-#     foldast(leaf, branch)(expr)
-# end
-
-# from https://thautwarm.github.io/MLStyle.jl/latest/tutorials/capture.html
-function capture(template, ex, action)
-    let template = Expr(:quote, template)
-        quote
-            @match $ex begin
-                $template => $action
-                _         => nothing
-            end
-        end
-    end
-end
-
-macro capture(template, ex, action)
-    capture(template, ex, action) |> esc
-end
-
 function _parameterized_macro(__module__, expr)
-    @capture $μ($(p...)) expr begin
-        μ = esc(μ)
+    Meta.isexpr(expr, :call) || return nothing
+    μ_sym = expr.args[1]
+    μ_sym isa Symbol || return nothing
+    p = expr.args[2:end]
+    all(x -> x isa Symbol, p) || return nothing
 
-        q = quote
-            struct $μ{N,T} <: MeasureBase.ParameterizedMeasure{N}
-                par::NamedTuple{N,T}
+    μ = esc(μ_sym)
+    q = quote
+        struct $μ{N,T} <: MeasureBase.ParameterizedMeasure{N}
+            par::NamedTuple{N,T}
 
-                $μ{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple} = new{N,T}(nt)
-            end
-
-            @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::$μ)
-                T = MeasureBase.get_precision(ctx)
-                _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
-            end
+            $μ{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple} = new{N,T}(nt)
         end
 
-        if !isempty(p)
-            # e.g. Normal(μ,σ) = Normal((μ=μ, σ=σ))
-            pnames = QuoteNode.(p)
-            push!(q.args, :($μ($(p...)) = $μ(NamedTuple{($(pnames...),)}(($(p...),)))))
+        @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::$μ)
+            T = MeasureBase.get_precision(ctx)
+            _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
         end
 
-        return q
+        function MeasureBase.Adapt.adapt_structure(to, d::$μ)
+            return _adapt_parameterized(to, d)
+        end
     end
+
+    if !isempty(p)
+        # e.g. Normal(μ, σ) = Normal((μ = μ, σ = σ))
+        pnames = QuoteNode.(p)
+        push!(q.args, :($μ($(p...)) = $μ(NamedTuple{($(pnames...),)}(($(p...),)))))
+    end
+
+    return q
 end
 
 """
@@ -88,8 +59,8 @@ end
 """
     @half Dist
 
-Starting from a symmetric-about-zero univariate measure `Dist`, create a
-constructor `HalfDist(args...; kwargs...) = Half(Dist(args...; kwargs...))`.
+Starting from an atom-free, symmetric-about-zero univariate measure `Dist`,
+create a constructor `HalfDist(args...; kwargs...) = Half(Dist(args...; kwargs...))`.
 For example,
 
     @half Normal
@@ -102,14 +73,16 @@ macro half(ex)
 end
 
 function _half_macro(__module__, ex)
-    dist_sym = MLStyle.@match ex begin
-        :($dist($(p...))) => dist
-        dist::Symbol      => dist
-        _                 => throw(ArgumentError("Invalid @half declaration: $ex"))
+    dist_sym = if ex isa Symbol
+        ex
+    elseif Meta.isexpr(ex, :call) && ex.args[1] isa Symbol
+        ex.args[1]
+    else
+        throw(ArgumentError("Invalid @half declaration: $ex"))
     end
     halfdist = esc(Symbol(:Half, dist_sym))
     dist = esc(dist_sym)
-    quote
+    return quote
         $halfdist(arg::NamedTuple) = Half($dist(arg))
         $halfdist(args...) = Half($dist(args...))
         $halfdist(; kwargs...) = Half($dist(; kwargs...))

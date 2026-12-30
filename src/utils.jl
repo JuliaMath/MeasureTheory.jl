@@ -1,10 +1,22 @@
 using LinearAlgebra
+import FillArrays
 
-function solve(A::Union{AbstractMatrix,Factorization}, y::AbstractArray)
-    (m, n) = size(A)
-    n == 1 && A isa AbstractMatrix && return [dot(A, y) / sum(a -> a^2, A)]
-    return A \ y
+function solve(A::AbstractMatrix, y::AbstractVector)
+    (_, n) = size(A)
+    n == 1 && return (A' * y) ./ sum(abs2, A)
+    return y isa FillArrays.AbstractFill ? (A \ collect(y)) : (A \ y)
 end
+
+function solve(A::AbstractMatrix, Y::AbstractMatrix)
+    (_, n) = size(A)
+    n == 1 && return (A' * Y) ./ sum(abs2, A)
+    return Y isa FillArrays.AbstractFill ? (A \ Matrix(Y)) : (A \ Y)
+end
+
+solve(A::Factorization, y::StridedVector) = A \ y
+solve(A::Factorization, Y::StridedMatrix) = A \ Y
+solve(A::Factorization, y::AbstractVector) = A \ collect(y)
+solve(A::Factorization, Y::AbstractMatrix) = A \ Matrix(Y)
 
 @inline function mydot(a::Real, b::Real)
     return a * b
@@ -14,14 +26,15 @@ end
     return dot(a, b)
 end
 
-@inline function _mydot(a::NTuple{0}, b::NTuple{0}, s)
-    return s
-end
+@inline mydot(::Tuple{}, ::Tuple{}) = 0.0
 
 @inline function mydot(a::Tuple, b::Tuple)
-    z = 0.0
-    _mydot(a, b, z)
+    length(a) == length(b) ||
+        throw(DimensionMismatch("mydot tuple length mismatch: $(length(a)) vs $(length(b))"))
+    return _mydot(Base.tail(a), Base.tail(b), mydot(first(a), first(b)))
 end
+
+@inline _mydot(::Tuple{}, ::Tuple{}, s) = s
 
 @inline function _mydot(a::Tuple, b::Tuple, s)
     _mydot(Base.tail(a), Base.tail(b), s + mydot(first(a), first(b)))
@@ -46,6 +59,7 @@ inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 @inline _ispos_real(x) = x isa Real && zero(x) < x < Inf
 @inline _isnonneg_real(x) = x isa Real && zero(x) ≤ x < Inf
 @inline _isnonneg_int(x) = x isa Real && isfinite(x) && isinteger(x) && x ≥ 0
+@inline _is_int(x) = x isa Real && !(x isa Bool) && isfinite(x) && isinteger(x)
 
 @inline _pos(x::Real) = ifelse(x > zero(x) && isfinite(x), x, one(x))
 @inline _pos(x) = x
@@ -86,18 +100,12 @@ end
 
 _eltype(T) = eltype(T)
 
-function _eltype(g::Base.Generator{I}) where {I}
-    Core.Compiler.return_type(g.f, Tuple{_eltype(I)})
-end
+@inline _call_gen(f, x) = f(x)
 
-function _eltype(
-    ::Type{Base.Generator{I,ComposedFunction{Outer,Inner}}},
-) where {Outer,Inner,I}
-    _eltype(Base.Generator{_eltype(Base.Generator{I,Inner}),Outer})
-end
+_eltype(g::Base.Generator) = _eltype(typeof(g))
 
-function _eltype(::Type{Base.Generator{I,F}}) where {F<:Function,I}
-    Core.Compiler.return_type((f, x) -> f(x), Tuple{F,_eltype(I)})
+function _eltype(::Type{Base.Generator{I,F}}) where {I,F}
+    Core.Compiler.return_type(_call_gen, Tuple{F,_eltype(I)})
 end
 
 function _eltype(::Type{Z}) where {Z<:Iterators.Zip}
@@ -159,16 +167,76 @@ end
 
 const Triangular = Union{L,U} where {L<:LowerTriangular,U<:UpperTriangular}
 
-@inline function _dist_rand(rng::AbstractRNG, ::Type{T}, dist) where {T<:AbstractFloat}
-    rand(MeasureBase.GenContext{T}(rng), MeasureBase.asmeasure(dist))
-end
-@inline function _dist_rand(rng::AbstractRNG, ::Type, dist)
-    rand(MeasureBase.GenContext{Float64}(rng), MeasureBase.asmeasure(dist))
-end
-
 @inline _convert_realtype(::Type{T}, x) where {T<:AbstractFloat} = MeasureBase.convert_realtype(T, x)
 @inline _convert_realtype(::Type, x) = x
 @inline _convert_realtype(::Type{T}, C::Cholesky{T}) where {T<:AbstractFloat} = C
 @inline function _convert_realtype(::Type{T}, C::Cholesky{<:AbstractFloat}) where {T<:AbstractFloat}
     Cholesky(T.(getfield(C, :factors)), getfield(C, :uplo), getfield(C, :info))
 end
+
+# Dual-aware parameter equality helpers (overloaded for ForwardDiff.Dual in MeasureTheoryForwardDiffExt)
+@inline _same_param(a, b) = a == b
+@inline function _same_param_ulp(a::Real, b::Real, scale::Real)
+    T = float(promote_type(typeof(a), typeof(b)))
+    return abs(a - b) <= 8 * eps(T) * scale
+end
+
+@inline function _safe_logweight(w::Real)
+    wf = float(w)
+    _same_param(wf, zero(wf)) && return oftype(wf, -Inf)
+    _same_param(wf, one(wf)) && return zero(wf)
+    return log(wf)
+end
+
+@inline function _safe_log1mweight(w::Real)
+    wf = float(w)
+    _same_param(wf, one(wf)) && return oftype(wf, -Inf)
+    _same_param(wf, zero(wf)) && return zero(wf)
+    return log1p(-wf)
+end
+import StatsFuns
+
+@inline _primal_val(x::Real) = x
+@inline _besselix_order(ν::Real, z::Real) = SpecialFunctions.besselix(ν, z)
+
+@inline _probit_logp(z::Real) = StatsFuns.normlogcdf(z)
+@inline _probit_logp(z) = log(Φ(z))
+@inline _probit_log1mp(z::Real) = StatsFuns.normlogccdf(z)
+@inline _probit_log1mp(z) = log(Φ(-z))
+
+# Pure-Julia log-space Marsaglia–Tsang draw of log(G) for G ~ Gamma(a, 1), a >= 1
+function _log_gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+    d = a - one(T) / 3
+    c = inv(sqrt(9 * d))
+    while true
+        z = randn(rng, T)
+        v = (1 + c * z)^3
+        v > 0 || continue
+        u = rand(rng, T)
+        if u < 1 - z^4 * (T(331) / T(10000)) || log(u) < z^2 / 2 + d - d * v + d * log(v)
+            return log(d) + log(v)
+        end
+    end
+end
+
+# Draw log(G) for any shape a > 0 (using Ahrens–Dieter boost for 0 < a < 1)
+@inline function _log_gamma_any(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+    if a < one(T)
+        e = randexp(rng, T)
+        return _log_gamma_draw(rng, one(T) + a) - e / a
+    end
+    return _log_gamma_draw(rng, a)
+end
+
+@inline _isopen_unit(x) = x isa Real && zero(x) < x < one(x)
+
+@inline function _open_unit(x::Real)
+    fx = float(x)
+    R = float(typeof(_primal_val(zero(typeof(fx)))))
+    return ifelse(
+        zero(x) < x && x < one(x),
+        clamp(fx, nextfloat(zero(R)), prevfloat(one(R))),
+        oftype(fx, 0.5),
+    )
+end
+@inline _open_unit(x) = x

@@ -1,256 +1,78 @@
 export asparams
 
 """
-`asparams` build on `TransformVariables.as` to construct bijections to the
-parameter space of a given parameterized measure. Because this is only possible
-for continuous parameter spaces, we allow constraints to assign values to any
-subset of the parameters.
+    asparams(::Type{<:ParameterizedMeasure}[, constraints::NamedTuple])
+    asparams(::Type{<:ParameterizedMeasure}, s::Symbol)
+    asparams(μ::ParameterizedMeasure[, constraints::NamedTuple])
+    asparams(μ::ParameterizedMeasure, s::Symbol)
+    asparams(d::AffinePushfwd[, constraints::NamedTuple])
 
---------
+Construct a `TransformVariables` bijection mapping unconstrained real vectors
+to the parameter space of a `ParameterizedMeasure` or `AffinePushfwd` (requires
+loading `TransformVariables`, e.g. `import TransformVariables as TV`).
 
-    asparams(::Type{<:ParameterizedMeasure}, ::StaticSymbol)
+Passing a measure *instance* `asparams(d)` (rather than a type) is required when
+parameter array dimensions live on the instance (e.g. `Dirichlet`, `Categorical`,
+`Multinomial`, `DirichletMultinomial`, `MvNormal`, `MvStudentT`, `Wishart`,
+`InverseWishart`, or array-parameterized `AffinePushfwd`). Use `constraints`
+(e.g. `(n = 10,)` or `(k = 3,)`) to pin discrete or fixed parameters via
+[`asConst`](@ref).
 
-Return a transformation for a particular parameter of a given parameterized
-measure. For example,
+```julia
+julia> import TransformVariables as TV
 
-```
-julia> asparams(Normal, static(:σ))
+julia> asparams(Normal, :σ)
 asℝ₊
-```
 
------
-
-    asparams(::Type{<: ParameterizedMeasure{N}}, constraints::NamedTuple) where {N}
-
-Return a transformation for a given parameterized measure subject to the named tuple
-`constraints`. For example,
-
-```
-julia> asparams(Binomial{(:n, :p)}, (n=10,))
-TransformVariables.TransformTuple{@NamedTuple{n::MeasureTheory.AsConst{Int64}, p::TransformVariables.TVLogistic}}((n = MeasureTheory.AsConst{Int64}(10), p = as𝕀), 1)
-```
-
-------------
-
-    asparams(::Type{<:ParameterizedMeasure})
-
-Return a transformation with no constraints. For example,
-
-```
-julia> asparams(Normal{(:μ,:σ)})
+julia> asparams(Normal{(:μ, :σ)})
 TransformVariables.TransformTuple{@NamedTuple{μ::TransformVariables.Identity, σ::TransformVariables.TVExp}}((μ = asℝ, σ = asℝ₊), 2)
 ```
 """
 function asparams end
 
-function asparams(μ::M, v::StaticSymbol) where {M<:ParameterizedMeasure}
-    asparams(constructorof(M), v)
+# Adapt support for ParameterizedMeasure families (including Cholesky factors)
+_adapt_param(to, x) = MeasureBase.Adapt.adapt(to, x)
+function _adapt_param(to, C::Cholesky)
+    return Cholesky(
+        MeasureBase.Adapt.adapt(to, getfield(C, :factors)),
+        getfield(C, :uplo),
+        getfield(C, :info),
+    )
 end
 
-asparams(μ, s::Symbol) = asparams(μ, static(s))
-
-asparams(M::Type{A}) where {A<:AbstractMeasure} = asparams(M, NamedTuple())
-
-function asparams(::Type{M}, constraints::NamedTuple{N}) where {N,M<:ParameterizedMeasure}
-    thekeys = paramnames(M, constraints)
-    t1 = NamedTuple{thekeys}(asparams(M, StaticSymbol(k)) for k in thekeys)
-    t2 = NamedTuple{N}(map(asConst, values(constraints)))
-    C = constructorof(M)
-    ordered_transforms = paramsof(C(merge(t1, t2)))
-    return as(ordered_transforms)
+function _adapt_parameterized(to, d::P) where {P<:ParameterizedMeasure}
+    nt = paramsof(d)
+    adapted_vals = map(v -> _adapt_param(to, v), values(nt))
+    return constructorof(P)(NamedTuple{keys(nt)}(adapted_vals))
 end
 
-function asparams(μ::M, constraints::NamedTuple{N} = NamedTuple()) where {N,M<:ParameterizedMeasure}
-    thekeys = paramnames(M, constraints)
-    t1 = NamedTuple{thekeys}(asparams(μ, StaticSymbol(k)) for k in thekeys)
-    t2 = NamedTuple{N}(map(asConst, values(constraints)))
-    C = constructorof(M)
-    ordered_transforms = paramsof(C(merge(t1, t2)))
-    return as(ordered_transforms)
-end
+# Shared flat-batch column helpers for 1D array-variate measures `(k, batch_dims...)`
+@inline _mv_as_columns(x::AbstractVecOrMat) = x
+@inline _mv_as_columns(X::AbstractArray) =
+    reshape(X, (size(X, 1), prod(Base.tail(size(X)))))
 
-as(::Half) = asℝ₊
+@inline _mv_from_columns(y::AbstractVector, ::AbstractVector) = y
+@inline _mv_from_columns(Y::AbstractMatrix, X::AbstractMatrix) = Y
+@inline _mv_from_columns(Y::AbstractMatrix, X::AbstractArray) =
+    reshape(Y, (size(Y, 1), Base.tail(size(X))...))
 
-asparams(d::AffinePushfwd, ::StaticSymbol{:μ}) =
-    hasproperty(d, :μ) && d.μ isa AbstractArray ? as(Array, asℝ, size(d.μ)) : asℝ
-asparams(d::AffinePushfwd, ::StaticSymbol{:σ}) =
-    hasproperty(d, :σ) && d.σ isa AbstractArray ? as(Array, asℝ, size(d.σ)) : asℝ₊
-asparams(d::AffinePushfwd, ::StaticSymbol{:λ}) =
-    hasproperty(d, :λ) && d.λ isa AbstractArray ? as(Array, asℝ, size(d.λ)) : asℝ₊
-asparams(::Type{A}, ::StaticSymbol{:μ}) where {A<:AffinePushfwd} = asℝ
-asparams(::Type{A}, ::StaticSymbol{:σ}) where {A<:AffinePushfwd} = asℝ₊
-asparams(::Type{A}, ::StaticSymbol{:λ}) where {A<:AffinePushfwd} = asℝ₊
+@inline _mv_column_sums(f, z::AbstractVector) =
+    sum(f, z; init = zero(float(eltype(z))))
+@inline _mv_column_sums(f, Z::AbstractMatrix) =
+    vec(sum(f, Z; dims = 1, init = zero(float(eltype(Z)))))
 
-function asparams(
-    ::Type{A},
-    constraints::NamedTuple{Nc} = NamedTuple(),
-) where {N,M,A<:AffinePushfwd{N,M},Nc}
-    thekeys = Tuple(setdiff(N, Nc))
-    t1 = NamedTuple{thekeys}(Tuple(asparams(A, StaticSymbol(k)) for k in thekeys))
-    t2 = NamedTuple{Nc}(map(asConst, values(constraints)))
-    return as(NamedTuple{N}(merge(t1, t2)))
-end
+@inline _mv_column_all(f, z::AbstractVector) = all(f, z)
+@inline _mv_column_all(f, Z::AbstractMatrix) = vec(all(f, Z; dims = 1))
 
-function asparams(
-    d::AffinePushfwd{N},
-    constraints::NamedTuple{Nc} = NamedTuple(),
-) where {N,Nc}
-    thekeys = Tuple(setdiff(N, Nc))
-    t1 = NamedTuple{thekeys}(Tuple(asparams(d, StaticSymbol(k)) for k in thekeys))
-    t2 = NamedTuple{Nc}(map(asConst, values(constraints)))
-    return as(NamedTuple{N}(merge(t1, t2)))
-end
+@inline _mv_batch_results(r::Number, ::AbstractVector) = r
+@inline _mv_batch_results(r::AbstractVector, ::AbstractMatrix) = r
+@inline _mv_batch_results(r::AbstractVector, X::AbstractArray) =
+    reshape(r, Base.tail(size(X)))
 
-asparams(d::Dirichlet, ::StaticSymbol{:α}) = as(Array, asℝ₊, size(d.α))
-asparams(d::Multinomial, ::StaticSymbol{:p}) = TV.UnitSimplex(length(d.p))
-asparams(d::MvNormal, ::StaticSymbol{:μ}) = as(Array, asℝ, size(d.μ))
-asparams(d::MvNormal, ::StaticSymbol{:σ}) = as(Array, asℝ, size(d.σ))
-asparams(d::MvNormal, ::StaticSymbol{:λ}) = as(Array, asℝ, size(d.λ))
+@inline _mv_masked(ℓ::Number, ins::Bool) = ifelse(ins, ℓ, oftype(ℓ, -Inf))
+@inline _mv_masked(ℓ::AbstractArray, ins) = ifelse.(ins, ℓ, eltype(ℓ)(-Inf))
 
-asparams(::Type{<:Bernoulli}, ::StaticSymbol{:p}) = as𝕀
-asparams(::Type{<:Bernoulli}, ::StaticSymbol{:logitp}) = asℝ
-
-asparams(::Type{<:Beta}, ::StaticSymbol{:α}) = asℝ₊
-asparams(::Type{<:Beta}, ::StaticSymbol{:β}) = asℝ₊
-
-asparams(::Type{<:BetaPrime}, ::StaticSymbol{:α}) = asℝ₊
-asparams(::Type{<:BetaPrime}, ::StaticSymbol{:β}) = asℝ₊
-
-asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:α}) = asℝ₊
-asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:β}) = asℝ₊
-
-asparams(::Type{<:Binomial}, ::StaticSymbol{:p}) = as𝕀
-asparams(::Type{<:Binomial}, ::StaticSymbol{:logitp}) = asℝ
-asparams(::Type{<:Binomial}, ::StaticSymbol{:probitp}) = asℝ
-
-asparams(::Type{<:Cauchy}, ::StaticSymbol{:μ}) = asℝ
-asparams(::Type{<:Cauchy}, ::StaticSymbol{:σ}) = asℝ₊
-asparams(::Type{<:Cauchy}, ::StaticSymbol{:λ}) = asℝ₊
-
-asparams(::Type{<:Exponential}, ::StaticSymbol{:β}) = asℝ₊
-asparams(::Type{<:Exponential}, ::StaticSymbol{:logβ}) = asℝ
-asparams(::Type{<:Exponential}, ::StaticSymbol{:λ}) = asℝ₊
-asparams(::Type{<:Exponential}, ::StaticSymbol{:logλ}) = asℝ
-
-asparams(::Type{<:Gamma}, ::StaticSymbol{:k}) = asℝ₊
-asparams(::Type{<:Gamma}, ::StaticSymbol{:σ}) = asℝ₊
-asparams(::Type{<:Gamma}, ::StaticSymbol{:λ}) = asℝ₊
-asparams(::Type{<:Gamma}, ::StaticSymbol{:μ}) = asℝ₊
-asparams(::Type{<:Gamma}, ::StaticSymbol{:ϕ}) = asℝ₊
-
-asparams(::Type{<:Gumbel}, ::StaticSymbol{:μ}) = asℝ
-asparams(::Type{<:Gumbel}, ::StaticSymbol{:β}) = asℝ₊
-
-asparams(::Type{<:InverseGamma}, ::StaticSymbol{:shape}) = asℝ₊
-asparams(::Type{<:InverseGamma}, ::StaticSymbol{:σ}) = asℝ₊
-
-asparams(::Type{<:Laplace}, ::StaticSymbol{:μ}) = asℝ
-asparams(::Type{<:Laplace}, ::StaticSymbol{:σ}) = asℝ₊
-asparams(::Type{<:Laplace}, ::StaticSymbol{:λ}) = asℝ₊
-
-asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:η}) = asℝ₊
-asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:logη}) = asℝ
-
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:p}) = as𝕀
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:logitp}) = asℝ
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:r}) = asℝ₊
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:λ}) = asℝ₊
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:logλ}) = asℝ
-
-asparams(::Type{<:Normal}, ::StaticSymbol{:μ}) = asℝ
-asparams(::Type{<:Normal}, ::StaticSymbol{:σ}) = asℝ₊
-asparams(::Type{<:Normal}, ::StaticSymbol{:λ}) = asℝ₊
-asparams(::Type{<:Normal}, ::StaticSymbol{:σ²}) = asℝ₊
-asparams(::Type{<:Normal}, ::StaticSymbol{:τ}) = asℝ₊
-asparams(::Type{<:Normal}, ::StaticSymbol{:logσ}) = asℝ
-
-asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:μ}) = asℝ
-asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:σ²}) = asℝ₊
-asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:κ}) = asℝ₊
-asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
-
-asparams(::Type{<:Poisson}, ::StaticSymbol{:λ}) = asℝ₊
-asparams(::Type{<:Poisson}, ::StaticSymbol{:logλ}) = asℝ
-
-asparams(::Type{<:ScaledInvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
-asparams(::Type{<:ScaledInvChiSq}, ::StaticSymbol{:s²}) = asℝ₊
-
-asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν1}) = asℝ₊
-asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν2}) = asℝ₊
-
-asparams(::Type{<:StudentT}, ::StaticSymbol{:ν}) = asℝ₊
-asparams(::Type{<:StudentT}, ::StaticSymbol{:μ}) = asℝ
-asparams(::Type{<:StudentT}, ::StaticSymbol{:σ}) = asℝ₊
-asparams(::Type{<:StudentT}, ::StaticSymbol{:λ}) = asℝ₊
-
-function as(d::PowerMeasure)
-    as(Array, as(d.parent), length.(d.axes)...)
-end
-
-function as(d::ProductMeasure{<:AbstractArray{<:Dirac}})
-    return asConst(testvalue.(marginals(d)))
-end
-
-function as(d::ProductMeasure{A}) where {A<:AbstractArray}
-    mar = marginals(d)
-    ts = map(as, mar)
-    if allequal(ts)
-        return as(Array, first(ts), size(ts))
-    else
-        error("Not yet implemented")
-    end
-end
-
-function as(d::ProductMeasure{A}) where {A<:MappedArrays.ReadonlyMappedArray}
-    d1 = marginals(d).f(first(marginals(d).data))
-    as(Array, as(d1), size(marginals(d))...)
-end
-
-function as(d::ProductMeasure{T}) where {T<:Tuple}
-    as(map(as, d.marginals))
-end
-
-function as(d::ProductMeasure{<:Base.Generator})
-    d1 = marginals(d).f(first(marginals(d).iter))
-    as(Array, as(d1), size(marginals(d))...)
-end
-
-as(::Beta) = as𝕀
-as(::BetaPrime) = asℝ₊
-as(::Cauchy) = asℝ
-as(d::Dirichlet{(:α,)}) = TV.UnitSimplex(length(d.α))
-as(::Exponential) = asℝ₊
-as(::Gamma) = asℝ₊
-as(::Gumbel) = asℝ
-as(::InverseGamma) = asℝ₊
-# as(::InverseGaussian) = asℝ₊
-as(::Laplace) = asℝ
-as(::ScaleFree) = asℝ₊
-as(::ScaledInvChiSq) = asℝ₊
-as(::NormalInvChiSq) = as((μ = asℝ, σ = asℝ₊))
-as(d::MvNormal{(:μ,)}) = as(Array, length(d.μ))
-
-as(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky} = as(Array, size(d.Σ, 1))
-as(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky} = as(Array, size(d.Λ, 1))
-as(d::MvNormal{(:μ, :Σ),<:Tuple{T,C}}) where {T,C<:Cholesky} = as(Array, size(d.Σ, 1))
-as(d::MvNormal{(:μ, :Λ),<:Tuple{T,C}}) where {T,C<:Cholesky} = as(Array, size(d.Λ, 1))
-
-function as(d::MvNormal{(:σ,),Tuple{M}}) where {M<:Triangular}
-    σ = d.σ
-    @inbounds @assert all(i -> σ[i] ≠ 0, diagind(σ)) "Not implemented yet"
-
-    as(Array, size(σ, 1))
-end
-
-function as(d::MvNormal{(:λ,),Tuple{M}}) where {M<:Triangular}
-    λ = d.λ
-    @inbounds @assert all(i -> λ[i] ≠ 0, diagind(λ)) "Not implemented yet"
-
-    as(Array, size(λ, 1))
-end
-
-as(::Normal) = asℝ
-as(::SnedecorF) = asℝ₊
-as(::StudentT) = asℝ
-as(::Uniform{()}) = as𝕀
-as(d::Uniform{(:a, :b)}) = as(Real, d.a, d.b)
+@inline _mv_as_row(x::Number) = x
+@inline _mv_as_row(ins::AbstractVector) = reshape(ins, 1, :)
+@inline _mv_nan_columns(Z::AbstractArray, ins) =
+    ifelse.(_mv_as_row(ins), Z, float(eltype(Z))(NaN))

@@ -1,8 +1,10 @@
 [deps]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 FillArrays = "1a297f60-69ca-5386-bcde-b61e274b549b"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 IfElse = "615f187c-cbe4-4ef1-ba3b-2fcf58d6d173"
+InfiniteArrays = "4858937d-0d70-526a-a4dd-2d5cb5dd786c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
 MeasureBase = "fa1605e6-acd5-459c-a1e6-7e635759db14"
@@ -15,9 +17,11 @@ TransformVariables = "84d833dd-6860-57f9-a1a7-6da5db126cff"
 
 [compat]
 Aqua = "0.8"
+Distributions = "0.25"
 FillArrays = "1"
 ForwardDiff = "0.10, 1"
 IfElse = "0.1"
+InfiniteArrays = "0.14, 0.15, 0.16"
 LogExpFunctions = "0.3.3"
 MeasureBase = "0.15"
 StatsFuns = "0.9, 1"

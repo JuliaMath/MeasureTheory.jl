@@ -1,3 +1,11 @@
+"""
+    IfElse.ifelse(b::Bernoulli, t::AbstractMeasure, f::AbstractMeasure)
+
+Construct the two-component mixture weighting `t` by `P(b == true)` and `f` by
+`P(b == false)`. Delegates density and reference-measure semantics to a
+`MeasureBase.SuperpositionMeasure` (`MeasureJoin` root), supporting continuous,
+discrete, and mixed continuous-atomic branches.
+"""
 struct IfElseMeasure{B,T,F} <: AbstractMeasure
     b::B
     t::T

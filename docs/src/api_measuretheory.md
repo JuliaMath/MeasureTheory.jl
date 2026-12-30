@@ -1,5 +1,120 @@
 # MeasureTheory API
 
+## Parameterized Distributions API
+
 ```@autodocs
 Modules = [MeasureTheory]
+Pages = [
+    "parameterized/arcsine.jl",
+    "parameterized/bernoulli.jl",
+    "parameterized/beta.jl",
+    "parameterized/betabinomial.jl",
+    "parameterized/betaprime.jl",
+    "parameterized/binomial.jl",
+    "parameterized/categorical.jl",
+    "parameterized/cauchy.jl",
+    "parameterized/chisq.jl",
+    "parameterized/compound-normal.jl",
+    "parameterized/dirichlet.jl",
+    "parameterized/dirichlet-multinomial.jl",
+    "parameterized/discrete-laplace.jl",
+    "parameterized/discrete-uniform.jl",
+    "parameterized/exponential.jl",
+    "parameterized/frechet.jl",
+    "parameterized/gamma.jl",
+    "parameterized/generalized-normal.jl",
+    "parameterized/geometric.jl",
+    "parameterized/gumbel.jl",
+    "parameterized/hypergeometric.jl",
+    "parameterized/inverse-gamma.jl",
+    "parameterized/inverse-gaussian.jl",
+    "parameterized/kumaraswamy.jl",
+    "parameterized/laplace.jl",
+    "parameterized/lkj-cholesky.jl",
+    "parameterized/logistic.jl",
+    "parameterized/logitnormal.jl",
+    "parameterized/loglogistic.jl",
+    "parameterized/lognormal.jl",
+    "parameterized/multinomial.jl",
+    "parameterized/mvnormal.jl",
+    "parameterized/mvstudentt.jl",
+    "parameterized/negativebinomial.jl",
+    "parameterized/normal.jl",
+    "parameterized/normal-invchisq.jl",
+    "parameterized/pareto.jl",
+    "parameterized/poisson.jl",
+    "parameterized/rayleigh.jl",
+    "parameterized/scaled-invchisq.jl",
+    "parameterized/skellam.jl",
+    "parameterized/skewnormal.jl",
+    "parameterized/snedecorf.jl",
+    "parameterized/studentt.jl",
+    "parameterized/triangular.jl",
+    "parameterized/uniform.jl",
+    "parameterized/vonmises.jl",
+    "parameterized/weibull.jl",
+    "parameterized/wishart.jl",
+    "scalefree.jl",
+    "distributions.jl",
+]
+```
+
+## Combinators & Decorators API
+
+```@autodocs
+Modules = [MeasureTheory]
+Pages = [
+    "smart-constructors.jl",
+    "combinators/for.jl",
+    "combinators/affine.jl",
+    "combinators/convolve.jl",
+    "combinators/weighted.jl",
+    "combinators/ifelse.jl",
+    "combinators/decorators.jl",
+    "combinators/sorted.jl",
+    "combinators/orderstatistic.jl",
+]
+```
+
+## Transforms API
+
+```@autodocs
+Modules = [MeasureTheory]
+Pages = [
+    "MeasureTheory.jl",
+    "const.jl",
+    "combinators/transforms.jl",
+    "transforms/corrcholesky.jl",
+    "transforms/ordered.jl",
+    "transforms/psdmatrix.jl",
+    "parameterized.jl",
+]
+```
+
+## Sequential & Projective Processes API
+
+```@autodocs
+Modules = [MeasureTheory]
+Pages = ["combinators/chain.jl"]
+```
+
+## Bayesian Nonparametrics & Sufficient Statistics API
+
+```@autodocs
+Modules = [MeasureTheory]
+Pages = [
+    "nonparametrics/sequences.jl",
+    "nonparametrics/iid.jl",
+    "nonparametrics/counts.jl",
+    "nonparametrics/suffstats.jl",
+    "nonparametrics/sticks.jl",
+    "nonparametrics/processes.jl",
+]
+```
+
+## Macros API
+
+```@autodocs
+Modules = [MeasureTheory]
+Pages = ["macros.jl"]
 ```
