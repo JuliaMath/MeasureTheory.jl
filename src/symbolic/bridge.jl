@@ -7,13 +7,36 @@
 using LogExpFunctions: log1pexp, xlogy, xlog1py
 using SpecialFunctions: loggamma, logbeta
 
-@inline _is_bernoulli_val(y) = y isa Real && (y == true || y == false)
-@inline _axes_compatible(dom, x) = (x isa AbstractArray || x isa Tuple) && length(dom) == length(x)
-@inline _scan_axes_compatible(dom, x) =
-    (x isa AbstractArray || x isa Tuple) && length(x) == (isempty(dom) ? 1 : 1 + length(dom))
-@inline _is_binom_support(n, k) =
-    (n isa Real && isfinite(n) && isinteger(n) && n >= 0) &&
-    (k isa Real && isfinite(k) && isinteger(k) && 0 <= k <= n)
+# Point checks follow `logdensityof`: a point of the right shape and element type that lies
+# outside the support fails its guard (log-density `-Inf`), while a point of the wrong shape
+# or element type throws an `ArgumentError`.
+@noinline _throw_not_real(x) =
+    throw(ArgumentError("Expected a real number, got a value of type $(typeof(x))"))
+@noinline _throw_wrong_shape(n, x) = throw(
+    ArgumentError(
+        x isa Union{AbstractArray,Tuple} ?
+        "Expected a variate of length $n, got one of length $(length(x))" :
+        "Expected a variate of length $n, got a value of type $(typeof(x))",
+    ),
+)
+
+@inline _real(x::Real) = x
+@inline _real(x) = _throw_not_real(x)
+
+@inline _finite_point(x) = MeasureTheory._isfinite_real(_real(x))
+@inline _positive_point(x) = MeasureTheory._ispos_real(_real(x))
+@inline _nonneg_point(x) = MeasureTheory._isnonneg_real(_real(x))
+@inline _count_point(x) = MeasureTheory._isnonneg_int(_real(x))
+@inline _unit_point(x) = MeasureTheory.in𝕀(_real(x))
+@inline _bernoulli_point(x) = (y = _real(x); y == true || y == false)
+@inline _binomial_point(n, k) = _count_point(n) && _count_point(k) && k <= n
+
+@inline _has_length(x, n) = (x isa AbstractArray || x isa Tuple) && length(x) == n
+@inline _check_axes(dom, x) = _has_length(x, length(dom)) || _throw_wrong_shape(length(dom), x)
+@inline function _check_scan_axes(dom, x)
+    n = isempty(dom) ? 1 : 1 + length(dom)
+    return _has_length(x, n) || _throw_wrong_shape(n, x)
+end
 
 function _and_guard(a, b)
     a === true && return b
@@ -58,7 +81,7 @@ function expand_dist_logdensity(d::Dist, x)
     c = d.ctor
 
     if c === MeasureTheory.Normal
-        fin_x = SymCall(MeasureTheory._isfinite_real, Any[x])
+        fin_x = SymCall(_finite_point, Any[x])
         μ_v = get(kws, :μ, 0.0)
         c0 = -0.5 * Float64(MeasureTheory.log2π)
         if ks == () || ks == (:μ,)
@@ -83,7 +106,7 @@ function expand_dist_logdensity(d::Dist, x)
         g_n, v_n = nd
         return (_and_guard(g_n, symge(x, 0)), Float64(MeasureTheory.logtwo) + v_n)
     elseif c === MeasureTheory.Cauchy
-        fin_x = SymCall(MeasureTheory._isfinite_real, Any[x])
+        fin_x = SymCall(_finite_point, Any[x])
         μ_v = get(kws, :μ, 0.0)
         c0 = -Float64(MeasureTheory.logπ)
         if ks == () || ks == (:μ,)
@@ -96,11 +119,12 @@ function expand_dist_logdensity(d::Dist, x)
         a_u = get(kws, :a, 0.0)
         b_u = get(kws, :b, 1.0)
         if issubset(ks, (:a, :b))
-            g_u = _and_guard(_and_guard(symlt(a_u, b_u), symge(x, a_u)), symle(x, b_u))
+            fin_x = SymCall(_finite_point, Any[x])
+            g_u = _and_guard(_and_guard(_and_guard(fin_x, symlt(a_u, b_u)), symge(x, a_u)), symle(x, b_u))
             return (g_u, -log(b_u - a_u))
         end
     elseif c === MeasureTheory.Gamma
-        pos_x = SymCall(MeasureTheory._ispos_real, Any[x])
+        pos_x = SymCall(_positive_point, Any[x])
         if ks == ()
             return (pos_x, -x)
         elseif ks == (:k,)
@@ -116,7 +140,7 @@ function expand_dist_logdensity(d::Dist, x)
             return (g, -k * log(σ) - loggamma(k) + xlogy(k - 1, x) - x / σ)
         end
     elseif c === MeasureTheory.Bernoulli
-        bern_y = SymCall(_is_bernoulli_val, Any[x])
+        bern_y = SymCall(_bernoulli_point, Any[x])
         if ks == ()
             return (bern_y, -Float64(MeasureTheory.logtwo))
         elseif ks == (:p,)
@@ -128,7 +152,7 @@ function expand_dist_logdensity(d::Dist, x)
             return (bern_y, x * η - log1pexp(η))
         end
     elseif c === MeasureTheory.Poisson
-        int_y = SymCall(MeasureTheory._isnonneg_int, Any[x])
+        int_y = SymCall(_count_point, Any[x])
         if ks == ()
             return (int_y, -1.0 - loggamma(1 + x))
         elseif ks == (:λ,)
@@ -139,7 +163,7 @@ function expand_dist_logdensity(d::Dist, x)
             return (int_y, x * η - exp(η) - loggamma(1 + x))
         end
     elseif c === MeasureTheory.Exponential
-        nn_x = SymCall(MeasureTheory._isnonneg_real, Any[x])
+        nn_x = SymCall(_nonneg_point, Any[x])
         if ks == ()
             return (nn_x, -x)
         elseif ks == (:λ,)
@@ -158,18 +182,18 @@ function expand_dist_logdensity(d::Dist, x)
     elseif c === MeasureTheory.Beta
         if ks == (:α, :β)
             a, b = kws[:α], kws[:β]
-            g = _and_guard(_and_guard(symgt(a, 0), symgt(b, 0)), SymCall(MeasureTheory.in𝕀, Any[x]))
+            g = _and_guard(_and_guard(symgt(a, 0), symgt(b, 0)), SymCall(_unit_point, Any[x]))
             return (g, xlogy(a - 1, x) + xlog1py(b - 1, -x) - logbeta(a, b))
         end
     elseif c === MeasureTheory.Binomial
         if ks == (:n, :p)
             n, p = kws[:n], kws[:p]
-            g = _and_guard(_and_guard(symge(p, 0), symle(p, 1)), SymCall(_is_binom_support, Any[n, x]))
+            g = _and_guard(_and_guard(symge(p, 0), symle(p, 1)), SymCall(_binomial_point, Any[n, x]))
             lchoose = loggamma(n + 1) - loggamma(x + 1) - loggamma(n - x + 1)
             return (g, lchoose + xlogy(x, p) + xlog1py(n - x, -p))
         elseif ks == (:logitp, :n)
             n, η = kws[:n], kws[:logitp]
-            g = SymCall(_is_binom_support, Any[n, x])
+            g = SymCall(_binomial_point, Any[n, x])
             lchoose = loggamma(n + 1) - loggamma(x + 1) - loggamma(n - x + 1)
             return (g, lchoose + x * η - n * log1pexp(η))
         end
@@ -196,7 +220,7 @@ function expand_measure_logdensity(raw_m, raw_x)
         gb, vb = expand_measure_logdensity(m.base, x)
         return (_and_guard(gb, symge(x, 0)), Float64(MeasureTheory.logtwo) + vb)
     elseif m isa LebesgueTerm && (m.domain === MeasureBase.ℝ || m.domain isa MeasureBase.RealValues)
-        return (SymCall(MeasureTheory._isfinite_real, Any[x]), 0.0)
+        return (SymCall(_finite_point, Any[x]), 0.0)
     elseif m isa CountingTerm && (m.domain === MeasureBase.ℤ || m.domain isa MeasureBase.IntegerValues)
         return (true, 0.0)
     elseif m isa Scale
@@ -248,7 +272,7 @@ function expand_measure_logdensity(raw_m, raw_x)
                 iv_v = variable(:i)
                 gi, _ = expand_measure_logdensity(m.base, GetIndex(x, Any[iv_g]))
                 _, vi = expand_measure_logdensity(m.base, GetIndex(x, Any[iv_v]))
-                ax_ok = SymCall(_axes_compatible, Any[dom, x])
+                ax_ok = SymCall(_check_axes, Any[dom, x])
                 inv_g, obs_g = _partition_loop_guards(gi, iv_g, dom)
                 return (_and_guard(_and_guard(ax_ok, obs_g), inv_g), Sum(dom, Lambda(iv_v, vi)))
             end
@@ -264,7 +288,7 @@ function expand_measure_logdensity(raw_m, raw_x)
             d_v = substitute(m.kernel.body, kv => iv_v)
             gi, _ = expand_measure_logdensity(d_g, GetIndex(x, Any[iv_g]))
             _, vi = expand_measure_logdensity(d_v, GetIndex(x, Any[iv_v]))
-            ax_ok = SymCall(_axes_compatible, Any[dom, x])
+            ax_ok = SymCall(_check_axes, Any[dom, x])
             inv_g, obs_g = _partition_loop_guards(gi, iv_g, dom)
             return (_and_guard(_and_guard(ax_ok, obs_g), inv_g), Sum(dom, Lambda(iv_v, vi)))
         end
@@ -298,7 +322,7 @@ function expand_measure_logdensity(raw_m, raw_x)
         end
         gi, _ = expand_measure_logdensity(d_g, GetIndex(x, Any[iv_g]))
         _, vi = expand_measure_logdensity(d_v, GetIndex(x, Any[iv_v]))
-        ax_ok = SymCall(_scan_axes_compatible, Any[dom, x])
+        ax_ok = SymCall(_check_scan_axes, Any[dom, x])
         inv_g, obs_g = _partition_loop_guards(gi, iv_g, dom)
         return (
             _and_guard(_and_guard(_and_guard(ax_ok, g_init), obs_g), inv_g),
@@ -331,7 +355,7 @@ function expand_measure_logdensity_rel(raw_μ, raw_ν, raw_x)
         q_v = substitute(ν.kernel.body, ν.kernel.vars[1] => iv_v)
         gi, _ = expand_measure_logdensity_rel(p_g, q_g, GetIndex(x, Any[iv_g]))
         _, vi = expand_measure_logdensity_rel(p_v, q_v, GetIndex(x, Any[iv_v]))
-        ax_ok = SymCall(_axes_compatible, Any[dom, x])
+        ax_ok = SymCall(_check_axes, Any[dom, x])
         all_g = gi === true ? true : AllTrue(dom, Lambda(iv_g, gi))
         return (_and_guard(ax_ok, all_g), Sum(dom, Lambda(iv_v, vi)))
     elseif μ isa Power && ν isa Power && μ.dims == ν.dims &&
@@ -342,7 +366,7 @@ function expand_measure_logdensity_rel(raw_μ, raw_ν, raw_x)
             iv_v = variable(:i)
             gi, _ = expand_measure_logdensity_rel(μ.base, ν.base, GetIndex(x, Any[iv_g]))
             _, vi = expand_measure_logdensity_rel(μ.base, ν.base, GetIndex(x, Any[iv_v]))
-            ax_ok = SymCall(_axes_compatible, Any[dom, x])
+            ax_ok = SymCall(_check_axes, Any[dom, x])
             all_g = gi === true ? true : AllTrue(dom, Lambda(iv_g, gi))
             return (_and_guard(ax_ok, all_g), Sum(dom, Lambda(iv_v, vi)))
         end
