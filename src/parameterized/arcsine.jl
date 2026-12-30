@@ -4,6 +4,15 @@ export Arcsine
 
 @parameterized Arcsine(a, b)
 
+@doc """
+    Arcsine()
+    Arcsine(a, b)
+    Arcsine(; a, b)
+
+Arcsine distribution on the open interval `(0, 1)` (`Arcsine()`) or `(a, b)`
+(`a < b`), with density `1 / (π √((x - a)(b - x)))`.
+""" Arcsine
+
 @kwstruct Arcsine()
 @kwstruct Arcsine(a, b)
 
@@ -30,9 +39,12 @@ end
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::Arcsine) where {T}
     (a, b) = _arcsine_ab(d)
     FT = T <: AbstractFloat ? T : Float64
-    rng isa ConstantRNG && return convert(FT, (a + b) / 2)
+    af, bf = FT(a), FT(b)
+    af < bf || throw(DomainError((a, b), "Arcsine requires a < b"))
+    rng isa ConstantRNG && return convert(FT, (af + bf) / 2)
     u = rand(rng, FT)
-    return convert(FT, a + (b - a) * sinpi(u / 2)^2)
+    s2 = clamp(sinpi(u / 2)^2, nextfloat(zero(FT)), prevfloat(one(FT)))
+    return clamp(af + (bf - af) * s2, nextfloat(af), prevfloat(bf))
 end
 
 function MeasureBase.testvalue(::Type{T}, d::Arcsine) where {T}
@@ -82,9 +94,6 @@ function MeasureBase.invcsmf(d::Arcsine, q::Real)
     (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
     return convert(T, b - (b - a) * sinpi(q / 2)^2)
 end
-
-distproxy(::Arcsine{()}) = Dists.Arcsine()
-distproxy(d::Arcsine{(:a, :b)}) = Dists.Arcsine(d.a, d.b)
 
 MeasureBase.preferred_stdmeasure(::Type{<:Arcsine}) = MeasureBase.StdUniform
 

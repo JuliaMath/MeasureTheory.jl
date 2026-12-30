@@ -6,6 +6,18 @@ using SpecialFunctions: loggamma
 
 @parameterized Poisson(λ)
 
+@doc """
+    Poisson()
+    Poisson(λ)
+    Poisson(; kwargs...)
+
+Poisson count distribution on `{0, 1, 2, ...}` supporting:
+
+- `Poisson()`: unit rate (`λ = 1`)
+- `Poisson(λ)` / `Poisson(λ = λ)`: mean / rate `λ ≥ 0`
+- `Poisson(logλ = logλ)`: log-rate `logλ ∈ ℝ`
+""" Poisson
+
 @kwstruct Poisson()
 @kwstruct Poisson(λ)
 
@@ -36,19 +48,15 @@ end
     return _mul_logp(_y, d.logλ) - exp(d.logλ) - lg
 end
 
-Base.rand(rng::AbstractRNG, T::Type, ::Poisson{()}) = _dist_rand(rng, T, Dists.Poisson(1.0))
-Base.rand(rng::AbstractRNG, T::Type, d::Poisson{(:λ,)}) = _dist_rand(rng, T, Dists.Poisson(d.λ))
-function Base.rand(rng::AbstractRNG, T::Type, d::Poisson{(:logλ,)})
-    _dist_rand(rng, T, Dists.Poisson(exp(d.logλ)))
+Base.rand(rng::AbstractRNG, ::Type{T}, ::Poisson{()}) where {T} = _rand_poisson(rng, 1.0)
+Base.rand(rng::AbstractRNG, ::Type{T}, d::Poisson{(:λ,)}) where {T} = _rand_poisson(rng, d.λ)
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::Poisson{(:logλ,)}) where {T}
+    return _rand_poisson(rng, exp(d.logλ))
 end
 
 @inline function MeasureBase.insupportof(::Poisson, x)
     _isnonneg_int(x)
 end
-
-distproxy(::Poisson{()}) = Dists.Poisson(1.0)
-distproxy(d::Poisson{(:λ,)}) = Dists.Poisson(d.λ)
-distproxy(d::Poisson{(:logλ,)}) = Dists.Poisson(exp(d.logλ))
 
 Statistics.mean(::Poisson{()}) = 1.0
 Statistics.var(::Poisson{()}) = 1.0
@@ -66,28 +74,32 @@ convolve(μ::Poisson, ν::Poisson) = Poisson(mean(μ) + mean(ν))
 
 function MeasureBase.smf(d::Poisson, x)
     λ = mean(d)
+    T = float(promote_type(typeof(λ), typeof(x)))
+    isnan(x) && return convert(T, NaN)
+    _primal_val(x) < 0 && return zero(T)
+    isinf(_primal_val(x)) && return one(T)
     if _is_ad_dual(λ) || _is_ad_dual(x)
-        T = float(promote_type(typeof(λ), typeof(x)))
-        isnan(x) && return convert(T, NaN)
-        x < zero(x) && return zero(T)
-        isinf(x) && return one(T)
-        kmax = trunc(Int, floor(x))
+        kmax = trunc(Int, floor(_primal_val(x)))
         acc = zero(T)
         for k in 0:kmax
             acc += exp(DensityInterface.logdensityof(d, k))
         end
         return clamp(acc, zero(T), one(T))
     end
-    return Dists.cdf(distproxy(d), x)
+    iszero(λ) && return one(T)
+    return convert(T, StatsFuns.poiscdf(λ, trunc(Int, floor(x))))
 end
 
 function MeasureBase.invsmf(d::Poisson, p::Real)
     isnan(p) && return NaN
+    λ = Float64(mean(d))
+    _isnonneg_real(λ) || throw(DomainError(λ, "Invalid Poisson rate λ"))
     p ≤ zero(p) && return 0
-    p ≥ one(p) && return Statistics.quantile(distproxy(d), one(p))
-    q = Statistics.quantile(distproxy(d), p)
+    p ≥ one(p) && return Inf
+    iszero(λ) && return 0
+    q = StatsFuns.poisinvcdf(λ, Float64(p))
     isfinite(q) || return q
-    k = Int(q)
+    k = max(0, trunc(Int, round(q)))
     tol = 8 * eps(float(p))
     while k > 0 && smf(d, k - 1) ≥ p - tol
         k -= 1
@@ -104,10 +116,12 @@ function MeasureBase.invsmf(d::Poisson, a::Real, Δp::Real)
     iszero(Δp) && return invsmf(d, fa)
     target = fa + Δp
     target ≤ zero(target) && return 0
-    target ≥ one(target) && return Statistics.quantile(distproxy(d), one(target))
-    q = Statistics.quantile(distproxy(d), clamp(target, zero(target), one(target)))
+    target ≥ one(target) && return Inf
+    λ = Float64(mean(d))
+    iszero(λ) && return 0
+    q = StatsFuns.poisinvcdf(λ, Float64(clamp(target, zero(target), one(target))))
     isfinite(q) || return q
-    k = Int(q)
+    k = max(0, trunc(Int, round(q)))
     tol = 8 * eps(float(max(abs(fa), abs(Δp), abs(target))))
     while k > 0 && smf(d, k - 1) ≥ target - tol
         k -= 1

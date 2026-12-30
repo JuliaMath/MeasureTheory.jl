@@ -4,6 +4,15 @@ export Kumaraswamy
 
 @parameterized Kumaraswamy(α, β)
 
+@doc """
+    Kumaraswamy(α, β)
+    Kumaraswamy(; α, β)
+
+Kumaraswamy distribution on `(0, 1)` with shape parameters `α > 0, β > 0`,
+density `α β x^(α - 1) (1 - x^α)^(β - 1)`, and closed-form CDF `1 - (1 - x^α)^β`.
+Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` → `β`.
+""" Kumaraswamy
+
 @kwstruct Kumaraswamy(α, β)
 
 @kwalias Kumaraswamy [
@@ -29,9 +38,11 @@ end
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::Kumaraswamy{(:α, :β)}) where {T}
     FT = T <: AbstractFloat ? T : Float64
-    rng isa ConstantRNG && return convert(FT, (-expm1(-float(logtwo) / d.β))^inv(d.α))
-    e = randexp(rng, FT)
-    return convert(FT, (-expm1(-e / d.β))^inv(d.α))
+    (_ispos_real(d.α) && _ispos_real(d.β)) ||
+        throw(DomainError((d.α, d.β), "Kumaraswamy requires α > 0 and β > 0"))
+    e = rng isa ConstantRNG ? FT(logtwo) : randexp(rng, FT)
+    raw = convert(FT, (-expm1(-e / FT(d.β)))^inv(FT(d.α)))
+    return clamp(raw, nextfloat(zero(FT)), prevfloat(one(FT)))
 end
 
 MeasureBase.testvalue(::Type{T}, ::Kumaraswamy) where {T} = _convert_realtype(T, 0.5)
@@ -80,8 +91,6 @@ function MeasureBase.invcsmf(d::Kumaraswamy{(:α, :β)}, q::Real)
     isone(q) && return zero(T)
     return convert(T, (-expm1(log(q) / d.β))^inv(d.α))
 end
-
-distproxy(d::Kumaraswamy{(:α, :β)}) = Dists.Kumaraswamy(d.α, d.β)
 
 MeasureBase.preferred_stdmeasure(::Type{<:Kumaraswamy}) = MeasureBase.StdExponential
 

@@ -4,6 +4,18 @@ export Skellam
 
 @parameterized Skellam(λ1, λ2)
 
+@doc """
+    Skellam(λ1, λ2)
+    Skellam(; λ1, λ2)
+    Skellam(; logλ1, logλ2)
+
+Skellam distribution on `ℤ` for the difference `N₁ - N₂` of independent
+`N₁ ~ Poisson(λ1)` and `N₂ ~ Poisson(λ2)` (`λ1 ≥ 0, λ2 ≥ 0`, mean `λ1 - λ2`,
+variance `λ1 + λ2`).
+Keyword aliases: `μ1` / `mu1` → `λ1`, `μ2` / `mu2` → `λ2`,
+`logμ1` → `logλ1`, `logμ2` → `logλ2`.
+""" Skellam
+
 @kwstruct Skellam(λ1, λ2)
 @kwstruct Skellam(logλ1, logλ2)
 
@@ -130,10 +142,3 @@ function Statistics.var(d::Skellam{(:logλ1, :logλ2)})
     return float(exp(d.logλ1) + exp(d.logλ2))
 end
 Statistics.std(d::Skellam) = sqrt(var(d))
-
-function distproxy(d::Skellam{(:λ1, :λ2)})
-    return Dists.Skellam(d.λ1, d.λ2)
-end
-function distproxy(d::Skellam{(:logλ1, :logλ2)})
-    return Dists.Skellam(exp(d.logλ1), exp(d.logλ2))
-end

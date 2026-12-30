@@ -3,6 +3,20 @@ export For
 using Random
 import Base
 
+"""
+    For(f, base...)
+
+Construct a `ProductMeasure` by mapping a measure-valued function `f` lazily over
+one or more index collections `base`, preserving semantic structure for
+analytical base-measure and density evaluation.
+
+- `For(f, n::Integer)` maps over `Base.OneTo(n)`; `For(f, m::Integer, n::Integer, ...)`
+  maps over `CartesianIndices((m, n, ...))`.
+- `For(f, arrs::AbstractArray...)` maps elementwise over one or more arrays of
+  matching shape.
+- `For(f, gen::Base.Generator)` maps over arbitrary generator expressions
+  (e.g. `For((k^2 for k in 1:4)) do s Normal(0.0, s) end`).
+"""
 struct For{T,F,I} <: AbstractProductMeasure
     f::F
     inds::I
@@ -49,8 +63,6 @@ end
 function MeasureBase.Adapt.adapt_structure(to, d::For)
     return For(MeasureBase.Adapt.adapt(to, d.f), MeasureBase.Adapt.adapt(to, d.inds))
 end
-
-as(d::For) = as(Array, as(first(marginals(d))), size(first(d.inds))...)
 
 @inline function _check_gen_for_length(mar, x)
     if Base.IteratorSize(typeof(mar)) isa Union{Base.HasLength,Base.HasShape}
@@ -348,7 +360,7 @@ end
 
 @inline function MeasureBase.insupportof(
     d::For{T,F,I},
-    x::AbstractArray{<:Number},
+    x::AbstractArray,
 ) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
     MeasureBase.insupportof(MeasureBase.ProductMeasure(marginals(d)), x)
 end
@@ -567,7 +579,9 @@ function _for_basemeasure_impl(
     ::True,
     ::True,
 ) where {T,F,I,B}
-    return instance(B)^minimum(length, d.inds)
+    n = all(ind -> Base.IteratorSize(typeof(ind)) isa Union{Base.HasLength,Base.HasShape}, d.inds) ?
+        minimum(length, d.inds) : count(_ -> true, marginals(d))
+    return instance(B)^n
 end
 
 function _for_basemeasure_impl(
@@ -616,77 +630,6 @@ Statistics.mean(d::For) = [mean(m) for m in marginals(d)]
 Statistics.var(d::For) = [var(m) for m in marginals(d)]
 Statistics.std(d::For) = [std(m) for m in marginals(d)]
 
-"""
-    For(f, base...)
-
-`For` provides a convenient way to construct a `ProductMeasure`. There are
-several options for the `base`. With Julia's `do` notation, this can look very
-similar to a standard `for` loop, while maintaining semantics structure that's
-easier to work with.
-
-------------
-
-# `For(f, base::Int...)`
-
-When one or several `Int` values are passed for `base`, the result is treated as
-depending on `CartesianIndices(base)`. 
-
-```
-julia> For(3) do β Exponential(β) end |> marginals
-3-element mappedarray(..., ::CartesianIndices{1, Tuple{Base.OneTo{Int64}}}) with eltype Exponential{(:β,), Tuple{Int64}}:
- Exponential(β = 1,)
- Exponential(β = 2,)
- Exponential(β = 3,)
-```
-
-```
-julia> For(4,3) do μ,σ Normal(μ,σ) end |> marginals
-4×3 mappedarray(..., ::CartesianIndices{2, Tuple{Base.OneTo{Int64}, Base.OneTo{Int64}}}) with eltype Normal{(:μ, :σ), Tuple{Int64, Int64}}:
- Normal(μ = 1, σ = 1)  Normal(μ = 1, σ = 2)  Normal(μ = 1, σ = 3)
- Normal(μ = 2, σ = 1)  Normal(μ = 2, σ = 2)  Normal(μ = 2, σ = 3)
- Normal(μ = 3, σ = 1)  Normal(μ = 3, σ = 2)  Normal(μ = 3, σ = 3)
- Normal(μ = 4, σ = 1)  Normal(μ = 4, σ = 2)  Normal(μ = 4, σ = 3)
-```
-
--------
-
-# `For(f, base::AbstractArray...)`
-
-In this case, `base` behaves as if the arrays are `zip`ped together before
-applying the map.
-
-```
-julia> For(rand(3)) do β Exponential(β) end |> marginals
-3-element mappedarray(β->Exponential(β), ::Vector{Float64}) with eltype Exponential{(:β,), Tuple{Float64}}:
- Exponential(β = 0.268256,)
- Exponential(β = 0.53044,)
- Exponential(β = 0.08839,)
-```
-
-```
-julia> For(1:3, 1:3) do μ,σ Normal(μ,σ) end |> marginals
-3-element mappedarray((:μ, :σ)->Main.Normal(μ, σ), ::UnitRange{Int64}, ::UnitRange{Int64}) with eltype Normal{(:μ, :σ), Tuple{Int64, Int64}}:
- Normal(μ = 1, σ = 1)
- Normal(μ = 2, σ = 2)
- Normal(μ = 3, σ = 3)
-```
-
-----
-
-# `For(f, base::Base.Generator)`
-
-For `Generator`s, the function maps over the values of the generator:
-
-```
-julia> For(eachrow(rand(4,2))) do x Normal(x[1], x[2]) end |> marginals |> collect
-4-element Vector{Normal{(:μ, :σ), Tuple{Float64, Float64}}}:
- Normal(μ = 0.255024, σ = 0.570142)
- Normal(μ = 0.970706, σ = 0.0776745)
- Normal(μ = 0.731491, σ = 0.505837)
- Normal(μ = 0.563112, σ = 0.98307)
-```
-
-"""
 @inline For{T}(f, inds...) where {T} = For{T}(f, inds)
 @inline For{T}(f, n::Integer) where {T} = For{T}(f, Base.OneTo(n))
 @inline function For{T}(f, inds::Integer...) where {T}

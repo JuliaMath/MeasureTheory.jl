@@ -7,6 +7,22 @@ using SpecialFunctions: loggamma
 
 # @parameterized NormalInvChiSq(μ, σ², κ, ν)
 
+"""
+    NormalInvChiSq(μ₀, σ²₀, κ, ν)
+    NormalInvChiSq(; μ, σ², κ, ν)
+
+Joint conjugate Normal-Inverse-``χ²`` distribution over `(; μ, σ)` (`μ ∈ ℝ`,
+`σ > 0`) with prior location `μ₀ = d.μ`, prior scale-squared `σ²₀ = d.σ² > 0`,
+pseudo-sample size `κ > 0`, and degrees of freedom `ν > 0`, defined
+hierarchically by `s² ~ ScaledInvChiSq(ν, σ²₀)`, `σ = √s²`, and
+`μ | σ ~ Normal(μ₀, σ / √κ)` (Gelman et al., *BDA*, §3.3).
+
+- Conjugate conditioning with [`NormalSuffStat`](@ref): `prior | stat` returns
+  the exact posterior `NormalInvChiSq`.
+- Marginal predictive via `mbind`: `prior ▷ Normal` (or `mbind(Normal, prior)`)
+  integrates out `(μ, σ)` analytically, yielding
+  `StudentT(ν, μ₀, √(σ²₀ (1 + 1/κ)))`.
+"""
 struct NormalInvChiSq{N,T} <: ParameterizedMeasure{N}
     par::NamedTuple{N,T}
     function (NormalInvChiSq{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple})

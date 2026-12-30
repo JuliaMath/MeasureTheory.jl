@@ -4,6 +4,16 @@ export TriangularDist
 
 @parameterized TriangularDist(a, b, c)
 
+@doc """
+    TriangularDist(a, b)
+    TriangularDist(a, b, c)
+    TriangularDist(; a, b, c)
+
+Triangular distribution on `[a, b]` (`a < b`) with mode `c ∈ [a, b]`
+(defaulting to the symmetric midpoint `c = (a + b) / 2` for `TriangularDist(a, b)`).
+Keyword aliases: `lo` → `a`, `hi` → `b`, `mode` → `c`.
+""" TriangularDist
+
 @kwstruct TriangularDist(a, b)
 @kwstruct TriangularDist(a, b, c)
 
@@ -125,9 +135,6 @@ function MeasureBase.invcsmf(d::TriangularDist, q::Real)
         return convert(T, a + sqrt((one(T) - q) * (b - a) * (c - a)))
     end
 end
-
-distproxy(d::TriangularDist{(:a, :b)}) = Dists.SymTriangularDist((d.a + d.b) / 2, (d.b - d.a) / 2)
-distproxy(d::TriangularDist{(:a, :b, :c)}) = Dists.TriangularDist(d.a, d.b, d.c)
 
 MeasureBase.preferred_stdmeasure(::Type{<:TriangularDist}) = MeasureBase.StdUniform
 

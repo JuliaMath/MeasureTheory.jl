@@ -45,9 +45,9 @@ const _GL16_LOGW = (
     OrderStatistic(μ::AbstractMeasure, n::Integer, r::Integer)
 
 Combinator representing the marginal distribution of the `r`-th order statistic
-`X₍ᵣ₎` (`1 ≤ r ≤ n`) from `n` i.i.d. draws of a univariate probability
-measure `μ` (contrast with [`Sorted`](@ref) `Sorted(μ, n)`, which is the joint
-measure of all `n` sorted draws).
+``X_{(r)}`` (`1 <= r <= n`) from `n` i.i.d. draws of a univariate probability
+measure `μ` (contrast with [`Sorted`](@ref) `(μ, n)`, which is the joint measure
+of all `n` sorted draws).
 
 Supports continuous, discrete, and mixed (e.g. [`censor`](@ref)) univariate
 measures `μ`, `O(1)` Beta-quantile sampling when `invsmf` is available on `μ`,
@@ -583,8 +583,6 @@ function MeasureBase.invsmf(d::OrderStatistic, a::Real, Δp::Real)
     tol = 4 * eps(max(abs(T(fa)), abs(T(Δp)), tf))
     return _orderstat_refine_discrete(d, x0, tf, tol)
 end
-
-as(d::OrderStatistic) = as(d.μ)
 
 @inline MeasureBase.getdof(d::OrderStatistic) = MeasureBase.getdof(d.μ)
 @inline MeasureBase.fast_dof(d::OrderStatistic) = MeasureBase.fast_dof(d.μ)

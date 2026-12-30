@@ -5,6 +5,22 @@ export DiscreteLaplace
 
 @parameterized DiscreteLaplace(σ)
 
+@doc """
+    DiscreteLaplace()
+    DiscreteLaplace(σ)
+    DiscreteLaplace(μ::Integer, σ::Real)
+    DiscreteLaplace(; kwargs...)
+
+Discrete Laplace (two-sided geometric) distribution on `ℤ` with integer center
+`μ ∈ ℤ` (default `0`) and decay parameterizations:
+
+- `σ ≥ 0`: scale (`p = exp(-1 / σ)`, degenerating to `Dirac(μ)` at `σ = 0`)
+- `λ > 0`: decay rate (`p = exp(-λ)`)
+- `p ∈ [0, 1)`: tail ratio with PMF `((1 - p) / (1 + p)) * p^|k - μ|`
+
+Keyword aliases: `location` / `mu` → `μ`, `scale` / `sigma` → `σ`, `rate` → `λ`.
+""" DiscreteLaplace
+
 @kwstruct DiscreteLaplace()
 @kwstruct DiscreteLaplace(σ)
 @kwstruct DiscreteLaplace(λ)

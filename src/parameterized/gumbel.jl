@@ -4,6 +4,16 @@ export Gumbel
 
 @parameterized Gumbel(μ, β)
 
+@doc """
+    Gumbel()
+    Gumbel(μ, β)
+    Gumbel(; kwargs...)
+
+Gumbel (Type-I extreme value) distribution on `ℝ` with standard log-density
+`-x - exp(-x)` (`Gumbel()`) and optional location `μ` and scale `β > 0`
+parameterizations `(μ,)`, `(β,)`, or `(μ, β)`.
+""" Gumbel
+
 MeasureBase.basemeasure(::Gumbel{()}) = LebesgueBase()
 
 @kwstruct Gumbel()
@@ -64,8 +74,6 @@ function MeasureBase.invsmf(::Gumbel{()}, p)
     isone(p) && return T(Inf)
     -log(-log(p))
 end
-
-distproxy(::Gumbel{()}) = Dists.Gumbel()
 
 MeasureBase.preferred_stdmeasure(::Type{<:Gumbel}) = MeasureBase.StdExponential
 

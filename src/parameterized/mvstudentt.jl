@@ -60,7 +60,7 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, d::_StdMvStudentT) where {T}
     d.k == 0 && return zeros(FT, 0)
     rng isa ConstantRNG && return zeros(FT, d.k)
     g = randn(rng, FT, d.k)
-    w = _dist_rand(rng, FT, Dists.Chisq(d.ν))
+    w = _rand_chisq(rng, FT, d.ν)
     scale = sqrt(FT(d.ν) / w)
     g .*= scale
     return g
@@ -117,11 +117,7 @@ function MeasureBase.transport_to_std(
         df_j = ν_f + (j - 1)
         s_j = sqrt((fν + sq) / (fν + T(j - 1)))
         zj = T(z[j])
-        out[j] = MeasureBase.transport_to_std(
-            MeasureBase.StdLogistic,
-            Dists.TDist(df_j; check_args = false),
-            zj / s_j,
-        )
+        out[j] = _tdist_to_stdlogistic(df_j, zj / s_j)
         sq += zj^2
     end
     return out
@@ -143,11 +139,7 @@ function MeasureBase.transport_from_std(
     @inbounds for j in 1:k
         df_j = ν_f + (j - 1)
         s_j = sqrt((fν + sq) / (fν + T(j - 1)))
-        tj = MeasureBase.transport_from_std(
-            MeasureBase.StdLogistic,
-            Dists.TDist(df_j; check_args = false),
-            T(l[j]),
-        )
+        tj = _tdist_from_stdlogistic(df_j, T(l[j]))
         zj = s_j * T(tj)
         out[j] = zj
         sq += zj^2
@@ -201,6 +193,21 @@ end
 # Parameterized MvStudentT
 
 @parameterized MvStudentT(ν, μ, σ)
+
+@doc """
+    MvStudentT(ν, μ)
+    MvStudentT(ν, μ, σ)
+    MvStudentT(ν, Σ::Cholesky)
+    MvStudentT(; kwargs...)
+
+Multivariate Student's ``t``-distribution with degrees of freedom `ν > 0`,
+optional location vector `μ`, and scale factor `σ` / precision factor `λ`
+(including scalar isotropic scale or tall full-column-rank subspace embeddings)
+or SPD scale matrix / `Cholesky` factorization `Σ` / precision `Λ`.
+
+Provides Rosenblatt conditional-`StudentT` `StdLogistic` transports.
+Keyword aliases: `df` / `nu` → `ν`.
+""" MvStudentT
 
 @kwstruct MvStudentT(ν, μ)
 @kwstruct MvStudentT(ν, σ)
@@ -282,16 +289,6 @@ MeasureBase.basemeasure_depth(::MvStudentT) = static(3)
 
 Base.rand(rng::AbstractRNG, ::Type{T}, d::MvStudentT) where {T} = rand(rng, T, proxy(d))
 
-function as(d::MvStudentT)
-    p = proxy(d)
-    m = only(size(p))
-    if rank(getfield(p, :f)) == m
-        return as(Array, m)
-    else
-        error("TransformVariables.as not implemented for rank-deficient MvStudentT")
-    end
-end
-
 function Statistics.mean(d::MvStudentT)
     p = proxy(d)
     f = getfield(p, :f)
@@ -316,17 +313,6 @@ end
 
 Statistics.var(d::MvStudentT) = diag(cov(d))
 Statistics.std(d::MvStudentT) = sqrt.(var(d))
-
-function distproxy(d::MvStudentT)
-    p = proxy(d)
-    f = getfield(p, :f)
-    k = supportdim(d)
-    m = only(size(p))
-    m == k || throw(ArgumentError("distproxy requires full-dimensional MvStudentT"))
-    μ_vec = collect(float.(f(zeros(k))))
-    Σ_mat = Symmetric(Matrix(float.(cov(AffinePushfwd(f, Normal()^k)))))
-    return Dists.MvTDist(float(d.ν), μ_vec, Matrix(Σ_mat))
-end
 
 MeasureBase.preferred_stdmeasure(::Type{<:MvStudentT}) = MeasureBase.StdLogistic
 
@@ -421,9 +407,8 @@ function MeasureBase.batched_rand_impl(
         T_out = float(promote_type(typeof(d.ν), _affine_par_eltype(f), T))
         return reshape(similar(Gc, T_out, m, 0), (m, sz_ns...))
     end
-    chisq_d = Dists.Chisq(d.ν)
     @inbounds for j in axes(Gc, 2)
-        w = _dist_rand(rng, T, chisq_d)
+        w = _rand_chisq(rng, T, d.ν)
         sc = sqrt(T(d.ν) / w)
         @views Gc[:, j] .*= sc
     end

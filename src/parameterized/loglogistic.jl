@@ -4,6 +4,18 @@ export LogLogistic
 
 @parameterized LogLogistic(k, σ)
 
+@doc """
+    LogLogistic()
+    LogLogistic(k)
+    LogLogistic(k, σ)
+    LogLogistic(; kwargs...)
+
+Log-logistic (Fisk) distribution on `(0, ∞)` (`X = σ exp(L / k)` for
+`L ~ Logistic()`) with shape `k > 0` (default `1`) and scale `σ > 0`
+(or inverse-scale `λ = 1/σ > 0`, default `1`).
+Keyword aliases: `shape` / `α` / `alpha` → `k`, `scale` → `σ`, `rate` → `λ`.
+""" LogLogistic
+
 @kwalias LogLogistic [
     shape => k
     α     => k

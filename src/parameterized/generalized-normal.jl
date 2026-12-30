@@ -4,6 +4,20 @@ export GeneralizedNormal, HalfGeneralizedNormal
 
 @parameterized GeneralizedNormal(μ, σ, β)
 
+@doc """
+    GeneralizedNormal(β)
+    GeneralizedNormal(μ, σ, β)
+    GeneralizedNormal(; kwargs...)
+
+Symmetric generalized normal (Subbotin / exponential power) distribution on `ℝ`
+with power shape `β > 0`, optional location `μ`, and scale `σ > 0` (or inverse
+scale `λ = 1/σ > 0`), having density `β / (2 σ Γ(1/β)) * exp(-(|x - μ| / σ)^β)`.
+
+Recovers `Laplace(μ, σ)` at `β = 1` and `Normal(μ, σ / √2)` at `β = 2`.
+Keyword aliases: `location` / `mean` / `mu` → `μ`, `scale` / `sigma` → `σ`,
+`rate` → `λ`, `shape` / `beta` → `β`.
+""" GeneralizedNormal
+
 @kwstruct GeneralizedNormal(β)
 @kwstruct GeneralizedNormal(β, μ)
 @kwstruct GeneralizedNormal(β, σ)
@@ -40,8 +54,13 @@ MeasureBase._symmetric_about_zero(d::GeneralizedNormal) =
 end
 
 @inline function MeasureBase.logdensity_def(d::GeneralizedNormal{(:β,)}, x::Real)
-    (isnan(x) || isinf(x)) && return oftype(float(d.β * x), -Inf)
-    iszero(x) && !_is_ad_dual(x) && return zero(float(promote_type(typeof(d.β), typeof(x))))
+    T = float(promote_type(typeof(d.β), typeof(x)))
+    (isnan(x) || isinf(x)) && return oftype(zero(T), -Inf)
+    if _primal_iszero(x)
+        !_is_ad_dual(x) && return zero(T)
+        # Avoid Dual ^ Dual `0.0 * log(0.0) = NaN` in ∂/∂β when differentiating jointly at x = 0
+        _is_ad_dual(d.β) && return convert(T, -(abs(x)^_primal_val(d.β)))
+    end
     return -(abs(x)^d.β)
 end
 @inline MeasureBase.logdensity_def(d::GeneralizedNormal{(:β,)}, x) = -(abs(x)^d.β)
@@ -50,7 +69,7 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, d::GeneralizedNormal{(:β,)}) wh
     FT = T <: AbstractFloat ? T : Float64
     rng isa ConstantRNG && return zero(FT)
     ib = inv(d.β)
-    g = rand(rng, FT, Gamma(ib))
+    g = _rand_gamma(rng, FT, ib)
     mag = g^ib
     return convert(FT, rand(rng, Bool) ? mag : -mag)
 end
@@ -81,6 +100,15 @@ Base.rand(rng::AbstractRNG, ::Type{T}, d::GeneralizedNormal) where {T} =
 @half GeneralizedNormal
 HalfGeneralizedNormal(β, σ) = HalfGeneralizedNormal((β = β, σ = σ))
 
+@doc """
+    HalfGeneralizedNormal(β)
+    HalfGeneralizedNormal(β, σ)
+    HalfGeneralizedNormal(; kwargs...)
+
+Half-generalized-normal distribution on `[0, ∞)` constructed as
+`Half(GeneralizedNormal(...))`.
+""" HalfGeneralizedNormal
+
 Statistics.mean(d::GeneralizedNormal{(:β,)}) = zero(float(d.β))
 function Statistics.var(d::GeneralizedNormal{(:β,)})
     return exp(loggamma(3 / d.β) - loggamma(inv(d.β)))
@@ -95,11 +123,10 @@ function MeasureBase.smf(d::GeneralizedNormal{(:β,)}, x::Real)
     isnan(x) && return T(NaN)
     ib = inv(d.β)
     _primal_iszero(x) && return convert(T, T(0.5) + (d.β / (2 * exp(loggamma(ib)))) * x)
-    gd = Dists.Gamma(ib, one(ib); check_args = false)
     return convert(
         T,
-        x > zero(x) ? T(0.5) * (one(T) + MeasureBase.smf(gd, abs(x)^d.β)) :
-        T(0.5) * MeasureBase.csmf(gd, abs(x)^d.β),
+        _primal_val(x) > 0 ? T(0.5) * (one(T) + _gamma_smf(ib, one(ib), abs(x)^d.β)) :
+        T(0.5) * _gamma_csmf(ib, one(ib), abs(x)^d.β),
     )
 end
 
@@ -111,17 +138,16 @@ end
 
 function MeasureBase.invsmf(d::GeneralizedNormal{(:β,)}, p::Real)
     T = float(promote_type(typeof(d.β), typeof(p)))
-    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
-    iszero(p) && return T(-Inf)
-    isone(p) && return T(Inf)
+    (isnan(p) || _primal_val(p) < 0 || _primal_val(p) > 1) && return T(NaN)
+    iszero(_primal_val(p)) && return T(-Inf)
+    isone(_primal_val(p)) && return T(Inf)
     ib = inv(d.β)
     _primal_val(p) == 0.5 && return convert(T, ((2 * exp(loggamma(ib))) / d.β) * (p - T(0.5)))
-    gd = Dists.Gamma(ib, one(ib); check_args = false)
-    if p < T(0.5)
-        w = MeasureBase.invcsmf(gd, 2 * p)
+    if _primal_val(p) < 0.5
+        w = _gamma_invcsmf(ib, one(ib), 2 * p)
         return convert(T, -(w^ib))
     else
-        w = MeasureBase.invsmf(gd, 2 * p - one(T))
+        w = _gamma_invsmf(ib, one(ib), 2 * p - one(T))
         return convert(T, w^ib)
     end
 end
@@ -129,13 +155,6 @@ end
 function MeasureBase.invcsmf(d::GeneralizedNormal{(:β,)}, q::Real)
     return -MeasureBase.invsmf(d, q)
 end
-
-distproxy(d::GeneralizedNormal{(:β,)}) = Dists.PGeneralizedGaussian(0.0, 1.0, d.β)
-distproxy(d::GeneralizedNormal{(:β, :μ)}) = Dists.PGeneralizedGaussian(d.μ, 1.0, d.β)
-distproxy(d::GeneralizedNormal{(:β, :σ)}) = Dists.PGeneralizedGaussian(0.0, d.σ, d.β)
-distproxy(d::GeneralizedNormal{(:β, :λ)}) = Dists.PGeneralizedGaussian(0.0, inv(d.λ), d.β)
-distproxy(d::GeneralizedNormal{(:μ, :σ, :β)}) = Dists.PGeneralizedGaussian(d.μ, d.σ, d.β)
-distproxy(d::GeneralizedNormal{(:μ, :λ, :β)}) = Dists.PGeneralizedGaussian(d.μ, inv(d.λ), d.β)
 
 MeasureBase.preferred_stdmeasure(::Type{<:GeneralizedNormal}) = MeasureBase.StdLogistic
 
@@ -149,13 +168,9 @@ MeasureBase.preferred_stdmeasure(::Type{<:GeneralizedNormal}) = MeasureBase.StdL
     !MeasureBase.insupportof(d, fx) && return T(NaN)
     ib = inv(d.β)
     _primal_iszero(fx) && return convert(T, (2 * d.β / exp(loggamma(ib))) * fx)
-    lW = MeasureBase.transport_to_std(
-        MeasureBase.StdLogistic,
-        Dists.Gamma(ib, one(ib); check_args = false),
-        abs(fx)^d.β,
-    )
+    lW = _gamma_to_stdlogistic(ib, one(ib), abs(fx)^d.β)
     l = LogExpFunctions.log1pexp(lW + T(logtwo))
-    return convert(T, fx > zero(fx) ? l : -l)
+    return convert(T, _primal_val(fx) > 0 ? l : -l)
 end
 
 @inline function MeasureBase.transport_from_std(
@@ -169,13 +184,9 @@ end
     ib = inv(d.β)
     _primal_iszero(fl) && return convert(T, (exp(loggamma(ib)) / (2 * d.β)) * fl)
     lW = LogExpFunctions.logexpm1(abs(fl)) - T(logtwo)
-    w = MeasureBase.transport_from_std(
-        MeasureBase.StdLogistic,
-        Dists.Gamma(ib, one(ib); check_args = false),
-        lW,
-    )
+    w = _gamma_from_stdlogistic(ib, one(ib), lW)
     mag = w^ib
-    return convert(T, fl > zero(fl) ? mag : -mag)
+    return convert(T, _primal_val(fl) > 0 ? mag : -mag)
 end
 
 @inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::GeneralizedNormal, x) =

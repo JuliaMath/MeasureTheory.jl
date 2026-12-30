@@ -6,6 +6,22 @@ using Statistics: quantile
 
 @parameterized StudentT(ν)
 
+@doc """
+    StudentT(ν)
+    StudentT(ν, μ, σ)
+    StudentT(; kwargs...)
+
+Univariate Student's ``t``-distribution on `ℝ` with degrees of freedom `ν > 0`
+and optional affine location/scale or precision parameters:
+
+- `(ν,)`: standard Student-``t`` with density proportional to `(1 + x²/ν)^{-(ν+1)/2}`
+- `(ν, μ)`, `(ν, σ)`, `(ν, λ)`, `(ν, μ, σ)`, `(ν, μ, λ)`: affine location `μ`,
+  scale `σ > 0`, or inverse-scale `λ = 1/σ > 0`.
+
+Keyword aliases: `df` / `nu` → `ν`, `location` / `mean` / `mu` → `μ`,
+`scale` / `sigma` → `σ`.
+""" StudentT
+
 @kwstruct StudentT(ν)
 @kwstruct StudentT(ν, μ)
 @kwstruct StudentT(ν, σ)
@@ -54,11 +70,19 @@ end
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::StudentT{(:ν,)}) = _dist_rand(rng, T, Dists.TDist(μ.ν))
+Base.rand(rng::AbstractRNG, T::Type, μ::StudentT{(:ν,)}) = _rand_tdist(rng, T, μ.ν)
 
 @half StudentT
 
 HalfStudentT(ν, σ) = HalfStudentT((ν = ν, σ = σ))
+
+@doc """
+    HalfStudentT(ν)
+    HalfStudentT(ν, σ)
+    HalfStudentT(; kwargs...)
+
+Half-Student-``t`` distribution on `[0, ∞)` constructed as `Half(StudentT(...))`.
+""" HalfStudentT
 
 MeasureBase.insupportof(::StudentT, x) = _isfinite_real(x)
 MeasureBase.insupportof(::StudentT) = _isfinite_real
@@ -76,39 +100,33 @@ end
 Statistics.var(d::StudentT) = var(proxy(d))
 Statistics.std(d::StudentT) = sqrt(var(d))
 
-distproxy(d::StudentT{(:ν,)}) = Dists.TDist(d.ν)
-
 MeasureBase.smf(d::StudentT, x) = smf(proxy(d), x)
+MeasureBase.csmf(d::StudentT, x) = MeasureBase.csmf(proxy(d), x)
+MeasureBase.logsmf(d::StudentT, x) = MeasureBase.logsmf(proxy(d), x)
+MeasureBase.logcsmf(d::StudentT, x) = MeasureBase.logcsmf(proxy(d), x)
 MeasureBase.invsmf(d::StudentT, p) = invsmf(proxy(d), p)
+MeasureBase.invcsmf(d::StudentT, q) = MeasureBase.invcsmf(proxy(d), q)
 
-MeasureBase.smf(d::StudentT{(:ν,)}, x) = MeasureBase.smf(Dists.TDist(d.ν; check_args = false), x)
-MeasureBase.invsmf(d::StudentT{(:ν,)}, p) =
-    MeasureBase.invsmf(Dists.TDist(d.ν; check_args = false), p)
+MeasureBase.smf(d::StudentT{(:ν,)}, x) = _tdist_smf(d.ν, x)
+MeasureBase.csmf(d::StudentT{(:ν,)}, x) = _tdist_csmf(d.ν, x)
+MeasureBase.logsmf(d::StudentT{(:ν,)}, x) = _tdist_logsmf(d.ν, x)
+MeasureBase.logcsmf(d::StudentT{(:ν,)}, x) = _tdist_logcsmf(d.ν, x)
+MeasureBase.invsmf(d::StudentT{(:ν,)}, p) = _tdist_invsmf(d.ν, p)
+MeasureBase.invcsmf(d::StudentT{(:ν,)}, q) = _tdist_invcsmf(d.ν, q)
 
 MeasureBase.preferred_stdmeasure(::Type{<:StudentT}) = MeasureBase.StdLogistic
 
-@inline function MeasureBase.transport_to_std(
+@inline MeasureBase.transport_to_std(
     ::Type{MeasureBase.StdLogistic},
     d::StudentT{(:ν,)},
     x,
-)
-    MeasureBase.transport_to_std(
-        MeasureBase.StdLogistic,
-        Dists.TDist(d.ν; check_args = false),
-        x,
-    )
-end
-@inline function MeasureBase.transport_from_std(
+) = MeasureBase._nan_outside(d, x, _tdist_to_stdlogistic(d.ν, x))
+
+@inline MeasureBase.transport_from_std(
     ::Type{MeasureBase.StdLogistic},
     d::StudentT{(:ν,)},
     l,
-)
-    MeasureBase.transport_from_std(
-        MeasureBase.StdLogistic,
-        Dists.TDist(d.ν; check_args = false),
-        l,
-    )
-end
+) = _tdist_from_stdlogistic(d.ν, l)
 @inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::StudentT, x) =
     MeasureBase.transport_to_std(MeasureBase.StdLogistic, proxy(d), x)
 @inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::StudentT, l) =

@@ -5,6 +5,17 @@ export Laplace, HalfLaplace
 
 @parameterized Laplace(μ, σ)
 
+@doc """
+    Laplace()
+    Laplace(μ, σ)
+    Laplace(; kwargs...)
+
+Laplace (double-exponential) distribution on `ℝ` with standard density
+`exp(-|x|) / 2` (`Laplace()`) and optional affine parameterizations `(μ,)`,
+`(σ,)`, `(μ, σ)`, `(λ,)`, or `(μ, λ)`, where `σ > 0` is the scale parameter
+(`exp(-|x - μ| / σ) / (2σ)`, so `Var(X) = 2σ²`) and `λ = 1/σ > 0` is the rate.
+""" Laplace
+
 @kwstruct Laplace()
 @kwstruct Laplace(μ)
 @kwstruct Laplace(σ)
@@ -21,6 +32,15 @@ Statistics.std(d::Laplace) = std(proxy(d))
 
 @half Laplace
 HalfLaplace(σ) = HalfLaplace((σ = σ,))
+
+@doc """
+    HalfLaplace()
+    HalfLaplace(σ)
+    HalfLaplace(; kwargs...)
+
+Half-Laplace distribution on `[0, ∞)` constructed as `Half(Laplace(...))`
+(equivalent to an [`Exponential`](@ref) distribution with scale `σ` or rate `λ`).
+""" HalfLaplace
 
 MeasureBase.mspace_flatsize(::Type{<:Laplace}) = ()
 MeasureBase.mspace_elsize(::Laplace) = ()
@@ -76,8 +96,6 @@ function MeasureBase.invcsmf(::Laplace{()}, q)
     (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
     q ≤ T(0.5) ? -log(2 * q) : log(2 * (one(T) - q))
 end
-
-distproxy(::Laplace{()}) = Dists.Laplace()
 
 MeasureBase.preferred_stdmeasure(::Type{<:Laplace}) = MeasureBase.StdLogistic
 

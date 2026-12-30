@@ -6,6 +6,23 @@ using FillArrays
 
 @parameterized Categorical(p)
 
+@doc """
+    Categorical(p::AbstractVector)
+    Categorical(logp = logp)
+    Categorical(k::Integer)
+    Categorical(sticks::StickSequence)
+
+Categorical distribution over integer indices `1:K` (or `{1, 2, ...}` for a
+[`StickSequence`](@ref), returning [`StickBreakingDiscrete`](@ref)):
+
+- `Categorical(p)` / `Categorical(p = p)`: non-negative weight vector `p`
+  (normalized automatically)
+- `Categorical(logp = logp)`: unnormalized log-probabilities / logits `logp`
+- `Categorical(k)`: discrete uniform distribution over `1:k`
+- `Categorical(sticks::StickSequence)`: nonparametric discrete distribution
+  backed by stick-breaking weights
+""" Categorical
+
 @kwstruct Categorical(p)
 @kwstruct Categorical(logp)
 
@@ -31,9 +48,37 @@ MeasureBase.testvalue(::Type{T}, d::Categorical{(:p,)}) where {T} =
 MeasureBase.testvalue(::Type{T}, d::Categorical{(:logp,)}) where {T} =
     isempty(d.logp) ? 1 : argmax(d.logp)
 
-@inline function MeasureBase.insupportof(d::Categorical, x)
-    K = _cat_length(d)
-    return K >= 1 && !(x isa Bool) && x isa Real && isfinite(x) && isinteger(x) && 1 <= x <= K
+@inline function _cat_p_valid_and_sum(p::AbstractVector)
+    Base.require_one_based_indexing(p)
+    K = length(p)
+    W = float(eltype(p))
+    K == 0 && return (false, zero(W))
+    tot = zero(W)
+    @inbounds for i in 1:K
+        pi = p[i]
+        (_isfinite_real(pi) && _primal_val(pi) >= 0) || return (false, zero(W))
+        tot += pi
+    end
+    return (_ispos_real(_primal_val(tot)), tot)
+end
+
+@inline function _cat_logp_valid(lp::AbstractVector)
+    Base.require_one_based_indexing(lp)
+    isempty(lp) && return false
+    any(isnan, lp) && return false
+    any(v -> isinf(_primal_val(v)) && !signbit(_primal_val(v)), lp) && return false
+    return isfinite(_primal_val(LogExpFunctions.logsumexp(lp)))
+end
+
+@inline function MeasureBase.insupportof(d::Categorical{(:p,)}, x)
+    K = length(d.p)
+    (ok, _) = _cat_p_valid_and_sum(d.p)
+    return ok && !(x isa Bool) && x isa Real && isfinite(x) && isinteger(x) && 1 <= x <= K
+end
+
+@inline function MeasureBase.insupportof(d::Categorical{(:logp,)}, x)
+    K = length(d.logp)
+    return _cat_logp_valid(d.logp) && !(x isa Bool) && x isa Real && isfinite(x) && isinteger(x) && 1 <= x <= K
 end
 
 @inline function _cat_safe_index(x, K::Int)
@@ -47,13 +92,33 @@ end
 
 @inline function MeasureBase.logdensity_def(d::Categorical{(:p,)}, x)
     p = d.p
-    Base.require_one_based_indexing(p)
-    K = length(p)
-    K == 0 && return oftype(zero(float(eltype(p))), -Inf)
-    idx = _cat_safe_index(x, K)
+    (ok, tot) = _cat_p_valid_and_sum(p)
+    T = float(typeof(tot))
+    !ok && return oftype(zero(T), -Inf)
+    idx = _cat_safe_index(x, length(p))
     pj = @inbounds p[idx]
-    (!isfinite(pj) || pj <= zero(pj)) && return oftype(log(one(float(pj))), -Inf)
-    return log(_nonneg(pj))
+    _primal_val(pj) <= 0 && return oftype(zero(T), -Inf)
+    return log(pj) - log(tot)
+end
+
+function MeasureBase.batched_logdensity_def(d::Categorical{(:p,)}, X::AbstractArray)
+    p = d.p
+    if !MeasureBase._is_host_array(X)
+        return MeasureBase._default_batched_kernel(MeasureBase.logdensity_def, d, X, static(0))
+    end
+    (ok, tot) = _cat_p_valid_and_sum(p)
+    T = float(promote_type(typeof(tot), MeasureBase._logd_numtype(X)))
+    if !ok
+        out = similar(X, T)
+        fill!(out, oftype(zero(T), -Inf))
+        return out
+    end
+    K = length(p)
+    ltot = log(tot)
+    return map(X) do x
+        pj = @inbounds p[_cat_safe_index(x, K)]
+        _primal_val(pj) > 0 ? convert(T, log(pj) - ltot) : oftype(zero(T), -Inf)
+    end
 end
 
 @inline function MeasureBase.logdensity_def(d::Categorical{(:logp,)}, x)
@@ -201,18 +266,6 @@ function MeasureBase.batched_rand_impl(
         out[idx] = min(i, last_pos)
     end
     return out
-end
-
-function distproxy(d::Categorical{(:p,)})
-    p, tot, _, _ = _categorical_norm_probs(d)
-    probs = [float(v) / tot for v in p]
-    return Dists.Categorical(probs; check_args = false)
-end
-
-function distproxy(d::Categorical{(:logp,)})
-    p, tot, _, _ = _categorical_norm_probs(d)
-    probs = [float(v) / tot for v in p]
-    return Dists.Categorical(probs; check_args = false)
 end
 
 function MeasureBase.smf(d::Categorical, x::Real)

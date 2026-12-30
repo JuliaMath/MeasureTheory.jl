@@ -4,6 +4,16 @@ export Rayleigh
 
 @parameterized Rayleigh(σ)
 
+@doc """
+    Rayleigh()
+    Rayleigh(σ)
+    Rayleigh(; kwargs...)
+
+Rayleigh distribution on `(0, ∞)` with scale `σ > 0` (or inverse-scale `λ = 1/σ > 0`,
+default `σ = 1`) and density `(x / σ²) exp(-x² / (2 σ²))`.
+Keyword aliases: `scale` / `sigma` → `σ`, `rate` → `λ`.
+""" Rayleigh
+
 @kwstruct Rayleigh()
 @kwstruct Rayleigh(σ)
 @kwstruct Rayleigh(λ)
@@ -86,8 +96,6 @@ function MeasureBase.invcsmf(d::Rayleigh, q::Real)
     isone(q) && return zero(T)
     return convert(T, σ * sqrt(-2 * log(q)))
 end
-
-distproxy(d::Rayleigh) = Dists.Rayleigh(_rayleigh_sigma(d))
 
 MeasureBase.preferred_stdmeasure(::Type{<:Rayleigh}) = MeasureBase.StdExponential
 

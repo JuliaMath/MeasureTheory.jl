@@ -32,6 +32,13 @@ struct MarkovChain{I<:AbstractMeasure,K} <: AbstractMeasure
     end
 end
 
+"""
+    markov_chain(initial::AbstractMeasure, transition, n::Integer)
+    markov_chain(transition, initial::AbstractMeasure, n::Integer)
+
+Construct a [`MarkovChain`](@ref) measure of length `n >= 1`. Supports `do`-block
+syntax via `markov_chain(initial, n) do x ... end`.
+"""
 markov_chain(initial::AbstractMeasure, transition, n::Integer) =
     MarkovChain(initial, transition, n)
 markov_chain(transition, initial::AbstractMeasure, n::Integer) =
@@ -75,6 +82,7 @@ end
 function MeasureBase.massof(mc::MarkovChain)
     m0 = MeasureBase.massof(mc.initial)
     m0 isa MeasureBase.AbstractUnknownMass && return MeasureBase.UnknownMass()
+    mc.n == 1 && return m0
     tv = testvalue(mc.initial)
     ms = MeasureBase.massof(mc.transition(tv))
     if m0 === static(1.0) && ms === static(1.0)
@@ -87,6 +95,12 @@ MeasureBase.basemeasure_depth(::MarkovChain) = static(1)
 
 function MeasureBase.basemeasure(mc::MarkovChain)
     r0 = MeasureBase.rootmeasure(mc.initial)
+    if mc.n == 1
+        r0 isa MeasureBase.LebesgueBase && return MeasureBase.LebesgueBase()^1
+        r0 isa Union{MeasureBase.CountingBase,MeasureBase.Counting} &&
+            return MeasureBase.CountingBase()^1
+        return MeasureBase.OpaqueRoot((:MarkovChain, r0), (1,))
+    end
     r1 = MeasureBase.rootmeasure(mc.transition(testvalue(mc.initial)))
     if r0 isa MeasureBase.LebesgueBase && r1 isa MeasureBase.LebesgueBase
         return MeasureBase.LebesgueBase()^mc.n
@@ -94,7 +108,7 @@ function MeasureBase.basemeasure(mc::MarkovChain)
            r1 isa Union{MeasureBase.CountingBase,MeasureBase.Counting}
         return MeasureBase.CountingBase()^mc.n
     end
-    return MeasureBase.OpaqueRoot(:MarkovChain, (mc.n,))
+    return MeasureBase.OpaqueRoot((:MarkovChain, r0, r1), (mc.n,))
 end
 
 function MeasureBase.insupportof(mc::MarkovChain, xs::AbstractVector)
@@ -113,7 +127,7 @@ MeasureBase.insupportof(::MarkovChain, _) = false
 
 @inline function _mc_promoted_ld_type(mc::MarkovChain, ::Type{EX}) where {EX}
     TVT = typeof(testvalue(mc.initial))
-    AX = EX <: Number ? EX : TVT
+    AX = (EX <: Number && isconcretetype(EX)) ? EX : TVT
     R0 = Base.promote_op(DensityInterface.logdensityof, typeof(mc.initial), AX)
     R1 = Base.promote_op(_call_mc_step_ld, typeof(mc.transition), AX, AX)
     if R0 !== Union{} && R0 <: Real && isconcretetype(R0)
@@ -122,7 +136,7 @@ MeasureBase.insupportof(::MarkovChain, _) = false
         end
         return float(R0)
     end
-    return EX <: Number ? float(EX) : Float64
+    return (EX <: Number && isconcretetype(EX)) ? float(EX) : Float64
 end
 
 function _mc_logdensity(mc::MarkovChain, xs::AbstractVector)
@@ -133,14 +147,14 @@ function _mc_logdensity(mc::MarkovChain, xs::AbstractVector)
     i0 = firstindex(xs)
     prev = @inbounds xs[i0]
     ℓ0 = DensityInterface.logdensityof(mc.initial, prev)
-    RT = (R !== Union{} && R <: Real && isconcretetype(R)) ? promote_type(typeof(ℓ0), R) : typeof(ℓ0)
-    ℓ = convert(RT, ℓ0)
+    RT0 = (R !== Union{} && R <: Real && isconcretetype(R)) ? promote_type(typeof(ℓ0), R) : typeof(ℓ0)
+    ℓ::Any = convert(RT0, ℓ0)
     for off in 1:(mc.n - 1)
         if isnan(ℓ) || (isinf(ℓ) && signbit(ℓ))
             return ℓ
         end
         cur = @inbounds xs[i0 + off]
-        ℓ = convert(RT, MeasureBase._add_logdensities(ℓ, DensityInterface.logdensityof(mc.transition(prev), cur)))
+        ℓ = MeasureBase._add_logdensities(ℓ, DensityInterface.logdensityof(mc.transition(prev), cur))
         prev = cur
     end
     return ℓ
@@ -196,19 +210,6 @@ function MeasureBase.testvalue(::Type{T}, mc::MarkovChain) where {T}
     return out
 end
 
-function as(mc::MarkovChain)
-    t0 = as(mc.initial)
-    if mc.n > 1
-        t1 = as(mc.transition(testvalue(mc.initial)))
-        t0 == t1 || throw(
-            ArgumentError(
-                "as(::MarkovChain) requires initial and transition transforms to match, got $t0 and $t1",
-            ),
-        )
-    end
-    return as(Array, t0, mc.n)
-end
-
 function Pretty.tile(mc::MarkovChain)
     Pretty.list_layout(
         [Pretty.tile(mc.initial), Pretty.literal(string(mc.transition)), Pretty.tile(mc.n)];
@@ -238,6 +239,12 @@ struct Autoregressive{K,P<:AbstractVector} <: AbstractMeasure
     end
 end
 
+"""
+    autoregressive(kernel, prefix::AbstractVector, n::Integer)
+
+Construct an [`Autoregressive`](@ref) sequence measure generating `n` steps
+conditioned on `prefix`.
+"""
 autoregressive(kernel, prefix::AbstractVector, n::Integer) =
     Autoregressive(kernel, prefix, n)
 
@@ -286,7 +293,7 @@ function MeasureBase.basemeasure(ar::Autoregressive)
     elseif r1 isa Union{MeasureBase.CountingBase,MeasureBase.Counting}
         return MeasureBase.CountingBase()^ar.n
     end
-    return MeasureBase.OpaqueRoot(:Autoregressive, (ar.n,))
+    return MeasureBase.OpaqueRoot((:Autoregressive, r1), (ar.n,))
 end
 
 function MeasureBase.insupportof(ar::Autoregressive, xs::AbstractVector)
@@ -308,10 +315,14 @@ MeasureBase.insupportof(::Autoregressive, _) = false
 function _ar_empty_zero(ar::Autoregressive, xs::AbstractVector)
     d1 = ar.kernel(collect(ar.prefix))
     TVT = typeof(testvalue(d1))
-    AX = eltype(xs) <: Number ? promote_type(TVT, eltype(xs)) : TVT
+    EX = eltype(xs)
+    AX = (EX <: Number && isconcretetype(EX)) ? promote_type(TVT, EX) : TVT
     R = Base.promote_op(DensityInterface.logdensityof, typeof(d1), AX)
-    return (R !== Union{} && R <: Real && isconcretetype(R)) ? zero(float(R)) :
-           zero(float(MeasureBase._logd_numtype(xs)))
+    if R !== Union{} && R <: Real && isconcretetype(R)
+        return zero(float(R))
+    end
+    NT = MeasureBase._logd_numtype(xs)
+    return (NT <: Number && isconcretetype(NT)) ? zero(float(NT)) : 0.0
 end
 
 function _ar_logdensity(ar::Autoregressive, xs::AbstractVector)
@@ -327,17 +338,14 @@ function _ar_logdensity(ar::Autoregressive, xs::AbstractVector)
     i0 = firstindex(xs)
     x1 = @inbounds xs[i0]
     ℓ1 = DensityInterface.logdensityof(ar.kernel(@view(ctx[1:plen])), x1)
-    RT = promote_type(typeof(z), typeof(ℓ1))
-    ℓ = convert(RT, ℓ1)
+    RT0 = promote_type(typeof(z), typeof(ℓ1))
+    ℓ::Any = convert(RT0, ℓ1)
     ctx[plen + 1] = x1
     for off in 2:ar.n
         (isnan(ℓ) || (isinf(ℓ) && signbit(ℓ))) && return ℓ
         xt = @inbounds xs[i0 + off - 1]
         cur_len = plen + off - 1
-        ℓ = convert(
-            RT,
-            MeasureBase._add_logdensities(ℓ, DensityInterface.logdensityof(ar.kernel(@view(ctx[1:cur_len])), xt)),
-        )
+        ℓ = MeasureBase._add_logdensities(ℓ, DensityInterface.logdensityof(ar.kernel(@view(ctx[1:cur_len])), xt))
         ctx[cur_len + 1] = xt
     end
     return ℓ
@@ -388,8 +396,6 @@ function MeasureBase.testvalue(::Type{T}, ar::Autoregressive) where {T}
     return MeasureBase.rand_impl(MeasureBase.GenContext{FT}(ConstantRNG()), ar)
 end
 
-as(ar::Autoregressive) = as(Array, as(ar.kernel(collect(ar.prefix))), ar.n)
-
 function Pretty.tile(ar::Autoregressive)
     Pretty.list_layout(
         [Pretty.literal(string(ar.kernel)), Pretty.tile(ar.prefix), Pretty.tile(ar.n)];
@@ -412,8 +418,8 @@ function interpolate_kernels(k1, k2, λ::Real)
         iszero(λ) && return ctx -> MeasureBase.asmeasure(k2(ctx))
         isone(λ) && return ctx -> MeasureBase.asmeasure(k1(ctx))
     end
-    w1 = log(float(λ))
-    w2 = log1p(-float(λ))
+    w1 = _safe_logweight(λ)
+    w2 = _safe_log1mweight(λ)
     return ctx -> MeasureBase.superpose((
         weightedmeasure(w1, MeasureBase.asmeasure(k1(ctx))),
         weightedmeasure(w2, MeasureBase.asmeasure(k2(ctx))),
@@ -431,8 +437,8 @@ function interpolate_kernels(k1, k2, λ_fn)
             return MeasureBase.asmeasure(k1(ctx))
         end
         MeasureBase.superpose((
-            weightedmeasure(log(float(w)), MeasureBase.asmeasure(k1(ctx))),
-            weightedmeasure(log1p(-float(w)), MeasureBase.asmeasure(k2(ctx))),
+            weightedmeasure(_safe_logweight(w), MeasureBase.asmeasure(k1(ctx))),
+            weightedmeasure(_safe_log1mweight(w), MeasureBase.asmeasure(k2(ctx))),
         ))
     end
 end
@@ -460,9 +466,11 @@ end
 Projective product measure `base^(⊗ ℤ)` specified by Kolmogorov's extension
 theorem through its finite-dimensional projections [`project_finite`](@ref).
 Sampling returns a persistent lazy [`MemoizedSequence`](@ref). Global
-`logdensityof` is intentionally refused because distinct infinite product
-measures are mutually singular (`P ⊥ Q`); evaluate densities on finite
-projections `project_finite(μ, indices).measure` instead.
+`logdensityof` is intentionally refused because distinct i.i.d. infinite
+product measures are mutually singular (`P ⊥ Q`) by Kakutani's theorem and
+`ℝ^ℤ` admits no σ-finite translation-invariant Lebesgue/Counting reference
+measure; evaluate densities on finite projections
+`project_finite(μ, indices).measure` instead.
 """
 struct InfiniteIID{M<:AbstractMeasure} <: AbstractMeasure
     base::M
@@ -531,7 +539,8 @@ end
     InfiniteGaussianProcess(mean_fn, kernel_fn; jitter::Real = 1e-10)
 
 Projective Gaussian process specified by its consistent finite-dimensional
-`MvNormal` marginals ([`project_finite`](@ref)) at any finite index vector.
+`MvNormal` marginals ([`project_finite`](@ref)) at any finite index vector
+(stabilized by diagonal `jitter` when `jitter > 0`).
 Sampling returns an extensionally consistent callable / indexable
 [`MemoizedGPRealization`](@ref) that conditions each newly queried location on
 all previously realized locations.
@@ -584,9 +593,10 @@ end
 """
     MemoizedGPRealization
 
-Callable and indexable lazy sample path drawn from an
-[`InfiniteGaussianProcess`](@ref), conditioning each newly queried finite
-location on all previously realized locations.
+Callable and indexable lazy realization of an [`InfiniteGaussianProcess`](@ref).
+Evaluating `f(x)` or `f[xs]` draws from the Gaussian conditional given all
+previously queried locations (stabilized by diagonal `jitter` when `jitter > 0`)
+and caches `(x, f(x))` for extensional consistency.
 """
 mutable struct MemoizedGPRealization{GP<:InfiniteGaussianProcess,RNG<:AbstractRNG,T<:AbstractFloat} <: Function
     const gp::GP

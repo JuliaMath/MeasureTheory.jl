@@ -4,6 +4,16 @@ export DiscreteUniform
 
 @parameterized DiscreteUniform(a, b)
 
+@doc """
+    DiscreteUniform(b::Integer)
+    DiscreteUniform(a, b)
+    DiscreteUniform(; a, b)
+
+Discrete uniform distribution over the integer range `a:b` (`a ≤ b`, with
+`DiscreteUniform(b)` defaulting to `1:b`).
+Keyword aliases: `lo` → `a`, `hi` → `b`.
+""" DiscreteUniform
+
 @kwstruct DiscreteUniform(a, b)
 @kwstruct DiscreteUniform(b)
 
@@ -67,11 +77,6 @@ function Statistics.var(d::DiscreteUniform)
     return (n^2 - 1) / 12
 end
 Statistics.std(d::DiscreteUniform) = sqrt(var(d))
-
-function distproxy(d::DiscreteUniform)
-    (a, b) = _du_ab(d)
-    return Dists.DiscreteUniform(round(Int, a), round(Int, b))
-end
 
 function MeasureBase.smf(d::DiscreteUniform, x::Real)
     (a, b) = _du_ab(d)

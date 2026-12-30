@@ -20,6 +20,18 @@ const AFFINEPARS = [
     nt.λ isa Cholesky ? (μ = nt.μ, λ = getU(nt.λ)) : nt
 @inline _normalize_affine_par(nt::NamedTuple) = nt
 
+"""
+    AffineTransform(par::NamedTuple)
+
+Invertible (or full-rank rectangular) affine map parameterized by a `NamedTuple`
+with keys from `(:μ, :σ)`, `(:μ, :λ)`, `(:σ,)`, `(:λ,)`, or `(:μ,)`:
+
+- `(μ, σ)`: forward map `z ↦ σ * z + μ`
+- `(μ, λ)`: precision-parameterized forward map `z ↦ λ \\ z + μ`
+
+Inverting an `AffineTransform` swaps `σ` and `λ` (`inverse(f)`) without forming
+explicit matrix inverses.
+"""
 struct AffineTransform{N,T}
     par::NamedTuple{N,T}
 
@@ -344,6 +356,18 @@ end
     return _columns_back(_lmul_mat_or_fac(f.λ, Yc), Y)
 end
 
+export SubspaceLebesgue
+
+"""
+    SubspaceLebesgue(nt::NamedTuple)
+
+`k`-dimensional Hausdorff / intrinsic volume root measure on an affine subspace
+`{μ + σ * z : z ∈ ℝ^k} ⊂ ℝ^m` (`m > k`), returned as `rootmeasure(d)` for
+tall full-column-rank [`AffinePushfwd`](@ref), [`MvNormal`](@ref), and
+[`MvStudentT`](@ref) embeddings. Two measures sharing the same affine subspace
+(even with different basis parameterizations) compare equal under `SubspaceLebesgue`
+and admit finite relative Radon–Nikodym densities via `logdensity_rel`.
+"""
 struct SubspaceLebesgue{N,T} <: AbstractMeasure
     par::NamedTuple{N,T}
 
@@ -527,6 +551,17 @@ function MeasureBase.logdensity_rel_def(
     )
 end
 
+"""
+    AffinePushfwd(f::AffineTransform, parent::AbstractMeasure)
+    AffinePushfwd(par::NamedTuple, parent::AbstractMeasure)
+
+Pushforward of `parent` under an [`AffineTransform`](@ref) `f`.
+
+Supports scalar and multivariate location-scale `(μ, σ)` and location-precision
+`(μ, λ)` transforms, `Cholesky` and `LU` factorizations, batched evaluation and
+`transport_to`, and full-column-rank tall embeddings onto lower-dimensional
+affine subspaces (`SubspaceLebesgue`).
+"""
 struct AffinePushfwd{N,M,T} <: MeasureBase.AbstractPushforward
     f::AffineTransform{N,T}
     parent::M
@@ -1406,7 +1441,6 @@ end
     p_d = parent(d)
     MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
     z = _affine_1d_pullback(getfield(d, :f), x)
-    MeasureBase.csmf(p_d, z) isa MeasureBase.NoSMF && return MeasureBase.NoSMF()
     return _affine_1d_pos_scale(d) ? MeasureBase.logsmf(p_d, z) : MeasureBase.logcsmf(p_d, z)
 end
 
@@ -1414,7 +1448,6 @@ end
     p_d = parent(d)
     MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
     z = _affine_1d_pullback(getfield(d, :f), x)
-    MeasureBase.csmf(p_d, z) isa MeasureBase.NoSMF && return MeasureBase.NoSMF()
     return _affine_1d_pos_scale(d) ? MeasureBase.logcsmf(p_d, z) : MeasureBase.logsmf(p_d, z)
 end
 

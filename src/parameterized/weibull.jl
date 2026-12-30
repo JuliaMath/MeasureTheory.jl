@@ -4,6 +4,18 @@ export Weibull
 
 @parameterized Weibull(k, σ)
 
+@doc """
+    Weibull()
+    Weibull(k)
+    Weibull(k, σ)
+    Weibull(; kwargs...)
+
+Weibull distribution on `(0, ∞)` with shape `k > 0` (default `1`, recovering
+`Exponential()`) and scale `σ > 0` (`λ = 1/σ`, `logσ`, `logλ`, default `σ = 1`),
+having survival function `exp(-(x / σ)^k)`.
+Keyword aliases: `shape` / `α` / `alpha` → `k`, `scale` → `σ`, `rate` → `λ`.
+""" Weibull
+
 @kwalias Weibull [
     shape => k
     α     => k
@@ -118,13 +130,6 @@ function MeasureBase.invcsmf(d::Weibull{(:k,)}, q::Real)
     isone(q) && return zero(T)
     return convert(T, (-log(q))^inv(d.k))
 end
-
-distproxy(::Weibull{()}) = Dists.Weibull(1.0, 1.0)
-distproxy(d::Weibull{(:k,)}) = Dists.Weibull(d.k, one(d.k))
-distproxy(d::Weibull{(:k, :σ)}) = Dists.Weibull(d.k, d.σ)
-distproxy(d::Weibull{(:k, :λ)}) = Dists.Weibull(d.k, inv(d.λ))
-distproxy(d::Weibull{(:k, :logσ)}) = Dists.Weibull(d.k, exp(d.logσ))
-distproxy(d::Weibull{(:k, :logλ)}) = Dists.Weibull(d.k, exp(-d.logλ))
 
 MeasureBase.preferred_stdmeasure(::Type{<:Weibull}) = MeasureBase.StdExponential
 

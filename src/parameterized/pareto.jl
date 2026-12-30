@@ -7,6 +7,17 @@ export Pareto, Lomax
 
 @parameterized Pareto(k, a)
 
+@doc """
+    Pareto()
+    Pareto(k)
+    Pareto(k, a)
+    Pareto(; kwargs...)
+
+Type I Pareto distribution on `[a, ∞)` with tail shape `k > 0` (default `1`)
+and lower threshold / scale `a > 0` (default `1`), having survival function `(a / x)^k`.
+Keyword aliases: `shape` / `α` / `alpha` → `k`, `scale` / `xm` / `x₀` → `a`.
+""" Pareto
+
 @kwstruct Pareto()
 @kwstruct Pareto(k)
 @kwstruct Pareto(k, a)
@@ -112,11 +123,6 @@ function MeasureBase.invcsmf(d::Pareto, q::Real)
     return convert(T, a * exp(-log(q) / k))
 end
 
-function distproxy(d::Pareto)
-    (k, a) = _pareto_ka(d)
-    return Dists.Pareto(k, a)
-end
-
 MeasureBase.preferred_stdmeasure(::Type{<:Pareto}) = MeasureBase.StdExponential
 
 @inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdExponential}, d::Pareto, x)
@@ -137,6 +143,18 @@ end
 # Lomax(k, σ) — Pareto Type II on [0, ∞), shape k > 0, scale σ > 0 (or rate λ > 0)
 
 @parameterized Lomax(k, σ)
+
+@doc """
+    Lomax()
+    Lomax(k)
+    Lomax(k, σ)
+    Lomax(; kwargs...)
+
+Lomax (Pareto Type II) distribution on `[0, ∞)` with tail shape `k > 0`
+(default `1`) and scale `σ > 0` (or inverse-scale `λ = 1/σ > 0`, default `σ = 1`),
+having survival function `(1 + x / σ)^(-k)`.
+Keyword aliases: `shape` / `α` / `alpha` → `k`, `scale` → `σ`, `rate` → `λ`.
+""" Lomax
 
 @kwstruct Lomax()
 @kwstruct Lomax(k)

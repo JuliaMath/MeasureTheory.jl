@@ -6,6 +6,21 @@ export LogNormal
 
 @parameterized LogNormal()
 
+@doc """
+    LogNormal()
+    LogNormal(μ = μ, ϕ = ϕ)
+    LogNormal(μ_log = μ_log, σ_log = σ_log)
+    LogNormal(; kwargs...)
+
+Log-normal distribution on `(0, ∞)` (`X = exp(Z)` for Gaussian `Z`).
+Parameterized forms are keyword-only to avoid ambiguity between native and
+log-space moments:
+
+- `LogNormal()`: standard `μ_log = 0, σ_log = 1`
+- `(μ = μ, ϕ = ϕ)`: native mean `E[X] = μ > 0` and squared CV `ϕ = Var(X) / μ² > 0`
+- Explicit log-space parameters: `μ_log`, `σ_log`, `λ_log`, `σ²_log`, `τ_log`, `logσ_log`.
+""" LogNormal
+
 @kwstruct LogNormal()
 @kwstruct LogNormal(μ, ϕ)
 @kwstruct LogNormal(μ_log)
@@ -140,11 +155,6 @@ function MeasureBase.invcsmf(d::LogNormal, q)
     iszero(q) && return T(Inf)
     isone(q) && return zero(T)
     return convert(T, exp(muladd(-σL, Φinv(q), μL)))
-end
-
-function distproxy(d::LogNormal)
-    (μL, σL, _) = _lognormal_params(d)
-    return Dists.LogNormal(μL, σL)
 end
 
 MeasureBase.preferred_stdmeasure(::Type{<:LogNormal}) = StdNormal

@@ -1,29 +1,26 @@
 # using StatsFuns
 export Normal, HalfNormal
 
-# The `@parameterized` macro below does three things:
-# 1. Defines the `Normal` struct 
-#
-#    struct Normal{N, T} <: (ParameterizedMeasure){N}
-#        par::MeasureTheory.NamedTuple{N, T}
-#    end
-#
-#    (Note that this is the same form required by the `@kwstruct` in the
-#    KeywordCalls package.)  
-#
-# 2. Sets the base measure
-#
-#    basemeasure(::Normal) = (1 / sqrt2π) * Lebesgue(ℝ)
-#
-#    This just means that (log-)densities will be defined relative to this.
-#    Including the `(1 / sqrt2π)` in the base measure allows us to avoid
-#    carrying around the normalization constant.
-#   
-# 3. Sets up a method for a call with two unnamed arguments,
-#
-#    Normal(μ, σ) = Normal((μ=μ, σ=σ))
-#
 @parameterized Normal(μ, σ)
+
+@doc """
+    Normal()
+    Normal(μ, σ)
+    Normal(; kwargs...)
+
+Univariate normal (Gaussian) distribution on `ℝ` supporting parameter-free
+standard normal `Normal()` as well as multiple location/scale/variance/precision
+parameterizations:
+
+- `Normal()`: standard normal (`μ = 0, σ = 1`)
+- `(μ, σ)`, `(μ,)`, `(σ,)`: location `μ` and standard deviation `σ > 0`
+- `(μ, λ)`, `(λ,)`: location `μ` and precision factor `λ = 1/σ > 0`
+- `(μ, σ²)`, `(σ²,)`: location `μ` and variance `σ² > 0`
+- `(μ, τ)`, `(τ,)`: location `μ` and precision `τ = 1/σ² > 0`
+- `(μ, logσ)`: location `μ` and log standard deviation `logσ ∈ ℝ`
+
+Keyword aliases: `mean` / `mu` → `μ`, `std` / `sigma` → `σ`, `var` / `ϕ` → `σ²`.
+""" Normal
 
 Statistics.mean(::Normal{()}) = 0.0
 Statistics.std(::Normal{()}) = 1.0
@@ -78,27 +75,6 @@ MeasureBase.paramsof(::Type{N}) where {N<:Normal} = ()
     ϕ    => σ²
 ]
 
-# It's often useful to be able to map into the parameter space for a given
-# measure. We (currently, at least) do this *independently* per parameter. This
-# allows us to do things like, e.g.
-#
-# julia> transform(asparams(Normal(2,3)))(randn(2))
-# (μ = -0.6778046205440658, σ = 3.7357686957861898)
-#
-# julia> transform(asparams(Normal(μ=-3,logσ=2)))(randn(2))
-# (μ = 0.3995295982002209, logσ = -1.3902312393777492)
-# 
-# Or using types:
-# julia> transform(asparams(Normal{(:μ,:σ²)}))(randn(2))
-# (μ = -0.4548087051528626, σ² = 11.920775478312793)
-#
-# And of course, you can apply `Normal` to any one of the above.
-
-# Rather than try to reimplement everything in Distributions, measures can have
-# a `distproxy` method. This delegates to the corresponding Distributions.jl
-# distribution when needed.
-distproxy(d::Normal{()}) = Dists.Normal()
-
 ###############################################################################
 # Some distributions have a "standard" version that takes no parameters
 @kwstruct Normal()
@@ -140,6 +116,16 @@ Base.rand(rng::Random.AbstractRNG, ::Type{T}, μ::Normal) where {T} = rand(rng, 
 
 # A single unnamed parameter for `HalfNormal` should be interpreted as a `σ`
 HalfNormal(σ) = HalfNormal((σ = σ,))
+
+@doc """
+    HalfNormal()
+    HalfNormal(σ)
+    HalfNormal(; kwargs...)
+
+Half-normal distribution on `[0, ∞)` constructed as `Half(Normal(...))`, folding
+a zero-centered [`Normal`](@ref) onto non-negative reals
+(`weightedmeasure(log(2), restrict(≥(0), Normal(...)))`).
+""" HalfNormal
 
 ###############################################################################
 @kwstruct Normal(σ²)
@@ -198,10 +184,6 @@ Statistics.var(d::Normal{(:τ,)}) = inv(d.τ)
 Statistics.mean(d::Normal{(:μ, :logσ)}) = d.μ
 Statistics.std(d::Normal{(:μ, :logσ)}) = exp(d.logσ)
 Statistics.var(d::Normal{(:μ, :logσ)}) = exp(2 * d.logσ)
-
-distproxy(d::Normal{(:σ²,)}) = Dists.Normal(zero(d.σ²), sqrt(d.σ²))
-distproxy(d::Normal{(:τ,)}) = Dists.Normal(zero(d.τ), inv(sqrt(d.τ)))
-distproxy(d::Normal{(:μ, :logσ)}) = Dists.Normal(d.μ, exp(d.logσ))
 
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:σ²,)}) where {T} = sqrt(d.σ²) * randn(rng, T)
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::Normal{(:τ,)}) where {T} = randn(rng, T) / sqrt(d.τ)

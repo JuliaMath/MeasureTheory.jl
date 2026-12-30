@@ -1,8 +1,23 @@
+```@meta
+CurrentModule = MeasureTheory
+DocTestSetup = :(using MeasureTheory)
+```
+
 # Adding a New Measure
 
 ## Parameterized Measures
 
 This is the most common kind of measure in `MeasureTheory.jl`, used to describe families of probability distributions with multiple parameterizations.
+
+When implementing a new measure in an external package, import the core traits from `MeasureBase`, `KeywordCalls`, `Static`, and `Random`:
+
+```julia
+using MeasureBase
+using MeasureTheory: @parameterized, AFFINEPARS, affine
+using KeywordCalls: @kwstruct, @kwalias
+using Static: static
+using Random: Random, AbstractRNG
+```
 
 ### Declaring a Parameterized Measure
 
@@ -72,8 +87,15 @@ Base.rand(rng::Random.AbstractRNG, ::Type{T}, ::Normal{()}) where {T} = randn(rn
 Base.rand(rng::Random.AbstractRNG, ::Type{T}, μ::Normal) where {T} = rand(rng, T, proxy(μ))
 ```
 
-Always validate new measures with `MeasureBase.Interface.test_interface(μ)` (and `test_smf(μ)` / `test_transport(ν, μ)` where applicable), as well as comparing `logdensityof(μ, x)` against an analytical or `Distributions.jl` reference.
+Always validate new measures with `MeasureBase.Interface.test_interface(μ)` (with `using Test` loaded in your test suite, plus `MeasureBase.Interface.test_smf(μ)` and `MeasureBase.Interface.test_transport(ν, μ)` where applicable), and compare `logdensityof(μ, x)` against an analytical or `Distributions.jl` reference. To participate in ecosystem extensions, you can also define `MeasureTheory.as(d::MyMeasure)` / `MeasureTheory.asparams(::Type{<:MyMeasure{(:θ,)}})` (when `TransformVariables` is loaded) and `MeasureTheory.distproxy(d::MyMeasure)` (when `Distributions` is loaded).
 
 ## Primitive Measures
 
-A _primitive_ measure has itself as its own `basemeasure` (`basemeasure(μ) === μ`) and zero `logdensity_def`. Standard primitive base measures from `MeasureBase` include `LebesgueBase()` and `CountingBase()` (as well as restricted measures such as `Lebesgue(StdSimplex(n))` and `Counting(ℤ)`).
+A _primitive_ measure serves as a root reference measure: it has itself as its own `basemeasure` (`basemeasure(μ) === μ`) and zero `logdensity_def`:
+
+```julia
+struct MyRoot <: MeasureBase.PrimitiveMeasure end
+MeasureBase.insupportof(::MyRoot, x) = ...
+```
+
+Standard primitive reference measures from `MeasureBase` include `LebesgueBase()` (1D Lebesgue measure), `CountingBase()` (counting measure), `Dirac(x)` (point mass $\delta_x$), and intrinsic manifold/subspace coordinate measures such as `Lebesgue(StdSimplex(k))` (intrinsic $(k - 1)$-dimensional simplex coordinate Lebesgue measure, relative to which `Dirichlet(k, 1.0)` has density $(k - 1)!$).

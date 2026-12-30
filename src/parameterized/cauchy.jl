@@ -5,6 +5,15 @@ export Cauchy, HalfCauchy
 
 @parameterized Cauchy(μ, σ)
 
+@doc """
+    Cauchy()
+    Cauchy(μ, σ)
+    Cauchy(; kwargs...)
+
+Cauchy distribution on `ℝ` with standard density `1 / (π (1 + x²))` and optional
+affine parameterizations `(μ,)`, `(σ,)`, `(μ, σ)`, `(λ,)`, or `(μ, λ)`.
+""" Cauchy
+
 @kwstruct Cauchy()
 @kwstruct Cauchy(μ)
 @kwstruct Cauchy(σ)
@@ -45,6 +54,15 @@ end
 
 HalfCauchy(σ) = HalfCauchy(σ = σ)
 
+@doc """
+    HalfCauchy()
+    HalfCauchy(σ)
+    HalfCauchy(; kwargs...)
+
+Half-Cauchy distribution on `[0, ∞)` constructed as `Half(Cauchy(...))`, commonly
+used as a weakly informative prior for scale parameters.
+""" HalfCauchy
+
 Base.rand(::ConstantRNG, ::Type{T}, μ::Half{<:Cauchy}) where {T} = one(T)
 
 MeasureBase.insupportof(::Cauchy, x) = _isfinite_real(x)
@@ -56,8 +74,6 @@ end
 function MeasureBase.invsmf(::Cauchy{()}, p)
     MeasureBase._nan_outside(MeasureBase.StdUniform(), p, tan(π * (p - 0.5)))
 end
-
-distproxy(d::Cauchy{()}) = Dists.Cauchy()
 
 MeasureBase.preferred_stdmeasure(::Type{<:Cauchy}) = MeasureBase.StdLogistic
 

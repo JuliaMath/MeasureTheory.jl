@@ -93,6 +93,11 @@ abstract type AbstractInfiniteVector{T} end
 Base.eltype(::Type{<:AbstractInfiniteVector{T}}) where {T} = T
 Base.eltype(v::AbstractInfiniteVector) = eltype(typeof(v))
 
+"""
+    prefix(v::AbstractInfiniteVector)
+
+Return the currently realized finite prefix `Vector` of a lazy infinite sequence `v`.
+"""
 function prefix(v::AbstractInfiniteVector)
     throw(MethodError(prefix, (v,)))
 end
@@ -105,6 +110,11 @@ function default_element(v::AbstractInfiniteVector)
     return default_element(v, length(prefix(v)) + 1)
 end
 
+"""
+    extend!(v::AbstractInfiniteVector)
+
+Realize and append the next element of the lazy infinite sequence `v`.
+"""
 function extend!(v::AbstractInfiniteVector)
     p = prefix(v)
     push!(p, default_element(v, length(p) + 1))
@@ -113,6 +123,11 @@ end
 
 ensure_samples!(::Any, ::Int) = nothing
 
+"""
+    ensure_samples!(v::AbstractInfiniteVector, n::Int)
+
+Extend `v` in place until at least `n` prefix elements have been realized.
+"""
 function ensure_samples!(v::AbstractInfiniteVector, n::Int)
     p = prefix(v)
     while length(p) < n
@@ -255,12 +270,12 @@ end
 # InfiniteSampleVector & IIDSample
 
 """
-    InfiniteSampleVector{S,M} <: AbstractInfiniteVector{S}
+    InfiniteSampleVector{S,M,P} <: AbstractInfiniteVector{S}
 
-An infinite sequence of lazy random draws `rand(rng, measures[i])` backed by an
-independent forked `Xoshiro` stream.
+An infinite sequence of lazy random draws `rand(rng, P, measures[i])` backed by
+an independent forked `Xoshiro` stream.
 """
-struct InfiniteSampleVector{S,M<:AbstractInfiniteVector} <: AbstractInfiniteVector{S}
+struct InfiniteSampleVector{S,M<:AbstractInfiniteVector,P} <: AbstractInfiniteVector{S}
     rng::Random.Xoshiro
     measures::M
     prefix::Vector{S}
@@ -274,7 +289,7 @@ struct InfiniteSampleVector{S,M<:AbstractInfiniteVector} <: AbstractInfiniteVect
         forked = sample_xoshiro(rng)
         first_sample = isnothing(sample) ? rand(forked, T, measures[1]) : sample
         S = typeof(first_sample)
-        return new{S,M}(forked, measures, S[first_sample])
+        return new{S,M,T}(forked, measures, S[first_sample])
     end
 end
 
@@ -283,11 +298,17 @@ InfiniteSampleVector(rng::AbstractRNG, measures::AbstractInfiniteVector) =
 
 prefix(s::InfiniteSampleVector) = s.prefix
 
-function default_element(s::InfiniteSampleVector, index::Int)
-    return rand(s.rng, s.measures[index])
+function default_element(s::InfiniteSampleVector{S,M,P}, index::Int) where {S,M,P}
+    return rand(s.rng, P, s.measures[index])
 end
 
-const IIDSample{S,M} = InfiniteSampleVector{S,InfiniteFill{M}}
+"""
+    IIDSample{S,M,P}
+
+Alias for `InfiniteSampleVector{S,InfiniteFill{M},P}`, representing a lazy
+infinite sequence of independent draws from `measure::M` (returned by `rand(iid(μ))`).
+"""
+const IIDSample{S,M,P} = InfiniteSampleVector{S,InfiniteFill{M},P}
 
 function IIDSample(rng::AbstractRNG, ::Type{T}, measure::M) where {T,M<:AbstractMeasure}
     return InfiniteSampleVector(rng, T, InfiniteFill(measure))
@@ -305,6 +326,11 @@ Base.BroadcastStyle(::Type{<:AbstractInfiniteVector}) = InfiniteVectorStyle()
 Base.BroadcastStyle(::InfiniteVectorStyle, ::Broadcast.DefaultArrayStyle{0}) =
     InfiniteVectorStyle()
 
+"""
+    BroadcastedInfiniteVector{F,Args,T} <: AbstractInfiniteVector{T}
+
+Lazy elementwise broadcast over one or more [`AbstractInfiniteVector`](@ref)s.
+"""
 struct BroadcastedInfiniteVector{F,Args<:Tuple,T} <: AbstractInfiniteVector{T}
     f::F
     args::Args

@@ -6,6 +6,17 @@ using SpecialFunctions
 
 @parameterized BetaBinomial(n, α, β)
 
+@doc """
+    BetaBinomial(n, α, β)
+    BetaBinomial(n = n, μ = μ, ν = ν)
+    BetaBinomial(n = n, logitμ = logitμ, ν = ν)
+
+Beta-binomial compound count distribution on `{0, 1, ..., n}` obtained by
+integrating `p ~ Beta(α, β)` out of `Binomial(n, p)`.
+Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` → `β`,
+`df` / `nu` / `κ` / `kappa` → `ν`.
+""" BetaBinomial
+
 MeasureBase.mspace_flatsize(::Type{<:BetaBinomial}) = ()
 MeasureBase.mspace_elsize(::BetaBinomial) = ()
 MeasureBase.massof(::BetaBinomial) = static(1.0)
@@ -80,11 +91,6 @@ end
     return logbinom + term_a + term_b + T(loggamma(s) - loggamma(n + s))
 end
 
-function distproxy(d::BetaBinomial)
-    (α, β) = _betabinom_ab(d)
-    Dists.BetaBinomial(d.n, α, β)
-end
-
 Statistics.mean(d::BetaBinomial{(:n, :α, :β)}) = d.n * d.α / (d.α + d.β)
 Statistics.mean(d::BetaBinomial{(:n, :μ, :ν)}) = d.n * d.μ
 Statistics.mean(d::BetaBinomial{(:n, :logitμ, :ν)}) = d.n * logistic(d.logitμ)
@@ -98,7 +104,28 @@ function Statistics.var(d::BetaBinomial)
 end
 Statistics.std(d::BetaBinomial) = sqrt(var(d))
 
-MeasureBase.smf(d::BetaBinomial, k) = Dists.cdf(distproxy(d), k)
+function MeasureBase.smf(d::BetaBinomial, x)
+    (α, β) = _betabinom_ab(d)
+    T = float(promote_type(typeof(d.n), typeof(α), typeof(β), typeof(x)))
+    isnan(x) && return T(NaN)
+    _primal_val(x) < 0 && return zero(T)
+    _primal_val(x) >= d.n && return one(T)
+    n_i = trunc(Int, d.n)
+    kmax = trunc(Int, floor(_primal_val(x)))
+    if kmax <= (n_i >> 1)
+        lse = T(-Inf)
+        for k in 0:kmax
+            lse = LogExpFunctions.logaddexp(lse, T(logdensity_def(d, k)))
+        end
+        return clamp(exp(lse), zero(T), one(T))
+    else
+        lse = T(-Inf)
+        for k in (kmax + 1):n_i
+            lse = LogExpFunctions.logaddexp(lse, T(logdensity_def(d, k)))
+        end
+        return clamp(one(T) - exp(lse), zero(T), one(T))
+    end
+end
 
 @inline function _betabinom_thresh(target::Real, scale::Real)
     tf = float(target)
@@ -106,37 +133,36 @@ MeasureBase.smf(d::BetaBinomial, k) = Dists.cdf(distproxy(d), k)
     return tf <= zero(tf) ? tf : max(tf - tol, tf / 2, nextfloat(zero(tf)))
 end
 
+function _betabinom_bsearch(d::BetaBinomial, thresh::Real)
+    lo = 0
+    hi = trunc(Int, d.n)
+    while lo < hi
+        mid = (lo + hi) >> 1
+        if smf(d, mid) >= thresh
+            hi = mid
+        else
+            lo = mid + 1
+        end
+    end
+    return lo
+end
+
 function MeasureBase.invsmf(d::BetaBinomial, p::Real)
     isnan(p) && return NaN
-    n = d.n
+    n = trunc(Int, d.n)
     p ≤ zero(p) && return 0
     p ≥ one(p) && return n
-    k = Int(Statistics.quantile(distproxy(d), p))
-    thresh = _betabinom_thresh(p, p)
-    while k > 0 && smf(d, k - 1) ≥ thresh
-        k -= 1
-    end
-    while k < n && smf(d, k) < thresh
-        k += 1
-    end
-    return k
+    return _betabinom_bsearch(d, _betabinom_thresh(p, p))
 end
 
 function MeasureBase.invsmf(d::BetaBinomial, a::Real, Δp::Real)
     (isnan(a) || isnan(Δp)) && return NaN
     fa = smf(d, a)
     iszero(Δp) && return invsmf(d, fa)
-    n = d.n
+    n = trunc(Int, d.n)
     target = fa + Δp
     target ≤ zero(target) && return 0
     target ≥ one(target) && return n
-    k = Int(Statistics.quantile(distproxy(d), clamp(target, zero(target), one(target))))
     thresh = _betabinom_thresh(target, max(abs(fa), abs(Δp), abs(target)))
-    while k > 0 && smf(d, k - 1) ≥ thresh
-        k -= 1
-    end
-    while k < n && smf(d, k) < thresh
-        k += 1
-    end
-    return k
+    return _betabinom_bsearch(d, thresh)
 end

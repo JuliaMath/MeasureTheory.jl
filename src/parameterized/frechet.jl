@@ -4,6 +4,20 @@ export Frechet
 
 @parameterized Frechet(k, σ)
 
+@doc """
+    Frechet()
+    Frechet(k)
+    Frechet(k, σ)
+    Frechet(k, μ, σ)
+    Frechet(; kwargs...)
+
+Fréchet (Type II extreme value) distribution on `(μ, ∞)` with shape `k > 0`
+(default `1`), lower threshold `μ` (default `0`), and scale `σ > 0`
+(or inverse-scale `λ = 1/σ > 0`, default `σ = 1`), having CDF `exp(-((x - μ) / σ)^(-k))`.
+Keyword aliases: `shape` / `α` / `alpha` → `k`, `location` / `mu` → `μ`,
+`scale` / `sigma` → `σ`, `rate` → `λ`.
+""" Frechet
+
 @kwstruct Frechet()
 @kwstruct Frechet(k)
 @kwstruct Frechet(k, σ)
@@ -128,12 +142,6 @@ function MeasureBase.invcsmf(d::Frechet, q::Real)
     isone(q) && return convert(T, μ)
     return convert(T, μ + σ * (-log1p(-q))^(-inv(k)))
 end
-
-distproxy(::Frechet{()}) = Dists.Frechet(1.0, 1.0)
-distproxy(d::Frechet{(:k,)}) = Dists.Frechet(d.k, one(d.k))
-distproxy(d::Frechet{(:k, :σ)}) = Dists.Frechet(d.k, d.σ)
-distproxy(d::Frechet{(:k, :λ)}) = Dists.Frechet(d.k, inv(d.λ))
-distproxy(d::Frechet{(:k, :μ, :σ)}) = Dists.Frechet(d.k, d.σ) + d.μ
 
 MeasureBase.preferred_stdmeasure(::Type{<:Frechet}) = MeasureBase.StdExponential
 

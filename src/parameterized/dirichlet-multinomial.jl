@@ -6,6 +6,19 @@ using FillArrays
 
 @parameterized DirichletMultinomial(n, α)
 
+@doc """
+    DirichletMultinomial(n, α::AbstractVector)
+    DirichletMultinomial(n::Integer, k::Integer, α::Real)
+    DirichletMultinomial(n = n, μ = μ, ν = ν)
+
+Dirichlet-multinomial compound count distribution over `k`-element non-negative
+integer count vectors summing to `n ≥ 0`, obtained by integrating
+`p ~ Dirichlet(α)` out of `Multinomial(n, p)`.
+
+Supports concentration vector `(n, α)`, symmetric `(n, k, α)`, and simplex-mean /
+concentration `(n, μ, ν)` (`α = (μ ./ sum(μ)) .* ν`, aliases `df` / `nu` / `κ` / `kappa` → `ν`).
+""" DirichletMultinomial
+
 @kwstruct DirichletMultinomial(n, α)
 @kwstruct DirichletMultinomial(n, μ, ν)
 
@@ -26,7 +39,7 @@ end
 @inline _dirmult_len(d::DirichletMultinomial{(:n, :μ, :ν)}) = length(d.μ)
 
 @inline _dirmult_alpha(d::DirichletMultinomial{(:n, :α)}) = d.α
-@inline _dirmult_alpha(d::DirichletMultinomial{(:n, :μ, :ν)}) = d.μ .* d.ν
+@inline _dirmult_alpha(d::DirichletMultinomial{(:n, :μ, :ν)}) = (d.μ ./ sum(d.μ)) .* d.ν
 
 @inline _dirmult_valid_params(d::DirichletMultinomial{(:n, :α)}) =
     !(d.n isa Bool) && _isnonneg_int(d.n) && all(_ispos_real, d.α)
@@ -148,14 +161,9 @@ function MeasureBase.batched_rand_impl(
     _check_dirichlet_alpha(α)
     @inbounds for j in axes(oc, 2)
         _dirichlet_rand!(p_buf, rng, α)
-        oc[:, j] .= rand(rng, Dists.Multinomial(ni, p_buf; check_args = false))
+        _rand_multinomial!(@view(oc[:, j]), rng, ni, p_buf)
     end
     return out
-end
-
-function distproxy(d::DirichletMultinomial)
-    α = _dirmult_alpha(d)
-    return Dists.DirichletMultinomial(round(Int, d.n), collect(float.(α)))
 end
 
 function Statistics.mean(d::DirichletMultinomial)

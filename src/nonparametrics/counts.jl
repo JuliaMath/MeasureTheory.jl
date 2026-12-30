@@ -11,11 +11,28 @@ or creating a new cluster `NewCat`.
 """
 abstract type ClusterChoice end
 
+"""
+    OldCat(index::Int) <: ClusterChoice
+
+Cluster choice selecting an existing occupied cluster `index ≥ 1`.
+"""
 struct OldCat <: ClusterChoice
     index::Int
 end
 
+"""
+    NewCatType <: ClusterChoice
+
+Singleton type of [`NewCat`](@ref), representing creation of a new cluster.
+"""
 struct NewCatType <: ClusterChoice end
+
+"""
+    NewCat
+
+Singleton [`ClusterChoice`](@ref) value representing creation of a new cluster
+in a Chinese Restaurant / Pitman-Yor conditional step `proc | counts`.
+"""
 const NewCat = NewCatType()
 
 Base.show(io::IO, ::NewCatType) = print(io, "NewCat")
@@ -54,7 +71,19 @@ end
 prefix(cv::CountVector) = cv.prefix
 default_element(::CountVector, ::Int) = 0
 
+function extend!(cv::CountVector)
+    push!(cv.prefix, 0)
+    push!(cv.empties, lastindex(cv.prefix))
+    return cv
+end
+
 Base.sum(cv::CountVector) = cv.n_counts
+
+"""
+    num_nonzeros(cv::CountVector) -> Int
+
+Return the number of occupied (positive-count) clusters in `cv` in `O(1)` time.
+"""
 num_nonzeros(cv::CountVector) = length(cv.prefix) - length(cv.empties)
 
 function Base.getindex(cv::CountVector, j::Int)
@@ -66,6 +95,11 @@ function Base.getindex(cv::CountVector, r::AbstractUnitRange{<:Integer})
     isempty(r) && return Int[]
     first(r) ≥ 1 || throw(BoundsError(cv, r))
     return Int[cv[Int(j)] for j in r]
+end
+
+function Base.getindex(cv::CountVector, inds::AbstractVector{<:Integer})
+    isempty(inds) && return Int[]
+    return Int[cv[Int(j)] for j in inds]
 end
 
 function Base.setindex!(::CountVector, ::Int, ::Int)
@@ -81,6 +115,11 @@ function Base.:(==)(c1::CountVector, c2::CountVector)
     return true
 end
 
+"""
+    isconsistent(x) -> Bool
+
+Verify internal invariants of a [`CountVector`](@ref) or [`Assignment`](@ref).
+"""
 function isconsistent(cv::CountVector)
     sum(cv) == sum(cv.prefix; init = 0) || return false
     for (j, cj) in enumerate(cv.prefix)
@@ -137,6 +176,13 @@ function Base.popat!(cv::CountVector, j::Int)
     return j
 end
 
+"""
+    getcounts(v) -> CountVector
+
+Build a [`CountVector`](@ref) tallying positive integer category indices from a
+vector (skipping `missing` entries) or extract the maintained counts of an
+[`Assignment`](@ref).
+"""
 function getcounts(v::AbstractVector{<:Integer})
     isempty(v) && return CountVector()
     m = Int(maximum(v))

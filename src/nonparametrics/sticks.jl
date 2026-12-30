@@ -2,7 +2,7 @@
 
 export StickCCDF, StickSequence, StickBreaking, StickBreakingSuffStat, stickstat
 export StickBreakingDiscrete, StickBreakingDiscreteSuffStat
-export StickBreakingPredictive, StickBreakingIIDPredictive
+export StickBreakingPredictive, StickBreakingPredictiveSuffStat, StickBreakingIIDPredictive
 
 ###############################################################################
 # StickCCDF and StickSequence
@@ -182,15 +182,25 @@ function MeasureBase.testvalue(::Type{T}, ::StickBreaking) where {T}
     return FT[FT(0.25), FT(0.25)]
 end
 
-function MeasureBase.insupportof(::StickBreaking, x::AbstractVector{<:Real})
-    isempty(x) && return true
+# Neumaier compensated sum `s + c` for accurate `1 - sum(x)` remaining stick mass
+@inline function _compensated_stick_sum(x::AbstractVector{<:Real})
     T = float(eltype(x))
     s = zero(T)
-    for xj in x
-        (isfinite(xj) && xj > zero(xj)) || return false
-        s += T(xj)
+    c = zero(T)
+    for xj_raw in x
+        (isfinite(xj_raw) && xj_raw > zero(xj_raw)) || return (false, one(T), zero(T))
+        xj = T(xj_raw)
+        t = s + xj
+        c += abs(s) ≥ abs(xj) ? ((s - t) + xj) : ((xj - t) + s)
+        s = t
     end
-    return s < one(T)
+    return (true, s, c)
+end
+
+function MeasureBase.insupportof(::StickBreaking, x::AbstractVector{<:Real})
+    isempty(x) && return true
+    ok, s, c = _compensated_stick_sum(x)
+    return ok && (one(s) - s) > c
 end
 MeasureBase.insupportof(::StickBreaking, ::Any) = false
 
@@ -260,6 +270,13 @@ end
 ###############################################################################
 # StickBreakingSuffStat (for α inference when d == 0)
 
+"""
+    StickBreakingSuffStat{T<:Real} <: AbstractSuffStat
+
+Sufficient statistic `(n, num_breaks, ∑logq)` for a realized [`StickBreaking`](@ref)
+prefix (when `d == 0`), conjugate with `Gamma` priors on the concentration `α`
+via `gamma_prior | stat`.
+"""
 struct StickBreakingSuffStat{T<:Real} <: AbstractSuffStat
     n::Int
     num_breaks::Int
@@ -290,6 +307,13 @@ function _last_nonzero(A::AbstractVector)
     return (1, one(eltype(A)))
 end
 
+"""
+    stickstat(ccdf::StickCCDF) -> StickBreakingSuffStat
+    stickstat(weights::AbstractVector{<:Real}) -> StickBreakingSuffStat
+
+Extract the [`StickBreakingSuffStat`](@ref) `(1, K, log R_{K+1})` summarizing the
+realized breaks of a stick-breaking sequence or finite weight prefix.
+"""
 function stickstat(ccdf::StickCCDF{T}) where {T}
     idx, prod_q = _last_nonzero(ccdf.prefix)
     return StickBreakingSuffStat{T}(1, idx - 1, log(prod_q))
@@ -298,8 +322,8 @@ end
 function stickstat(weights::AbstractVector{<:Real})
     T = float(eltype(weights))
     isempty(weights) && return StickBreakingSuffStat{T}(1, 0, zero(T))
-    # Accumulate remaining mass from right to left for accuracy near underflow
-    leftover = -sum(T, weights; init = -one(T))
+    ok, s, c = _compensated_stick_sum(weights)
+    leftover = ok ? ((one(T) - s) - c) : -sum(T, weights; init = -one(T))
     if leftover > zero(T)
         return StickBreakingSuffStat{T}(1, length(weights), log(leftover))
     end
@@ -393,25 +417,168 @@ function MeasureBase.smf(sbd::StickBreakingDiscrete{T}, x::Real) where {T}
     return one(T) - @inbounds sbd.sticks.ccdf.prefix[k + 1]
 end
 
+function MeasureBase.smf(sbd::StickBreakingDiscrete{T}, x::Real, y::Real) where {T}
+    (isnan(x) || isnan(y)) && return T(NaN)
+    x == y && return zero(T)
+    x > y && return -MeasureBase.smf(sbd, y, x)
+    kx = x < 1 ? 0 : (isinf(x) ? typemax(Int) : trunc(Int, floor(x)))
+    if isinf(y)
+        kx == typemax(Int) && return zero(T)
+        ensure_samples!(sbd.sticks.ccdf, kx + 1)
+        return @inbounds sbd.sticks.ccdf.prefix[kx + 1]
+    end
+    ky = y < 1 ? 0 : trunc(Int, floor(y))
+    kx == ky && return zero(T)
+    ensure_samples!(sbd.sticks.ccdf, ky + 1)
+    pref = sbd.sticks.ccdf.prefix
+    return @inbounds pref[kx + 1] - pref[ky + 1]
+end
+
 function MeasureBase.invsmf(sbd::StickBreakingDiscrete{T}, p::Real) where {T}
     isnan(p) && return NaN
-    p ≤ zero(p) && return 1
-    u = one(T) - T(p)
+    p > one(p) && return Inf
     ccdf = sbd.sticks.ccdf
     pref = ccdf.prefix
-    u ≤ zero(T) && return max(1, length(pref) - 1)
-    while last(pref) > u && last(pref) > zero(T)
+    if p ≤ zero(p)
+        while last(pref) == one(T)
+            prev_len = length(pref)
+            extend!(ccdf)
+            last(pref) == one(T) && length(pref) > prev_len + 64 && return 1
+            if length(pref) > 1024 && last(pref) == one(T)
+                return 1
+            end
+        end
+        idx0 = findfirst(<(one(T)), pref)
+        return isnothing(idx0) ? 1 : max(1, idx0 - 1)
+    end
+    pt = T(p)
+    while (one(T) - last(pref)) < pt && last(pref) > zero(T)
         prev_last = last(pref)
         extend!(ccdf)
-        last(pref) == prev_last == one(T) && break
+        last(pref) == prev_last == one(T) && return Inf
     end
-    idx = searchsortedfirst(pref, u; rev = true)
-    return max(1, idx - 1)
+    # Smallest k >= 1 such that smf(sbd, k) = one(T) - pref[k + 1] >= pt
+    lo = 1
+    hi = max(1, length(pref) - 1)
+    while lo < hi
+        mid = (lo + hi) >>> 1
+        if (one(T) - @inbounds pref[mid + 1]) ≥ pt
+            hi = mid
+        else
+            lo = mid + 1
+        end
+    end
+    return lo
+end
+
+function _sbd_first_pos(ccdf::StickCCDF{T}) where {T}
+    pref = ccdf.prefix
+    while last(pref) == one(T)
+        extend!(ccdf)
+        length(pref) > 1024 && last(pref) == one(T) && return 1
+    end
+    idx0 = findfirst(<(one(T)), pref)
+    return isnothing(idx0) ? 1 : max(1, idx0 - 1)
+end
+
+@inline function _sbd_prev_pos(pref::Vector{T}, idx::Int, first_pos::Int) where {T}
+    @inbounds for j in idx:-1:first_pos
+        pref[j] > pref[j + 1] && return j
+    end
+    return first_pos
+end
+
+function MeasureBase.invsmf(sbd::StickBreakingDiscrete{T}, a::Real, Δp::Real) where {T}
+    (isnan(a) || isnan(Δp)) && return NaN
+    ccdf = sbd.sticks.ccdf
+    pref = ccdf.prefix
+    first_pos = _sbd_first_pos(ccdf)
+    if isinf(a)
+        if a < 0
+            return MeasureBase.invsmf(sbd, Δp)
+        end
+        Δp ≥ zero(Δp) && return Inf
+        mdq = -T(Δp)
+        mdq ≥ one(T) && return first_pos
+        while last(pref) > mdq && last(pref) > zero(T)
+            prev_last = last(pref)
+            extend!(ccdf)
+            last(pref) == prev_last == one(T) && return Inf
+        end
+        lo = first_pos
+        hi = max(first_pos, length(pref) - 1)
+        while lo < hi
+            mid = (lo + hi) >>> 1
+            if @inbounds(pref[mid + 1]) ≤ mdq
+                hi = mid
+            else
+                lo = mid + 1
+            end
+        end
+        return @inbounds(pref[lo + 1]) == mdq && lo > first_pos ?
+               _sbd_prev_pos(pref, lo - 1, first_pos) : lo
+    end
+    ka = a < 1 ? 0 : trunc(Int, floor(a))
+    ensure_samples!(ccdf, ka + 1)
+    if iszero(Δp)
+        ka ≤ first_pos && return first_pos
+        return _sbd_prev_pos(pref, ka, first_pos)
+    elseif Δp > zero(Δp)
+        dq = T(Δp)
+        base_rem = @inbounds pref[ka + 1]
+        dq > base_rem && return Inf
+        while (base_rem - last(pref)) < dq && last(pref) > zero(T)
+            prev_last = last(pref)
+            extend!(ccdf)
+            last(pref) == prev_last == one(T) && return Inf
+        end
+        lo = max(first_pos, ka + 1)
+        hi = max(lo, length(pref) - 1)
+        while lo < hi
+            mid = (lo + hi) >>> 1
+            if (base_rem - @inbounds pref[mid + 1]) ≥ dq
+                hi = mid
+            else
+                lo = mid + 1
+            end
+        end
+        return lo
+    else
+        ka ≤ first_pos && return first_pos
+        mdq = -T(Δp)
+        tail_rem = @inbounds pref[ka + 1]
+        @inbounds for j in ka:-1:first_pos
+            pj = pref[j]
+            if pj > pref[j + 1]
+                drop = pj - tail_rem
+                if drop > mdq
+                    return j
+                elseif drop == mdq
+                    return j == first_pos ? first_pos : _sbd_prev_pos(pref, j - 1, first_pos)
+                end
+            end
+        end
+        return first_pos
+    end
 end
 
 ###############################################################################
 # StickBreakingDiscreteSuffStat & posterior conditioning
 
+"""
+    StickBreakingDiscreteSuffStat <: AbstractSuffStat
+
+Sufficient statistic wrapping a [`CountVector`](@ref) of observed stick indices
+from `iid(StickBreakingDiscrete(sticks))` (observations sharing a *single*
+latent stick sequence `sticks`). Supports conjugate stick-sequence posterior
+updates `StickBreaking(α, d) | stat` and joint marginalized evaluation under
+[`StickBreakingIIDPredictive`](@ref).
+
+For independent draws from the marginalized zero-discount predictive
+`iid(StickBreaking(α) ▷ StickBreakingDiscrete)` (where each draw marginalizes
+over a *fresh* stick sequence and [`BetaPrime`](@ref) is conjugate for `α`), see
+[`StickBreakingPredictiveSuffStat`](@ref).
+"""
 struct StickBreakingDiscreteSuffStat <: AbstractSuffStat
     counts::CountVector
 end
@@ -483,15 +650,17 @@ function MeasureBase.condition(sb::StickBreaking, stat::StickBreakingDiscreteSuf
     return MeasureBase.condition(sb, stat.counts)
 end
 
-function MeasureBase.condition(d::BetaPrime{(:α, :β)}, stat::StickBreakingDiscreteSuffStat)
-    α, β = paramsof(d)
-    Δα = 0
-    Δβ = 0
-    @inbounds for (j, cj) in enumerate(stat.counts.prefix)
-        Δα += (j - 1) * cj
-        Δβ += cj
-    end
-    return BetaPrime(α + Δα, β + Δβ)
+function MeasureBase.condition(::BetaPrime, ::StickBreakingDiscreteSuffStat)
+    throw(
+        ArgumentError(
+            "BetaPrime is not conjugate to StickBreakingDiscreteSuffStat, which summarizes " *
+            "draws sharing a single stick sequence (`StickBreaking(α) ▷ (iid ∘ StickBreakingDiscrete)`). " *
+            "For independent draws from the marginalized geometric predictive " *
+            "`iid(StickBreaking(α) ▷ StickBreakingDiscrete)` (fresh sticks per draw), " *
+            "summarize with `suffstat(iid(StickBreaking(α) ▷ StickBreakingDiscrete), xs)` " *
+            "(`StickBreakingPredictiveSuffStat`).",
+        ),
+    )
 end
 
 ###############################################################################
@@ -506,7 +675,9 @@ out the sticks `S ~ sb::StickBreaking`:
     StickBreaking(α) ▷ StickBreakingDiscrete
     StickBreaking(α) ▷ Categorical
 
-Implements `P(X = k | α, β) = (β_k / (α_k + β_k)) * ∏_{i < k} (α_i / (α_i + β_i))`.
+Implements `P(X = k) = (β_k / (α_k + β_k)) * ∏_{i < k} (α_i / (α_i + β_i))`,
+where `B_k ~ Beta(α_k, β_k)` is the `k`-th remaining-stick survival fraction
+`R_{k+1} / R_k` with `α_k = α + k*d + Δα_k` and `β_k = 1 - d + Δβ_k`.
 """
 struct StickBreakingPredictive{T<:Real} <: AbstractMeasure
     sb::StickBreaking{T}
@@ -542,6 +713,10 @@ end
     return αk, βk
 end
 
+# Avoid catastrophic cancellation in `log(α / (α + 1))` for large `α` while remaining safe for subnormals
+@inline _stick_log_pass(α::F) where {F<:Real} =
+    α > one(F) ? -log1p(inv(α)) : (log(α) - log1p(α))
+
 function MeasureBase.logdensity_def(pred::StickBreakingPredictive{T}, x) where {T}
     (x isa Real && isfinite(x) && isinteger(x) && x ≥ 1) || return float(T)(-Inf)
     k = Int(x)
@@ -559,7 +734,7 @@ function MeasureBase.logdensity_def(pred::StickBreakingPredictive{T}, x) where {
         α = F(sb.α)
         log_ap1 = log1p(α)
         n_tail_pass = k - m - 1
-        return ℓ + n_tail_pass * (log(α) - log_ap1) - log_ap1
+        return ℓ + n_tail_pass * _stick_log_pass(α) - log_ap1
     end
 
     for i in 1:(k - 1)
@@ -590,8 +765,10 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, pred::StickBreakingPredictive{S}
     if iszero(sb.d)
         # Remaining tail is Geometric on {m + 1, m + 2, ...} with pass prob α / (α + 1)
         α = F(sb.α)
-        log_pass = log(α) - log1p(α)
-        jump = floor(Int, -randexp(rng, F) / log_pass)
+        log_pass = _stick_log_pass(α)
+        raw_jump = floor(-randexp(rng, F) / log_pass)
+        max_jump = typemax(Int) - (m + 1)
+        jump = raw_jump ≥ F(max_jump) ? max_jump : Int(raw_jump)
         return m + 1 + jump
     else
         k = m + 1
@@ -601,6 +778,124 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, pred::StickBreakingPredictive{S}
             k += 1
         end
     end
+end
+
+@inline _is_unconditioned_gem(sb::StickBreaking) =
+    iszero(sb.d) && isempty(sb.dα_dβ)
+
+"""
+    StickBreakingPredictiveSuffStat <: AbstractSuffStat
+
+Minimal sufficient statistic `(n, n_passes)` for independent draws from an
+unconditioned zero-discount marginalized stick-breaking predictive
+`iid(StickBreaking(α) ▷ StickBreakingDiscrete)` (fresh sticks per draw, yielding
+the geometric law `P(X = k | α) = α^(k - 1) / (α + 1)^k` on `{1, 2, ...}`).
+
+Supports `insert`, `delete`, `merge`, `O(1)` `logdensityof`, and exact conjugate
+concentration updates `BetaPrime(a, b) | stat == BetaPrime(a + stat.n_passes, b + stat.n)`.
+"""
+struct StickBreakingPredictiveSuffStat <: AbstractSuffStat
+    n::Int
+    n_passes::Int
+
+    function StickBreakingPredictiveSuffStat(n::Int = 0, n_passes::Int = 0)
+        (n ≥ 0 && n_passes ≥ 0 && (n > 0 || n_passes == 0)) || throw(
+            ArgumentError(
+                "Invalid StickBreakingPredictiveSuffStat(n = $n, n_passes = $n_passes)",
+            ),
+        )
+        return new(n, n_passes)
+    end
+end
+
+function StickBreakingPredictiveSuffStat(xs::AbstractVector{<:Integer})
+    n = length(xs)
+    n_passes = 0
+    @inbounds for x in xs
+        xi = Int(x)
+        xi ≥ 1 || throw(ArgumentError("Stick indices must be ≥ 1, got $xi"))
+        n_passes += xi - 1
+    end
+    return StickBreakingPredictiveSuffStat(n, n_passes)
+end
+
+Base.isempty(s::StickBreakingPredictiveSuffStat) = iszero(s.n)
+n_obs(s::StickBreakingPredictiveSuffStat) = s.n
+Base.:(==)(a::StickBreakingPredictiveSuffStat, b::StickBreakingPredictiveSuffStat) =
+    a.n == b.n && a.n_passes == b.n_passes
+
+function insert(s::StickBreakingPredictiveSuffStat, x::Integer)
+    xi = Int(x)
+    xi ≥ 1 || throw(ArgumentError("Stick index must be ≥ 1, got $xi"))
+    return StickBreakingPredictiveSuffStat(s.n + 1, s.n_passes + (xi - 1))
+end
+
+function delete(s::StickBreakingPredictiveSuffStat, x::Integer)
+    xi = Int(x)
+    xi ≥ 1 || throw(ArgumentError("Stick index must be ≥ 1, got $xi"))
+    s.n ≥ 1 || throw(ArgumentError("Cannot delete from empty StickBreakingPredictiveSuffStat"))
+    rem_n = s.n - 1
+    rem_passes = s.n_passes - (xi - 1)
+    (rem_passes ≥ 0 && (rem_n > 0 || rem_passes == 0)) || throw(
+        ArgumentError(
+            "Observation $xi is inconsistent with StickBreakingPredictiveSuffStat(n = $(s.n), n_passes = $(s.n_passes))",
+        ),
+    )
+    return StickBreakingPredictiveSuffStat(rem_n, rem_passes)
+end
+
+Base.merge(a::StickBreakingPredictiveSuffStat, b::StickBreakingPredictiveSuffStat) =
+    StickBreakingPredictiveSuffStat(a.n + b.n, a.n_passes + b.n_passes)
+
+@inline function check_suffstat(d::IID{<:StickBreakingPredictive})
+    return _is_unconditioned_gem(d.parent.sb) ? HasSuffStat() : NoSuffStat()
+end
+
+is_compatible_suffstat(
+    p::StickBreakingPredictive,
+    s::StickBreakingPredictiveSuffStat,
+) = _is_unconditioned_gem(p.sb) && s.n ≥ 0 && s.n_passes ≥ 0 && (s.n > 0 || s.n_passes == 0)
+is_compatible_suffstat(::CountingBase, ::StickBreakingPredictiveSuffStat) = true
+
+function iid_suffstat(p::StickBreakingPredictive)
+    _is_unconditioned_gem(p.sb) || throw(
+        ArgumentError(
+            "StickBreakingPredictiveSuffStat requires an unconditioned zero-discount StickBreaking(α) prior",
+        ),
+    )
+    return StickBreakingPredictiveSuffStat()
+end
+
+function iid_suffstat(p::StickBreakingPredictive, xs::AbstractVector{<:Integer})
+    _is_unconditioned_gem(p.sb) || throw(
+        ArgumentError(
+            "StickBreakingPredictiveSuffStat requires an unconditioned zero-discount StickBreaking(α) prior",
+        ),
+    )
+    return StickBreakingPredictiveSuffStat(xs)
+end
+
+function MeasureBase.logdensity_def(
+    d::IID{<:StickBreakingPredictive{T}},
+    s::StickBreakingPredictiveSuffStat,
+) where {T}
+    _is_unconditioned_gem(d.parent.sb) || throw(
+        ArgumentError(
+            "StickBreakingPredictiveSuffStat requires an unconditioned zero-discount StickBreaking(α) prior",
+        ),
+    )
+    F = float(T)
+    iszero(s.n) && return zero(F)
+    α = F(d.parent.sb.α)
+    return _xlogy(s.n_passes, α) - F(s.n_passes + s.n) * log1p(α)
+end
+
+function MeasureBase.condition(
+    d::BetaPrime,
+    stat::StickBreakingPredictiveSuffStat,
+)
+    α, β = _betaprime_ab(d)
+    return BetaPrime(α + stat.n_passes, β + stat.n)
 end
 
 """

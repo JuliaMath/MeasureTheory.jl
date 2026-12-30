@@ -7,6 +7,20 @@ using FillArrays
 
 @parameterized Dirichlet(α)
 
+@doc """
+    Dirichlet(α::AbstractVector)
+    Dirichlet(k::Integer, α::Real)
+    Dirichlet(μ = μ, ν = ν)
+
+Dirichlet distribution on the `(k - 1)`-dimensional unit simplex `StdSimplex(k)`
+with positive concentration vector `α` (symmetric `Fill(α, k)`, or simplex mean
+vector `μ ∈ StdSimplex(k)` and total concentration `ν > 0` with `α = μ .* ν`),
+density `∏_j x_j^(α_j - 1) / B(α)` relative to `Lebesgue(StdSimplex(k))`,
+and conjugate conditioning `Dirichlet(...) | stat` with [`CategoricalSuffStat`](@ref).
+
+Keyword aliases: `df` / `nu` / `κ` / `kappa` → `ν`.
+""" Dirichlet
+
 @kwstruct Dirichlet(α)
 @kwstruct Dirichlet(μ, ν)
 
@@ -23,8 +37,7 @@ Dirichlet(k::Integer, α) = Dirichlet(Fill(α, k))
 @inline _dirichlet_len(d::Dirichlet{(:μ, :ν)}) = length(d.μ)
 
 @inline _dirichlet_alpha(d::Dirichlet{(:α,)}) = d.α
-@inline _dirichlet_alpha(d::Dirichlet{(:μ, :ν)}) = d.μ .* d.ν
-
+@inline _dirichlet_alpha(d::Dirichlet{(:μ, :ν)}) = (d.μ ./ sum(d.μ)) .* d.ν
 MeasureBase.mspace_ndims(::Type{<:Dirichlet}) = 1
 MeasureBase.mspace_flatsize(d::Dirichlet) = (_dirichlet_len(d),)
 MeasureBase.mspace_elsize(d::Dirichlet) = (_dirichlet_len(d),)
@@ -138,15 +151,12 @@ function MeasureBase.testvalue(::Type{T}, d::Dirichlet) where {T}
     Fill(inv(convert(T, n)), n)
 end
 
+@inline _dirichlet_valid_params(d::Dirichlet{(:α,)}) = all(_ispos_real ∘ _primal_val, d.α)
+@inline _dirichlet_valid_params(d::Dirichlet{(:μ, :ν)}) =
+    _ispos_real(_primal_val(d.ν)) && all(_ispos_real ∘ _primal_val, d.μ)
+
 @inline function MeasureBase.insupportof(d::Dirichlet, x)
-    x isa AbstractVector && x ∈ StdSimplex(_dirichlet_len(d))
-end
-
-as(μ::Dirichlet) = TV.UnitSimplex(_dirichlet_len(μ))
-
-function distproxy(d::Dirichlet)
-    α = _dirichlet_alpha(d)
-    Dists.Dirichlet(collect(α))
+    _dirichlet_valid_params(d) && x isa AbstractVector && x ∈ StdSimplex(_dirichlet_len(d))
 end
 
 Statistics.mean(d::Dirichlet{(:α,)}) = d.α ./ sum(d.α)
@@ -158,6 +168,8 @@ function Statistics.var(d::Dirichlet)
     p = α ./ α0
     return p .* (one(eltype(p)) .- p) ./ (α0 + one(α0))
 end
+
+Statistics.std(d::Dirichlet) = sqrt.(var(d))
 
 function Statistics.cov(d::Dirichlet)
     α = _dirichlet_alpha(d)
@@ -172,18 +184,13 @@ end
 @inline MeasureBase.fast_dof(d::Dirichlet) = MeasureBase.getdof(d)
 MeasureBase.preferred_stdmeasure(::Type{<:Dirichlet}) = MeasureBase.StdLogistic
 
-@inline function _dirichlet_dist_for_transport(d::Dirichlet)
-    α = _dirichlet_alpha(d)
-    Dists.Dirichlet(collect(float.(α)); check_args = false)
-end
-
 @inline function MeasureBase.transport_to_std(
     ::Type{MeasureBase.StdLogistic},
     d::Dirichlet,
     x::AbstractVector,
 )
     length(x) == _dirichlet_len(d) || MeasureBase._throw_size_mismatch()
-    MeasureBase.transport_to_std(MeasureBase.StdLogistic, _dirichlet_dist_for_transport(d), x)
+    return _dirichlet_to_stdlogistic_vec(_dirichlet_alpha(d), x)
 end
 
 @inline function MeasureBase.transport_from_std(
@@ -192,7 +199,7 @@ end
     l::AbstractVector,
 )
     length(l) == MeasureBase.getdof(d) || MeasureBase._throw_std_length_mismatch()
-    MeasureBase.transport_from_std(MeasureBase.StdLogistic, _dirichlet_dist_for_transport(d), l)
+    return _dirichlet_from_stdlogistic_vec(_dirichlet_alpha(d), l)
 end
 
 @inline function MeasureBase.batched_transport_to_std(
@@ -201,11 +208,7 @@ end
     X::AbstractArray,
 ) where {S<:MeasureBase.StdMeasure}
     ndims(X) >= 1 && size(X, 1) == _dirichlet_len(d) || MeasureBase._throw_size_mismatch()
-    L = MeasureBase.batched_transport_to_std(
-        MeasureBase.StdLogistic,
-        _dirichlet_dist_for_transport(d),
-        X,
-    )
+    L = _dirichlet_batched_to_stdlogistic(_dirichlet_alpha(d), X)
     return S === MeasureBase.StdLogistic ? L :
            MeasureBase.stdconvert(S, MeasureBase.StdLogistic, L)
 end
@@ -219,9 +222,5 @@ end
         MeasureBase._throw_std_length_mismatch()
     L = S === MeasureBase.StdLogistic ? Z :
         MeasureBase.stdconvert(MeasureBase.StdLogistic, S, Z)
-    MeasureBase.batched_transport_from_std(
-        MeasureBase.StdLogistic,
-        _dirichlet_dist_for_transport(d),
-        L,
-    )
+    return _dirichlet_batched_from_stdlogistic(_dirichlet_alpha(d), L)
 end

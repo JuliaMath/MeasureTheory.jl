@@ -5,6 +5,23 @@ export BetaPrime
 
 @parameterized BetaPrime(α, β)
 
+@doc """
+    BetaPrime(α, β)
+    BetaPrime(μ = μ, ν = ν)
+    BetaPrime(; kwargs...)
+
+Beta prime (inverted Beta) distribution on `(0, ∞)` with shape parameters
+`α > 0, β > 0` (or mean `μ > 0` and sample-size `ν > 0` with `α = μ * ν, β = ν + 1`)
+and density `x^(α - 1) (1 + x)^(-α - β) / B(α, β)`.
+
+Conjugate prior for the concentration parameter `α` of independent draws from
+the zero-discount marginalized stick-breaking predictive
+`iid(StickBreaking(α) ▷ StickBreakingDiscrete)` via
+`BetaPrime(a, b) | stat` (with `stat::StickBreakingPredictiveSuffStat`).
+Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` / `betaPrime` → `β`,
+`df` / `nu` / `κ` / `kappa` → `ν`.
+""" BetaPrime
+
 @kwstruct BetaPrime(α, β)
 @kwstruct BetaPrime(μ, ν)
 
@@ -72,61 +89,38 @@ function MeasureBase.smf(d::BetaPrime, x::Real)
     (α, β) = _betaprime_ab(d)
     T = float(promote_type(typeof(α), typeof(β), typeof(x)))
     isnan(x) && return T(NaN)
-    x <= zero(x) && return zero(T)
-    isinf(x) && return one(T)
-    xf = T(x)
-    return xf > one(T) ?
-           convert(T, StatsFuns.betaccdf(β, α, inv(one(T) + xf))) :
-           convert(T, StatsFuns.betacdf(α, β, xf / (one(T) + xf)))
+    _primal_val(x) <= 0 && return zero(T)
+    isinf(_primal_val(x)) && return one(T)
+    return convert(T, first(_betaratio_tails(α, β, one(T), one(T), x)))
 end
 
 function MeasureBase.csmf(d::BetaPrime, x::Real)
     (α, β) = _betaprime_ab(d)
     T = float(promote_type(typeof(α), typeof(β), typeof(x)))
     isnan(x) && return T(NaN)
-    x <= zero(x) && return one(T)
-    isinf(x) && return zero(T)
-    xf = T(x)
-    return xf > one(T) ?
-           convert(T, StatsFuns.betacdf(β, α, inv(one(T) + xf))) :
-           convert(T, StatsFuns.betaccdf(α, β, xf / (one(T) + xf)))
+    _primal_val(x) <= 0 && return one(T)
+    isinf(_primal_val(x)) && return zero(T)
+    return convert(T, last(_betaratio_tails(α, β, one(T), one(T), x)))
 end
 
 function MeasureBase.invsmf(d::BetaPrime, p::Real)
     (α, β) = _betaprime_ab(d)
     T = float(promote_type(typeof(α), typeof(β), typeof(p)))
-    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
-    iszero(p) && return zero(T)
-    isone(p) && return T(Inf)
-    pf = T(p)
-    if pf > T(0.5)
-        w = T(StatsFuns.betainvccdf(β, α, pf))
-        return (one(T) - w) / w
-    else
-        z = T(StatsFuns.betainvcdf(α, β, pf))
-        return z / (one(T) - z)
-    end
+    (isnan(p) || _primal_val(p) < 0 || _primal_val(p) > 1) && return T(NaN)
+    iszero(_primal_val(p)) && return zero(T)
+    isone(_primal_val(p)) && return T(Inf)
+    y, c = _mt_beta_quantiles(α, β, p, one(p) - p)
+    return convert(T, _mt_capped(y / c))
 end
 
 function MeasureBase.invcsmf(d::BetaPrime, q::Real)
     (α, β) = _betaprime_ab(d)
     T = float(promote_type(typeof(α), typeof(β), typeof(q)))
-    (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
-    iszero(q) && return T(Inf)
-    isone(q) && return zero(T)
-    qf = T(q)
-    if qf <= T(0.5)
-        w = T(StatsFuns.betainvcdf(β, α, qf))
-        return (one(T) - w) / w
-    else
-        z = T(StatsFuns.betainvccdf(α, β, qf))
-        return z / (one(T) - z)
-    end
-end
-
-function distproxy(d::BetaPrime)
-    (α, β) = _betaprime_ab(d)
-    Dists.BetaPrime(α, β)
+    (isnan(q) || _primal_val(q) < 0 || _primal_val(q) > 1) && return T(NaN)
+    iszero(_primal_val(q)) && return T(Inf)
+    isone(_primal_val(q)) && return zero(T)
+    y, c = _mt_beta_quantiles(α, β, one(q) - q, q)
+    return convert(T, _mt_capped(y / c))
 end
 
 function Statistics.mean(d::BetaPrime{(:α, :β)})
@@ -151,11 +145,7 @@ MeasureBase.preferred_stdmeasure(::Type{<:BetaPrime}) = MeasureBase.StdLogistic
     x,
 )
     (α, β) = _betaprime_ab(d)
-    MeasureBase.transport_to_std(
-        MeasureBase.StdLogistic,
-        Dists.BetaPrime(α, β; check_args = false),
-        x,
-    )
+    return MeasureBase._nan_outside(d, x, _betaratio_to_stdlogistic(α, β, 1, 1, x))
 end
 @inline function MeasureBase.transport_from_std(
     ::Type{MeasureBase.StdLogistic},
@@ -163,9 +153,5 @@ end
     l,
 )
     (α, β) = _betaprime_ab(d)
-    MeasureBase.transport_from_std(
-        MeasureBase.StdLogistic,
-        Dists.BetaPrime(α, β; check_args = false),
-        l,
-    )
+    return _betaratio_from_stdlogistic(α, β, 1, 1, l)
 end

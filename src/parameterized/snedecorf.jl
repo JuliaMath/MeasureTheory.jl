@@ -1,9 +1,17 @@
-
 # Snedecor's F distribution
 
 export SnedecorF
 
 @parameterized SnedecorF(ν1, ν2)
+
+@doc """
+    SnedecorF(ν1, ν2)
+    SnedecorF(; ν1, ν2)
+
+Snedecor's ``F``-distribution on `(0, ∞)` with numerator and denominator degrees
+of freedom `ν1 > 0` and `ν2 > 0`.
+Keyword aliases: `df1` / `nu1` → `ν1`, `df2` / `nu2` → `ν2`.
+""" SnedecorF
 
 @kwstruct SnedecorF(ν1, ν2)
 
@@ -20,8 +28,7 @@ export SnedecorF
     ν1ν2 = ν1 / ν2
     p = ν1ν2 * _y
     log1p_p = p isa Real && isinf(p) ? log(ν1ν2) + log(_y) : log1p(p)
-    val = (_xlogy(ν1, ν1ν2) + _xlogy(ν1 - 2, _y) - (ν1 + ν2) * log1p_p) / 2
-    return val
+    return (_xlogy(ν1, ν1ν2) + _xlogy(ν1 - 2, _y) - (ν1 + ν2) * log1p_p) / 2
 end
 
 @inline function MeasureBase.basemeasure(d::SnedecorF{(:ν1, :ν2)})
@@ -33,9 +40,7 @@ MeasureBase.mspace_flatsize(::Type{<:SnedecorF}) = ()
 MeasureBase.mspace_elsize(::SnedecorF) = ()
 MeasureBase.massof(::SnedecorF) = static(1.0)
 
-Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _dist_rand(rng, T, distproxy(d))
-
-distproxy(d::SnedecorF{(:ν1, :ν2)}) = Dists.FDist(d.ν1, d.ν2)
+Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _rand_fdist(rng, T, d.ν1, d.ν2)
 
 MeasureBase.insupportof(::SnedecorF, x) = _ispos_real(x)
 
@@ -55,41 +60,47 @@ Statistics.std(d::SnedecorF) = sqrt(var(d))
 function MeasureBase.smf(d::SnedecorF{(:ν1, :ν2)}, x::Real)
     T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(x)))
     isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    return convert(T, StatsFuns.fdistcdf(d.ν1, d.ν2, x))
+    _primal_val(x) <= 0 && return zero(T)
+    isinf(_primal_val(x)) && return one(T)
+    return convert(T, first(_betaratio_tails(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, x)))
 end
 
 function MeasureBase.csmf(d::SnedecorF{(:ν1, :ν2)}, x::Real)
     T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(x)))
     isnan(x) && return T(NaN)
-    x ≤ zero(x) && return one(T)
-    return convert(T, StatsFuns.fdistccdf(d.ν1, d.ν2, x))
+    _primal_val(x) <= 0 && return one(T)
+    isinf(_primal_val(x)) && return zero(T)
+    return convert(T, last(_betaratio_tails(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, x)))
 end
 
-MeasureBase.invsmf(d::SnedecorF{(:ν1, :ν2)}, p::Real) = StatsFuns.fdistinvcdf(d.ν1, d.ν2, p)
-MeasureBase.invcsmf(d::SnedecorF{(:ν1, :ν2)}, q::Real) = StatsFuns.fdistinvccdf(d.ν1, d.ν2, q)
+function MeasureBase.invsmf(d::SnedecorF{(:ν1, :ν2)}, p::Real)
+    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(p)))
+    (isnan(p) || _primal_val(p) < 0 || _primal_val(p) > 1) && return T(NaN)
+    iszero(_primal_val(p)) && return zero(T)
+    isone(_primal_val(p)) && return T(Inf)
+    y, c = _mt_beta_quantiles(d.ν1 / 2, d.ν2 / 2, p, one(p) - p)
+    return convert(T, _mt_capped((d.ν2 * y) / (d.ν1 * c)))
+end
+
+function MeasureBase.invcsmf(d::SnedecorF{(:ν1, :ν2)}, q::Real)
+    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(q)))
+    (isnan(q) || _primal_val(q) < 0 || _primal_val(q) > 1) && return T(NaN)
+    iszero(_primal_val(q)) && return T(Inf)
+    isone(_primal_val(q)) && return zero(T)
+    y, c = _mt_beta_quantiles(d.ν1 / 2, d.ν2 / 2, one(q) - q, q)
+    return convert(T, _mt_capped((d.ν2 * y) / (d.ν1 * c)))
+end
 
 MeasureBase.preferred_stdmeasure(::Type{<:SnedecorF}) = MeasureBase.StdLogistic
 
-@inline function MeasureBase.transport_to_std(
+@inline MeasureBase.transport_to_std(
     ::Type{MeasureBase.StdLogistic},
     d::SnedecorF{(:ν1, :ν2)},
     x,
-)
-    MeasureBase.transport_to_std(
-        MeasureBase.StdLogistic,
-        Dists.FDist(d.ν1, d.ν2; check_args = false),
-        x,
-    )
-end
-@inline function MeasureBase.transport_from_std(
+) = MeasureBase._nan_outside(d, x, _betaratio_to_stdlogistic(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, x))
+
+@inline MeasureBase.transport_from_std(
     ::Type{MeasureBase.StdLogistic},
     d::SnedecorF{(:ν1, :ν2)},
     l,
-)
-    MeasureBase.transport_from_std(
-        MeasureBase.StdLogistic,
-        Dists.FDist(d.ν1, d.ν2; check_args = false),
-        l,
-    )
-end
+) = _betaratio_from_stdlogistic(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, l)

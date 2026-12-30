@@ -6,6 +6,16 @@ export ChiSq, InvChiSq, Chi
 # ChiSq(ν)
 
 @parameterized ChiSq(ν)
+
+@doc """
+    ChiSq(ν)
+    ChiSq(; ν)
+
+Chi-squared distribution on `(0, ∞)` with degrees of freedom `ν > 0`
+(equivalent to `Gamma(k = ν / 2, σ = 2)`).
+Keyword aliases: `df` / `nu` / `k` → `ν`.
+""" ChiSq
+
 @kwstruct ChiSq(ν)
 
 @kwalias ChiSq [
@@ -31,41 +41,39 @@ end
 end
 @inline MeasureBase.logdensity_def(d::ChiSq{(:ν,)}, x) = _xlogy(d.ν / 2 - 1, x) - x / 2
 
-Base.rand(rng::AbstractRNG, T::Type, d::ChiSq{(:ν,)}) = _dist_rand(rng, T, Dists.Chisq(d.ν))
+Base.rand(rng::AbstractRNG, T::Type, d::ChiSq{(:ν,)}) = _rand_chisq(rng, T, d.ν)
 
 Statistics.mean(d::ChiSq{(:ν,)}) = float(d.ν)
 Statistics.var(d::ChiSq{(:ν,)}) = 2 * float(d.ν)
 Statistics.std(d::ChiSq{(:ν,)}) = sqrt(2 * float(d.ν))
 
-function MeasureBase.smf(d::ChiSq{(:ν,)}, x::Real)
-    T = float(promote_type(typeof(d.ν), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    return convert(T, MeasureBase.smf(Dists.Chisq(d.ν; check_args = false), x))
-end
-function MeasureBase.csmf(d::ChiSq{(:ν,)}, x::Real)
-    T = float(promote_type(typeof(d.ν), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return one(T)
-    return convert(T, MeasureBase.csmf(Dists.Chisq(d.ν; check_args = false), x))
-end
-MeasureBase.invsmf(d::ChiSq{(:ν,)}, p::Real) =
-    MeasureBase.invsmf(Dists.Chisq(d.ν; check_args = false), p)
-MeasureBase.invcsmf(d::ChiSq{(:ν,)}, q::Real) =
-    MeasureBase.invcsmf(Dists.Chisq(d.ν; check_args = false), q)
-
-distproxy(d::ChiSq{(:ν,)}) = Dists.Chisq(d.ν)
+MeasureBase.smf(d::ChiSq{(:ν,)}, x::Real) = _gamma_smf(d.ν / 2, 2, x)
+MeasureBase.csmf(d::ChiSq{(:ν,)}, x::Real) = _gamma_csmf(d.ν / 2, 2, x)
+MeasureBase.logsmf(d::ChiSq{(:ν,)}, x::Real) = _gamma_logsmf(d.ν / 2, 2, x)
+MeasureBase.logcsmf(d::ChiSq{(:ν,)}, x::Real) = _gamma_logcsmf(d.ν / 2, 2, x)
+MeasureBase.invsmf(d::ChiSq{(:ν,)}, p::Real) = _gamma_invsmf(d.ν / 2, 2, p)
+MeasureBase.invcsmf(d::ChiSq{(:ν,)}, q::Real) = _gamma_invcsmf(d.ν / 2, 2, q)
 
 MeasureBase.preferred_stdmeasure(::Type{<:ChiSq}) = MeasureBase.StdLogistic
 @inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::ChiSq{(:ν,)}, x) =
-    MeasureBase.transport_to_std(MeasureBase.StdLogistic, Dists.Chisq(d.ν; check_args = false), x)
+    MeasureBase._nan_outside(d, x, _gamma_to_stdlogistic(d.ν / 2, 2, x))
 @inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::ChiSq{(:ν,)}, l) =
-    MeasureBase.transport_from_std(MeasureBase.StdLogistic, Dists.Chisq(d.ν; check_args = false), l)
+    _gamma_from_stdlogistic(d.ν / 2, 2, l)
 
 ###############################################################################
 # InvChiSq(ν) — unscaled inverse-chi-squared (1 / ChiSq(ν))
 
 @parameterized InvChiSq(ν)
+
+@doc """
+    InvChiSq(ν)
+    InvChiSq(; ν)
+
+Unscaled inverse-chi-squared distribution on `(0, ∞)` (`1 / X ~ ChiSq(ν)`,
+equivalent to `InverseGamma(k = ν / 2, σ = 1 / 2)`).
+Keyword aliases: `df` / `nu` / `k` → `ν`.
+""" InvChiSq
+
 @kwstruct InvChiSq(ν)
 
 @kwalias InvChiSq [
@@ -92,7 +100,7 @@ end
 @inline MeasureBase.logdensity_def(d::InvChiSq{(:ν,)}, x) = -(d.ν / 2 + 1) * log(x) - inv(2 * x)
 
 Base.rand(rng::AbstractRNG, T::Type, d::InvChiSq{(:ν,)}) =
-    _dist_rand(rng, T, Dists.InverseGamma(d.ν / 2, 0.5))
+    _rand_invgamma(rng, T, d.ν / 2, 0.5)
 
 function Statistics.mean(d::InvChiSq{(:ν,)})
     T = float(typeof(d.ν))
@@ -107,52 +115,66 @@ Statistics.std(d::InvChiSq) = sqrt(var(d))
 function MeasureBase.smf(d::InvChiSq{(:ν,)}, x::Real)
     T = float(promote_type(typeof(d.ν), typeof(x)))
     isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    isinf(x) && return one(T)
-    return convert(T, MeasureBase.csmf(Dists.Chisq(d.ν; check_args = false), inv(x)))
+    _primal_val(x) <= 0 && return zero(T)
+    isinf(_primal_val(x)) && return one(T)
+    return convert(T, _gamma_csmf(d.ν / 2, 2, inv(x)))
 end
 function MeasureBase.csmf(d::InvChiSq{(:ν,)}, x::Real)
     T = float(promote_type(typeof(d.ν), typeof(x)))
     isnan(x) && return T(NaN)
-    x ≤ zero(x) && return one(T)
-    isinf(x) && return zero(T)
-    return convert(T, MeasureBase.smf(Dists.Chisq(d.ν; check_args = false), inv(x)))
+    _primal_val(x) <= 0 && return one(T)
+    isinf(_primal_val(x)) && return zero(T)
+    return convert(T, _gamma_smf(d.ν / 2, 2, inv(x)))
+end
+function MeasureBase.logsmf(d::InvChiSq{(:ν,)}, x::Real)
+    T = float(promote_type(typeof(d.ν), typeof(x)))
+    isnan(x) && return T(NaN)
+    _primal_val(x) <= 0 && return T(-Inf)
+    isinf(_primal_val(x)) && return zero(T)
+    return convert(T, _gamma_logcsmf(d.ν / 2, 2, inv(x)))
+end
+function MeasureBase.logcsmf(d::InvChiSq{(:ν,)}, x::Real)
+    T = float(promote_type(typeof(d.ν), typeof(x)))
+    isnan(x) && return T(NaN)
+    _primal_val(x) <= 0 && return zero(T)
+    isinf(_primal_val(x)) && return T(-Inf)
+    return convert(T, _gamma_logsmf(d.ν / 2, 2, inv(x)))
 end
 function MeasureBase.invsmf(d::InvChiSq{(:ν,)}, p::Real)
     T = float(promote_type(typeof(d.ν), typeof(p)))
-    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
-    iszero(p) && return zero(T)
-    isone(p) && return T(Inf)
-    return convert(T, inv(MeasureBase.invcsmf(Dists.Chisq(d.ν; check_args = false), p)))
+    (isnan(p) || _primal_val(p) < 0 || _primal_val(p) > 1) && return T(NaN)
+    iszero(_primal_val(p)) && return zero(T)
+    isone(_primal_val(p)) && return T(Inf)
+    return convert(T, inv(_gamma_invcsmf(d.ν / 2, 2, p)))
 end
 function MeasureBase.invcsmf(d::InvChiSq{(:ν,)}, q::Real)
     T = float(promote_type(typeof(d.ν), typeof(q)))
-    (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
-    iszero(q) && return T(Inf)
-    isone(q) && return zero(T)
-    return convert(T, inv(MeasureBase.invsmf(Dists.Chisq(d.ν; check_args = false), q)))
+    (isnan(q) || _primal_val(q) < 0 || _primal_val(q) > 1) && return T(NaN)
+    iszero(_primal_val(q)) && return T(Inf)
+    isone(_primal_val(q)) && return zero(T)
+    return convert(T, inv(_gamma_invsmf(d.ν / 2, 2, q)))
 end
-
-distproxy(d::InvChiSq{(:ν,)}) = Dists.InverseGamma(d.ν / 2, 0.5)
 
 MeasureBase.preferred_stdmeasure(::Type{<:InvChiSq}) = MeasureBase.StdLogistic
 @inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::InvChiSq{(:ν,)}, x) =
-    MeasureBase.transport_to_std(
-        MeasureBase.StdLogistic,
-        Dists.InverseGamma(d.ν / 2, 0.5; check_args = false),
-        x,
-    )
+    MeasureBase._nan_outside(d, x, _invgamma_to_stdlogistic(d.ν / 2, 0.5, x))
 @inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::InvChiSq{(:ν,)}, l) =
-    MeasureBase.transport_from_std(
-        MeasureBase.StdLogistic,
-        Dists.InverseGamma(d.ν / 2, 0.5; check_args = false),
-        l,
-    )
+    _invgamma_from_stdlogistic(d.ν / 2, 0.5, l)
 
 ###############################################################################
 # Chi(ν) — sqrt(ChiSq(ν))
 
 @parameterized Chi(ν)
+
+@doc """
+    Chi(ν)
+    Chi(; ν)
+
+Chi distribution on `(0, ∞)` with degrees of freedom `ν > 0` (`X = √Y` for
+`Y ~ ChiSq(ν)`, Euclidean norm of a `ν`-dimensional standard normal vector).
+Keyword aliases: `df` / `nu` / `k` → `ν`.
+""" Chi
+
 @kwstruct Chi(ν)
 
 @kwalias Chi [
@@ -178,7 +200,7 @@ end
 end
 @inline MeasureBase.logdensity_def(d::Chi{(:ν,)}, x) = _xlogy(d.ν - 1, x) - 0.5 * x^2
 
-Base.rand(rng::AbstractRNG, T::Type, d::Chi{(:ν,)}) = _dist_rand(rng, T, Dists.Chi(d.ν))
+Base.rand(rng::AbstractRNG, T::Type, d::Chi{(:ν,)}) = _rand_chi(rng, T, d.ν)
 
 function Statistics.mean(d::Chi{(:ν,)})
     T = float(typeof(d.ν))
@@ -203,34 +225,44 @@ Statistics.std(d::Chi{(:ν,)}) = sqrt(var(d))
 function MeasureBase.smf(d::Chi{(:ν,)}, x::Real)
     T = float(promote_type(typeof(d.ν), typeof(x)))
     isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    return convert(T, MeasureBase.smf(Dists.Chisq(d.ν; check_args = false), x^2))
+    _primal_val(x) <= 0 && return zero(T)
+    return convert(T, _gamma_smf(d.ν / 2, 2, x^2))
 end
 function MeasureBase.csmf(d::Chi{(:ν,)}, x::Real)
     T = float(promote_type(typeof(d.ν), typeof(x)))
     isnan(x) && return T(NaN)
-    x ≤ zero(x) && return one(T)
-    return convert(T, MeasureBase.csmf(Dists.Chisq(d.ν; check_args = false), x^2))
+    _primal_val(x) <= 0 && return one(T)
+    return convert(T, _gamma_csmf(d.ν / 2, 2, x^2))
+end
+function MeasureBase.logsmf(d::Chi{(:ν,)}, x::Real)
+    T = float(promote_type(typeof(d.ν), typeof(x)))
+    isnan(x) && return T(NaN)
+    _primal_val(x) <= 0 && return T(-Inf)
+    return convert(T, _gamma_logsmf(d.ν / 2, 2, x^2))
+end
+function MeasureBase.logcsmf(d::Chi{(:ν,)}, x::Real)
+    T = float(promote_type(typeof(d.ν), typeof(x)))
+    isnan(x) && return T(NaN)
+    _primal_val(x) <= 0 && return zero(T)
+    return convert(T, _gamma_logcsmf(d.ν / 2, 2, x^2))
 end
 function MeasureBase.invsmf(d::Chi{(:ν,)}, p::Real)
     T = float(promote_type(typeof(d.ν), typeof(p)))
-    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
-    iszero(p) && return zero(T)
-    isone(p) && return T(Inf)
-    return convert(T, sqrt(MeasureBase.invsmf(Dists.Chisq(d.ν; check_args = false), p)))
+    (isnan(p) || _primal_val(p) < 0 || _primal_val(p) > 1) && return T(NaN)
+    iszero(_primal_val(p)) && return zero(T)
+    isone(_primal_val(p)) && return T(Inf)
+    return convert(T, sqrt(_gamma_invsmf(d.ν / 2, 2, p)))
 end
 function MeasureBase.invcsmf(d::Chi{(:ν,)}, q::Real)
     T = float(promote_type(typeof(d.ν), typeof(q)))
-    (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
-    iszero(q) && return T(Inf)
-    isone(q) && return zero(T)
-    return convert(T, sqrt(MeasureBase.invcsmf(Dists.Chisq(d.ν; check_args = false), q)))
+    (isnan(q) || _primal_val(q) < 0 || _primal_val(q) > 1) && return T(NaN)
+    iszero(_primal_val(q)) && return T(Inf)
+    isone(_primal_val(q)) && return zero(T)
+    return convert(T, sqrt(_gamma_invcsmf(d.ν / 2, 2, q)))
 end
-
-distproxy(d::Chi{(:ν,)}) = Dists.Chi(d.ν)
 
 MeasureBase.preferred_stdmeasure(::Type{<:Chi}) = MeasureBase.StdLogistic
 @inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Chi{(:ν,)}, x) =
-    MeasureBase.transport_to_std(MeasureBase.StdLogistic, Dists.Chi(d.ν; check_args = false), x)
+    MeasureBase._nan_outside(d, x, _chi_to_stdlogistic(d.ν, x))
 @inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::Chi{(:ν,)}, l) =
-    MeasureBase.transport_from_std(MeasureBase.StdLogistic, Dists.Chi(d.ν; check_args = false), l)
+    _chi_from_stdlogistic(d.ν, l)

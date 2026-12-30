@@ -6,6 +6,18 @@ export Geometric
 
 @parameterized Geometric(p)
 
+@doc """
+    Geometric()
+    Geometric(p)
+    Geometric(; kwargs...)
+
+Geometric count distribution on `{0, 1, 2, ...}` with PMF `(1 - p) * p^y`
+(matching `NegativeBinomial(1, p)` with counted-event probability `p ∈ [0, 1)`
+and mean `μ = p / (1 - p)`), supporting `()`, `(p,)`, `(logitp,)`, `(probitp,)`,
+`(μ,)`, and `(logμ,)`.
+Keyword aliases: `mean` / `mu` → `μ`, `logmean` / `logmu` → `logμ`.
+""" Geometric
+
 @kwstruct Geometric()
 @kwstruct Geometric(p)
 @kwstruct Geometric(logitp)
@@ -123,13 +135,6 @@ function Statistics.var(d::Geometric{(:logμ,)})
     return m * (one(m) + m)
 end
 Statistics.std(d::Geometric) = sqrt(var(d))
-
-distproxy(::Geometric{()}) = Dists.Geometric(0.5)
-distproxy(d::Geometric{(:p,)}) = Dists.Geometric(one(d.p) - d.p)
-distproxy(d::Geometric{(:logitp,)}) = Dists.Geometric(logistic(-d.logitp))
-distproxy(d::Geometric{(:probitp,)}) = Dists.Geometric(Φ(-d.probitp))
-distproxy(d::Geometric{(:μ,)}) = Dists.Geometric(inv(one(d.μ) + d.μ))
-distproxy(d::Geometric{(:logμ,)}) = Dists.Geometric(logistic(-d.logμ))
 
 function MeasureBase.smf(d::Geometric, x::Real)
     γ = _geom_neglogp(d)

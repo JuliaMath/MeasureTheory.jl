@@ -4,6 +4,16 @@ export Logistic, HalfLogistic
 
 @parameterized Logistic(μ, σ)
 
+@doc """
+    Logistic()
+    Logistic(μ, σ)
+    Logistic(; kwargs...)
+
+Logistic distribution on `ℝ` with location `μ` (default `0`) and scale `σ > 0`
+(or inverse-scale `λ = 1/σ > 0`, default `σ = 1`), having CDF `logistic((x - μ) / σ)`.
+Keyword aliases: `location` / `mean` / `mu` → `μ`, `scale` / `sigma` → `σ`, `rate` → `λ`.
+""" Logistic
+
 @kwstruct Logistic()
 @kwstruct Logistic(μ)
 @kwstruct Logistic(σ)
@@ -55,6 +65,14 @@ Base.rand(rng::AbstractRNG, ::Type{T}, d::Logistic) where {T} = rand(rng, T, pro
 @half Logistic
 HalfLogistic(σ) = HalfLogistic((σ = σ,))
 
+@doc """
+    HalfLogistic()
+    HalfLogistic(σ)
+    HalfLogistic(; kwargs...)
+
+Half-logistic distribution on `[0, ∞)` constructed as `Half(Logistic(...))`.
+""" HalfLogistic
+
 Statistics.mean(::Logistic{()}) = 0.0
 Statistics.var(::Logistic{()}) = π^2 / 3
 Statistics.std(::Logistic{()}) = π / sqrt(3.0)
@@ -82,8 +100,6 @@ function MeasureBase.invcsmf(::Logistic{()}, q)
     isone(q) && return T(-Inf)
     return log1p(-q) - log(q)
 end
-
-distproxy(::Logistic{()}) = Dists.Logistic()
 
 MeasureBase.preferred_stdmeasure(::Type{<:Logistic}) = MeasureBase.StdLogistic
 

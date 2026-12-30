@@ -31,7 +31,6 @@ Base.:^(μ::AbstractMeasure, ::OneToInf) = iid(μ)
 Base.:^(μ::AbstractMeasure, ::Tuple{OneToInf}) = iid(μ)
 
 MeasureTheory.iid(μ::AbstractMeasure, ::InfiniteCardinal{0}) = iid(μ)
-MeasureTheory.iid(μ::MeasureTheory.Dists.Distribution, ::InfiniteCardinal{0}) = iid(μ)
 MeasureTheory.iid(::InfiniteCardinal{0}) = iid
 
 end # module MeasureTheoryInfiniteArraysExt

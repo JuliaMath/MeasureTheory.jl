@@ -4,9 +4,19 @@ export Multinomial
 
 @parameterized Multinomial(n, p)
 
+@doc """
+    Multinomial(n, p)
+    Multinomial(; n, p)
+    Multinomial(; n, logp)
+
+Multinomial distribution over `k`-element non-negative integer count vectors
+`x` summing to integer `n ≥ 0`, given `n` independent trials with category
+probability vector `p` (`p_j ≥ 0`, `sum(p) == 1`) or unnormalized log-weight
+vector `logp` of length `k`.
+""" Multinomial
+
 @inline _multinom_len(d::Multinomial{(:n, :p)}) = length(d.p)
 @inline _multinom_len(d::Multinomial{(:n, :logp)}) = length(d.logp)
-
 MeasureBase.mspace_ndims(::Type{<:Multinomial}) = 1
 MeasureBase.mspace_flatsize(d::Multinomial) = (_multinom_len(d),)
 MeasureBase.mspace_elsize(d::Multinomial) = (_multinom_len(d),)
@@ -141,8 +151,13 @@ function _multinomial_norm_probs(d::Multinomial{(:n, :logp)})
     return [v / tot for v in p]
 end
 
-function Base.rand(rng::AbstractRNG, T::Type, μ::Multinomial)
-    _dist_rand(rng, T, distproxy(μ))
+function Base.rand(rng::AbstractRNG, ::Type{T}, μ::Multinomial) where {T}
+    (_isnonneg_int(μ.n) && μ.n <= typemax(Int)) ||
+        throw(DomainError(μ.n, "Multinomial requires integer n ≥ 0"))
+    rng isa ConstantRNG && return testvalue(T, μ)
+    probs = _multinomial_norm_probs(μ)
+    out = Vector{Int}(undef, length(probs))
+    return _rand_multinomial!(out, rng, trunc(Int, μ.n), probs)
 end
 
 function MeasureBase.batched_rand_impl(
@@ -150,23 +165,25 @@ function MeasureBase.batched_rand_impl(
     d::Multinomial,
     sz::MeasureBase.SizeLike,
 )
+    (_isnonneg_int(d.n) && d.n <= typemax(Int)) ||
+        throw(DomainError(d.n, "Multinomial requires integer n ≥ 0"))
     rng = MeasureBase.get_rng(ctx)
     sz_ns = MeasureBase.asnonstatic(sz)
     if rng isa ConstantRNG
         return MeasureBase._const_batch(ctx, testvalue(Float64, d), sz)
     end
-    dist = distproxy(d)
-    sz_ns === () && return rand(rng, dist)
-    n_draws = prod(sz_ns)
-    k = _multinom_len(d)
-    n_draws == 0 && return Array{Int}(undef, k, sz_ns...)
-    return reshape(rand(rng, dist, n_draws), k, sz_ns...)
-end
-
-distproxy(d::Multinomial{(:n, :p)}) = Dists.Multinomial(d.n, d.p)
-function distproxy(d::Multinomial{(:n, :logp)})
+    sz_ns === () && return rand(rng, Int, d)
     probs = _multinomial_norm_probs(d)
-    return Dists.Multinomial(d.n, probs; check_args = false)
+    n_draws = prod(sz_ns)
+    k = length(probs)
+    n_draws == 0 && return Array{Int}(undef, k, sz_ns...)
+    ni = trunc(Int, d.n)
+    out = Array{Int}(undef, k, sz_ns...)
+    oc = reshape(out, k, :)
+    @inbounds for j in axes(oc, 2)
+        _rand_multinomial!(@view(oc[:, j]), rng, ni, probs)
+    end
+    return out
 end
 
 function MeasureBase.testvalue(::Type{T}, d::Multinomial{(:n, :p)}) where {T}
@@ -201,6 +218,8 @@ function Statistics.var(d::Multinomial)
     p = _multinom_probs_ad(d)
     return d.n .* p .* (one(eltype(p)) .- p)
 end
+
+Statistics.std(d::Multinomial) = sqrt.(var(d))
 
 function Statistics.cov(d::Multinomial)
     p = _multinom_probs_ad(d)

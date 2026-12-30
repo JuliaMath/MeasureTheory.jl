@@ -7,6 +7,18 @@ export InverseGaussian
 
 @parameterized InverseGaussian(μ, λ)
 
+@doc """
+    InverseGaussian()
+    InverseGaussian(μ)
+    InverseGaussian(μ, λ)
+    InverseGaussian(μ = μ, ϕ = ϕ)
+
+Inverse-Gaussian (Wald) distribution on `(0, ∞)` with mean `μ > 0` (default `1`)
+and shape `λ > 0` (`Var(X) = μ³ / λ`, default `λ = 1`) or canonical GLM dispersion
+`ϕ = 1 / λ > 0` (`Var(X) = ϕ * μ³`), having density
+`√(λ / (2π x³)) exp(-λ (x - μ)² / (2 μ² x))`.
+""" InverseGaussian
+
 @kwstruct InverseGaussian()
 @kwstruct InverseGaussian(μ)
 @kwstruct InverseGaussian(μ, λ)
@@ -261,11 +273,6 @@ function MeasureBase.invlogcsmf(d::InverseGaussian, lq::Real)
     iszero(lq) && return zero(T)
     lqf = T(lq)
     return _invgauss_inv_logit(μ, λ, LogExpFunctions.log1mexp(lqf) - lqf)
-end
-
-function distproxy(d::InverseGaussian)
-    (μ, λ) = _invgauss_mu_lambda(d)
-    return Dists.InverseGaussian(μ, λ)
 end
 
 MeasureBase.preferred_stdmeasure(::Type{<:InverseGaussian}) = MeasureBase.StdLogistic

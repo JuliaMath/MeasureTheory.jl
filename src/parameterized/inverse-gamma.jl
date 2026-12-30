@@ -5,6 +5,27 @@ export InverseGamma
 
 @parameterized InverseGamma(k, σ)
 
+@doc """
+    InverseGamma()
+    InverseGamma(k)
+    InverseGamma(k, σ)
+    InverseGamma(; kwargs...)
+
+Inverse-gamma distribution on `(0, ∞)` (`1 / X ~ Gamma(k = k, λ = σ)`) supporting:
+
+- `InverseGamma()`: standard `InverseGamma(k = 1, σ = 1)`
+- `InverseGamma(k)` / `InverseGamma(k = k)`: shape `k > 0`, unit scale `σ = 1`
+- `InverseGamma(k, σ)` / `InverseGamma(k = k, σ = σ)`: shape `k > 0` and scale `σ > 0`
+  (mean `σ / (k - 1)` for `k > 1`, log-density `k * log(σ) - loggamma(k) - (k + 1) * log(x) - σ / x`)
+- `InverseGamma(k = k, λ = λ)`: shape `k > 0` and inverse-scale `λ = 1/σ > 0`
+- `InverseGamma(k = k, logσ = logσ)` and `InverseGamma(k = k, logλ = logλ)`
+- `InverseGamma(μ = μ, ϕ = ϕ)`: mean `μ > 0` and squared CV `ϕ = Var(X) / μ² > 0`
+  (`k = 2 + 1/ϕ`, `σ = μ * (1 + 1/ϕ)`)
+- Legacy `InverseGamma(shape = ...)` / `InverseGamma(shape = ..., σ = ...)`
+
+Keyword aliases: `α` / `alpha` → `k`, `scale` → `σ`, `rate` → `λ`.
+""" InverseGamma
+
 @kwstruct InverseGamma()
 @kwstruct InverseGamma(k)
 @kwstruct InverseGamma(k, σ)
@@ -53,7 +74,7 @@ end
 end
 
 function Base.rand(rng::AbstractRNG, T::Type, μ::InverseGamma{(:k,)})
-    _dist_rand(rng, T, Dists.InverseGamma(μ.k, one(μ.k)))
+    return _rand_invgamma(rng, T, μ.k, one(μ.k))
 end
 
 MeasureBase.proxy(d::InverseGamma{(:k, :σ)}) = affine((σ = d.σ,), InverseGamma((k = d.k,)))
@@ -127,7 +148,7 @@ end
 
 function Base.rand(rng::AbstractRNG, T::Type, d::InverseGamma{(:μ, :ϕ)})
     (k, σ) = _invgamma_k_sigma(d)
-    _dist_rand(rng, T, Dists.InverseGamma(k, σ))
+    return _rand_invgamma(rng, T, k, σ)
 end
 
 # Legacy `shape` proxy forwarding
@@ -148,11 +169,6 @@ Base.rand(rng::AbstractRNG, ::Type{T}, d::InverseGamma) where {T} = rand(rng, T,
 @inline _invgamma_shape_scale(d::InverseGamma{(:μ, :ϕ)}) = _invgamma_k_sigma(d)
 @inline _invgamma_shape_scale(d::InverseGamma{(:shape,)}) = (d.shape, one(d.shape))
 @inline _invgamma_shape_scale(d::InverseGamma{(:shape, :σ)}) = (d.shape, d.σ)
-
-function distproxy(d::InverseGamma)
-    (k, σ) = _invgamma_shape_scale(d)
-    Dists.InverseGamma(k, σ)
-end
 
 function Statistics.mean(d::InverseGamma)
     (k, σ) = _invgamma_shape_scale(d)
@@ -176,36 +192,54 @@ for M_ig in (InverseGamma{()}, InverseGamma{(:k,)}, InverseGamma{(:μ, :ϕ)})
             (k, σ) = _invgamma_shape_scale(d)
             T = float(promote_type(typeof(k), typeof(σ), typeof(x)))
             isnan(x) && return T(NaN)
-            x ≤ zero(x) && return zero(T)
-            isinf(x) && return one(T)
-            return convert(T, StatsFuns.gammaccdf(k, one(k), σ / x))
+            _primal_val(x) <= 0 && return zero(T)
+            isinf(_primal_val(x)) && return one(T)
+            return convert(T, _gamma_csmf(k, one(k), σ / x))
         end
 
         function MeasureBase.csmf(d::$M_ig, x::Real)
             (k, σ) = _invgamma_shape_scale(d)
             T = float(promote_type(typeof(k), typeof(σ), typeof(x)))
             isnan(x) && return T(NaN)
-            x ≤ zero(x) && return one(T)
-            isinf(x) && return zero(T)
-            return convert(T, StatsFuns.gammacdf(k, one(k), σ / x))
+            _primal_val(x) <= 0 && return one(T)
+            isinf(_primal_val(x)) && return zero(T)
+            return convert(T, _gamma_smf(k, one(k), σ / x))
+        end
+
+        function MeasureBase.logsmf(d::$M_ig, x::Real)
+            (k, σ) = _invgamma_shape_scale(d)
+            T = float(promote_type(typeof(k), typeof(σ), typeof(x)))
+            isnan(x) && return T(NaN)
+            _primal_val(x) <= 0 && return T(-Inf)
+            isinf(_primal_val(x)) && return zero(T)
+            return convert(T, _gamma_logcsmf(k, one(k), σ / x))
+        end
+
+        function MeasureBase.logcsmf(d::$M_ig, x::Real)
+            (k, σ) = _invgamma_shape_scale(d)
+            T = float(promote_type(typeof(k), typeof(σ), typeof(x)))
+            isnan(x) && return T(NaN)
+            _primal_val(x) <= 0 && return zero(T)
+            isinf(_primal_val(x)) && return T(-Inf)
+            return convert(T, _gamma_logsmf(k, one(k), σ / x))
         end
 
         function MeasureBase.invsmf(d::$M_ig, p::Real)
             (k, σ) = _invgamma_shape_scale(d)
             T = float(promote_type(typeof(k), typeof(σ), typeof(p)))
-            (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
-            iszero(p) && return zero(T)
-            isone(p) && return T(Inf)
-            return convert(T, σ / StatsFuns.gammainvccdf(k, one(k), p))
+            (isnan(p) || _primal_val(p) < 0 || _primal_val(p) > 1) && return T(NaN)
+            iszero(_primal_val(p)) && return zero(T)
+            isone(_primal_val(p)) && return T(Inf)
+            return convert(T, σ / _gamma_invcsmf(k, one(k), p))
         end
 
         function MeasureBase.invcsmf(d::$M_ig, q::Real)
             (k, σ) = _invgamma_shape_scale(d)
             T = float(promote_type(typeof(k), typeof(σ), typeof(q)))
-            (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
-            iszero(q) && return T(Inf)
-            isone(q) && return zero(T)
-            return convert(T, σ / StatsFuns.gammainvcdf(k, one(k), q))
+            (isnan(q) || _primal_val(q) < 0 || _primal_val(q) > 1) && return T(NaN)
+            iszero(_primal_val(q)) && return T(Inf)
+            isone(_primal_val(q)) && return zero(T)
+            return convert(T, σ / _gamma_invsmf(k, one(k), q))
         end
     end
 end
@@ -218,11 +252,7 @@ MeasureBase.preferred_stdmeasure(::Type{<:InverseGamma}) = MeasureBase.StdLogist
     x,
 )
     (k, σ) = _invgamma_shape_scale(d)
-    MeasureBase.transport_to_std(
-        MeasureBase.StdLogistic,
-        Dists.InverseGamma(k, σ; check_args = false),
-        x,
-    )
+    return MeasureBase._nan_outside(d, x, _invgamma_to_stdlogistic(k, σ, x))
 end
 @inline function MeasureBase.transport_from_std(
     ::Type{MeasureBase.StdLogistic},
@@ -230,9 +260,5 @@ end
     l,
 )
     (k, σ) = _invgamma_shape_scale(d)
-    MeasureBase.transport_from_std(
-        MeasureBase.StdLogistic,
-        Dists.InverseGamma(k, σ; check_args = false),
-        l,
-    )
+    return _invgamma_from_stdlogistic(k, σ, l)
 end

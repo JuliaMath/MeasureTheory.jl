@@ -5,6 +5,16 @@ using MeasureBase: paramsof
 
 @parameterized ScaledInvChiSq(ν, s²)
 
+@doc """
+    ScaledInvChiSq(ν, s²)
+    ScaledInvChiSq(; ν, s²)
+
+Scaled inverse-chi-squared distribution on `(0, ∞)` with degrees of freedom
+`ν > 0` and scale parameter `s² > 0` (equivalent to
+`InverseGamma(k = ν / 2, σ = ν * s² / 2)`).
+Keyword aliases: `df` / `nu` → `ν`.
+""" ScaledInvChiSq
+
 @kwstruct ScaledInvChiSq(ν, s²)
 
 @kwalias ScaledInvChiSq [
@@ -17,17 +27,8 @@ MeasureBase.mspace_elsize(::ScaledInvChiSq) = ()
 MeasureBase.massof(::ScaledInvChiSq) = static(1.0)
 MeasureBase.basemeasure(::ScaledInvChiSq) = LebesgueBase()
 
-function MeasureBase.insupportof(d::ScaledInvChiSq, x)
+function MeasureBase.insupportof(::ScaledInvChiSq, x)
     _ispos_real(x)
-end
-
-function distproxy(d::ScaledInvChiSq{(:ν, :s²)})
-    pars = paramsof(d)
-    halfν = pars.ν / 2
-    s² = pars.s²
-    α = halfν
-    β = halfν * s²
-    return Dists.InverseGamma(α, β; check_args = false)
 end
 
 function Statistics.mean(d::ScaledInvChiSq{(:ν, :s²)})
@@ -47,6 +48,10 @@ MeasureBase.smf(d::ScaledInvChiSq{(:ν, :s²)}, x::Real) =
     smf(InverseGamma(d.ν / 2, (d.ν / 2) * d.s²), x)
 MeasureBase.csmf(d::ScaledInvChiSq{(:ν, :s²)}, x::Real) =
     MeasureBase.csmf(InverseGamma(d.ν / 2, (d.ν / 2) * d.s²), x)
+MeasureBase.logsmf(d::ScaledInvChiSq{(:ν, :s²)}, x::Real) =
+    MeasureBase.logsmf(InverseGamma(d.ν / 2, (d.ν / 2) * d.s²), x)
+MeasureBase.logcsmf(d::ScaledInvChiSq{(:ν, :s²)}, x::Real) =
+    MeasureBase.logcsmf(InverseGamma(d.ν / 2, (d.ν / 2) * d.s²), x)
 MeasureBase.invsmf(d::ScaledInvChiSq{(:ν, :s²)}, p::Real) =
     invsmf(InverseGamma(d.ν / 2, (d.ν / 2) * d.s²), p)
 MeasureBase.invcsmf(d::ScaledInvChiSq{(:ν, :s²)}, q::Real) =
@@ -62,12 +67,25 @@ MeasureBase.invcsmf(d::ScaledInvChiSq{(:ν, :s²)}, q::Real) =
 end
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::ScaledInvChiSq) where {T}
-    return _dist_rand(rng, T, distproxy(d))
+    halfν = d.ν / 2
+    return _rand_invgamma(rng, T, halfν, halfν * d.s²)
 end
 
 MeasureBase.preferred_stdmeasure(::Type{<:ScaledInvChiSq}) = MeasureBase.StdLogistic
 
-@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::ScaledInvChiSq, x) =
-    MeasureBase.transport_to_std(MeasureBase.StdLogistic, distproxy(d), x)
-@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::ScaledInvChiSq, l) =
-    MeasureBase.transport_from_std(MeasureBase.StdLogistic, distproxy(d), l)
+@inline function MeasureBase.transport_to_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::ScaledInvChiSq,
+    x,
+)
+    halfν = d.ν / 2
+    return MeasureBase._nan_outside(d, x, _invgamma_to_stdlogistic(halfν, halfν * d.s², x))
+end
+@inline function MeasureBase.transport_from_std(
+    ::Type{MeasureBase.StdLogistic},
+    d::ScaledInvChiSq,
+    l,
+)
+    halfν = d.ν / 2
+    return _invgamma_from_stdlogistic(halfν, halfν * d.s², l)
+end

@@ -26,14 +26,15 @@ end
     return dot(a, b)
 end
 
-@inline function _mydot(a::NTuple{0}, b::NTuple{0}, s)
-    return s
-end
+@inline mydot(::Tuple{}, ::Tuple{}) = 0.0
 
 @inline function mydot(a::Tuple, b::Tuple)
-    z = 0.0
-    _mydot(a, b, z)
+    length(a) == length(b) ||
+        throw(DimensionMismatch("mydot tuple length mismatch: $(length(a)) vs $(length(b))"))
+    return _mydot(Base.tail(a), Base.tail(b), mydot(first(a), first(b)))
 end
+
+@inline _mydot(::Tuple{}, ::Tuple{}, s) = s
 
 @inline function _mydot(a::Tuple, b::Tuple, s)
     _mydot(Base.tail(a), Base.tail(b), s + mydot(first(a), first(b)))
@@ -166,13 +167,6 @@ end
 
 const Triangular = Union{L,U} where {L<:LowerTriangular,U<:UpperTriangular}
 
-@inline function _dist_rand(rng::AbstractRNG, ::Type{T}, dist) where {T<:AbstractFloat}
-    rand(MeasureBase.GenContext{T}(rng), MeasureBase.asmeasure(dist))
-end
-@inline function _dist_rand(rng::AbstractRNG, ::Type, dist)
-    rand(MeasureBase.GenContext{Float64}(rng), MeasureBase.asmeasure(dist))
-end
-
 @inline _convert_realtype(::Type{T}, x) where {T<:AbstractFloat} = MeasureBase.convert_realtype(T, x)
 @inline _convert_realtype(::Type, x) = x
 @inline _convert_realtype(::Type{T}, C::Cholesky{T}) where {T<:AbstractFloat} = C
@@ -185,6 +179,20 @@ end
 @inline function _same_param_ulp(a::Real, b::Real, scale::Real)
     T = float(promote_type(typeof(a), typeof(b)))
     return abs(a - b) <= 8 * eps(T) * scale
+end
+
+@inline function _safe_logweight(w::Real)
+    wf = float(w)
+    _same_param(wf, zero(wf)) && return oftype(wf, -Inf)
+    _same_param(wf, one(wf)) && return zero(wf)
+    return log(wf)
+end
+
+@inline function _safe_log1mweight(w::Real)
+    wf = float(w)
+    _same_param(wf, one(wf)) && return oftype(wf, -Inf)
+    _same_param(wf, zero(wf)) && return zero(wf)
+    return log1p(-wf)
 end
 import StatsFuns
 

@@ -21,22 +21,6 @@ end
 
 @inline _primal_iszero(x::Real) = iszero(x)
 
-@inline function _safe_logweight(w::Real)
-    wf = float(w)
-    if !_is_ad_dual(wf)
-        return wf <= zero(wf) ? oftype(log(one(wf)), -Inf) : log(wf)
-    end
-    return log(wf)
-end
-
-@inline function _safe_log1mweight(w::Real)
-    wf = float(w)
-    if !_is_ad_dual(wf)
-        return wf >= one(wf) ? oftype(log(one(wf)), -Inf) : log1p(-wf)
-    end
-    return log1p(-wf)
-end
-
 """
     mixture(weights, components)
 
@@ -180,11 +164,14 @@ end
 end
 
 function MeasureBase.massof(m::MissingAtRandom)
-    (!_is_ad_dual(m.p) && m.p >= one(m.p)) && return one(m.p)
     mb_raw = MeasureBase.massof(m.base)
     mb_raw isa MeasureBase.AbstractUnknownMass && return mb_raw
+    if mb_raw === static(1.0) && !_is_ad_dual(m.p)
+        return static(1.0)
+    end
     mb = MeasureBase.asnonstatic(mb_raw)
-    return m.p + (one(m.p) - m.p) * mb
+    pf = float(m.p)
+    return pf + _mul_nonneg_rate(one(pf) - pf, mb)
 end
 
 MeasureBase.basemeasure(m::MissingAtRandom) =
@@ -556,6 +543,10 @@ function MeasureBase.smf(d::CensoredMeasure, x::Real)
     T = float(promote_type(typeof(s_x), typeof(d.lo), typeof(d.hi), typeof(x)))
     isnan(x) && return convert(T, NaN)
     x < d.lo && return zero(T)
+    s_lo_inf = smf(d.parent, convert(T, -Inf))
+    if !(s_lo_inf isa MeasureBase.NoSMF) && isinf(s_lo_inf) && signbit(s_lo_inf)
+        return T(Inf)
+    end
     if x >= d.hi
         m = massof(d.parent)
         m isa MeasureBase.AbstractUnknownMass && return convert(T, smf(d.parent, convert(T, Inf)))

@@ -5,6 +5,19 @@ import Base
 
 @parameterized Bernoulli(p)
 
+@doc """
+    Bernoulli()
+    Bernoulli(p)
+    Bernoulli(; kwargs...)
+
+Bernoulli distribution on `{false, true}` (and `{0, 1}` for density evaluation)
+with parameterizations:
+
+- `Bernoulli()`: fair coin (`p = 0.5`)
+- `Bernoulli(p)` / `Bernoulli(p = p)`: success probability `p ∈ [0, 1]`
+- `Bernoulli(logitp = logitp)`: log-odds `logitp = log(p / (1 - p)) ∈ ℝ`
+""" Bernoulli
+
 @kwstruct Bernoulli()
 
 @kwstruct Bernoulli(p)
@@ -61,9 +74,11 @@ end
 
 function MeasureBase.smf(b::Bernoulli, x)
     p0 = densityof(b, false)
-    x < zero(x) && return zero(p0)
-    x ≥ one(x) && return one(p0)
-    return p0
+    T = float(promote_type(typeof(p0), typeof(x)))
+    isnan(x) && return T(NaN)
+    x < zero(x) && return zero(T)
+    x ≥ one(x) && return one(T)
+    return convert(T, p0)
 end
 
 @inline _bernoulli_region(x) = x < zero(x) ? 0 : (x < one(x) ? 1 : 2)
@@ -102,11 +117,13 @@ Statistics.var(d::Bernoulli{(:probitp,)}) = Φ(d.probitp) * Φ(-d.probitp)
 Statistics.std(d::Bernoulli) = sqrt(var(d))
 
 function MeasureBase.invsmf(b::Bernoulli, p)
+    isnan(p) && return oftype(float(p), NaN)
     p0 = densityof(b, false)
-    p ≤ p0 ? 0 : 1
+    return p ≤ p0 ? 0 : 1
 end
 
 function MeasureBase.invsmf(b::Bernoulli, a, Δp)
+    (isnan(a) || isnan(Δp)) && return float(promote_type(typeof(a), typeof(Δp)))(NaN)
     p0 = densityof(b, false)
     if a < zero(a)
         tol = min(2 * eps(float(p0)), p0 / 2)
@@ -121,8 +138,3 @@ function MeasureBase.invsmf(b::Bernoulli, a, Δp)
         return Δp ≤ -p1 + tol ? 0 : 1
     end
 end
-
-distproxy(::Bernoulli{()}) = Dists.Bernoulli(0.5)
-distproxy(d::Bernoulli{(:p,)}) = Dists.Bernoulli(d.p)
-distproxy(d::Bernoulli{(:logitp,)}) = Dists.Bernoulli(logistic(d.logitp))
-distproxy(d::Bernoulli{(:probitp,)}) = Dists.Bernoulli(Φ(d.probitp))

@@ -5,6 +5,20 @@ export Exponential
 
 @parameterized Exponential(β)
 
+@doc """
+    Exponential()
+    Exponential(β)
+    Exponential(; kwargs...)
+
+Exponential distribution on `[0, ∞)` supporting five parameterizations:
+
+- `Exponential()`: unit scale/rate (`β = λ = 1`)
+- `Exponential(β)` / `Exponential(β = β)`: scale (mean) `β > 0`, density `exp(-x/β) / β`
+- `Exponential(logβ = logβ)`: log-scale `logβ ∈ ℝ`
+- `Exponential(λ = λ)`: rate `λ > 0`, density `λ exp(-λ x)`
+- `Exponential(logλ = logλ)`: log-rate `logλ ∈ ℝ`
+""" Exponential
+
 MeasureBase.mspace_flatsize(::Type{<:Exponential}) = ()
 MeasureBase.mspace_elsize(::Exponential) = ()
 MeasureBase.massof(::Exponential) = static(1.0)
@@ -18,8 +32,6 @@ MeasureBase.basemeasure(::Exponential) = LebesgueBase()
 end
 
 Base.rand(rng::AbstractRNG, T::Type, μ::Exponential{()}) = randexp(rng, T)
-
-distproxy(::Exponential{()}) = Dists.Exponential()
 
 ##########################
 # Scale β
@@ -35,8 +47,6 @@ end
     return logdensity_def(Exponential(), z) - log(d.β)
 end
 
-distproxy(d::Exponential{(:β,)}) = Dists.Exponential(d.β)
-
 ##########################
 # Log-Scale logβ
 
@@ -50,8 +60,6 @@ end
     z = _mul_nonneg_rate(x, exp(-d.logβ))
     return logdensity_def(Exponential(), z) - d.logβ
 end
-
-distproxy(d::Exponential{(:logβ,)}) = Dists.Exponential(exp(d.logβ))
 
 ##########################
 # Rate λ
@@ -67,8 +75,6 @@ end
     return logdensity_def(Exponential(), z) + log(d.λ)
 end
 
-distproxy(d::Exponential{(:λ,)}) = Dists.Exponential(1 / d.λ)
-
 ##########################
 # Log-Rate logλ
 
@@ -82,8 +88,6 @@ end
     z = _mul_nonneg_rate(x, exp(d.logλ))
     return logdensity_def(Exponential(), z) + d.logλ
 end
-
-distproxy(d::Exponential{(:logλ,)}) = Dists.Exponential(exp(-d.logλ))
 
 Statistics.mean(::Exponential{()}) = 1.0
 Statistics.var(::Exponential{()}) = 1.0

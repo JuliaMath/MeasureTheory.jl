@@ -1,7 +1,7 @@
 # Countable product (IID cylinder-set) measure and finite power sugar
 
 export iid, IID
-export AbstractSuffStat, HasSuffStat, NoSuffStat
+export AbstractSuffStat, HasSuffStat, NoSuffStat, check_suffstat, is_compatible_suffstat
 
 """
     AbstractSuffStat
@@ -11,9 +11,28 @@ from an exponential-family or nonparametric measure.
 """
 abstract type AbstractSuffStat end
 
+"""
+    NoSuffStat()
+
+Trait value returned by `check_suffstat` when a measure does not provide a
+specialized sufficient statistic.
+"""
 struct NoSuffStat end
+
+"""
+    HasSuffStat()
+
+Trait value returned by `check_suffstat` when a measure supports sufficient-statistic
+summarization via [`suffstat`](@ref).
+"""
 struct HasSuffStat end
 
+"""
+    check_suffstat(μ::AbstractMeasure) -> Union{HasSuffStat, NoSuffStat}
+
+Return [`HasSuffStat()`](@ref) if `μ` supports sufficient-statistic summarization
+via [`suffstat`](@ref), or [`NoSuffStat()`](@ref) otherwise.
+"""
 check_suffstat(::AbstractMeasure) = NoSuffStat()
 
 """
@@ -53,7 +72,6 @@ With dimension arguments `n...`, construct the finite power measure `asmeasure(�
 iid(μ::AbstractMeasure) = IID(μ)
 iid(μ) = IID(asmeasure(μ))
 iid(μ::AbstractMeasure, n::Integer...) = μ^n
-iid(μ::Dists.Distribution, n::Integer...) = asmeasure(μ)^n
 iid(n1::Integer, ns::Integer...) = Base.Fix2(_iid_power, (n1, ns...))
 _iid_power(μ, n::Tuple{Integer,Vararg{Integer}}) =
     asmeasure(μ)^(length(n) == 1 ? only(n) : n)
@@ -120,6 +138,12 @@ function _iid_logdensity_def(::NoSuffStat, d::IID, x::AbstractVector)
 end
 
 @inline function _iid_logdensity_def(::HasSuffStat, d::IID, x::AbstractVector)
+    if !insupportof(d, x)
+        if !isempty(x) && first(x) isa Real
+            return oftype(float(logdensity_def(d.parent, first(x))), -Inf)
+        end
+        return oftype(float(zero(MeasureBase._logd_numtype(x))), -Inf)
+    end
     return logdensity_def(d, suffstat(d, x))
 end
 

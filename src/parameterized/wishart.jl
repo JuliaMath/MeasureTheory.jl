@@ -123,7 +123,7 @@ function _bartlett_lower(rng::AbstractRNG, ::Type{FT}, ν, p::Int) where {FT<:Ab
     A = zeros(FT, p, p)
     @inbounds for j in 1:p
         df_j = FT(ν) - (j - 1)
-        A[j, j] = sqrt(_dist_rand(rng, FT, Dists.Chisq(df_j)))
+        A[j, j] = _rand_chi(rng, FT, df_j)
         for i in (j + 1):p
             A[i, j] = randn(rng, FT)
         end
@@ -145,6 +145,24 @@ end
 # 1. Wishart(ν, Σ) / Wishart(ν, σ) / Wishart(ν, λ)
 
 @parameterized Wishart(ν, Σ)
+
+@doc """
+    Wishart(ν, Σ)
+    Wishart(; ν, Σ)
+    Wishart(; ν, σ)
+    Wishart(; ν, λ)
+
+Wishart distribution on `p × p` symmetric positive-definite matrices with
+degrees of freedom `ν > p - 1` and scale parameterizations:
+
+- `(ν, Σ)`: SPD scale matrix or `Cholesky` factorization `Σ` (mean `ν * Σ`)
+- `(ν, σ)`: lower/square factor `σ` with `Σ = σ * σ'`
+- `(ν, λ)`: precision factor `λ` with `Σ⁻¹ = λ' * λ`
+
+Shares its SPD matrix root measure with [`InverseWishart`](@ref) and
+[`PSDMatrix`](@ref), and provides Bartlett `StdLogistic` transports.
+Keyword aliases: `df` / `nu` → `ν`, `S` / `Ψ` / `Psi` → `Σ`.
+""" Wishart
 
 @kwstruct Wishart(ν, Σ)
 @kwstruct Wishart(ν, σ)
@@ -181,8 +199,6 @@ MeasureBase.mspace_elsize(d::Wishart) = (p = _wishart_dim(d); (p, p))
 MeasureBase.massof(::Wishart) = static(1.0)
 @inline MeasureBase.getdof(d::Wishart) = (p = _wishart_dim(d); (p * (p + 1)) ÷ 2)
 @inline MeasureBase.fast_dof(d::Wishart) = MeasureBase.getdof(d)
-
-as(d::Wishart) = PSDMatrix(_wishart_dim(d))
 
 function MeasureBase.insupportof(d::Wishart, X)::Bool
     _wishart_valid_params(d) || return false
@@ -321,11 +337,6 @@ function Statistics.var(d::Wishart)
 end
 Statistics.std(d::Wishart) = sqrt.(var(d))
 
-function distproxy(d::Wishart)
-    S = Symmetric(float.(_wishart_scale_matrix(d)))
-    return Dists.Wishart(float(d.ν), Matrix(S))
-end
-
 MeasureBase.preferred_stdmeasure(::Type{<:Wishart}) = MeasureBase.StdLogistic
 
 # Bartlett transport: X = (L * A) * (L * A)' <-> A[j,j] ~ Chi(ν - j + 1), A[i,j] ~ StdNormal (i > j)
@@ -343,11 +354,7 @@ function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Wishar
     idx = 1
     @inbounds for j in 1:p
         df_j = ν_f - (j - 1)
-        out[idx] = MeasureBase.transport_to_std(
-            MeasureBase.StdLogistic,
-            Dists.Chi(df_j; check_args = false),
-            T(A[j, j]),
-        )
+        out[idx] = _chi_to_stdlogistic(df_j, T(A[j, j]))
         idx += 1
         for i in (j + 1):p
             out[idx] = MeasureBase.stdconvert(MeasureBase.StdLogistic, MeasureBase.StdNormal, T(A[i, j]))
@@ -373,11 +380,7 @@ function MeasureBase.transport_from_std(
     idx = 1
     @inbounds for j in 1:p
         df_j = ν_f - (j - 1)
-        A[j, j] = MeasureBase.transport_from_std(
-            MeasureBase.StdLogistic,
-            Dists.Chi(df_j; check_args = false),
-            T(l[idx]),
-        )
+        A[j, j] = _chi_from_stdlogistic(df_j, T(l[idx]))
         idx += 1
         for i in (j + 1):p
             A[i, j] = MeasureBase.stdconvert(MeasureBase.StdNormal, MeasureBase.StdLogistic, T(l[idx]))
@@ -393,6 +396,21 @@ end
 # 2. InverseWishart(ν, Σ) / InverseWishart(ν, σ)  (aliases Ψ => Σ, Psi => Σ, S => Σ)
 
 @parameterized InverseWishart(ν, Σ)
+
+@doc """
+    InverseWishart(ν, Σ)
+    InverseWishart(; ν, Σ)
+    InverseWishart(; ν, σ)
+
+Inverse-Wishart distribution on `p × p` symmetric positive-definite matrices
+(`X⁻¹ ~ Wishart(ν, Σ⁻¹)`) with degrees of freedom `ν > p - 1` and scale matrix
+or `Cholesky` factorization `Σ` (or lower/square factor `σ` with `Σ = σ * σ'`;
+mean `Σ / (ν - p - 1)` for `ν > p + 1`).
+
+Shares its SPD matrix root measure with [`Wishart`](@ref) and [`PSDMatrix`](@ref),
+and provides Bartlett `StdLogistic` transports.
+Keyword aliases: `df` / `nu` → `ν`, `Ψ` / `Psi` / `S` → `Σ`.
+""" InverseWishart
 
 @kwstruct InverseWishart(ν, Σ)
 @kwstruct InverseWishart(ν, σ)
@@ -425,8 +443,6 @@ MeasureBase.mspace_elsize(d::InverseWishart) = (p = _invwishart_dim(d); (p, p))
 MeasureBase.massof(::InverseWishart) = static(1.0)
 @inline MeasureBase.getdof(d::InverseWishart) = (p = _invwishart_dim(d); (p * (p + 1)) ÷ 2)
 @inline MeasureBase.fast_dof(d::InverseWishart) = MeasureBase.getdof(d)
-
-as(d::InverseWishart) = PSDMatrix(_invwishart_dim(d))
 
 function MeasureBase.insupportof(d::InverseWishart, X)::Bool
     _invwishart_valid_params(d) || return false
@@ -526,11 +542,6 @@ function Statistics.var(d::InverseWishart)
 end
 Statistics.std(d::InverseWishart) = sqrt.(var(d))
 
-function distproxy(d::InverseWishart)
-    Ψ = Symmetric(float.(_invwishart_scale_matrix(d)))
-    return Dists.InverseWishart(float(d.ν), Matrix(Ψ))
-end
-
 MeasureBase.preferred_stdmeasure(::Type{<:InverseWishart}) = MeasureBase.StdLogistic
 
 # Bartlett transport: Y = (LΨ * A⁻ᵀ) * (LΨ * A⁻ᵀ)' <=> (LΨ⁻¹ * Y * LΨ⁻ᵀ)⁻¹ = A * A'
@@ -552,11 +563,7 @@ function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Invers
     idx = 1
     @inbounds for j in 1:p
         df_j = ν_f - (j - 1)
-        out[idx] = MeasureBase.transport_to_std(
-            MeasureBase.StdLogistic,
-            Dists.Chi(df_j; check_args = false),
-            T(A[j, j]),
-        )
+        out[idx] = _chi_to_stdlogistic(df_j, T(A[j, j]))
         idx += 1
         for i in (j + 1):p
             out[idx] = MeasureBase.stdconvert(MeasureBase.StdLogistic, MeasureBase.StdNormal, T(A[i, j]))
@@ -582,11 +589,7 @@ function MeasureBase.transport_from_std(
     idx = 1
     @inbounds for j in 1:p
         df_j = ν_f - (j - 1)
-        A[j, j] = MeasureBase.transport_from_std(
-            MeasureBase.StdLogistic,
-            Dists.Chi(df_j; check_args = false),
-            T(l[idx]),
-        )
+        A[j, j] = _chi_from_stdlogistic(df_j, T(l[idx]))
         idx += 1
         for i in (j + 1):p
             A[i, j] = MeasureBase.stdconvert(MeasureBase.StdNormal, MeasureBase.StdLogistic, T(l[idx]))

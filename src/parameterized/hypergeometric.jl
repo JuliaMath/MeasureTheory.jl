@@ -6,6 +6,18 @@ export Hypergeometric
 
 @parameterized Hypergeometric(ns, nf, n)
 
+@doc """
+    Hypergeometric(ns, nf, n)
+    Hypergeometric(; ns, nf, n)
+    Hypergeometric(; N, K, n)
+
+Hypergeometric distribution on `{max(0, n - nf), ..., min(n, ns)}` for the
+number of successes in `n` draws without replacement from a finite population:
+
+- `(ns, nf, n)`: `ns ≥ 0` population successes, `nf ≥ 0` population failures, and `0 ≤ n ≤ ns + nf` draws
+- `(N, K, n)`: total population `N ≥ 0`, `0 ≤ K ≤ N` population successes, and `0 ≤ n ≤ N` draws (`ns = K, nf = N - K`).
+""" Hypergeometric
+
 @kwstruct Hypergeometric(ns, nf, n)
 @kwstruct Hypergeometric(N, K, n)
 
@@ -62,7 +74,7 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, d::Hypergeometric) where {T}
     rng isa ConstantRNG && return testvalue(T, d)
     (lo, hi) = _hyper_bounds(d)
     lo == hi && return lo
-    return _dist_rand(rng, T, distproxy(d))
+    return _rand_hypergeometric(rng, round(Int, ns), round(Int, nf), round(Int, n))
 end
 
 function Statistics.mean(d::Hypergeometric)
@@ -80,11 +92,6 @@ function Statistics.var(d::Hypergeometric)
     return float(n) * p * (1 - p) * (tot - float(n)) / (tot - 1)
 end
 Statistics.std(d::Hypergeometric) = sqrt(var(d))
-
-function distproxy(d::Hypergeometric)
-    (ns, nf, n) = _hyper_params(d)
-    return Dists.Hypergeometric(round(Int, ns), round(Int, nf), round(Int, n))
-end
 
 function MeasureBase.smf(d::Hypergeometric, x::Real)
     (ns, nf, n) = _hyper_params(d)
@@ -125,8 +132,9 @@ function MeasureBase.invsmf(d::Hypergeometric, p::Real)
     p <= zero(p) && return lo
     p >= one(p) && return hi
     lo == hi && return lo
-    pf = float(p)
-    k = clamp(Int(Statistics.quantile(distproxy(d), pf)), lo, hi)
+    pf = Float64(p)
+    q = StatsFuns.hyperinvcdf(round(Int, ns), round(Int, nf), round(Int, n), pf)
+    k = clamp(trunc(Int, round(q)), lo, hi)
     while k > lo && smf(d, k - 1) >= p
         k -= 1
     end

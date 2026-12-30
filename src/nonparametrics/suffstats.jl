@@ -4,24 +4,53 @@ export suffstat, iid_suffstat, insert, delete, n_obs
 export BetaAlphaSuffStat, BetaBetaSuffStat, NormalSuffStat, CategoricalSuffStat
 export vocabulary_size, logpredictive, log_dirichlet_multinomial
 
+"""
+    insert(stat::AbstractSuffStat, x)
+
+Return an updated sufficient statistic incorporating one additional observation `x`.
+"""
 function insert(stat::AbstractSuffStat, x)
     throw(MethodError(insert, (stat, x)))
 end
 
+"""
+    delete(stat::AbstractSuffStat, x)
+
+Return an updated sufficient statistic after removing observation `x` (dowel /
+cavity update for collapsed Gibbs sampling).
+"""
 function delete(stat::AbstractSuffStat, x)
     throw(MethodError(delete, (stat, x)))
 end
 
+"""
+    n_obs(stat::AbstractSuffStat) -> Int
+
+Return the number of observations summarized in `stat`.
+"""
 function n_obs(stat::AbstractSuffStat)
     throw(MethodError(n_obs, (stat,)))
 end
 
+"""
+    suffstat(d::IID[, x])
+    suffstat(sb::StickBreaking, sticks)
+
+Construct an empty sufficient statistic for `d`, or summarize observations `x`
+into a sufficient statistic compatible with `logdensityof(d, s)` and conjugate
+conditioning `prior | s`.
+"""
 suffstat(d::IID) = iid_suffstat(d.parent)
 suffstat(d::IID, x::AbstractVector) = iid_suffstat(d.parent, x)
 suffstat(d::ComposedFunction{typeof(iid),F}) where {F} = iid_suffstat(d.inner)
 suffstat(d::ComposedFunction{typeof(iid),F}, x::AbstractVector) where {F} =
     iid_suffstat(d.inner, x)
 
+"""
+    is_compatible_suffstat(μ::AbstractMeasure, s::AbstractSuffStat) -> Bool
+
+Return `true` if `s` is a valid sufficient statistic for observations from `μ`.
+"""
 is_compatible_suffstat(::AbstractMeasure, ::AbstractSuffStat) = false
 
 @inline function MeasureBase.insupportof(d::IID, s::AbstractSuffStat)
@@ -47,6 +76,12 @@ end
 ###############################################################################
 # Beta(α = α) and Beta(β = β) sufficient statistics & Gamma conjugacy
 
+"""
+    BetaAlphaSuffStat{T<:Real} <: AbstractSuffStat
+
+Sufficient statistic `(n, ∑logx)` for `iid(Beta(α = α))` unit power-law draws.
+Conjugate with `Gamma(k, λ)` and `Gamma(k, σ)` priors on `α` via `prior | stat`.
+"""
 struct BetaAlphaSuffStat{T<:Real} <: AbstractSuffStat
     n::Int
     ∑logx::T
@@ -81,6 +116,12 @@ is_compatible_suffstat(::Beta{(:α,)}, s::BetaAlphaSuffStat) = s.n ≥ 0 && s.�
 is_compatible_suffstat(::MeasureBase.WeightedMeasure, ::BetaAlphaSuffStat) = true
 is_compatible_suffstat(::LebesgueBase, ::BetaAlphaSuffStat) = true
 
+"""
+    iid_suffstat(μ[, x])
+
+Return an empty sufficient statistic for i.i.d. draws from `μ`, or summarize a
+vector of observations `x` for `μ`.
+"""
 iid_suffstat(::Beta{(:α,)}) = BetaAlphaSuffStat()
 iid_suffstat(::Type{<:Beta{(:α,)}}) = BetaAlphaSuffStat()
 
@@ -101,6 +142,12 @@ function MeasureBase.condition(d::Gamma{(:k, :σ)}, s::BetaAlphaSuffStat)
     return Gamma(k = d.k + s.n, σ = inv(inv(d.σ) - s.∑logx))
 end
 
+"""
+    BetaBetaSuffStat{T<:Real} <: AbstractSuffStat
+
+Sufficient statistic `(n, ∑log1mx)` for `iid(Beta(β = β))` draws. Conjugate with
+`Gamma(k, λ)` and `Gamma(k, σ)` priors on `β` via `prior | stat`.
+"""
 struct BetaBetaSuffStat{T<:Real} <: AbstractSuffStat
     n::Int
     ∑log1mx::T
@@ -158,6 +205,15 @@ end
 ###############################################################################
 # NormalSuffStat (Welford online algorithm) & NormalInvChiSq conjugacy
 
+"""
+    NormalSuffStat{T<:Real} <: AbstractSuffStat
+
+Numerically stable Welford sufficient statistic `(n, x̄, ∑Δx²)` for `iid(Normal(...))`
+across all `Normal` parameterizations. Supports online [`insert`](@ref),
+[`delete`](@ref), `merge`, `mean`, `var`, `std`, and conjugate `|` updates on
+[`NormalInvChiSq`](@ref) as well as the improper Jeffreys prior
+`productmeasure((μ = Lebesgue(), σ = ScaleFree()))`.
+"""
 struct NormalSuffStat{T<:Real} <: AbstractSuffStat
     n::Int
     x̄::T
@@ -191,37 +247,35 @@ function Statistics.var(s::NormalSuffStat; corrected::Bool = true, mean = nothin
 end
 Statistics.std(s::NormalSuffStat; kwargs...) = sqrt(var(s; kwargs...))
 
-function insert(s::NormalSuffStat{T}, x::T) where {T<:AbstractFloat}
+function insert(s::NormalSuffStat{S}, x::X) where {S<:Real,X<:Real}
+    T = float(promote_type(S, X))
+    xt = convert(T, x)
+    s_x̄ = convert(T, s.x̄)
+    s_ss = convert(T, s.∑Δx²)
     n = s.n + 1
-    δ = x - s.x̄
-    x̄ = s.x̄ + δ / n
-    ∑Δx² = s.∑Δx² + δ * (x - x̄)
+    δ = xt - s_x̄
+    x̄ = s_x̄ + δ / n
+    ∑Δx² = s_ss + δ * (xt - x̄)
     return NormalSuffStat{T}(n, x̄, ∑Δx²)
 end
 
-function insert(s::NormalSuffStat{S}, x::X) where {S,X<:Real}
-    T = float(promote_type(S, X))
-    return insert(NormalSuffStat{T}(s.n, T(s.x̄), T(s.∑Δx²)), T(x))
-end
-
-function delete(s::NormalSuffStat{T}, x::T) where {T<:AbstractFloat}
+function delete(s::NormalSuffStat{S}, x::X) where {S<:Real,X<:Real}
     s.n ≥ 1 || throw(ArgumentError("Cannot delete from empty NormalSuffStat"))
+    T = float(promote_type(S, X))
+    xt = convert(T, x)
+    s_x̄ = convert(T, s.x̄)
+    s_ss = convert(T, s.∑Δx²)
     n = s.n - 1
     if n == 0
         return NormalSuffStat{T}()
     elseif n == 1
-        rem_x = 2 * s.x̄ - x
+        rem_x = 2 * s_x̄ - xt
         return NormalSuffStat{T}(1, rem_x, zero(T))
     else
-        x̄ = (s.x̄ * s.n - x) / n
-        ∑Δx² = max(s.∑Δx² - (x - s.x̄) * (x - x̄), zero(T))
+        x̄ = (s_x̄ * s.n - xt) / n
+        ∑Δx² = max(s_ss - (xt - s_x̄) * (xt - x̄), zero(T))
         return NormalSuffStat{T}(n, x̄, ∑Δx²)
     end
-end
-
-function delete(s::NormalSuffStat{S}, x::X) where {S,X<:Real}
-    T = float(promote_type(S, X))
-    return delete(NormalSuffStat{T}(s.n, T(s.x̄), T(s.∑Δx²)), T(x))
 end
 
 function Base.merge(s1::NormalSuffStat{S1}, s2::NormalSuffStat{S2}) where {S1,S2}
@@ -307,6 +361,13 @@ end
 ###############################################################################
 # CategoricalSuffStat & Dirichlet-Categorical conjugacy
 
+"""
+    CategoricalSuffStat <: AbstractSuffStat
+
+Sufficient statistic `(n, counts)` for `iid(Categorical(...))`, supporting both
+mutating `insert!` / `delete!` and functional [`insert`](@ref) / [`delete`](@ref),
+`merge`, and conjugate `Dirichlet(α) | stat` updates.
+"""
 mutable struct CategoricalSuffStat <: AbstractSuffStat
     n::Int
     const counts::Vector{Int}
@@ -316,6 +377,11 @@ CategoricalSuffStat(V::Int) = CategoricalSuffStat(0, zeros(Int, V))
 
 Base.isempty(s::CategoricalSuffStat) = s.n == 0
 n_obs(s::CategoricalSuffStat) = s.n
+"""
+    vocabulary_size(s::CategoricalSuffStat) -> Int
+
+Return the number of categories `length(s.counts)` tracked by `s`.
+"""
 vocabulary_size(s::CategoricalSuffStat) = length(s.counts)
 Base.:(==)(a::CategoricalSuffStat, b::CategoricalSuffStat) =
     a.n == b.n && a.counts == b.counts
@@ -378,12 +444,17 @@ end
 
 function MeasureBase.logdensity_def(d::IID{<:Categorical{(:p,)}}, s::CategoricalSuffStat)
     p = d.parent.p
-    T = float(eltype(p))
-    ℓ = zero(T)
+    (ok, tot) = _cat_p_valid_and_sum(p)
+    T = float(typeof(tot))
+    !ok && return oftype(zero(T), -Inf)
+    length(p) == length(s.counts) || return oftype(zero(T), -Inf)
+    ℓ = -T(s.n) * log(tot)
     @inbounds for i in eachindex(p, s.counts)
         ci = s.counts[i]
         if ci > 0
-            ℓ += _xlogy(ci, p[i])
+            pi = p[i]
+            _primal_val(pi) <= 0 && return oftype(zero(T), -Inf)
+            ℓ += _xlogy(ci, pi)
         end
     end
     return ℓ
@@ -391,46 +462,73 @@ end
 
 function MeasureBase.logdensity_def(d::IID{<:Categorical{(:logp,)}}, s::CategoricalSuffStat)
     lp = d.parent.logp
+    if !_cat_logp_valid(lp) || length(lp) != length(s.counts)
+        return oftype(zero(float(eltype(lp))), -Inf)
+    end
     lse = LogExpFunctions.logsumexp(lp)
     T = float(typeof(lse))
     ℓ = -T(s.n) * lse
     @inbounds for i in eachindex(lp, s.counts)
         ci = s.counts[i]
         if ci > 0
-            ℓ += _mul_logp(ci, lp[i])
+            v = lp[i]
+            isfinite(_primal_val(v)) || return oftype(zero(T), -Inf)
+            ℓ += _mul_logp(ci, v)
         end
     end
     return ℓ
 end
 
-function MeasureBase.condition(d::Dirichlet{(:α,)}, s::CategoricalSuffStat)
-    length(d.α) == length(s.counts) ||
-        throw(DimensionMismatch("Dirichlet dimension $(length(d.α)) does not match CategoricalSuffStat size $(length(s.counts))"))
-    return Dirichlet(d.α .+ s.counts)
+function MeasureBase.condition(d::Dirichlet, s::CategoricalSuffStat)
+    α = _dirichlet_alpha(d)
+    length(α) == length(s.counts) ||
+        throw(DimensionMismatch("Dirichlet dimension $(length(α)) does not match CategoricalSuffStat size $(length(s.counts))"))
+    return Dirichlet(α .+ s.counts)
 end
 
-function MeasureBase.mbind(::Type{Categorical}, d::Dirichlet{(:α,)})
-    return Categorical(d.α ./ sum(d.α))
+function MeasureBase.mbind(::Type{Categorical}, d::Dirichlet)
+    α = _dirichlet_alpha(d)
+    return Categorical(α ./ sum(α))
 end
 
-function MeasureBase.pushfwd(::Type{Categorical}, d::Dirichlet{(:α,)})
+function MeasureBase.pushfwd(::Type{Categorical}, d::Dirichlet)
     return MeasureBase.mbind(Categorical, d)
 end
 
+"""
+    logpredictive(s::CategoricalSuffStat, w::Int, β)
+
+Log posterior predictive probability of category `w` under a `Dirichlet` prior
+with symmetric concentration scalar `β` or concentration vector `β`, after
+observing counts `s`.
+"""
 function logpredictive(s::CategoricalSuffStat, w::Int, β::Real)
+    checkbounds(s.counts, w)
     V = length(s.counts)
     return log(s.counts[w] + β) - log(s.n + V * β)
 end
 
 function logpredictive(s::CategoricalSuffStat, w::Int, β::AbstractVector)
+    length(β) == length(s.counts) ||
+        throw(DimensionMismatch("Concentration vector length $(length(β)) does not match CategoricalSuffStat size $(length(s.counts))"))
+    checkbounds(s.counts, w)
     return log(s.counts[w] + β[w]) - log(s.n + sum(β))
 end
 
+"""
+    log_dirichlet_multinomial(s::CategoricalSuffStat, [base::CategoricalSuffStat,] β::Real)
+
+Log marginal likelihood of counts `s` under a symmetric `Dirichlet(V, β)` prior
+(optionally conditioned on existing `base` counts), integrating out the category
+probabilities analytically.
+"""
 function log_dirichlet_multinomial(
     s::CategoricalSuffStat,
     base::CategoricalSuffStat,
     β::Real,
 )
+    length(s.counts) == length(base.counts) ||
+        throw(DimensionMismatch("CategoricalSuffStat vocabulary sizes must match, got $(length(s.counts)) and $(length(base.counts))"))
     Vβ = length(s.counts) * β
     n₀ = base.n
     n = s.n

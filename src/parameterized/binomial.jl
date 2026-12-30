@@ -7,6 +7,21 @@ using SpecialFunctions
 
 @parameterized Binomial(n, p)
 
+@doc """
+    Binomial()
+    Binomial(n)
+    Binomial(n, p)
+    Binomial(; kwargs...)
+
+Binomial distribution over `{0, 1, ..., n}` with `n` trials and parameterizations:
+
+- `Binomial()`: `n = 1, p = 0.5`
+- `Binomial(n)`: `n` trials with `p = 0.5`
+- `(n, p)`: success probability `p ∈ [0, 1]`
+- `(n, logitp)`: logit link `p = logistic(logitp)`
+- `(n, probitp)`: probit link `p = Φ(probitp)`
+""" Binomial
+
 MeasureBase.mspace_flatsize(::Type{<:Binomial}) = ()
 MeasureBase.mspace_elsize(::Binomial) = ()
 MeasureBase.massof(::Binomial) = static(1.0)
@@ -47,7 +62,7 @@ function Base.rand(
     ::Type{T},
     d::Binomial{(:n, :p)},
 ) where {T}
-    _dist_rand(rng, T, Dists.Binomial(d.n, d.p))
+    return _rand_binomial(rng, d.n, d.p)
 end
 
 ###############################################################################
@@ -67,7 +82,7 @@ function Base.rand(
     ::Type{T},
     d::Binomial{(:n, :logitp)},
 ) where {T}
-    _dist_rand(rng, T, Dists.Binomial(d.n, logistic(d.logitp)))
+    return _rand_binomial(rng, d.n, logistic(d.logitp))
 end
 
 ###############################################################################
@@ -87,19 +102,16 @@ function Base.rand(
     ::Type{T},
     d::Binomial{(:n, :probitp)},
 ) where {T}
-    _dist_rand(rng, T, Dists.Binomial(d.n, Φ(d.probitp)))
+    return _rand_binomial(rng, d.n, Φ(d.probitp))
 end
 
-distproxy(::Binomial{()}) = Dists.Binomial(1, 0.5)
-distproxy(d::Binomial{(:n, :p),Tuple{I,A}}) where {I<:Integer,A} = Dists.Binomial(d.n, d.p)
+@inline _binomial_n(::Binomial{()}) = 1
+@inline _binomial_n(d::Binomial) = d.n
 
-function distproxy(d::Binomial{(:n, :logitp),Tuple{I,A}}) where {I<:Integer,A}
-    Dists.Binomial(d.n, logistic(d.logitp))
-end
-
-function distproxy(d::Binomial{(:n, :probitp),Tuple{I,A}}) where {I<:Integer,A}
-    Dists.Binomial(d.n, Φ(d.probitp))
-end
+@inline _binomial_prob(::Binomial{()}) = 0.5
+@inline _binomial_prob(d::Binomial{(:n, :p)}) = d.p
+@inline _binomial_prob(d::Binomial{(:n, :logitp)}) = logistic(d.logitp)
+@inline _binomial_prob(d::Binomial{(:n, :probitp)}) = Φ(d.probitp)
 
 Statistics.mean(::Binomial{()}) = 0.5
 Statistics.var(::Binomial{()}) = 0.25
@@ -112,44 +124,30 @@ function Statistics.var(d::Binomial{(:n, :logitp)})
 end
 Statistics.mean(d::Binomial{(:n, :probitp)}) = d.n * Φ(d.probitp)
 Statistics.var(d::Binomial{(:n, :probitp)}) = d.n * Φ(d.probitp) * Φ(-d.probitp)
+Statistics.std(d::Binomial) = sqrt(var(d))
 
-function MeasureBase.smf(μ::Binomial{(:n, :p)}, k)
-    T = float(promote_type(typeof(μ.p), typeof(k)))
+function MeasureBase.smf(μ::Binomial, k)
+    p = _binomial_prob(μ)
+    n = _binomial_n(μ)
+    T = float(promote_type(typeof(p), typeof(k)))
     isnan(k) && return T(NaN)
-    k < 0 && return zero(T)
-    k ≥ μ.n && return one(T)
-
-    fk = floor(k)
-    α = fk + 1
-    β = μ.n - fk
-
-    return csmf(Beta(α, β), μ.p)
+    _primal_val(k) < 0 && return zero(T)
+    _primal_val(k) ≥ n && return one(T)
+    iszero(_primal_val(p)) && !_is_ad_dual(p) && return one(T)
+    isone(_primal_val(p)) && !_is_ad_dual(p) && return zero(T)
+    fk = floor(_primal_val(k))
+    return MeasureBase.csmf(Beta(fk + 1, n - fk), p)
 end
-
-function _tail_smf(μ::Binomial{(:n, :p)}, k)
-    T = float(promote_type(typeof(μ.p), typeof(k)))
-    isnan(k) && return T(NaN)
-    k < 0 && return one(T)
-    k ≥ μ.n && return zero(T)
-
-    fk = floor(k)
-    α = fk + 1
-    β = μ.n - fk
-
-    return smf(Beta(α, β), μ.p)
-end
-
-MeasureBase.smf(d::Binomial, k) = Dists.cdf(distproxy(d), k)
-
-_binomial_n(::Binomial{()}) = 1
-_binomial_n(d::Binomial) = d.n
 
 function MeasureBase.invsmf(d::Binomial, p::Real)
     isnan(p) && return NaN
-    n = _binomial_n(d)
+    n = trunc(Int, _binomial_n(d))
+    prob = Float64(_binomial_prob(d))
     p ≤ zero(p) && return 0
     p ≥ one(p) && return n
-    k = Int(Statistics.quantile(distproxy(d), p))
+    iszero(prob) && return 0
+    isone(prob) && return n
+    k = clamp(trunc(Int, round(StatsFuns.binominvcdf(n, prob, Float64(p)))), 0, n)
     tol = 8 * eps(float(p))
     while k > 0 && smf(d, k - 1) ≥ p - tol
         k -= 1
@@ -164,11 +162,15 @@ function MeasureBase.invsmf(d::Binomial, a::Real, Δp::Real)
     (isnan(a) || isnan(Δp)) && return NaN
     fa = smf(d, a)
     iszero(Δp) && return invsmf(d, fa)
-    n = _binomial_n(d)
+    n = trunc(Int, _binomial_n(d))
+    prob = Float64(_binomial_prob(d))
     target = fa + Δp
     target ≤ zero(target) && return 0
     target ≥ one(target) && return n
-    k = Int(Statistics.quantile(distproxy(d), clamp(target, zero(target), one(target))))
+    iszero(prob) && return 0
+    isone(prob) && return n
+    tc = Float64(clamp(target, zero(target), one(target)))
+    k = clamp(trunc(Int, round(StatsFuns.binominvcdf(n, prob, tc))), 0, n)
     tol = 8 * eps(float(max(abs(fa), abs(Δp), abs(target))))
     while k > 0 && smf(d, k - 1) ≥ target - tol
         k -= 1

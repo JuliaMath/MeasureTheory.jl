@@ -4,6 +4,8 @@ using ForwardDiff: ForwardDiff, Dual
 using MeasureBase: MeasureBase, smf, densityof
 using MeasureTheory: MeasureTheory, Normal
 
+const _Dual = ForwardDiff.Dual
+
 @inline MeasureTheory._is_ad_dual(::Dual) = true
 @inline MeasureTheory._is_ad_dual_type(::Type{<:Dual}) = true
 @inline MeasureTheory._primal_iszero(d::Dual) = MeasureTheory._primal_iszero(ForwardDiff.value(d))
@@ -13,6 +15,32 @@ using MeasureTheory: MeasureTheory, Normal
 @inline _all_zero_partials(d::Dual) =
     _all_zero_partials(ForwardDiff.value(d)) &&
     all(_all_zero_partials, Tuple(ForwardDiff.partials(d)))
+
+# Outer-most dual tag selection (preserves inner nested tags cleanly without creating Dual{TAG, Dual{TAG, ...}})
+@inline MeasureTheory._mt_dualtag(::Dual{T}, rest::Real...) where {T} =
+    _outer_dual(Dual{T}, MeasureTheory._mt_dualtag(rest...))
+@inline _outer_dual(::Type{D}, ::Type{Nothing}) where {D<:Dual} = D
+@inline _outer_dual(::Type{Dual{S}}, ::Type{Dual{T}}) where {S,T} =
+    S === T || !ForwardDiff.:≺(S, T) ? Dual{S} : Dual{T}
+
+@inline _value(::Type{Dual{T}}, x) where {T} = ForwardDiff.value(T, x)
+@inline _isdual(::Type{D}, xs...) where {D<:Dual} = any(x -> x isa D, xs)
+
+@inline _add_partials(a, b) = a + b
+@inline _add_partials(a, ::Nothing) = a
+@inline _add_partials(::Nothing, b) = b
+@inline _add_partials(::Nothing, ::Nothing) = nothing
+
+@inline function _scaled_partials(::Type{Dual{T}}, ∂, x::Dual{T}) where {T}
+    ForwardDiff.Partials(map(t -> iszero(t) ? zero(t * one(∂)) : t * ∂, ForwardDiff.partials(x).values))
+end
+@inline _scaled_partials(::Type{<:Dual}, ∂, ::Real) = nothing
+
+@inline function _chain(::Type{Dual{T}}, value, ∂s::Tuple, xs::Tuple) where {T}
+    parts = reduce(_add_partials, map((∂, x) -> _scaled_partials(Dual{T}, ∂, x), ∂s, xs))
+    parts === nothing && return Dual{T}(value)
+    return Dual{T}(value, parts)
+end
 
 @inline function MeasureTheory._same_param(a::Dual{Tx}, b::Dual{Ty}) where {Tx,Ty}
     if Tx !== Ty
@@ -52,18 +80,20 @@ end
     _all_zero_partials(b) &&
     MeasureTheory._same_param_ulp(a, ForwardDiff.value(b), ForwardDiff.value(scale))
 
-@inline function MeasureTheory._mul_nonneg_rate(x::Dual{TAG}, r::Real) where {TAG}
-    val = ForwardDiff.value(x)
-    iszero(val) && isinf(r) ? Dual{TAG}(zero(val * one(r)), ForwardDiff.partials(x) * r) : x * r
-end
-
-for M in (Normal{()}, Normal{(:σ²,)}, Normal{(:τ,)}, Normal{(:μ, :logσ)})
-    @eval function MeasureBase.smf(μ::$M, x::Dual{TAG}) where {TAG}
-        val = ForwardDiff.value(x)
-        Δ = ForwardDiff.partials(x)
-        return Dual{TAG}(smf(μ, val), Δ * densityof(μ, val))
+@inline function _mul_nonneg_dual(::Type{D}, x::Real, r::Real) where {D<:Dual}
+    xv = _value(D, x)
+    rv = _value(D, r)
+    if iszero(xv) && isinf(rv)
+        return _chain(D, zero(xv * one(rv)), (rv, zero(xv)), (x, r))
     end
+    return x * r
 end
+@inline MeasureTheory._mul_nonneg_rate(x::Dual, r::Real) =
+    _mul_nonneg_dual(MeasureTheory._mt_dualtag(x, r), x, r)
+@inline MeasureTheory._mul_nonneg_rate(x::Real, r::Dual) =
+    _mul_nonneg_dual(MeasureTheory._mt_dualtag(x, r), x, r)
+@inline MeasureTheory._mul_nonneg_rate(x::Dual, r::Dual) =
+    _mul_nonneg_dual(MeasureTheory._mt_dualtag(x, r), x, r)
 
 @inline _has_dual_tag(::Dual{TAG}, ::Type{TAG}) where {TAG} = true
 @inline _has_dual_tag(d::Dual{T2}, ::Type{TAG}) where {T2,TAG} =
@@ -80,6 +110,94 @@ end
     isempty(fs) && return :(false)
     checks = [:(_has_dual_tag(getfield(x, $(QuoteNode(f))), TAG)) for f in fs]
     return Expr(:||, checks...)
+end
+
+for M in (Normal{()}, Normal{(:σ²,)}, Normal{(:τ,)}, Normal{(:μ, :logσ)})
+    @eval function MeasureBase.smf(μ::$M, x::Dual{TAG}) where {TAG}
+        val = ForwardDiff.value(x)
+        s0 = smf(μ, val)
+        d0 = ForwardDiff.value(TAG, densityof(μ, val))
+        dx_term = Dual{TAG}(
+            zero(ForwardDiff.value(TAG, s0)),
+            ForwardDiff.Partials(
+                map(t -> iszero(t) ? zero(t * one(d0)) : t * d0, ForwardDiff.partials(x).values),
+            ),
+        )
+        return s0 + dx_term
+    end
+end
+
+# Incomplete Gamma & Beta Dual derivatives (variate & shape parameters, nested-tag safe)
+@inline function MeasureTheory._mt_gamma_cdf_pair_impl(::Type{D}, α::Real, x::Real) where {D<:Dual}
+    αv, xv = _value(D, α), _value(D, x)
+    p, q = MeasureTheory._mt_gamma_cdf_pair(αv, xv)
+    if !(MeasureTheory._primal_val(xv) > 0 && isfinite(MeasureTheory._primal_val(xv)))
+        return (D(p), D(q))
+    end
+    ∂α = _isdual(D, α) ? MeasureBase._gamma_cdf_dshape(αv, xv) : zero(p)
+    ∂x = exp(MeasureTheory._mt_gamma_logpdf(αv, xv))
+    pd = _chain(D, p, (∂α, ∂x), (α, x))
+    return (pd, D(q, -ForwardDiff.partials(pd)))
+end
+
+@inline function MeasureTheory._mt_gamma_quantile_impl(::Type{D}, α::Real, p::Real) where {D<:Dual}
+    αv, pv = _value(D, α), _value(D, p)
+    xv = MeasureTheory._mt_gamma_quantile(αv, pv)
+    if !(0 < MeasureTheory._primal_val(pv) < 1)
+        return D(xv)
+    end
+    ∂p = exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
+    ∂α = _isdual(D, α) ? -MeasureBase._gamma_cdf_dshape(αv, xv) * ∂p : zero(xv)
+    return _chain(D, xv, (∂α, ∂p), (α, p))
+end
+
+@inline function MeasureTheory._mt_gamma_cquantile_impl(::Type{D}, α::Real, q::Real) where {D<:Dual}
+    αv, qv = _value(D, α), _value(D, q)
+    xv = MeasureTheory._mt_gamma_cquantile(αv, qv)
+    if !(0 < MeasureTheory._primal_val(qv) < 1)
+        return D(xv)
+    end
+    ∂q = -exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
+    ∂α = _isdual(D, α) ? MeasureBase._gamma_cdf_dshape(αv, xv) * ∂q : zero(xv)
+    return _chain(D, xv, (∂α, ∂q), (α, q))
+end
+
+@inline function MeasureTheory._mt_beta_cdf_pair_impl(
+    ::Type{D},
+    α::Real,
+    β::Real,
+    x::Real,
+) where {D<:Dual}
+    αv, βv, xv = _value(D, α), _value(D, β), _value(D, x)
+    p, q = MeasureTheory._mt_beta_cdf_pair(αv, βv, xv)
+    if !(0 < MeasureTheory._primal_val(xv) < 1)
+        return (D(p), D(q))
+    end
+    ∂α, ∂β = _isdual(D, α, β) ? MeasureBase._beta_cdf_dshape(αv, βv, xv) : (zero(p), zero(p))
+    ∂x = exp(MeasureTheory._mt_beta_logpdf(αv, βv, xv))
+    pd = _chain(D, p, (∂α, ∂β, ∂x), (α, β, x))
+    return (pd, D(q, -ForwardDiff.partials(pd)))
+end
+
+@inline function MeasureTheory._mt_beta_quantile_pair_impl(
+    ::Type{D},
+    α::Real,
+    β::Real,
+    p::Real,
+) where {D<:Dual}
+    αv, βv, pv = _value(D, α), _value(D, β), _value(D, p)
+    x, y = MeasureTheory._mt_beta_quantile_pair(αv, βv, pv)
+    if !(0 < MeasureTheory._primal_val(pv) < 1)
+        return (D(x), D(y))
+    end
+    ∂p = exp(-MeasureTheory._mt_beta_logpdf(αv, βv, x, y))
+    ∂α, ∂β = if _isdual(D, α, β)
+        map(∂ -> -∂ * ∂p, MeasureBase._beta_cdf_dshape(αv, βv, x))
+    else
+        (zero(x), zero(x))
+    end
+    xd = _chain(D, x, (∂α, ∂β, ∂p), (α, β, p))
+    return (xd, D(y, -ForwardDiff.partials(xd)))
 end
 
 function MeasureTheory._orderstat_logF(
@@ -176,4 +294,5 @@ end
     deriv = (bm + bp) / 2 - b0
     return Dual{TAG}(b0, ForwardDiff.partials(z) * deriv)
 end
+
 end # module MeasureTheoryForwardDiffExt

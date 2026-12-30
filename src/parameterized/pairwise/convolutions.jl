@@ -66,7 +66,8 @@ convolve(μ::Gamma, ν::Gamma) = _convolve_gamma_like(μ, ν)
 convolve(μ::Exponential, ν::Exponential) = _convolve_gamma_like(μ, ν)
 convolve(μ::Gamma, ν::Exponential) = _convolve_gamma_like(μ, ν)
 convolve(μ::Exponential, ν::Gamma) = _convolve_gamma_like(μ, ν)
-convolve(μ::ChiSq, ν::ChiSq) = ChiSq(μ.ν + ν.ν)
+convolve(μ::ChiSq, ν::ChiSq) =
+    (_pos_finite(μ.ν) && _pos_finite(ν.ν)) ? ChiSq(μ.ν + ν.ν) : Convolution(μ, ν)
 
 # 2. Binomial & Bernoulli (sums with common success probability add trial counts)
 _binom_trials_prob(::Bernoulli{()}) = (1, 0.5)

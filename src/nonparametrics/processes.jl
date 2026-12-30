@@ -8,6 +8,12 @@ export MixtureProcess, InfiniteMixtureSample
 ###############################################################################
 # Assignment & IndexedAssignment
 
+"""
+    AbstractAssignment <: AbstractVector{Union{Missing,Int}}
+
+Abstract supertype for cluster assignment vectors mapping observation indices to
+positive integer cluster labels (or `missing` when unassigned).
+"""
 abstract type AbstractAssignment <: AbstractVector{Union{Missing,Int}} end
 
 Base.getindex(::AbstractAssignment, ::Missing) = missing
@@ -44,6 +50,11 @@ function Base.:(==)(a::Assignment, b::Assignment)
     return @views a.cats[a.assigned] == b.cats[b.assigned]
 end
 
+"""
+    assignedat(asgn::AbstractAssignment, index::Int) -> Bool
+
+Return `true` if `index` is within bounds and currently assigned to a cluster.
+"""
 function assignedat(asgn::Assignment, index::Int)
     return checkbounds(Bool, asgn.assigned, index) && @inbounds asgn.assigned[index]
 end
@@ -61,7 +72,8 @@ Base.size(asgn::Assignment) = (length(asgn.cats),)
 Base.length(asgn::Assignment) = length(asgn.cats)
 
 function Base.getindex(asgn::Assignment, n::Int)
-    return assignedat(asgn, n) ? (@inbounds asgn.cats[n]) : missing
+    @boundscheck checkbounds(asgn, n)
+    return @inbounds asgn.assigned[n] ? asgn.cats[n] : missing
 end
 
 function Base.push!(asgn::Assignment, cat::Int)
@@ -95,6 +107,13 @@ function Base.deleteat!(asgn::Assignment, index::Int)
     return asgn
 end
 
+"""
+    IndexedAssignment{A,I} <: AbstractAssignment
+
+Two-level hierarchical cluster assignment `base[indices]` where `indices[i]` maps
+item `i` to an intermediate table/group and `base` maps that group to a top-level
+dish/cluster.
+"""
 struct IndexedAssignment{A<:AbstractAssignment,I<:AbstractAssignment} <: AbstractAssignment
     base::A
     indices::I
@@ -140,6 +159,12 @@ end
 ###############################################################################
 # DirichletProcess and PitmanYorProcess
 
+"""
+    AbstractProcess <: AbstractMeasure
+
+Abstract supertype for nonparametric stochastic process measures such as
+[`DirichletProcess`](@ref) and [`PitmanYorProcess`](@ref).
+"""
 abstract type AbstractProcess <: AbstractMeasure end
 
 """
@@ -309,8 +334,17 @@ end
 """
     log_eppf(proc::AbstractProcess, counts)
 
-Compute the log Exchangeable Partition Probability Function (Ewens / Pitman-Yor
-sampling formula) for non-empty cluster sizes `counts` (positive integers).
+Compute Pitman's log Exchangeable Partition Probability Function (EPPF) for a
+labeled partition with non-empty cluster sizes `counts = (c₁, ..., c_K)`:
+
+```math
+\\log p(A_1, \\dots, A_K) = \\sum_{k=1}^{K-1} \\log(\\alpha + k d)
+    + \\sum_{j=1}^K \\log \\frac{\\Gamma(c_j - d)}{\\Gamma(1 - d)}
+    - \\log \\frac{\\Gamma(\\alpha + n)}{\\Gamma(\\alpha + 1)}
+```
+
+(note: this is the probability of a specific partition, without combinatorial
+allelic-spectrum multiplicity factors).
 """
 function log_eppf(proc::AbstractProcess, counts)
     α = float(proc.α)

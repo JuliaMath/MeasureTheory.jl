@@ -4,6 +4,21 @@ export SkewNormal
 
 @parameterized SkewNormal(μ, σ, α)
 
+@doc """
+    SkewNormal()
+    SkewNormal(α)
+    SkewNormal(μ, σ, α)
+    SkewNormal(; kwargs...)
+
+Azzalini's skew-normal distribution on `ℝ` with location `μ` (default `0`),
+scale `σ > 0` (or inverse-scale `λ = 1/σ > 0`, default `1`), and slant / shape
+`α ∈ ℝ` (default `0`, recovering `Normal(μ, σ)`), with density
+`(2 / σ) * ϕ((x - μ) / σ) * Φ(α * (x - μ) / σ)`.
+
+Keyword aliases: `location` / `mu` → `μ`, `scale` / `sigma` → `σ`, `rate` → `λ`,
+`slant` / `alpha` → `α`.
+""" SkewNormal
+
 @kwstruct SkewNormal()
 @kwstruct SkewNormal(α)
 @kwstruct SkewNormal(μ, α)
@@ -100,11 +115,6 @@ function Statistics.var(d::SkewNormal)
     return σ^2 * (one(δ2) - 2 * δ2 / π)
 end
 Statistics.std(d::SkewNormal) = sqrt(var(d))
-
-function distproxy(d::SkewNormal)
-    (μ, σ, α) = _skewnormal_params(d)
-    return Dists.SkewNormal(μ, σ, α)
-end
 
 # Pure-Julia 16-point Gauss–Legendre nodes & weights on [0, 1]
 const _OWEN_GL16_U = (
@@ -357,9 +367,9 @@ end
 MeasureBase.preferred_stdmeasure(::Type{<:SkewNormal}) = MeasureBase.StdLogistic
 
 @inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, ::SkewNormal{()}, x) =
-    MeasureBase.transport_to_std(MeasureBase.StdLogistic, Dists.Normal(0.0, 1.0), x)
+    MeasureBase.transport_to_std(MeasureBase.StdLogistic, Normal(), x)
 @inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, ::SkewNormal{()}, l) =
-    MeasureBase.transport_from_std(MeasureBase.StdLogistic, Dists.Normal(0.0, 1.0), l)
+    MeasureBase.transport_from_std(MeasureBase.StdLogistic, Normal(), l)
 
 @inline function MeasureBase.transport_to_std(
     ::Type{MeasureBase.StdLogistic},

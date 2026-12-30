@@ -5,6 +5,16 @@ export LogitNormal
 
 @parameterized LogitNormal()
 
+@doc """
+    LogitNormal()
+    LogitNormal(; μ_logit, σ_logit)
+    LogitNormal(; kwargs...)
+
+Logit-normal distribution on `(0, 1)` (`X = logistic(Z)` for
+`Z ~ Normal(μ_logit, σ_logit)`). Parameterized forms use explicit logit-space
+keywords: `μ_logit`, `σ_logit`, `λ_logit`, `σ²_logit`, `τ_logit`, `logσ_logit`.
+""" LogitNormal
+
 @kwstruct LogitNormal()
 @kwstruct LogitNormal(μ_logit)
 @kwstruct LogitNormal(σ_logit)
@@ -58,7 +68,10 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, d::LogitNormal) where {T}
     FT = T <: AbstractFloat ? T : Float64
     rng isa ConstantRNG && return MeasureBase.testvalue(FT, d)
     (μL, σL, _) = _logitnormal_params(d)
-    return convert(FT, logistic(muladd(σL, randn(rng, FT), μL)))
+    (_isfinite_real(μL) && _ispos_real(σL)) ||
+        throw(DomainError((μL, σL), "Invalid LogitNormal parameters"))
+    raw = convert(FT, logistic(muladd(FT(σL), randn(rng, FT), FT(μL))))
+    return clamp(raw, nextfloat(zero(FT)), prevfloat(one(FT)))
 end
 
 function MeasureBase.testvalue(::Type{T}, d::LogitNormal) where {T}
@@ -100,11 +113,6 @@ function MeasureBase.invcsmf(d::LogitNormal, q)
     iszero(q) && return one(T)
     isone(q) && return zero(T)
     return convert(T, logistic(muladd(-σL, Φinv(q), μL)))
-end
-
-function distproxy(d::LogitNormal)
-    (μL, σL, _) = _logitnormal_params(d)
-    return Dists.LogitNormal(μL, σL)
 end
 
 MeasureBase.preferred_stdmeasure(::Type{<:LogitNormal}) = StdNormal

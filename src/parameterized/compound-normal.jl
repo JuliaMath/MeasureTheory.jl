@@ -10,6 +10,19 @@ using FillArrays
 
 @parameterized CompoundNormal(μ, τ, σ, n)
 
+@doc """
+    CompoundNormal(μ, τ, σ, n)
+    CompoundNormal(; τ, σ, n, μ = 0)
+
+Exchangeable (equicorrelated / random-effects) `n`-dimensional multivariate
+normal distribution obtained by marginalizing `θ ~ Normal(μ, τ)` out of
+`y ~ Normal(θ, σ)^n`, i.e., `Y ~ N(μ 1_n, σ² I_n + τ² 1_n 1_nᵀ)`.
+
+Evaluates log-densities, samples, convolves, and transports to/from
+`StdNormal^n` in `O(n)` time and `O(1)` auxiliary memory via an orthogonal
+within/between sum-of-squares decomposition.
+""" CompoundNormal
+
 @kwstruct CompoundNormal(μ, τ, σ, n)
 @kwstruct CompoundNormal(τ, σ, n)
 
@@ -191,8 +204,6 @@ function Statistics.cov(d::CompoundNormal)
     end
     return M
 end
-
-distproxy(d::CompoundNormal) = Dists.MvNormal(collect(mean(d)), Symmetric(cov(d)))
 
 function convolve(d1::CompoundNormal, d2::CompoundNormal)
     Int(d1.n) == Int(d2.n) ||

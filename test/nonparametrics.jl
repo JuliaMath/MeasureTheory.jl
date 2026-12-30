@@ -321,23 +321,39 @@ end
         @test g_post.k == 2.0 + sb_stat.num_breaks
         @test g_post.λ ≈ 0.5 - sb_stat.∑logq
 
-        # StickBreakingDiscreteSuffStat -> StickBreaking & BetaPrime posteriors
+        # StickBreakingDiscreteSuffStat (shared sticks) vs StickBreakingPredictiveSuffStat (fresh sticks)
         obs_k = rand(rng, sbd^120)
         sbd_stat = suffstat(iid(sbd), obs_k)
         @test logdensityof(iid(sbd), sbd_stat) ≈ sum(k -> logdensityof(sbd, k), obs_k)
 
         bp_prior = BetaPrime(2.0, 3.0)
-        bp_post = bp_prior | sbd_stat
+        @test_throws ArgumentError (bp_prior | sbd_stat)
+
         pred1 = StickBreaking(2.5) ▷ Categorical
         @test pred1 isa StickBreakingPredictive
         test_interface(pred1)
-        # BetaPrime is conjugate to iid draws from the marginalized prior predictive
+
+        # StickBreakingPredictiveSuffStat: insert / delete / merge, O(1) logdensity, & BetaPrime conjugacy
+        pred_stat = suffstat(iid(pred1), obs_k)
+        @test pred_stat isa StickBreakingPredictiveSuffStat
+        @test n_obs(pred_stat) == length(obs_k)
+        @test delete(insert(pred_stat, 5), 5) == pred_stat
+        @test merge(suffstat(iid(pred1), obs_k[1:50]), suffstat(iid(pred1), obs_k[51:end])) == pred_stat
+        @test logdensityof(iid(pred1), obs_k) ≈ logdensityof(pred1^length(obs_k), obs_k)
+        @test logdensityof(iid(pred1), pred_stat) ≈ logdensityof(pred1^length(obs_k), obs_k)
+        @test_throws ArgumentError suffstat(iid(StickBreaking(2.0, 0.25) ▷ StickBreakingDiscrete), obs_k)
+
+        bp_post = bp_prior | pred_stat
         a1, a2 = 1.5, 4.0
         marg_p1 = iid(StickBreaking(a1) ▷ StickBreakingDiscrete)
         marg_p2 = iid(StickBreaking(a2) ▷ StickBreakingDiscrete)
         @test (logdensityof(bp_post, a1) - logdensityof(bp_post, a2)) ≈
               (logdensityof(bp_prior, a1) + logdensityof(marg_p1, obs_k)) -
               (logdensityof(bp_prior, a2) + logdensityof(marg_p2, obs_k))
+        # Verify shared-stick StickBreakingIIDPredictive differs from fresh-stick iid(StickBreakingPredictive) for n ≥ 2
+        @test logdensityof(StickBreaking(a1) ▷ (iid ∘ StickBreakingDiscrete), [1, 1]) ≈
+              log(2 / ((a1 + 1) * (a1 + 2)))
+        @test logdensityof(marg_p1, [1, 1]) ≈ -2 * log1p(a1)
 
         # Chain-rule consistency between sequential StickBreakingPredictive and StickBreakingIIDPredictive
         # across both small counts (iterative path) and >64 counts (logbeta path)

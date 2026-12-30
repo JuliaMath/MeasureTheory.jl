@@ -4,6 +4,18 @@ export VonMises
 
 @parameterized VonMises(μ, κ)
 
+@doc """
+    VonMises()
+    VonMises(κ)
+    VonMises(μ, κ)
+    VonMises(; kwargs...)
+
+Von Mises circular distribution on `[μ - π, μ + π]` with mean direction `μ ∈ ℝ`
+(default `0`) and concentration `κ ≥ 0` (default `0`, uniform on `[-π, π]`),
+with density `exp(κ cos(x - μ)) / (2π I₀(κ))`.
+Keyword aliases: `location` / `mu` → `μ`, `kappa` → `κ`.
+""" VonMises
+
 @kwstruct VonMises()
 @kwstruct VonMises(κ)
 @kwstruct VonMises(μ, κ)
@@ -109,10 +121,4 @@ function Statistics.var(d::VonMises)
     (_, κ) = _vonmises_mk(d)
     iszero(_primal_val(κ)) && return one(float(κ))
     return one(float(κ)) - _besselix_order(1, κ) / _besselix_order(0, κ)
-end
-
-function distproxy(d::VonMises)
-    (μ, κ) = _vonmises_mk(d)
-    iszero(_primal_val(κ)) && return Dists.Uniform(μ - π, μ + π)
-    return Dists.VonMises(μ, κ)
 end

@@ -5,6 +5,10 @@ using Random
 using LinearAlgebra
 # using DynamicIterators: trace, TimeLift
 using TransformVariables: transform, as𝕀
+import TransformVariables
+const TV = TransformVariables
+import Distributions
+const Dists = Distributions
 using FillArrays
 
 using MeasureTheory
@@ -17,13 +21,34 @@ using InfiniteArrays
 
 @testset "Code quality (Aqua.jl)" begin
     Aqua.test_all(MeasureTheory, ambiguities = false)
-    ext = Base.get_extension(MeasureTheory, :MeasureTheoryForwardDiffExt)
+    ext_fd = Base.get_extension(MeasureTheory, :MeasureTheoryForwardDiffExt)
     ext_inf = Base.get_extension(MeasureTheory, :MeasureTheoryInfiniteArraysExt)
-    @test ext isa Module
+    ext_tv = Base.get_extension(MeasureTheory, :MeasureTheoryTransformVariablesExt)
+    ext_d = Base.get_extension(MeasureTheory, :MeasureTheoryDistributionsExt)
+    ext_dtv = Base.get_extension(MeasureTheory, :MeasureTheoryDistributionsTransformVariablesExt)
+    ext_dinf = Base.get_extension(MeasureTheory, :MeasureTheoryDistributionsInfiniteArraysExt)
+    @test ext_fd isa Module
     @test ext_inf isa Module
-    @test !isdefined(MeasureTheory, :ForwardDiff)
-    @test !isdefined(MeasureTheory, :InfiniteArrays)
-    Aqua.test_ambiguities([MeasureTheory, ext, ext_inf])
+    @test ext_tv isa Module
+    @test ext_d isa Module
+    @test ext_dtv isa Module
+    @test ext_dinf isa Module
+    for sym in (:ForwardDiff, :InfiniteArrays, :TransformVariables, :Distributions, :TV, :Dists, :MLStyle, :PositiveFactorizations)
+        @test !isdefined(MeasureTheory, sym)
+    end
+    Aqua.test_ambiguities(MeasureTheory)
+    @test isempty(
+        Test.detect_ambiguities(
+            MeasureTheory,
+            ext_fd,
+            ext_inf,
+            ext_tv,
+            ext_d,
+            ext_dtv,
+            ext_dinf;
+            recursive = true,
+        ),
+    )
 end
 
 # @testset "Code linting (JET.jl)" begin
@@ -318,7 +343,7 @@ end
         @test sample1 == sample2
         @test invsmf(Poisson(3), 0.5) == 3
         @test invsmf(Poisson(), 0.5) == 1
-        @test smf(Poisson(3), 3) ≈ MeasureTheory.Dists.cdf(MeasureTheory.Dists.Poisson(3), 3)
+        @test smf(Poisson(3), 3) ≈ Dists.cdf(Dists.Poisson(3), 3)
         @test smf(Poisson(logλ = log(3.0)), 2) ≈ smf(Poisson(3.0), 2)
         @test TV.inverse_eltype(MeasureTheory.asConst(10), Int) === Union{}
     end
@@ -360,7 +385,7 @@ end
         @test d == BetaPrime(alpha = 2.0, beta = 3.0)
         @test d == BetaPrime(alpha = 2.0, betaPrime = 3.0)
         y = rand(d)
-        @test logdensityof(d, y) ≈ logdensityof(MeasureTheory.Dists.BetaPrime(2.0, 3.0), y)
+        @test logdensityof(d, y) ≈ logdensityof(Dists.BetaPrime(2.0, 3.0), y)
     end
 
     @testset "Gamma" begin
@@ -372,8 +397,8 @@ end
         y = rand(Gamma(k, σ))
 
         @test logdensityof(Gamma(), y) ≈ logdensityof(Exponential(), y)
-        @test logdensityof(Gamma(k), y) ≈ logdensityof(MeasureTheory.Dists.Gamma(k, 1.0), y)
-        @test logdensityof(Gamma(k, σ), y) ≈ logdensityof(MeasureTheory.Dists.Gamma(k, σ), y)
+        @test logdensityof(Gamma(k), y) ≈ logdensityof(Dists.Gamma(k, 1.0), y)
+        @test logdensityof(Gamma(k, σ), y) ≈ logdensityof(Dists.Gamma(k, σ), y)
         @test logdensityof(Gamma(k, σ), y) ≈ logdensityof(Gamma(; k, λ), y)
         @test logdensityof(Gamma(k, σ), y) ≈ logdensityof(Gamma(; μ, ϕ), y)
 
@@ -395,7 +420,7 @@ end
     @testset "SnedecorF" begin
         d = SnedecorF(3.0, 5.0)
         y = rand(d)
-        @test logdensityof(d, y) ≈ logdensityof(MeasureTheory.Dists.FDist(3.0, 5.0), y)
+        @test logdensityof(d, y) ≈ logdensityof(Dists.FDist(3.0, 5.0), y)
     end
 
     @testset "NormalInvChiSq" begin
@@ -1024,19 +1049,24 @@ end
         MeasureTheory.FillArrays,
         MeasureTheory.MappedArrays,
         MeasureTheory.ConstantRNGs,
-        MeasureTheory.PositiveFactorizations,
         MeasureTheory.Pretty,
         MeasureTheory.StatsFuns,
         MeasureTheory.StaticArraysCore,
-        MeasureTheory.MLStyle,
         ForwardDiff,
     ]
     shadowed = Tuple{Symbol,Symbol,Symbol}[]
-    ext_fd = Base.get_extension(MeasureTheory, :MeasureTheoryForwardDiffExt)
-    ext_inf = Base.get_extension(MeasureTheory, :MeasureTheoryInfiniteArraysExt)
     pkg_modules = Module[MeasureTheory]
-    ext_fd isa Module && push!(pkg_modules, ext_fd)
-    ext_inf isa Module && push!(pkg_modules, ext_inf)
+    for ext_name in (
+        :MeasureTheoryForwardDiffExt,
+        :MeasureTheoryInfiniteArraysExt,
+        :MeasureTheoryTransformVariablesExt,
+        :MeasureTheoryDistributionsExt,
+        :MeasureTheoryDistributionsTransformVariablesExt,
+        :MeasureTheoryDistributionsInfiniteArraysExt,
+    )
+        ext_m = Base.get_extension(MeasureTheory, ext_name)
+        ext_m isa Module && push!(pkg_modules, ext_m)
+    end
     for pkg_m in pkg_modules, m in checked_modules, s in names(pkg_m; all = true)
         s in (nameof(pkg_m), :eval, :include) && continue
         startswith(String(s), "#") && continue
@@ -1095,8 +1125,8 @@ end
     x_mv = [1.0, 0.5]
     d_Λ = MvNormal(Λ = cholesky(Λ_mat))
     d_μΛ = MvNormal(μ = μ_vec, Λ = cholesky(Λ_mat))
-    @test logdensityof(d_Λ, x_mv) ≈ logdensityof(MeasureTheory.Dists.MvNormal(Σ_mat), x_mv)
-    @test logdensityof(d_μΛ, x_mv) ≈ logdensityof(MeasureTheory.Dists.MvNormal(μ_vec, Σ_mat), x_mv)
+    @test logdensityof(d_Λ, x_mv) ≈ logdensityof(Dists.MvNormal(Σ_mat), x_mv)
+    @test logdensityof(d_μΛ, x_mv) ≈ logdensityof(Dists.MvNormal(μ_vec, Σ_mat), x_mv)
     @test cov(d_Λ) ≈ Σ_mat
 
     # 2. Sorted tie multiplicities, testvalue in Ordered domain, and Ordered edge cases
@@ -1233,7 +1263,7 @@ end
     @test_throws DimensionMismatch basemeasure(AffinePushfwd((σ = ones(3, 2),), Normal()^3))
 
     # Negative-integer discrete support under negative-scale AffinePushfwd (both NoSMFInverse and full invsmf)
-    d_neg_int = AffinePushfwd((μ = 0.5, σ = -0.25), asmeasure(MeasureTheory.Dists.DiscreteUniform(-3, 2)))
+    d_neg_int = AffinePushfwd((μ = 0.5, σ = -0.25), asmeasure(Dists.DiscreteUniform(-3, 2)))
     @test smf(d_neg_int, -0.5) == 0.0
     @test smf(d_neg_int, 1.25) == 1.0
     @test issorted(smf.(Ref(d_neg_int), -0.5:0.25:1.5))
@@ -1249,13 +1279,13 @@ end
     @test cov(d_af_chol_σ) ≈ Σ_c
     @test length(rand(d_af_chol_σ)) == 2
     @test logdensityof(d_af_chol_σ, [0.8, -0.2]) ≈
-          logdensityof(MeasureTheory.Dists.MvNormal([0.5, -0.5], Σ_c), [0.8, -0.2])
+          logdensityof(Dists.MvNormal([0.5, -0.5], Σ_c), [0.8, -0.2])
 
     Λ_c = [5.0 2.0; 2.0 1.0]
     d_af_chol_λ = AffinePushfwd((λ = cholesky(Symmetric(Λ_c)),), Normal()^2)
     @test cov(d_af_chol_λ) ≈ inv(Λ_c)
     @test logdensityof(d_af_chol_λ, [0.8, -0.2]) ≈
-          logdensityof(MeasureTheory.Dists.MvNormal(inv(Λ_c)), [0.8, -0.2])
+          logdensityof(Dists.MvNormal(inv(Λ_c)), [0.8, -0.2])
 
     A_lu = lu([2.0 0.5; -0.3 1.5])
     d_af_lu_σ = AffinePushfwd((σ = A_lu,), Normal()^2)
@@ -1980,7 +2010,7 @@ end
     @test insupportof(nested_nt_prod, v_nested)
     @test TV.inverse(t_nested, v_nested) ≈ [0.1, 0.3, -0.5]
 
-    wrapped_norm = MeasureBase.asmeasure(MeasureTheory.Dists.Normal(0.0, 1.0))
+    wrapped_norm = MeasureBase.asmeasure(Dists.Normal(0.0, 1.0))
     @test wrapped_norm isa MeasureBase.AsMeasure
     @test as(wrapped_norm) === TV.asℝ
     t_wp = as(wrapped_norm^4)
@@ -2216,7 +2246,7 @@ end
         @test insupportof(d_cat, float(k))
         @test logdensityof(d_cat, k) ≈ log(probs[k])
         @test logdensityof(d_cat_lp, k) ≈ log(probs[k])
-        @test logdensityof(d_cat, k) ≈ MeasureTheory.Dists.logpdf(distproxy(d_cat), k)
+        @test logdensityof(d_cat, k) ≈ Dists.logpdf(distproxy(d_cat), k)
     end
     for bad in (0, 4, -2, 1.5, NaN, Inf, -Inf, true, false, nothing, "a")
         @test !insupportof(d_cat, bad)
@@ -2273,9 +2303,9 @@ end
     @test TV.dimension(tp_cat_lp) == 3
     @test_throws MethodError as(d_cat)
 
-    # ForwardDiff.Dual probabilities & logits (no Float64 cast or tight sum-to-1 rejection!)
+    # ForwardDiff.Dual probabilities & logits (auto-normalized without Float64 cast or tight sum-to-1 rejection!)
     g_cat_p = ForwardDiff.gradient(p -> logdensityof(Categorical(p), 2), probs)
-    @test g_cat_p ≈ [0.0, inv(probs[2]), 0.0]
+    @test g_cat_p ≈ [0.0, inv(probs[2]), 0.0] .- inv(sum(probs))
     logits0 = [-0.5, 1.1, 0.2]
     g_cat_lp = ForwardDiff.gradient(l -> logdensityof(Categorical(logp = l), 2), logits0)
     w_soft = exp.(logits0) ./ sum(exp.(logits0))
@@ -2876,8 +2906,8 @@ end
     x_simp = [0.25, 0.35, 0.40]
     @test logdensityof(dir_mn, x_simp) ≈ logdensityof(dir_a, x_simp)
     @test mean(dir_mn) ≈ [0.2, 0.3, 0.5]
-    @test var(dir_mn) ≈ var(MeasureTheory.Dists.Dirichlet([3.0, 4.5, 7.5]))
-    @test cov(dir_mn) ≈ cov(MeasureTheory.Dists.Dirichlet([3.0, 4.5, 7.5]))
+    @test var(dir_mn) ≈ var(Dists.Dirichlet([3.0, 4.5, 7.5]))
+    @test cov(dir_mn) ≈ cov(Dists.Dirichlet([3.0, 4.5, 7.5]))
     test_transport(dir_mn, Normal()^2)
     @test transform(asparams(dir_mn), [0.1, -0.2, 0.3]) isa NamedTuple{(:μ, :ν)}
 
@@ -3003,8 +3033,6 @@ end
 end
 
 @testset "Batch B: Continuous univariate distributions" begin
-    Dists = MeasureTheory.Dists
-
     # Principle-of-least-surprise keyword-only 2-arg guard on LogNormal & LogitNormal
     @test_throws MethodError LogNormal(0.0, 1.0)
     @test_throws MethodError LogitNormal(0.0, 1.0)
@@ -3170,8 +3198,6 @@ end
 end
 
 @testset "Batch C: Discrete univariate distributions" begin
-    Dists = MeasureTheory.Dists
-
     # 1. Geometric: matches NegativeBinomial(1, p), supports (μ,) and (logμ,), and omits ambiguous λ
     @test_throws MethodError Geometric(λ = 2.0)
     for k in 0:8
@@ -3302,9 +3328,6 @@ end
 end
 
 @testset "Batch D: Multivariate and matrix-variate distributions" begin
-    Dists = MeasureTheory.Dists
-    TV = MeasureTheory.TV
-
     # 1. MvStudentT: parity with Distributions.MvTDist (spherical, NOT independent StudentT^k!),
     # all 9 parameterizations, batching, moments, subspace embeddings, and Rosenblatt transport
     μ2 = [0.6, -1.1]
@@ -3463,59 +3486,155 @@ end
     @test rand(DirichletMultinomial(0, Float64[])) == Int[]
     X3_spd = cat(X_spd, S2; dims = 3)
     @test logdensities(w_a, X3_spd) ≈ [logdensityof(w_a, X_spd), logdensityof(w_a, S2)]
-
-    # 5. Additional coverage for zero-mean / dense-matrix parameterizations, distproxy, as, asparams, and batched helpers
-    d_mvt0_ref = Dists.MvTDist(4.5, zeros(2), Σ2_mat)
-    Λ2_mat = Matrix(Symmetric(inv(Σ2_mat)))
-    for mvt0 in (
-        MvStudentT(ν = 4.5, σ = L2),
-        MvStudentT(ν = 4.5, λ = U2_prec),
-        MvStudentT(4.5, Σ2_chol),
-        MvStudentT(ν = 4.5, Σ = Σ2_mat),
-        MvStudentT(ν = 4.5, Λ = Λ2_chol),
-        MvStudentT(ν = 4.5, Λ = Λ2_mat),
-    )
-        @test logdensityof(mvt0, y2) ≈ Dists.logpdf(d_mvt0_ref, y2) atol = 1e-11
-        @test mean(mvt0) ≈ zeros(2)
-    end
-    @test logdensityof(MvStudentT(ν = 4.5, μ = μ2, Λ = Λ2_mat), y2) ≈ Dists.logpdf(d_mvt_ref, y2) atol = 1e-11
-    mvt_main = MvStudentT(4.5, μ2, L2)
-    @test std(mvt_main) ≈ sqrt.(var(mvt_main))
-    @test MeasureTheory.distproxy(mvt_main) isa Dists.GenericMvTDist
-    @test MeasureTheory.distproxy(dm1) isa Dists.DirichletMultinomial
-    @test MeasureTheory.distproxy(w_a) isa Dists.Wishart
-    @test MeasureTheory.distproxy(iw_a) isa Dists.InverseWishart
-    @test TV.dimension(as(mvt_main)) == 2
-    @test MeasureBase.batched_logdensity_def(mvt_main, Y2_batch) ≈
-          [MeasureBase.logdensity_def(mvt_main, Y2_batch[:, j]) for j in 1:3]
-    @test size(MeasureBase.batched_rand_impl(MeasureBase.GenContext(Xoshiro(1)), mvt_main, (3, 2))) == (2, 3, 2)
-    @test size(MeasureBase.batched_rand_impl(MeasureBase.GenContext(MeasureTheory.ConstantRNG()), mvt_main, (3,))) == (2, 3)
-    @test size(MeasureBase.batched_rand_impl(MeasureBase.GenContext(Xoshiro(2)), dm1, (3, 2))) == (3, 3, 2)
-    @test size(MeasureBase.batched_rand_impl(MeasureBase.GenContext(MeasureTheory.ConstantRNG()), dm1, (3,))) == (3, 3)
-    @test rand(MeasureTheory.ConstantRNG(), Float64, w_a) == testvalue(w_a)
-    @test rand(MeasureTheory.ConstantRNG(), Float64, iw_a) == testvalue(iw_a)
-    l_1d = MeasureBase.batched_transport_to_std(MeasureBase.StdLogistic, mvt_main, y2)
-    @test MeasureBase.batched_transport_from_std(MeasureBase.StdLogistic, mvt_main, l_1d) ≈ y2
-    std_t2 = parent(MeasureBase.proxy(mvt_main))
-    @test std_t2 == MeasureTheory._StdMvStudentT(4.5, 2) && isequal(std_t2, MeasureTheory._StdMvStudentT(4.5, 2))
-    @test hash(std_t2) == hash(MeasureTheory._StdMvStudentT(4.5, 2))
-    @test MeasureBase.Adapt.adapt(identity, std_t2) == std_t2
-    @test MeasureBase.getdof(std_t2) == 2 && MeasureBase.fast_dof(std_t2) == 2
-    @test mean(std_t2) == zeros(2) && std(std_t2) ≈ sqrt.(var(std_t2)) && cov(std_t2) ≈ (4.5 / 2.5) .* Matrix(1.0I, 2, 2)
-    @test all(isinf, var(MeasureTheory._StdMvStudentT(1.5, 2))) && all(isinf, cov(MeasureTheory._StdMvStudentT(1.5, 2)))
-    @test all(isnan, mean(MeasureTheory._StdMvStudentT(0.8, 2))) && all(isnan, var(MeasureTheory._StdMvStudentT(0.8, 2))) && all(isnan, cov(MeasureTheory._StdMvStudentT(0.8, 2)))
-    @test all(isnan, mean(InverseWishart(2.5, S2))) && all(isnan, var(InverseWishart(2.5, S2)))
-    @test all(isinf, var(InverseWishart(4.5, S2)))
-    @test TV.dimension(asparams(mvt_main)) == 7
-    @test TV.dimension(asparams(MvStudentT(ν = 4.5, μ = μ2, λ = U2_prec))) == 7
-    @test TV.dimension(asparams(dm1, (n = 8,))) == 3
-    @test TV.dimension(asparams(dm2, (n = 8,))) == 3
-    @test TV.dimension(asparams(Wishart(ν = 5.5, σ = LS2))) == 5
-    @test TV.dimension(asparams(Wishart(ν = 5.5, λ = U_invS2))) == 5
-    @test TV.dimension(asparams(iw_a)) == 4
-    @test TV.dimension(asparams(InverseWishart(ν = 6.5, σ = LS2))) == 5
-    @test asparams(Wishart, :ν) == TV.asℝ₊ && asparams(InverseWishart, :ν) == TV.asℝ₊
 end
 
 include("supposition.jl")
 include("nonparametrics.jl")
+
+@testset "v0.20 extension decoupling and review regression suite" begin
+    # 1. Standalone subprocess verification: core MeasureTheory loads zero weakdeps
+    pkg_root = pkgdir(MeasureTheory)
+    bare_script = """
+    using MeasureTheory, LinearAlgebra, Random
+    loaded = Set(Symbol(k.name) for k in keys(Base.loaded_modules))
+    for forbidden in (:Distributions, :TransformVariables, :ForwardDiff, :InfiniteArrays, :MLStyle, :PositiveFactorizations)
+        @assert !(forbidden in loaded) "Unexpected loaded package: \$forbidden"
+    end
+    rng = Xoshiro(123)
+    for d in (
+        Normal(1.0, 2.0),
+        Gamma(2.5, 1.3),
+        InverseGamma(3.0, 2.0),
+        Beta(2.2, 3.4),
+        BetaPrime(2.0, 3.0),
+        StudentT(4.0, 1.0, 2.0),
+        Dirichlet([1.5, 2.5, 3.0]),
+        LKJCholesky(3, 2.0),
+        Wishart(5.0, Matrix(1.0I, 2, 2)),
+        InverseWishart(5.0, Matrix(1.0I, 2, 2)),
+        MvStudentT(4.5, zeros(2)),
+        Sorted(Normal(), 4),
+        OrderStatistic(Normal(), 5, 2),
+        Poisson(4.5),
+        Binomial(20, 0.3),
+        NegativeBinomial(4.0, 0.35),
+        Hypergeometric(8, 12, 7),
+    )
+        x = rand(rng, d)
+        @assert insupportof(d, x)
+        @assert isfinite(logdensityof(d, x))
+    end
+    f_tr = MeasureBase.transport_to(Gamma(2.5, 1.3), Normal())
+    @assert isfinite(f_tr(0.4))
+    """
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(pkg_root) -e $(bare_script)`
+    @test success(cmd)
+
+    # 2. Categorical(p) auto-normalization across scalar, batch, and CategoricalSuffStat
+    c_unnorm = Categorical([2.0, 3.0])
+    @test logdensityof(c_unnorm, 1) ≈ log(0.4)
+    @test logdensityof(c_unnorm, 2) ≈ log(0.6)
+    @test logdensities(c_unnorm, [1, 2, 0]) ≈ [log(0.4), log(0.6), -Inf]
+    s_unnorm = suffstat(iid(c_unnorm), [1, 2, 2])
+    @test logdensityof(iid(c_unnorm), [1, 2, 2]) ≈ log(0.4) + 2 * log(0.6)
+    @test logdensityof(iid(c_unnorm), s_unnorm) ≈ log(0.4) + 2 * log(0.6)
+    @test !insupportof(Categorical([-1.0, 2.0]), 2)
+    @test logdensityof(Categorical([-1.0, 2.0]), 2) == -Inf
+
+    # 3. Pareto & 3-arg Frechet `as` transforms
+    for d_tr in (Pareto(2.5, 1.5), Frechet(3.0, -1.2, 0.8))
+        tr = as(d_tr)
+        y_tr = TV.transform(tr, 0.3)
+        @test insupportof(d_tr, y_tr)
+        @test TV.inverse(tr, y_tr) ≈ 0.3
+    end
+
+    # 4. Joint parameter + variate AD (no nested same-tag Dual NaN or MethodError)
+    H_gn = ForwardDiff.hessian(v -> logdensityof(GeneralizedNormal(0.0, 1.0, v[1]), v[2]), [2.0, 0.0])
+    @test all(isfinite, H_gn)
+    g_smf = ForwardDiff.gradient(v -> smf(Normal(v[1], 1.5), v[2]), [0.5, 1.2])
+    @test all(isfinite, g_smf)
+
+    # 5. Zero-partial Dual(0.0, 0.0) in mixture weights & nonneg rate scaling
+    d_zi_dual = ForwardDiff.derivative(θ -> logdensityof(zero_inflate(Normal(0.0, 1.0), θ * 0.0), 1.5), 1.0)
+    @test iszero(d_zi_dual)
+    d_exp_dual = ForwardDiff.derivative(θ -> logdensityof(Exponential(logλ = θ * 0.0), 0.0), 1.0)
+    @test iszero(d_exp_dual)
+
+    # 6. Deep-tail censoring preserves finite logcsmf/logsmf without 1 - smf == 0 underflow
+    c_deep = censor(Normal(0.0, 1.0), -20.0, 20.0)
+    @test isfinite(logdensityof(c_deep, 20.0))
+    @test logdensityof(c_deep, 20.0) ≈ MeasureBase.logcsmf(Normal(0.0, 1.0), 20.0)
+    @test logdensityof(c_deep, -20.0) ≈ MeasureBase.logsmf(Normal(0.0, 1.0), -20.0)
+
+    # 7. Bernoulli NaN smf/invsmf, non-unit-norm LKJCholesky rejection, discrete Sorted testvalue
+    @test isnan(smf(Bernoulli(0.3), NaN))
+    @test isnan(invsmf(Bernoulli(0.3), NaN))
+    bad_U = Cholesky([1.0 0.5; 0.0 2.0], 'U', 0)
+    @test !insupportof(LKJCholesky(2, 1.5), bad_U)
+    @test logdensityof(LKJCholesky(2, 1.5), bad_U) == -Inf
+    for s_disc in (Sorted(Poisson(3.0), 4), Sorted(Dirac(2.0), 3))
+        tv_disc = testvalue(s_disc)
+        @test insupportof(s_disc, tv_disc)
+        @test isfinite(logdensityof(s_disc, tv_disc))
+    end
+
+    # 8. Nonparametrics & SuffStat regressions
+    d_dual = ForwardDiff.derivative(t -> insert(NormalSuffStat(), t).x̄, 2.5)
+    @test d_dual ≈ 1.0
+    s_two = insert(insert(NormalSuffStat(), 1.0), 3.0)
+    d_del = ForwardDiff.derivative(t -> delete(insert(s_two, t), 1.0).x̄, 5.0)
+    @test d_del ≈ 0.5
+
+    cv_reg = CountVector([2, 0, 3])
+    @test cv_reg[[1, 5]] == [2, 0]
+    @test isconsistent(cv_reg) && num_nonzeros(cv_reg) == 2
+    ensure_samples!(cv_reg, 6)
+    @test isconsistent(cv_reg) && num_nonzeros(cv_reg) == 2
+
+    rng32 = Xoshiro(99)
+    s_sb32 = rand(rng32, Float32, iid(StickBreaking(1.5)))
+    @test s_sb32[2] isa StickSequence{Float32}
+    s_dp32 = rand(rng32, Float32, iid(DirichletProcess(1.5, Normal())))
+    @test s_dp32[2] isa AtomicMeasure{Float32}
+
+    sb_long = StickBreaking(1.5)
+    seq_long = rand(Xoshiro(7), sb_long)
+    w55 = seq_long[1:55]
+    @test insupportof(sb_long, w55)
+    @test isfinite(logdensityof(sb_long, w55))
+
+    pred_big = StickBreaking(1e17) ▷ StickBreakingDiscrete
+    @test logdensityof(pred_big, 100_000_002) < logdensityof(pred_big, 2)
+    @test isapprox(logdensityof(pred_big, 100_000_002) - logdensityof(pred_big, 2), -1e-9; rtol = 1e-5)
+    @test rand(Xoshiro(5), StickBreaking(1e22) ▷ StickBreakingDiscrete) ≥ 1
+
+    sbd_smf = Categorical(rand(Xoshiro(19), StickBreaking(3.0)))
+    test_smf(sbd_smf)
+    k_top = invsmf(sbd_smf, 1.0)
+    _ = smf(sbd_smf, k_top + 50)
+    @test invsmf(sbd_smf, 1.0) == k_top
+
+    asgn_b = Assignment(3)
+    @test_throws BoundsError asgn_b[0]
+    @test_throws BoundsError asgn_b[4]
+
+    # Out-of-support IID safety (no exceptions on logdensityof or unsafe_logdensityof)
+    for (m_iid, bad_vec) in (
+        (iid(Beta(α = 2.0)), [-0.5, 0.5]),
+        (iid(Normal()), [Inf, 1.0]),
+        (iid(Categorical([0.3, 0.7])), [0, 1]),
+        (iid(sbd_smf), [0, 1]),
+        (iid(StickBreaking(2.0) ▷ Categorical), [0, 1]),
+    )
+        @test !insupportof(m_iid, bad_vec)
+        @test logdensityof(m_iid, bad_vec) == -Inf
+        @test MeasureBase.unsafe_logdensityof(m_iid, bad_vec) isa Real
+    end
+
+    # Widened Dirichlet & BetaPrime conjugate conditioning
+    cs_w = suffstat(iid(Categorical(3)), [1, 2, 1])
+    @test (Dirichlet(3, 1.0) | cs_w).α == [3.0, 2.0, 1.0]
+    ps_w = suffstat(iid(StickBreaking(2.0) ▷ StickBreakingDiscrete), [1, 3])
+    @test (BetaPrime(μ = 2.0, ν = 3.0) | ps_w) == BetaPrime(8.0, 6.0)
+end

@@ -5,6 +5,23 @@ export MvNormal
 
 @parameterized MvNormal(μ, σ)
 
+@doc """
+    MvNormal(μ, σ)
+    MvNormal(; kwargs...)
+
+Multivariate normal distribution constructed via [`AffinePushfwd`](@ref) over
+standard normal marginals, supporting:
+
+- `(μ,)`: unit covariance centered at vector `μ`
+- `(σ,)`, `(μ, σ)`: scale factor `σ` (e.g. lower Cholesky factor satisfying
+  `σ * σ' = Σ`, general square matrix, or tall `m × k` matrix for an affine
+  subspace embedding relative to `SubspaceLebesgue`)
+- `(λ,)`, `(μ, λ)`: precision factor `λ` (e.g. upper Cholesky precision factor
+  satisfying `λ' * λ = Λ = Σ⁻¹`)
+- `(Σ,)`, `(μ, Σ)`: covariance `Cholesky` factorization `Σ`
+- `(Λ,)`, `(μ, Λ)`: precision `Cholesky` factorization `Λ`
+""" MvNormal
+
 # MvNormal(;kwargs...) = MvNormal(kwargs)
 
 @kwstruct MvNormal(μ)
@@ -19,19 +36,6 @@ export MvNormal
 @kwstruct MvNormal(Λ)
 @kwstruct MvNormal(μ, Σ)
 @kwstruct MvNormal(μ, Λ)
-
-for N in setdiff(AFFINEPARS, [(:μ,)])
-    @eval begin
-        function as(d::MvNormal{$N})
-            p = proxy(d)
-            if rank(getfield(p, :f)) == only(supportdim(d))
-                return as(Array, supportdim(d))
-            else
-                @error "Not yet implemented"
-            end
-        end
-    end
-end
 
 MeasureBase.mspace_ndims(::Type{<:MvNormal}) = 1
 MeasureBase.mspace_flatsize(d::MvNormal) = size(proxy(d))
@@ -205,27 +209,15 @@ function MeasureBase.batched_transport_from_std(
     return _mv_from_columns(Yc, Z_norm)
 end
 
-@inline function _chol_L(C::Cholesky)
-    Cfactors = getfield(C, :factors)
-    Cuplo = getfield(C, :uplo)
-    LowerTriangular(Cuplo === 'L' ? Cfactors : copy(Cfactors'))
-end
-
-@inline function _chol_U(C::Cholesky)
-    Cfactors = getfield(C, :factors)
-    Cuplo = getfield(C, :uplo)
-    UpperTriangular(Cuplo === 'U' ? Cfactors : copy(Cfactors'))
-end
-
 @inline function MeasureBase.proxy(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky}
-    affine((σ = _chol_L(d.Σ),), Normal()^supportdim(d))
+    affine((σ = getL(d.Σ),), Normal()^supportdim(d))
 end
 @inline function MeasureBase.proxy(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky}
-    affine((λ = _chol_U(d.Λ),), Normal()^supportdim(d))
+    affine((λ = getU(d.Λ),), Normal()^supportdim(d))
 end
 @inline function MeasureBase.proxy(d::MvNormal{(:μ, :Σ),Tuple{T,C}}) where {T,C<:Cholesky}
-    affine((μ = d.μ, σ = _chol_L(d.Σ)), Normal()^supportdim(d))
+    affine((μ = d.μ, σ = getL(d.Σ)), Normal()^supportdim(d))
 end
 @inline function MeasureBase.proxy(d::MvNormal{(:μ, :Λ),Tuple{T,C}}) where {T,C<:Cholesky}
-    affine((μ = d.μ, λ = _chol_U(d.Λ)), Normal()^supportdim(d))
+    affine((μ = d.μ, λ = getU(d.Λ)), Normal()^supportdim(d))
 end
