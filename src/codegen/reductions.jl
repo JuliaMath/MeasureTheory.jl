@@ -275,15 +275,15 @@ function execute_tabulate(doms::Tuple, fn)
     return out
 end
 
-function execute_scatter_welford(domain, num_groups::Integer, group_fn, val_fn)
-    G = Int(num_groups)
-    ns = zeros(Int, G)
-    means = zeros(Float64, G)
-    m2s = zeros(Float64, G)
-    for idx in domain
-        g = Int(group_fn(idx))
-        1 <= g <= G || throw(BoundsError(1:G, g))
-        x = Float64(val_fn(idx))
+# Per-group `(counts, means, M2s)`.
+scatter_welford_empty(num_groups::Integer) =
+    (zeros(Int, num_groups), zeros(Float64, num_groups), zeros(Float64, num_groups))
+
+@inline function scatter_welford_step!((ns, means, m2s), group, val)
+    g = Int(group)
+    checkbounds(ns, g)
+    x = Float64(val)
+    @inbounds begin
         n1 = ns[g] + 1
         ns[g] = n1
         μ = means[g]
@@ -292,7 +292,15 @@ function execute_scatter_welford(domain, num_groups::Integer, group_fn, val_fn)
         means[g] = μ1
         m2s[g] += δ * (x - μ1)
     end
-    return (ns, means, m2s)
+    return nothing
+end
+
+function execute_scatter_welford(domain, num_groups::Integer, group_fn, val_fn)
+    acc = scatter_welford_empty(num_groups)
+    for idx in domain
+        scatter_welford_step!(acc, group_fn(idx), val_fn(idx))
+    end
+    return acc
 end
 
 # Forward declarations of BLAS contraction & L2 Householder QR runtime kernels
@@ -354,10 +362,14 @@ function eval_scalar(
     return _eval_core(t, full_env)
 end
 
+function _lookup(env::Dict{Variable,Any}, v::Variable)
+    haskey(env, v) || throw(ArgumentError("Unbound symbolic variable `$v`"))
+    return env[v]
+end
+
 function _eval_core(t, env::Dict{Variable,Any})
     if t isa Variable
-        haskey(env, t) || throw(ArgumentError("Unbound symbolic variable `$t`"))
-        return env[t]
+        return _lookup(env, t)
     elseif t isa Lambda
         return SymbolicCallable(t, copy(env))
     elseif t isa OpaqueMap
