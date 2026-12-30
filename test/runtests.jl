@@ -152,6 +152,59 @@ test_measures = Any[
     OrderStatistic(Normal(1.0, 2.0), 7, 3)
     OrderStatistic(Binomial(6, 0.4), 5, 2)
     OrderStatistic(censor(Normal(), -0.5, 1.0), 4, 1)
+    Logistic()
+    Logistic(1.0, 2.0)
+    Logistic(μ = -0.5, λ = 1.5)
+    HalfLogistic(2.0)
+    LogNormal()
+    LogNormal(μ = 3.0, ϕ = 0.25)
+    LogNormal(μ_log = 0.5, σ_log = 1.2)
+    LogNormal(μ_log = 0.5, λ_log = 0.8)
+    LogNormal(μ_log = 0.5, τ_log = 0.64)
+    LogitNormal()
+    LogitNormal(μ_logit = 0.4, σ_logit = 0.9)
+    LogitNormal(μ_logit = -0.3, τ_logit = 1.5)
+    Weibull()
+    Weibull(2.5)
+    Weibull(2.5, 1.8)
+    Weibull(k = 2.5, λ = 0.7)
+    ChiSq(4.0)
+    InvChiSq(5.0)
+    Chi(4.0)
+    InverseGaussian()
+    InverseGaussian(2.0)
+    InverseGaussian(2.0, 3.0)
+    InverseGaussian(μ = 2.0, ϕ = 0.4)
+    Pareto()
+    Pareto(2.5)
+    Pareto(2.5, 1.5)
+    Lomax()
+    Lomax(2.5, 1.8)
+    Lomax(k = 2.5, λ = 0.6)
+    SkewNormal()
+    SkewNormal(2.0)
+    SkewNormal(1.0, 1.5, -2.0)
+    SkewNormal(μ = 1.0, λ = 0.8, α = 1.5)
+    Kumaraswamy(2.0, 3.5)
+    LogLogistic()
+    LogLogistic(3.0, 1.5)
+    LogLogistic(k = 3.0, λ = 0.8)
+    Rayleigh()
+    Rayleigh(2.0)
+    Rayleigh(λ = 0.5)
+    Frechet()
+    Frechet(3.5, 1.8)
+    Frechet(3.5, 1.0, 1.8)
+    VonMises()
+    VonMises(2.0)
+    VonMises(0.5, 3.0)
+    Arcsine()
+    Arcsine(-1.0, 3.0)
+    TriangularDist(-1.0, 3.0)
+    TriangularDist(-1.0, 3.0, 0.5)
+    GeneralizedNormal(1.5)
+    GeneralizedNormal(1.0, 2.0, 2.5)
+    HalfGeneralizedNormal(2.5, 1.5)
     ScaleFree()
     ScaledInvChiSq(2, 3)
     NormalInvChiSq(0, 100, 1, 1)
@@ -877,6 +930,17 @@ smf_measures =
         [InverseGamma(), InverseGamma(2.5), InverseGamma(2.5, 1.8), InverseGamma(k = 2.5, λ = 0.8), InverseGamma(μ = 2.0, ϕ = 0.5)]
         [ScaledInvChiSq(5.0, 1.5), SnedecorF(4.0, 6.0), HalfLaplace(1.5)]
         [OrderStatistic(Normal(0.5, 1.5), 5, 2), OrderStatistic(Uniform(-1.0, 2.0), 6, 6), OrderStatistic(Categorical([0.2, 0.5, 0.3]), 5, 3)]
+        [Logistic(), Logistic(1.0, 2.0), Logistic(μ = -0.5, λ = 1.5), HalfLogistic(1.5)]
+        [LogNormal(), LogNormal(μ = 3.0, ϕ = 0.25), LogNormal(μ_log = 0.4, σ_log = 0.8)]
+        [LogitNormal(), LogitNormal(μ_logit = 0.3, σ_logit = 0.7)]
+        [Weibull(), Weibull(2.5), Weibull(2.5, 1.5), Weibull(k = 2.5, λ = 0.8)]
+        [ChiSq(4.5), InvChiSq(5.0), Chi(3.5)]
+        [InverseGaussian(), InverseGaussian(2.0, 3.5), InverseGaussian(μ = 2.0, ϕ = 0.3)]
+        [Pareto(), Pareto(2.5, 1.4), Lomax(), Lomax(2.5, 1.6)]
+        [SkewNormal(), SkewNormal(1.8), SkewNormal(0.5, 1.4, -1.5)]
+        [Kumaraswamy(2.0, 3.0), LogLogistic(3.0, 1.5), Rayleigh(1.8), Frechet(3.5, 1.5), Frechet(3.5, 0.5, 1.5)]
+        [Arcsine(), Arcsine(-1.0, 2.0), TriangularDist(-1.0, 2.0), TriangularDist(-1.0, 2.0, 0.2)]
+        [GeneralizedNormal(1.5), GeneralizedNormal(0.5, 1.5, 2.2), HalfGeneralizedNormal(2.2, 1.5)]
         Cauchy.(affinepars_1d)
         Laplace.(affinepars_1d)
         Normal.(affinepars_1d)
@@ -2898,6 +2962,173 @@ end
     @test var(InverseGamma(100_000, 100_000)) > 0
     @test var(ScaledInvChiSq(100_000, 100_000)) > 0
     @test var(SnedecorF(100_000, 100_000)) > 0
+end
+
+@testset "Batch B: Continuous univariate distributions" begin
+    Dists = MeasureTheory.Dists
+
+    # Principle-of-least-surprise keyword-only 2-arg guard on LogNormal & LogitNormal
+    @test_throws MethodError LogNormal(0.0, 1.0)
+    @test_throws MethodError LogitNormal(0.0, 1.0)
+
+    # Consistent (μ, ϕ) on LogNormal matches Gamma(μ, ϕ) mean and variance
+    ln_mp = LogNormal(μ = 10.0, ϕ = 0.25)
+    ga_mp = Gamma(μ = 10.0, ϕ = 0.25)
+    @test mean(ln_mp) ≈ 10.0 && var(ln_mp) ≈ 25.0
+    @test mean(ga_mp) ≈ 10.0 && var(ga_mp) ≈ 25.0
+
+    # Parity with Distributions.jl logpdf, mean, var across all families with Dists equivalents
+    parity_pairs = [
+        (Logistic(), Dists.Logistic(), 0.7),
+        (Logistic(1.2, 0.8), Dists.Logistic(1.2, 0.8), 0.7),
+        (Logistic(μ = 1.2, λ = 1.25), Dists.Logistic(1.2, 0.8), 0.7),
+        (LogNormal(), Dists.LogNormal(0.0, 1.0), 1.4),
+        (LogNormal(μ_log = 0.6, σ_log = 0.8), Dists.LogNormal(0.6, 0.8), 1.4),
+        (LogNormal(μ_log = 0.6, λ_log = 1.25), Dists.LogNormal(0.6, 0.8), 1.4),
+        (LogNormal(μ_log = 0.6, σ²_log = 0.64), Dists.LogNormal(0.6, 0.8), 1.4),
+        (LogNormal(μ_log = 0.6, τ_log = 1.0 / 0.64), Dists.LogNormal(0.6, 0.8), 1.4),
+        (LogNormal(μ_log = 0.6, logσ_log = log(0.8)), Dists.LogNormal(0.6, 0.8), 1.4),
+        (LogitNormal(), Dists.LogitNormal(0.0, 1.0), 0.35),
+        (LogitNormal(μ_logit = 0.4, σ_logit = 0.9), Dists.LogitNormal(0.4, 0.9), 0.35),
+        (LogitNormal(μ_logit = 0.4, λ_logit = 1 / 0.9), Dists.LogitNormal(0.4, 0.9), 0.35),
+        (Weibull(2.3, 1.7), Dists.Weibull(2.3, 1.7), 1.2),
+        (Weibull(k = 2.3, λ = 1 / 1.7), Dists.Weibull(2.3, 1.7), 1.2),
+        (ChiSq(4.5), Dists.Chisq(4.5), 2.1),
+        (InvChiSq(6.0), Dists.InverseGamma(3.0, 0.5), 0.3),
+        (Chi(4.5), Dists.Chi(4.5), 1.4),
+        (InverseGaussian(1.8, 3.2), Dists.InverseGaussian(1.8, 3.2), 1.1),
+        (InverseGaussian(μ = 1.8, ϕ = 1 / 3.2), Dists.InverseGaussian(1.8, 3.2), 1.1),
+        (Pareto(3.2, 1.5), Dists.Pareto(3.2, 1.5), 2.4),
+        (SkewNormal(0.8, 1.4, -2.2), Dists.SkewNormal(0.8, 1.4, -2.2), 0.5),
+        (SkewNormal(μ = 0.8, λ = 1 / 1.4, α = -2.2), Dists.SkewNormal(0.8, 1.4, -2.2), 0.5),
+        (Kumaraswamy(2.2, 3.4), Dists.Kumaraswamy(2.2, 3.4), 0.42),
+        (Rayleigh(1.7), Dists.Rayleigh(1.7), 1.3),
+        (Frechet(3.5, 1.6), Dists.Frechet(3.5, 1.6), 2.2),
+        (VonMises(0.4, 2.5), Dists.VonMises(0.4, 2.5), 0.7),
+        (Arcsine(-1.0, 3.0), Dists.Arcsine(-1.0, 3.0), 0.6),
+        (TriangularDist(-1.0, 3.0), Dists.SymTriangularDist(1.0, 2.0), 0.4),
+        (TriangularDist(-1.0, 3.0, 0.2), Dists.TriangularDist(-1.0, 3.0, 0.2), 0.8),
+        (GeneralizedNormal(0.5, 1.4, 2.3), Dists.PGeneralizedGaussian(0.5, 1.4, 2.3), 1.1),
+    ]
+    for (m, dist_ref, x_test) in parity_pairs
+        @test logdensityof(m, x_test) ≈ Dists.logpdf(dist_ref, x_test) atol = 1e-11
+        if !(m isa Union{LogitNormal,VonMises})
+            @test mean(m) ≈ Dists.mean(dist_ref) atol = 1e-11
+            @test var(m) ≈ Dists.var(dist_ref) atol = 1e-11
+        end
+    end
+
+    # Lomax & LogLogistic closed-form density + moments + ChiSq convolution
+    @test logdensityof(Lomax(3.5, 2.0), 1.2) ≈ log(3.5 / 2.0) - 4.5 * log1p(1.2 / 2.0)
+    @test mean(Lomax(3.5, 2.0)) ≈ 2.0 / 2.5 && var(Lomax(3.5, 2.0)) ≈ 4.0 * 3.5 / (2.5^2 * 1.5)
+    @test logdensityof(LogLogistic(3.5, 2.0), 1.4) ≈
+          log(3.5 / 2.0) + 2.5 * log(1.4 / 2.0) - 2 * log1p((1.4 / 2.0)^3.5)
+    @test mean(LogLogistic(3.5, 2.0)) ≈ 2.0 * (π / 3.5) / sin(π / 3.5)
+    @test convolve(ChiSq(3.0), ChiSq(4.5)) == ChiSq(7.5)
+
+    # Transports to Normal() + ForwardDiff logabsdet Jacobian checks across all continuous families
+    transport_batch_b = [
+        Logistic(0.5, 1.5),
+        HalfLogistic(1.5),
+        LogNormal(μ = 2.5, ϕ = 0.3),
+        LogitNormal(μ_logit = -0.3, σ_logit = 0.8),
+        Weibull(2.2, 1.6),
+        ChiSq(4.0),
+        InvChiSq(5.0),
+        Chi(3.5),
+        InverseGaussian(1.8, 3.0),
+        Pareto(2.8, 1.4),
+        Lomax(2.8, 1.6),
+        SkewNormal(0.5, 1.3, 1.8),
+        Kumaraswamy(2.0, 3.0),
+        LogLogistic(3.0, 1.5),
+        Rayleigh(1.6),
+        Frechet(3.2, 0.5, 1.4),
+        Arcsine(-1.0, 3.0),
+        TriangularDist(-1.0, 3.0, 0.4),
+        GeneralizedNormal(0.4, 1.3, 2.2),
+        HalfGeneralizedNormal(2.2, 1.3),
+    ]
+    for d_tr in transport_batch_b
+        test_transport(d_tr, Normal())
+        f_tr = transport_to(d_tr, Normal())
+        z0 = 0.35
+        _, ladj_tr = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_tr, z0)
+        @test log(abs(ForwardDiff.derivative(f_tr, z0))) ≈ ladj_tr atol = 1e-6 rtol = 1e-6
+    end
+
+    # Extreme numerical & ForwardDiff AD checks:
+    # - VonMises at κ = 5000 (no besseli overflow) + ForwardDiff gradient wrt (μ, κ)
+    @test isfinite(logdensityof(VonMises(0.2, 5000.0), 0.2))
+    g_vm = ForwardDiff.gradient(θ -> logdensityof(VonMises(θ[1], θ[2]), 0.6), [0.2, 3.5])
+    @test length(g_vm) == 2 && all(isfinite, g_vm)
+    # - SkewNormal in deep negative tail (α * x = -60) under ForwardDiff (no Φ underflow NaN)
+    g_sn = ForwardDiff.gradient(
+        θ -> logdensityof(SkewNormal(θ[1], θ[2], θ[3]), -5.0),
+        [0.0, 1.0, 12.0],
+    )
+    @test length(g_sn) == 3 && all(isfinite, g_sn)
+    # - InverseGaussian smf at large λ / μ = 2000 (no exp(2λ/μ)*Φ NaN)
+    @test isfinite(smf(InverseGaussian(0.5, 1000.0), 0.45))
+    # - Logistic 2nd derivative at x = 0 (smooth C^∞ without abs(0) kink)
+    h0 = ForwardDiff.derivative(
+        x -> ForwardDiff.derivative(y -> logdensityof(Logistic(), y), x),
+        0.0,
+    )
+    @test h0 ≈ -0.5
+
+    # Adversarial review regressions across Batch B continuous distributions:
+    # 1. GeneralizedNormal transport AD at median z = 0 and parameter AD at x = 0
+    f_gn = transport_to(GeneralizedNormal(0.0, 1.0, 2.0), Normal())
+    @test ForwardDiff.derivative(f_gn, 0.0) ≈ inv(sqrt(2.0)) rtol = 1e-6
+    @test ForwardDiff.derivative(b -> logdensityof(GeneralizedNormal(b), 0.0), 2.0) ≈
+          (1 / 2.0) - MeasureTheory.SpecialFunctions.digamma(0.5) * (-0.25)
+
+    # 2. Deep open-unit / boundary variates (no 1e-16 clamping!) on LogitNormal, Kumaraswamy, Arcsine, TriangularDist
+    @test logdensityof(LogitNormal(), 1e-20) ≈ Dists.logpdf(Dists.LogitNormal(0.0, 1.0), 1e-20) rtol = 1e-10
+    @test ForwardDiff.derivative(x -> logdensityof(LogitNormal(), x), 1e-20) != 0.0
+    @test logdensityof(TriangularDist(0.0, 2.0, 1.0), 1e-20) ≈ log(1e-20) rtol = 1e-10
+    @test isfinite(logdensityof(Arcsine(-100.0, 1.0), prevfloat(1.0)))
+    @test isfinite(logdensityof(Kumaraswamy(1e-6, 2.0), 1.0 - 1e-12))
+    @test isfinite(ForwardDiff.derivative(c -> MeasureBase.transport_from_std(MeasureBase.StdUniform, TriangularDist(0.0, 2.0, c), 0.3), 0.8))
+    @test isfinite(logdensityof(TriangularDist(0.0, 2.0, 0.0), 0.0))
+    @test isfinite(logdensityof(TriangularDist(0.0, 2.0, 2.0), 2.0))
+
+    # 3. Frechet & LogLogistic extreme scale/subnormal safety (no _pos(Inf)==1 or (-Inf)-(-Inf)==NaN)
+    @test logdensityof(Frechet(2.0, 1e-2), floatmax(Float64)) < -2000.0
+    @test logdensityof(Frechet(2.0, 100.0), nextfloat(0.0)) == -Inf
+    @test isfinite(logdensityof(LogLogistic(2.0, 100.0), nextfloat(0.0)))
+
+    # 4. InverseGaussian extreme x/μ, small λ rand positivity, and large λ/μ = 2000 transport + AD
+    @test !isnan(logdensityof(InverseGaussian(10.0, 1.0), floatmax(Float64)))
+    @test isfinite(logdensityof(InverseGaussian(1e-110, 1.0), 1e-110))
+    ig_smallλ = InverseGaussian(3.7, 1e-8)
+    @test all(x -> insupportof(ig_smallλ, x), [rand(Xoshiro(i), ig_smallλ) for i in 1:50])
+    ig_stiff = InverseGaussian(0.5, 1000.0)
+    test_transport(ig_stiff, Normal())
+    f_ig_stiff = transport_to(ig_stiff, Normal())
+    _, ladj_ig = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_ig_stiff, 0.35)
+    @test log(abs(ForwardDiff.derivative(f_ig_stiff, 0.35))) ≈ ladj_ig rtol = 1e-6
+
+    # 5. SkewNormal negative-tail exactness (F(z; 1) === Φ(z)^2 at z = -8; α = 20, z = -0.5 > 0) + 2-arg constructors + Hessian
+    @test smf(SkewNormal(1.0), -8.0) ≈ StatsFuns.normcdf(-8.0)^2 rtol = 1e-10
+    @test MeasureBase.logsmf(SkewNormal(20.0), -0.5) > -70.0 && smf(SkewNormal(20.0), -0.5) > 0.0
+    @test logdensityof(SkewNormal(μ = 1.0, α = 2.0), 0.5) ≈ logdensityof(SkewNormal(1.0, 1.0, 2.0), 0.5)
+    @test logdensityof(SkewNormal(σ = 2.0, α = -1.5), 0.5) ≈ logdensityof(SkewNormal(0.0, 2.0, -1.5), 0.5)
+    H_sn = ForwardDiff.hessian(θ -> logdensityof(SkewNormal(θ[1], θ[2], θ[3]), -3.0), [0.0, 1.0, 15.0])
+    @test all(isfinite, H_sn)
+    H_vm = ForwardDiff.hessian(θ -> logdensityof(VonMises(θ[1], θ[2]), 0.5), [0.2, 3.5])
+    @test all(isfinite, H_vm)
+
+    # 6. Large-shape variance stability on Chi, Weibull, Frechet, LogLogistic, plus Pareto boundary AD & VonMises Float32/huge-κ rand
+    @test std(Chi(1e10)) > 0 && isfinite(std(Chi(1e17)))
+    @test std(Weibull(1e8)) > 0 && std(Frechet(1e8)) > 0 && std(LogLogistic(1e8)) > 0
+    @test ForwardDiff.derivative(x -> logdensityof(Pareto(2.0, 1.5), x), 1.5) ≈ -3.0 / 1.5
+    @test isnan(MeasureBase.transport_from_std(MeasureBase.StdExponential, Weibull(), 0.0))
+    vm_f32_draws = [rand(MeasureBase.GenContext{Float32}(Xoshiro(i)), VonMises()) for i in 1:200]
+    @test all(x -> x isa Float32 && insupportof(VonMises(), x), vm_f32_draws)
+    @test insupportof(VonMises(0.2, 1e18), rand(Xoshiro(1), VonMises(0.2, 1e18)))
+    @test MeasureBase.csmf(Logistic(1.2, 0.8), 0.7) ≈ 1 - smf(Logistic(1.2, 0.8), 0.7)
 end
 
 include("supposition.jl")

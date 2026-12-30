@@ -185,10 +185,10 @@ end
     T = float(promote_type(typeof(a), typeof(b)))
     return abs(a - b) <= 8 * eps(T) * scale
 end
-
 import StatsFuns
 
 @inline _primal_val(x::Real) = x
+@inline _besselix_order(ν::Real, z::Real) = SpecialFunctions.besselix(ν, z)
 
 @inline _probit_logp(z::Real) = StatsFuns.normlogcdf(z)
 @inline _probit_logp(z) = log(Φ(z))
@@ -218,3 +218,16 @@ end
     end
     return _log_gamma_draw(rng, a)
 end
+
+@inline _isopen_unit(x) = x isa Real && zero(x) < x < one(x)
+
+@inline function _open_unit(x::Real)
+    fx = float(x)
+    R = float(typeof(_primal_val(zero(typeof(fx)))))
+    return ifelse(
+        zero(x) < x && x < one(x),
+        clamp(fx, nextfloat(zero(R)), prevfloat(one(R))),
+        oftype(fx, 0.5),
+    )
+end
+@inline _open_unit(x) = x
