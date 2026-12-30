@@ -52,6 +52,12 @@ end
 
 distproxy(d::Beta{(:α, :β)}) = Dists.Beta(d.α, d.β)
 
+Statistics.mean(d::Beta{(:α, :β)}) = d.α / (d.α + d.β)
+function Statistics.var(d::Beta{(:α, :β)})
+    s = d.α + d.β
+    return (d.α * d.β) / (s^2 * (s + one(s)))
+end
+
 MeasureBase.preferred_stdmeasure(::Type{<:Beta}) = MeasureBase.StdLogistic
 
 @inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Beta{(:α, :β)}, x)

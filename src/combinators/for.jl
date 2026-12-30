@@ -63,11 +63,111 @@ as(d::For) = as(Array, as(first(marginals(d))), size(first(d.inds))...)
     return nothing
 end
 
+@inline _for_apply_f_offset(f::F, inds::Tuple{A}, oinds::Tuple{Int}, k::Int) where {F,A} =
+    f(@inbounds inds[1][oinds[1] + k])
+@inline _for_apply_f_offset(
+    f::F,
+    inds::Tuple{A,B},
+    oinds::Tuple{Int,Int},
+    k::Int,
+) where {F,A,B} = f(@inbounds(inds[1][oinds[1] + k]), @inbounds(inds[2][oinds[2] + k]))
+@inline _for_apply_f_offset(f::F, inds::Tuple, oinds::Tuple, k::Int) where {F} =
+    f(ntuple(j -> @inbounds(inds[j][oinds[j] + k]), Val(length(inds)))...)
+
+@inline _for_apply_f_cart(
+    f::F,
+    inds::Tuple{A},
+    coffs::Tuple{CartesianIndex},
+    ci,
+) where {F,A} = f(@inbounds inds[1][ci + coffs[1]])
+@inline _for_apply_f_cart(
+    f::F,
+    inds::Tuple{A,B},
+    coffs::Tuple{CartesianIndex,CartesianIndex},
+    ci,
+) where {F,A,B} = f(@inbounds(inds[1][ci + coffs[1]]), @inbounds(inds[2][ci + coffs[2]]))
+@inline _for_apply_f_cart(f::F, inds::Tuple, coffs::Tuple, ci) where {F} =
+    f(ntuple(j -> @inbounds(inds[j][ci + coffs[j]]), Val(length(inds)))...)
+
+@inline _for_sample_ld(f_ld::FL, f::F, x1, args...) where {FL,F} =
+    MeasureBase._dynamic_logd(f_ld(f(args...), x1), x1)
+
+@inline function _for_empty_scalar_ld(
+    f_ld::FL,
+    d::For{T,F,I},
+    x::AbstractArray,
+) where {FL,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    R = Core.Compiler.return_type(
+        _for_sample_ld,
+        Base.tuple_type_cons(
+            FL,
+            Base.tuple_type_cons(F, Base.tuple_type_cons(eltype(x), _for_ind_eltypes(I))),
+        ),
+    )
+    return (R !== Union{} && R <: Number && isconcretetype(R)) ? zero(R) :
+           zero(MeasureBase._logd_numtype(x))
+end
+
+@inline function _for_host_scalar_ld(
+    f_ld::FL,
+    d::For{T,F,I},
+    x::AbstractArray,
+) where {FL,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    ind1 = first(d.inds)
+    (ndims(x) == ndims(ind1) && size(x) == size(ind1)) || MeasureBase._throw_size_mismatch()
+    isempty(x) && return _for_empty_scalar_ld(f_ld, d, x)
+    if IndexStyle(x) === IndexLinear() && all(a -> IndexStyle(a) === IndexLinear(), d.inds)
+        ox = firstindex(x) - 1
+        oinds = map(a -> firstindex(a) - 1, d.inds)
+        x1 = @inbounds x[ox + 1]
+        m1 = _for_apply_f_offset(d.f, d.inds, oinds, 1)
+        acc = MeasureBase._dynamic_logd(f_ld(m1, x1), x1)
+        @inbounds for k in 2:length(x)
+            mk = _for_apply_f_offset(d.f, d.inds, oinds, k)
+            xk = x[ox + k]
+            acc = MeasureBase._add_logdensities(acc, MeasureBase._dynamic_logd(f_ld(mk, xk), xk))
+        end
+        return acc
+    end
+    it_x = CartesianIndices(x)
+    it_i = CartesianIndices(ind1)
+    yx = iterate(it_x)
+    yi = iterate(it_i)
+    (yx === nothing || yi === nothing) && return _for_empty_scalar_ld(f_ld, d, x)
+    cx1, sx = yx
+    ci1, si = yi
+    coffs = map(a -> first(CartesianIndices(a)) - ci1, d.inds)
+    x1 = @inbounds x[cx1]
+    acc = MeasureBase._dynamic_logd(f_ld(_for_apply_f_cart(d.f, d.inds, coffs, ci1), x1), x1)
+    while true
+        yx = iterate(it_x, sx)
+        yi = iterate(it_i, si)
+        (yx === nothing || yi === nothing) && break
+        cx, sx = yx
+        ci, si = yi
+        xk = @inbounds x[cx]
+        acc = MeasureBase._add_logdensities(
+            acc,
+            MeasureBase._dynamic_logd(f_ld(_for_apply_f_cart(d.f, d.inds, coffs, ci), xk), xk),
+        )
+    end
+    return acc
+end
+
+@inline _can_fast_scalar_for(::Type{T}, inds::Tuple, x::AbstractArray) where {T} =
+    isconcretetype(T) &&
+    MeasureBase.stream_ndims(T) === 0 &&
+    MeasureBase._is_host_array(x) &&
+    all(MeasureBase._is_host_array, inds)
+
 @inline function MeasureBase.logdensity_def(
     d::For{T,F,I},
     x::AbstractArray,
 ) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.logdensity_def(MeasureBase.ProductMeasure(marginals(d)), x)
+    if _can_fast_scalar_for(T, d.inds, x)
+        return _for_host_scalar_ld(MeasureBase.logdensity_def, d, x)
+    end
+    return MeasureBase.logdensity_def(MeasureBase.ProductMeasure(marginals(d)), x)
 end
 
 function MeasureBase.logdensity_def(
@@ -152,7 +252,10 @@ end
     d::For{T,F,I},
     x::AbstractArray,
 ) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), x)
+    if _can_fast_scalar_for(T, d.inds, x)
+        return _for_host_scalar_ld(MeasureBase.logdensityof_impl, d, x)
+    end
+    return MeasureBase.logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), x)
 end
 
 function MeasureBase.logdensityof_impl(

@@ -102,6 +102,54 @@ function bounds(t::TV.CompositeScalarTransform)
     return foldr(_apply_bound, Base.front(ts); init = bounds(last(ts)))
 end
 
+function _max_tv_lo(p_lo, lo::Real)
+    isnan(lo) && throw(ArgumentError("Truncation lower bound cannot be NaN"))
+    lo == -Inf && return p_lo
+    lo == Inf && return TV.∞
+    p_lo isa TV.Infinity{false} && return lo
+    p_lo isa TV.Infinity{true} && return TV.∞
+    return max(p_lo, lo)
+end
+
+function _min_tv_hi(p_hi, hi::Real)
+    isnan(hi) && throw(ArgumentError("Truncation upper bound cannot be NaN"))
+    hi == Inf && return p_hi
+    hi == -Inf && return -TV.∞
+    p_hi isa TV.Infinity{true} && return hi
+    p_hi isa TV.Infinity{false} && return -TV.∞
+    return min(p_hi, hi)
+end
+
+function _intersect_scalar_bounds(t_parent::TV.ScalarTransform, lo::Real, hi::Real)
+    lo_d, hi_d = Static.dynamic(lo), Static.dynamic(hi)
+    p_lo, p_hi = bounds(t_parent)
+    eff_lo = _max_tv_lo(p_lo, lo_d)
+    eff_hi = _min_tv_hi(p_hi, hi_d)
+    if eff_lo isa TV.Infinity{true} || eff_hi isa TV.Infinity{false} ||
+       (eff_lo isa Real && eff_hi isa Real && !(eff_lo < eff_hi))
+        throw(ArgumentError("Truncated interval [$lo, $hi] has empty interior in parent support"))
+    end
+    eff_lo isa TV.Infinity{false} && eff_hi isa TV.Infinity{true} && return asℝ
+    eff_lo isa Real && iszero(eff_lo) && eff_hi isa TV.Infinity{true} && return asℝ₊
+    eff_lo isa Real && iszero(eff_lo) && eff_hi isa Real && isone(eff_hi) && return as𝕀
+    return as(Real, eff_lo, eff_hi)
+end
+
+function as(d::MeasureBase.TruncatedMeasure)
+    return _intersect_scalar_bounds(as(d.parent), d.lo, d.hi)
+end
+
+function as(
+    d::MeasureBase.RestrictedMeasure{
+        <:Base.Fix2{typeof(in),<:MeasureBase.IntervalSets.AbstractInterval},
+    },
+)
+    iv = d.predicate.x
+    lo = MeasureBase.IntervalSets.leftendpoint(iv)
+    hi = MeasureBase.IntervalSets.rightendpoint(iv)
+    return _intersect_scalar_bounds(as(d.base), lo, hi)
+end
+
 _above_lo(y::Real, ::TV.Infinity{false}) = true
 _above_lo(y::Real, ::TV.Infinity{true}) = false
 _above_lo(y::Real, lo::Real) = y > lo

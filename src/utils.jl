@@ -178,3 +178,10 @@ end
 @inline function _convert_realtype(::Type{T}, C::Cholesky{<:AbstractFloat}) where {T<:AbstractFloat}
     Cholesky(T.(getfield(C, :factors)), getfield(C, :uplo), getfield(C, :info))
 end
+
+# Dual-aware parameter equality helpers (overloaded for ForwardDiff.Dual in MeasureTheoryForwardDiffExt)
+@inline _same_param(a, b) = a == b
+@inline function _same_param_ulp(a::Real, b::Real, scale::Real)
+    T = float(promote_type(typeof(a), typeof(b)))
+    return abs(a - b) <= 8 * eps(T) * scale
+end

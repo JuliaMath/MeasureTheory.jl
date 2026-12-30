@@ -34,3 +34,9 @@ end
 end
 
 distproxy(d::BetaBinomial{(:n, :α, :β)}) = Dists.BetaBinomial(d.n, d.α, d.β)
+
+Statistics.mean(d::BetaBinomial{(:n, :α, :β)}) = d.n * d.α / (d.α + d.β)
+function Statistics.var(d::BetaBinomial{(:n, :α, :β)})
+    s = d.α + d.β
+    return (d.n * d.α * d.β * (s + d.n)) / (s^2 * (s + one(s)))
+end
