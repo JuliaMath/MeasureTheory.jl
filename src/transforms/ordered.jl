@@ -140,6 +140,62 @@ MeasureBase.mspace_ndims(::Type{<:Sorted}) = 1
 MeasureBase.mspace_flatsize(d::Sorted) = (d.n,)
 MeasureBase.mspace_elsize(d::Sorted) = (d.n,)
 
+MeasureBase.Adapt.adapt_structure(to, d::Sorted) =
+    Sorted(MeasureBase.Adapt.adapt(to, d.μ), d.n)
+
+function _sorted_batch_ties(X::AbstractVector, ::Type{R}) where {R<:Real}
+    return R(_sorted_tie_logfact(X))
+end
+
+function _sorted_batch_ties(X::AbstractArray, ::Type{R}) where {R<:Real}
+    n = size(X, 1)
+    if n <= 1
+        return FillArrays.Zeros{R}(Base.tail(size(X)))
+    end
+    if MeasureBase._is_host_array(X)
+        Xc = reshape(X, n, :)
+        ties = R[R(_sorted_tie_logfact(@view(Xc[:, j]))) for j in axes(Xc, 2)]
+        return reshape(ties, Base.tail(size(X)))
+    end
+    eq_adj = selectdim(X, 1, 1:(n - 1)) .== selectdim(X, 1, 2:n)
+    any(eq_adj) || return zero(R)
+    Xc_host = Array(reshape(X, n, :))
+    ties = R[R(_sorted_tie_logfact(@view(Xc_host[:, j]))) for j in axes(Xc_host, 2)]
+    out = similar(X, R, Base.tail(size(X)))
+    copyto!(out, reshape(ties, Base.tail(size(X))))
+    return out
+end
+
+@inline _sorted_batch_mask(X::AbstractVector) = issorted(X)
+function _sorted_batch_mask(X::AbstractArray)
+    n = size(X, 1)
+    n <= 1 && return true
+    ord = all(selectdim(X, 1, 1:(n - 1)) .<= selectdim(X, 1, 2:n); dims = 1)
+    return reshape(ord, Base.tail(size(X)))
+end
+
+function MeasureBase.batched_logdensity_def(s::Sorted, X::AbstractArray)
+    n = s.n
+    ndims(X) >= 1 && size(X, 1) == n || MeasureBase._throw_size_mismatch()
+    ℓ_base = MeasureBase.batched_logdensity_def(s.μ^n, X)
+    R = float(MeasureBase._logd_realtype(eltype(ℓ_base)))
+    c = R(loggamma(n + 1))
+    ties = _sorted_batch_ties(X, R)
+    return ℓ_base .+ c .- ties
+end
+
+function MeasureBase.batched_logdensityof_impl(s::Sorted, X::AbstractArray)
+    n = s.n
+    ndims(X) >= 1 && size(X, 1) == n || MeasureBase._throw_size_mismatch()
+    ℓ_base = MeasureBase.batched_logdensityof_impl(s.μ^n, X)
+    R = float(MeasureBase._logd_realtype(eltype(ℓ_base)))
+    c = R(loggamma(n + 1))
+    ties = _sorted_batch_ties(X, R)
+    ℓ = ℓ_base .+ c .- ties
+    mask = _sorted_batch_mask(X)
+    return ifelse.(mask, ℓ, oftype.(ℓ, -Inf))
+end
+
 function Random.rand!(rng::AbstractRNG, d::Sorted, x::AbstractArray)
     for i in eachindex(x)
         x[i] = rand(rng, d.μ)
@@ -157,8 +213,31 @@ function Base.rand(rng::AbstractRNG, T::Type, d::Sorted)
 end
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::Sorted)
-    T = MeasureBase.get_precision(ctx)
-    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
+    MeasureBase.batched_rand_impl(ctx, d, ())
+end
+
+function MeasureBase.batched_rand_impl(
+    ctx::MeasureBase.GenContext,
+    d::Sorted,
+    sz::MeasureBase.SizeLike,
+)
+    if MeasureBase.get_rng(ctx) isa ConstantRNG
+        tv = testvalue(MeasureBase.get_precision(ctx), d)
+        return MeasureBase._const_batch(ctx, tv, sz)
+    end
+    sz_ns = MeasureBase.asnonstatic(sz)
+    X = MeasureBase.batched_rand_impl(ctx, d.μ, (d.n, sz_ns...))
+    (d.n <= 1 || X isa FillArrays.AbstractFill) && return X
+    if sz_ns === ()
+        return X isa Array ? sort!(X) : sort(X)
+    end
+    if X isa Array
+        prod(sz_ns) == 0 && return X
+        sort!(reshape(X, d.n, :); dims = 1)
+        return X
+    end
+    prod(sz_ns) == 0 && return X
+    return reshape(sort(reshape(X, d.n, :); dims = 1), size(X))
 end
 
 @inline MeasureBase.getdof(d::Sorted) = d.n * MeasureBase.getdof(d.μ)

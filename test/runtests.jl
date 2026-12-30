@@ -1381,9 +1381,9 @@ end
     @test isnan(transport_to(Normal(), InverseGamma(2.0))(-1.0))
     @test isnan(transport_to(Normal(), Cauchy())(Inf))
 
-    # MvNormal transports across all parameterizations (including subspace)
+    # MvNormal transports across all parameterizations (including subspace & unimodular Λ)
     Σ2 = Symmetric([4.0 1.0; 1.0 2.0])
-    Λ2 = Symmetric([5.0 2.0; 2.0 1.0])
+    Λ2 = Symmetric([6.0 2.0; 2.0 1.5])
     for d_mv in [
         MvNormal(μ = [0.5, -1.0]),
         MvNormal(μ = [0.5, -1.0], σ = [2.0 0.0; -0.4 1.5]),
@@ -1393,6 +1393,10 @@ end
     ]
         test_transport(d_mv, Normal()^2)
     end
+    f_unimod = transport_to(MvNormal(Λ = cholesky(Symmetric([5.0 2.0; 2.0 1.0]))), Normal()^2)
+    X_unimod = rand((Normal()^2)^3)
+    _, ladjs_unimod = MeasureBase.transports_with_ladj(f_unimod, X_unimod)
+    @test isapprox(ladjs_unimod, zeros(3); atol = 1e-12)
     d_mv_sub = MvNormal(μ = [1.0, 2.0], σ = reshape([1.0, -0.5], 2, 1))
     test_transport(d_mv_sub, Normal()^1)
 
@@ -1579,6 +1583,210 @@ end
     d_f32_idx = MeasureBase.Adapt.adapt(Array{Float32}, d_f64_idx)
     @test d_f32_idx isa For{Normal{(:μ, :σ),Tuple{Float32,Float32}}}
     @test eltype(only(d_f32_idx.inds)) === Float32
+end
+
+@testset "Multivariate batched evaluation, sampling, and Adapt (#278)" begin
+    # 1. MvNormal across all parameterizations + rectangular subspace MvNormal
+    μv = [0.5, -1.2, 2.0]
+    L = LowerTriangular([1.5 0.0 0.0; -0.4 0.8 0.0; 0.2 0.3 1.1])
+    Σ = Matrix(L * L')
+    C_Σ = cholesky(Symmetric(Σ))
+    C_Λ = cholesky(Symmetric(inv(Σ)))
+    U_λ = UpperTriangular(C_Λ.U)
+
+    mvn_list = (
+        MvNormal(μ = μv),
+        MvNormal(σ = L),
+        MvNormal(λ = U_λ),
+        MvNormal(μ = μv, σ = L),
+        MvNormal(μ = μv, λ = U_λ),
+        MvNormal(Σ = C_Σ),
+        MvNormal(Λ = C_Λ),
+        MvNormal(μ = μv, Σ = C_Σ),
+        MvNormal(μ = μv, Λ = C_Λ),
+    )
+
+    for d in mvn_list
+        xs = rand(d^7)
+        @test length(xs) == 7
+        @test logdensities(d, xs) ≈ [logdensityof(d, x) for x in xs]
+
+        X3 = randn(3, 4, 2)
+        @test logdensities(d, X3) ≈ [logdensityof(d, X3[:, i, j]) for i in 1:4, j in 1:2]
+        @test MeasureBase.batched_logdensity_def(d, X3) ≈
+              [logdensity_def(d, X3[:, i, j]) for i in 1:4, j in 1:2]
+
+        X_bad = copy(reshape(X3, 3, 8))
+        X_bad[1, 2] = Inf
+        X_bad[2, 5] = NaN
+        ℓ_bad = logdensities(d, X_bad)
+        @test ℓ_bad[2] == -Inf && ℓ_bad[5] == -Inf
+        @test ℓ_bad[1] ≈ logdensityof(d, X_bad[:, 1])
+
+        B32 = MeasureBase.batched_rand_impl(MeasureBase.GenContext{Float32}(), d, (5,))
+        @test size(B32) == (3, 5) && eltype(B32) === Float32
+        @test size(testvalue(d^3)) == (3,)
+        @test size(logdensities(d, Matrix{Float64}(undef, 3, 0))) == (0,)
+
+        Z_std = MeasureBase.batched_transport_to_std(MeasureBase.StdNormal, d, X3)
+        @test size(Z_std) == (3, 4, 2)
+        @test MeasureBase.batched_transport_from_std(MeasureBase.StdNormal, d, Z_std) ≈ X3
+        Z_log = MeasureBase.batched_transport_to_std(MeasureBase.StdLogistic, d, X3)
+        @test MeasureBase.batched_transport_from_std(MeasureBase.StdLogistic, d, Z_log) ≈ X3
+    end
+
+    @test eltype(MeasureBase.batched_transport_from_std(MeasureBase.StdNormal, MvNormal(μ = [1, 2]), [0 1; 1 0])) <: AbstractFloat
+
+    # Rectangular low-rank MvNormal on affine subspace
+    A_rect = [1.0 0.0; 0.5 1.5; -0.5 0.5]
+    d_rect = MvNormal(μ = μv, σ = A_rect)
+    xs_rect = rand(d_rect^5)
+    @test all(x -> insupportof(d_rect, x), xs_rect)
+    @test logdensities(d_rect, xs_rect) ≈ [logdensityof(d_rect, x) for x in xs_rect]
+    X_rect_mix = hcat(collect(xs_rect[1]), μv .+ [0.1, 0.2, 0.9])
+    ℓ_rect_mix = logdensities(d_rect, X_rect_mix)
+    @test ℓ_rect_mix[1] ≈ logdensityof(d_rect, X_rect_mix[:, 1])
+    @test ℓ_rect_mix[2] == -Inf
+
+    # ForwardDiff through MvNormal logdensities
+    X_mvn_fd = randn(3, 4)
+    g_mvn_x = ForwardDiff.gradient(X -> sum(logdensities(MvNormal(μv, L), X)), X_mvn_fd)
+    g_mvn_x_ref = ForwardDiff.gradient(
+        X -> sum(j -> logdensityof(MvNormal(μv, L), X[:, j]), 1:4),
+        X_mvn_fd,
+    )
+    @test g_mvn_x ≈ g_mvn_x_ref
+    g_mvn_μ = ForwardDiff.gradient(m -> sum(logdensities(MvNormal(m, L), X_mvn_fd)), μv)
+    g_mvn_μ_ref = ForwardDiff.gradient(
+        m -> sum(j -> logdensityof(MvNormal(m, L), X_mvn_fd[:, j]), 1:4),
+        μv,
+    )
+    @test g_mvn_μ ≈ g_mvn_μ_ref
+
+    # 2. Dirichlet (standard, Fill, concentrated, small-α underflow-free, Float32, AD)
+    for d_dir in (Dirichlet([1.5, 2.5, 0.8]), Dirichlet(4, 2.0), Dirichlet([50.0, 100.0, 150.0]))
+        k = length(d_dir.α)
+        xs_dir = rand(d_dir^9)
+        @test length(xs_dir) == 9 && all(x -> insupportof(d_dir, x), xs_dir)
+        @test logdensities(d_dir, xs_dir) ≈ [logdensityof(d_dir, x) for x in xs_dir]
+
+        X_dir_2d = rand(d_dir^(3, 2))
+        @test size(X_dir_2d) == (3, 2)
+        @test logdensities(d_dir, X_dir_2d) ≈ [logdensityof(d_dir, X_dir_2d[i, j]) for i in 1:3, j in 1:2]
+
+        B_dir32 = MeasureBase.batched_rand_impl(MeasureBase.GenContext{Float32}(), d_dir, (6,))
+        @test size(B_dir32) == (k, 6) && eltype(B_dir32) === Float32
+        @test all(j -> insupportof(d_dir, B_dir32[:, j]), 1:6)
+        @test size(logdensities(d_dir, Matrix{Float64}(undef, k, 0))) == (0,)
+    end
+
+    # Small concentration α << 1 (including sub-Float32 Float64 α under Float32 context): pure-Julia log-space sampler avoids NaN underflow
+    d_tiny = Dirichlet([1e-4, 1e-4, 1e-4])
+    xs_tiny = rand(d_tiny^20)
+    @test all(x -> all(isfinite, x) && insupportof(d_tiny, x), xs_tiny)
+    B_subf32 = MeasureBase.batched_rand_impl(MeasureBase.GenContext{Float32}(), Dirichlet([1e-100, 1e-100, 1e-100]), (8,))
+    @test eltype(B_subf32) === Float32 && all(j -> all(isfinite, @view(B_subf32[:, j])) && sum(@view(B_subf32[:, j])) ≈ 1.0f0, 1:8)
+
+    # Out-of-simplex & boundary columns
+    d_bnd = Dirichlet([0.5, 2.0, 1.0])
+    X_bnd = [
+        0.2  -0.1  0.3  0.0;
+        0.3   0.6  0.3  0.0;
+        0.5   0.5  0.5  1.0
+    ]
+    ℓ_bnd = logdensities(d_bnd, X_bnd)
+    @test ℓ_bnd[1] ≈ logdensityof(d_bnd, X_bnd[:, 1])
+    @test ℓ_bnd[2] == -Inf && ℓ_bnd[3] == -Inf && ℓ_bnd[4] == -Inf
+
+    α_fd = [1.5, 2.5, 0.8]
+    X_dir_fd = hcat([collect(x) for x in rand(Dirichlet(α_fd)^4)]...)
+    @test ForwardDiff.gradient(a -> sum(logdensities(Dirichlet(a), X_dir_fd)), α_fd) ≈
+          ForwardDiff.gradient(a -> sum(j -> logdensityof(Dirichlet(a), X_dir_fd[:, j]), 1:4), α_fd)
+
+    # 3. Multinomial (including zero-probability category & out-of-support columns)
+    for d_mn in (Multinomial(8, [0.2, 0.3, 0.5]), Multinomial(6, [0.0, 0.4, 0.6]))
+        xs_mn = rand(d_mn^10)
+        @test length(xs_mn) == 10 && all(x -> insupportof(d_mn, x), xs_mn)
+        @test logdensities(d_mn, xs_mn) ≈ [logdensityof(d_mn, x) for x in xs_mn]
+
+        X_mn_2d = rand(d_mn^(2, 3))
+        @test size(X_mn_2d) == (2, 3)
+        @test logdensities(d_mn, X_mn_2d) ≈ [logdensityof(d_mn, X_mn_2d[i, j]) for i in 1:2, j in 1:3]
+        @test size(testvalue(d_mn^3)) == (3,)
+        @test size(logdensities(d_mn, Matrix{Int}(undef, 3, 0))) == (0,)
+    end
+
+    d_mn0 = Multinomial(5, [0.0, 0.4, 0.6])
+    X_mn_mix = [
+        0.0  1.0  0.0  -1.0  0.0;
+        2.0  2.0  2.5   3.0  2.0;
+        3.0  2.0  2.5   3.0  4.0
+    ]
+    ℓ_mn_mix = logdensities(d_mn0, X_mn_mix)
+    @test ℓ_mn_mix[1] ≈ logdensityof(d_mn0, [0, 2, 3])
+    @test all(j -> ℓ_mn_mix[j] == -Inf, 2:5)
+
+    p_fd = [0.2, 0.3, 0.5]
+    X_mn_fd = [2 1 4; 3 5 0; 3 2 4]
+    @test ForwardDiff.gradient(p -> sum(logdensities(Multinomial(8, p), X_mn_fd)), p_fd) ≈
+          ForwardDiff.gradient(p -> sum(j -> logdensityof(Multinomial(8, p), X_mn_fd[:, j]), 1:3), p_fd)
+
+    # 4. Sorted (continuous, discrete with ties, Dirac, Float32, AD)
+    s_norm = Sorted(Normal(1.0, 2.0), 4)
+    xs_sn = rand(s_norm^8)
+    @test length(xs_sn) == 8 && all(x -> issorted(x) && insupportof(s_norm, x), xs_sn)
+    @test logdensities(s_norm, xs_sn) ≈ [logdensityof(s_norm, x) for x in xs_sn]
+
+    B_sn32 = MeasureBase.batched_rand_impl(MeasureBase.GenContext{Float32}(), s_norm, (3, 2))
+    @test size(B_sn32) == (4, 3, 2) && eltype(B_sn32) === Float32
+    @test all(issorted(@view(B_sn32[:, i, j])) for i in 1:3, j in 1:2)
+    @test all(x -> issorted(x) && allunique(x), testvalue(s_norm^3))
+    @test size(logdensities(s_norm, Matrix{Float64}(undef, 4, 0))) == (0,)
+
+    # Discrete Sorted with ties + unsorted/out-of-support masking
+    s_pois = Sorted(Poisson(1.5), 4)
+    xs_sp = rand(s_pois^12)
+    @test all(x -> insupportof(s_pois, x), xs_sp)
+    @test logdensities(s_pois, xs_sp) ≈ [logdensityof(s_pois, x) for x in xs_sp]
+
+    X_sp_mix = [
+        0   1   2  -1;
+        1   1   1   0;
+        1   1   3   1;
+        3   1   4   2
+    ]
+    ℓ_sp_mix = logdensities(s_pois, X_sp_mix)
+    @test ℓ_sp_mix[1] ≈ logdensityof(s_pois, X_sp_mix[:, 1])
+    @test ℓ_sp_mix[2] ≈ logdensityof(s_pois, X_sp_mix[:, 2])
+    @test ℓ_sp_mix[3] == -Inf && ℓ_sp_mix[4] == -Inf
+
+    s_dirac = Sorted(MeasureBase.Dirac(2.0), 3)
+    @test all(==(fill(2.0, 3)), rand(s_dirac^4))
+
+    X_sn_fd = hcat([collect(x) for x in xs_sn]...)
+    @test ForwardDiff.gradient(
+        θ -> sum(logdensities(Sorted(Normal(θ[1], θ[2]), 4), X_sn_fd)),
+        [1.0, 2.0],
+    ) ≈ ForwardDiff.gradient(
+        θ -> sum(j -> logdensityof(Sorted(Normal(θ[1], θ[2]), 4), X_sn_fd[:, j]), 1:8),
+        [1.0, 2.0],
+    )
+
+    # 5. Adapt across multivariate measures (including NormalInvChiSq)
+    mvn_f32 = MeasureBase.Adapt.adapt(Array{Float32}, MvNormal(μ = μv, Σ = C_Σ))
+    @test eltype(mvn_f32.μ) === Float32 && eltype(mvn_f32.Σ) === Float32
+    mvn_L32 = MeasureBase.Adapt.adapt(Array{Float32}, MvNormal(μ = μv, σ = L))
+    @test mvn_L32.σ isa LowerTriangular{Float32}
+    dir_f32 = MeasureBase.Adapt.adapt(Array{Float32}, Dirichlet([1.0, 2.0, 3.0]))
+    @test eltype(dir_f32.α) === Float32
+    mn_f32 = MeasureBase.Adapt.adapt(Array{Float32}, Multinomial(5, [0.2, 0.3, 0.5]))
+    @test mn_f32.n === 5 && eltype(mn_f32.p) === Float32
+    lkj_adapt = MeasureBase.Adapt.adapt(Array{Float32}, LKJCholesky(3, 2.0))
+    @test lkj_adapt == LKJCholesky(3, 2.0)
+    nic_adapt = MeasureBase.Adapt.adapt(Array{Float32}, NormalInvChiSq(1.0, 2.0, 0.5, 4.0))
+    @test nic_adapt == NormalInvChiSq(1.0, 2.0, 0.5, 4.0)
+    s_f32 = MeasureBase.Adapt.adapt(Array{Float32}, Sorted(Dirichlet([1.0, 2.0]), 2))
+    @test eltype(s_f32.μ.α) === Float32 && s_f32.n == 2
 end
 
 include("supposition.jl")

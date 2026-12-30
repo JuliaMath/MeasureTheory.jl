@@ -54,6 +54,10 @@ function _parameterized_macro(__module__, expr)
                 T = MeasureBase.get_precision(ctx)
                 _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
             end
+
+            function MeasureBase.Adapt.adapt_structure(to, d::$μ)
+                return _adapt_parameterized(to, d)
+            end
         end
 
         if !isempty(p)
