@@ -582,7 +582,7 @@ function fuse_stage_bindings(
     out_bindings = Pair{Variable,Any}[]
     guard_vars = Variable[]
 
-    # 1. Emit scalar stage guards first (e.g. `_axes_compatible(dom, x)`)
+    # 1. Emit scalar stage guards first (e.g. `_check_axes(dom, x)`)
     sg_var = nothing
     if !isempty(scalar_guards)
         sg_var = variable(Symbol(prefix, :_guard_scalar))

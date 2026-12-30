@@ -282,15 +282,33 @@ using Random
         @test b_empty(; μ = 1.5, σ = 2.0) == 0.0
         @test b_empty(; μ = 1.5, σ = -1.0) == -Inf
 
-        # Axis mismatch (`n = 5`, `length(x) == 3`) -> `-Inf` cleanly without BoundsError
-        b_mismatch = bind_stages!(StagedRunner(plan); n = 5, x = [1.0, 2.0, 3.0])
-        @test b_mismatch(; μ = 1.5, σ = 2.0) == -Inf
+        # As for `logdensityof`: data of the wrong shape or element type is an error, while
+        # data of the right type outside the support has log-density `-Inf`.
+        for x in ([1.0, 2.0], [1.0, 2.0, 3.0, 4.0], 2.0, "abc", Any[1.0, "a", 3.0], [1.0, 2.0im, 3.0], [1.0, missing, 3.0])
+            @test_throws ArgumentError bind_stages!(StagedRunner(plan); n = 3, x)
+        end
+        for x in ([1.0, NaN, 3.0], [1.0, Inf, 3.0])
+            @test bind_stages!(StagedRunner(plan); n = 3, x)(; μ = 1.5, σ = 2.0) == -Inf
+        end
 
         # Pushback F: Infinite product `IndexedProduct(Counting(ℤ), ...)` MUST NOT lower to `Sum`!
         inf_ip = IndexedProduct(CountingTerm(MeasureBase.ℤ), @λ i -> Bernoulli(0.5))
         @test is_finite_domain(inf_ip.index_set) === false
         exp_inf = expand_logdensity(LogDensity(inf_ip, x_v))
         @test exp_inf == LogDensity(inf_ip, x_v)
+    end
+
+    @testset "Wrong element types are errors in every family: $(nameof(typeof(d)))" for (d, outside) in [
+        (Normal(0.0, 1.0), Inf), (HalfNormal(1.0), -1.0), (Cauchy(0.0, 1.0), Inf), (Uniform(0.0, 1.0), 2.0),
+        (Gamma(k = 2.0, σ = 1.0), -1.0), (Bernoulli(p = 0.3), 2), (Poisson(λ = 2.0), 1.5),
+        (Exponential(λ = 1.0), -1.0), (Beta(2.0, 3.0), 2.0), (Binomial(5, 0.3), 6),
+    ]
+        n, x, c = variable(:n), variable(:x), variable(:c)
+        senv = StageEnv(model_args = [n], conditioned = [x], eval_vars = [c])
+        plan = compile_measure_logdensity(d^n, x, senv)
+        @test bind_stages!(StagedRunner(plan); n = 2, x = [outside, outside])(; c = 0.0) == -Inf
+        @test_throws ArgumentError bind_stages!(StagedRunner(plan); n = 2, x = ["a", "b"])
+        @test_throws ArgumentError bind_stages!(StagedRunner(plan); n = 2, x = [1.0im, 2.0im])
     end
 
     @testset "Case 13: ForwardDiff primal and gradient across all compiled sufficient-statistic plans" begin
