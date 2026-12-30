@@ -278,6 +278,21 @@ asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:σ}) = asℝ₊
 asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:λ}) = asℝ₊
 asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:β}) = asℝ₊
 
+asparams(::Type{<:Geometric}, ::StaticSymbol{:p}) = as𝕀
+asparams(::Type{<:Geometric}, ::StaticSymbol{:logitp}) = asℝ
+asparams(::Type{<:Geometric}, ::StaticSymbol{:probitp}) = asℝ
+asparams(::Type{<:Geometric}, ::StaticSymbol{:μ}) = asℝ₊
+asparams(::Type{<:Geometric}, ::StaticSymbol{:logμ}) = asℝ
+
+asparams(::Type{<:Skellam}, ::StaticSymbol{:λ1}) = asℝ₊
+asparams(::Type{<:Skellam}, ::StaticSymbol{:λ2}) = asℝ₊
+asparams(::Type{<:Skellam}, ::StaticSymbol{:logλ1}) = asℝ
+asparams(::Type{<:Skellam}, ::StaticSymbol{:logλ2}) = asℝ
+
+asparams(::Type{<:DiscreteLaplace}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:DiscreteLaplace}, ::StaticSymbol{:λ}) = asℝ₊
+asparams(::Type{<:DiscreteLaplace}, ::StaticSymbol{:p}) = as𝕀
+
 function as(d::PowerMeasure)
     as(Array, as(d.parent), length.(d.axes)...)
 end

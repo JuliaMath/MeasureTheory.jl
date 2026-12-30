@@ -205,6 +205,23 @@ test_measures = Any[
     GeneralizedNormal(1.5)
     GeneralizedNormal(1.0, 2.0, 2.5)
     HalfGeneralizedNormal(2.5, 1.5)
+    Geometric()
+    Geometric(0.35)
+    Geometric(logitp = -0.4)
+    Geometric(probitp = 0.2)
+    Geometric(μ = 2.5)
+    Geometric(logμ = 0.8)
+    DiscreteUniform(5)
+    DiscreteUniform(-3, 4)
+    Hypergeometric(6, 8, 5)
+    Hypergeometric(N = 14, K = 6, n = 5)
+    Skellam(3.5, 2.0)
+    Skellam(logλ1 = 0.8, logλ2 = 0.4)
+    DiscreteLaplace()
+    DiscreteLaplace(2.0)
+    DiscreteLaplace(λ = 0.6)
+    DiscreteLaplace(p = 0.45)
+    DiscreteLaplace(3, 2.0)
     ScaleFree()
     ScaledInvChiSq(2, 3)
     NormalInvChiSq(0, 100, 1, 1)
@@ -941,6 +958,10 @@ smf_measures =
         [Kumaraswamy(2.0, 3.0), LogLogistic(3.0, 1.5), Rayleigh(1.8), Frechet(3.5, 1.5), Frechet(3.5, 0.5, 1.5)]
         [Arcsine(), Arcsine(-1.0, 2.0), TriangularDist(-1.0, 2.0), TriangularDist(-1.0, 2.0, 0.2)]
         [GeneralizedNormal(1.5), GeneralizedNormal(0.5, 1.5, 2.2), HalfGeneralizedNormal(2.2, 1.5)]
+        [Geometric(), Geometric(0.35), Geometric(logitp = -0.4), Geometric(probitp = 0.2), Geometric(μ = 2.5), Geometric(logμ = 0.8)]
+        [DiscreteUniform(6), DiscreteUniform(-3, 4)]
+        [Hypergeometric(6, 8, 5), Hypergeometric(N = 14, K = 6, n = 5)]
+        [DiscreteLaplace(), DiscreteLaplace(2.0), DiscreteLaplace(λ = 0.7), DiscreteLaplace(p = 0.4), DiscreteLaplace(2, 1.5)]
         Cauchy.(affinepars_1d)
         Laplace.(affinepars_1d)
         Normal.(affinepars_1d)
@@ -3129,6 +3150,138 @@ end
     @test all(x -> x isa Float32 && insupportof(VonMises(), x), vm_f32_draws)
     @test insupportof(VonMises(0.2, 1e18), rand(Xoshiro(1), VonMises(0.2, 1e18)))
     @test MeasureBase.csmf(Logistic(1.2, 0.8), 0.7) ≈ 1 - smf(Logistic(1.2, 0.8), 0.7)
+end
+
+@testset "Batch C: Discrete univariate distributions" begin
+    Dists = MeasureTheory.Dists
+
+    # 1. Geometric: matches NegativeBinomial(1, p), supports (μ,) and (logμ,), and omits ambiguous λ
+    @test_throws MethodError Geometric(λ = 2.0)
+    for k in 0:8
+        @test logdensityof(Geometric(0.35), k) ≈ logdensityof(NegativeBinomial(1, 0.35), k)
+        @test logdensityof(Geometric(logitp = 0.6), k) ≈ logdensityof(Geometric(logμ = 0.6), k)
+        @test logdensityof(Geometric(μ = 2.5), k) ≈ logdensityof(NegativeBinomial(r = 1, λ = 2.5), k)
+        @test logdensityof(Geometric(probitp = 0.4), k) ≈ logdensityof(Geometric(StatsFuns.normcdf(0.4)), k)
+    end
+    @test mean(Geometric(0.4)) ≈ 0.4 / 0.6 && var(Geometric(0.4)) ≈ 0.4 / 0.6^2
+    @test mean(Geometric(μ = 3.5)) ≈ 3.5 && var(Geometric(μ = 3.5)) ≈ 3.5 * 4.5
+    @test mean(Geometric(logμ = log(3.5))) ≈ 3.5 && var(Geometric(logμ = log(3.5))) ≈ 3.5 * 4.5
+    @test convolve(Geometric(0.4), Geometric(0.4)) == NegativeBinomial(r = 2, p = 0.4)
+    @test convolve(Geometric(μ = 2.5), Geometric(μ = 2.5)) == NegativeBinomial(r = 2, λ = 5.0)
+    @test convolve(NegativeBinomial(3, 0.4), Geometric(0.4)) == NegativeBinomial(r = 4, p = 0.4)
+    g_geom = ForwardDiff.derivative(m -> logdensityof(Geometric(μ = m), 3), 2.5)
+    @test isfinite(g_geom)
+
+    # 2. DiscreteUniform
+    du = DiscreteUniform(-2, 4)
+    @test all(k -> exp(logdensityof(du, k)) ≈ 1 / 7, -2:4)
+    @test logdensityof(du, -3) == -Inf && logdensityof(du, 5) == -Inf && logdensityof(du, 1.5) == -Inf
+    @test mean(du) ≈ 1.0 && var(du) ≈ (49 - 1) / 12
+    @test logdensityof(DiscreteUniform(5), 3) ≈ -log(5.0)
+
+    # 3. Hypergeometric: (ns, nf, n) and (N, K, n) parity with Distributions.jl
+    hg1 = Hypergeometric(7, 9, 6)
+    hg2 = Hypergeometric(N = 16, K = 7, n = 6)
+    dhg = Dists.Hypergeometric(7, 9, 6)
+    for k in 0:6
+        @test logdensityof(hg1, k) ≈ Dists.logpdf(dhg, k) atol = 1e-12
+        @test logdensityof(hg2, k) ≈ Dists.logpdf(dhg, k) atol = 1e-12
+    end
+    @test mean(hg1) ≈ Dists.mean(dhg) && var(hg1) ≈ Dists.var(dhg)
+
+    # 4. Skellam: parity with Distributions.jl, large-rate overflow safety, ForwardDiff, convolve
+    sk1 = Skellam(3.2, 1.8)
+    sk2 = Skellam(logλ1 = log(3.2), logλ2 = log(1.8))
+    dsk = Dists.Skellam(3.2, 1.8)
+    for k in -6:8
+        @test logdensityof(sk1, k) ≈ Dists.logpdf(dsk, k) atol = 1e-11
+        @test logdensityof(sk2, k) ≈ Dists.logpdf(dsk, k) atol = 1e-11
+    end
+    @test mean(sk1) ≈ 1.4 && var(sk1) ≈ 5.0
+    @test convolve(Skellam(2.0, 1.0), Skellam(3.0, 4.0)) == Skellam(5.0, 5.0)
+    # Large λ1 = λ2 = 10^5 does not overflow besseli!
+    @test isfinite(logdensityof(Skellam(1e5, 1e5), 0))
+    g_sk = ForwardDiff.gradient(θ -> logdensityof(Skellam(θ[1], θ[2]), -2), [3.2, 1.8])
+    @test length(g_sk) == 2 && all(isfinite, g_sk)
+
+    # 5. DiscreteLaplace: sums to 1 over Z, matches moments, ForwardDiff AD
+    dl = DiscreteLaplace(2, 1.8)
+    @test sum(exp(logdensityof(dl, k)) for k in -200:200) ≈ 1.0 atol = 1e-12
+    @test mean(dl) ≈ 2.0
+    emp_var = sum((k - 2.0)^2 * exp(logdensityof(dl, k)) for k in -200:200)
+    @test var(dl) ≈ emp_var atol = 1e-10
+    @test logdensityof(DiscreteLaplace(2, 1.8), 5) ≈ logdensityof(DiscreteLaplace(μ = 2, λ = 1 / 1.8), 5)
+    @test logdensityof(DiscreteLaplace(2, 1.8), 5) ≈ logdensityof(DiscreteLaplace(μ = 2, p = exp(-1 / 1.8)), 5)
+    g_dl = ForwardDiff.derivative(s -> logdensityof(DiscreteLaplace(s), -3), 1.8)
+    @test isfinite(g_dl)
+
+    # 6. Adversarial review regressions across all 5 Batch C distributions
+    # - DiscreteLaplace: small-q invsmf no hang, upper-tail 3-arg invsmf negative Δq, 3-arg smf, boundary p=0 / σ=0 / λ=Inf
+    dl0 = DiscreteLaplace()
+    @test invsmf(dl0, 1e-16) isa Int && smf(dl0, invsmf(dl0, 1e-16)) >= 1e-16
+    @test smf(dl0, 45, 46) > 0.0
+    @test invsmf(dl0, 45, -1e-21) <= 45 && isfinite(invsmf(dl0, 45, -1e-21))
+    @test invsmf(dl0, 1e20, 0.0) == typemax(Int)
+    @test logdensityof(DiscreteLaplace(μ = 2, p = 0.0), 2) == 0.0
+    @test logdensityof(DiscreteLaplace(μ = 2, p = 0.0), 3) == -Inf
+    @test logdensityof(DiscreteLaplace(μ = 2, σ = 0.0), 2) == 0.0
+    @test logdensityof(DiscreteLaplace(μ = 2, λ = Inf), 2) == 0.0
+    @test ForwardDiff.derivative(p -> logdensityof(DiscreteLaplace(p = p), 0), 0.0) ≈ -2.0
+    @test ForwardDiff.derivative(p -> var(DiscreteLaplace(p = p)), 0.0) ≈ 2.0
+    @test !insupportof(DiscreteLaplace(p = -0.5), 0) && logdensityof(DiscreteLaplace(p = -0.5), 0) == -Inf
+    @test !insupportof(DiscreteLaplace(p = 1.0), 0) && logdensityof(DiscreteLaplace(p = 1.0), 0) == -Inf
+    @test_throws ArgumentError DiscreteLaplace(true, 1.5)
+    @test_throws DomainError rand(DiscreteLaplace(p = -0.2))
+
+    # - Geometric: 3-arg invsmf negative Δq, a = ±Inf, extreme upper tail q = 1 - 2*eps(), large y & large μ, link saturation convolve
+    g05 = Geometric(0.5)
+    @test invsmf(g05, 5, smf(g05, 5, 3)) == 3
+    @test invsmf(g05, Inf, 1.0) == Inf
+    @test invsmf(g05, Inf, -0.25) == 1
+    @test invsmf(Geometric(0.0), -1, 1.5) == Inf
+    @test smf(Geometric(0.99), invsmf(Geometric(0.99), 1 - 2 * eps(Float64))) >= 1 - 2 * eps(Float64)
+    @test smf(Geometric(0.99), invsmf(Geometric(0.99), 1 - 2 * eps(Float64)) - 1) < 1 - 2 * eps(Float64)
+    @test invsmf(g05, 50, smf(g05, 50, 55)) == 55
+    @test !isnan(logdensityof(Geometric(μ = 3.0), floatmax(Float64)))
+    @test logdensityof(Geometric(μ = 1e16), 100) ≈ logdensityof(NegativeBinomial(r = 1, λ = 1e16), 100) rtol = 1e-10
+    @test !insupportof(Geometric(-0.5), 0) && !insupportof(Geometric(1.0), 0) && !insupportof(Geometric(0.5), true)
+    @test_throws DomainError rand(Geometric(-0.5))
+    @test convolve(Geometric(probitp = 9.0), Geometric(probitp = 12.0)) isa Convolution
+    @test convolve(Geometric(probitp = -40.0), Geometric(probitp = -50.0)) isa Convolution
+
+    # - Skellam: large float / typemin(Int), λ == 0 ForwardDiff gradient, Float32 @inferred, logλ = -800, |k| = 300 Olver asymptotic, nested Dual Hessian
+    @test isfinite(logdensityof(sk1, 1e20)) && logdensityof(sk1, 1e20) < -1e21
+    @test isfinite(logdensityof(sk1, typemin(Int))) && logdensityof(sk1, typemin(Int)) < -1e19
+    @test logdensityof(sk1, floatmax(Float64)) == -Inf
+    @test testvalue(Skellam(1e20, 1.0)) == (Int(1) << (8 * sizeof(Int) - 4))
+    g_sk_zero = ForwardDiff.gradient(θ -> logdensityof(Skellam(θ[1], θ[2]), 0), [3.0, 0.0])
+    @test g_sk_zero ≈ [-1.0, 2.0]
+    @test ForwardDiff.derivative(λ -> logdensityof(Skellam(λ, 0.0), 0), 0.0) ≈ -1.0
+    @test @inferred(MeasureBase.logdensity_def(Skellam(3.0f0, 2.0f0), 1)) isa Float32
+    @test @inferred(logdensityof(Skellam(3.0f0, 2.0f0), 1.0f0)) isa Float32
+    @test logdensityof(Skellam(logλ1 = -800.0, logλ2 = -800.0), 1) ≈ -800.0
+    @test isfinite(logdensityof(sk1, 300))
+    g_sk_300 = ForwardDiff.gradient(θ -> logdensityof(Skellam(θ[1], θ[2]), 300), [3.2, 1.8])
+    @test all(isfinite, g_sk_300)
+    H_sk = ForwardDiff.hessian(θ -> logdensityof(Skellam(θ[1], θ[2]), 2), [3.2, 1.8])
+    @test size(H_sk) == (2, 2) && all(isfinite, H_sk)
+    sk_conv_log = convolve(Skellam(logλ1 = -800.0, logλ2 = -800.0), Skellam(logλ1 = -800.0, logλ2 = -800.0))
+    @test sk_conv_log isa Skellam{(:logλ1, :logλ2)} && isfinite(logdensityof(sk_conv_log, 1))
+    @test !insupportof(Skellam(-1.0, 2.0), 0) && logdensityof(Skellam(-1.0, 2.0), 0) == -Inf
+
+    # - DiscreteUniform & Hypergeometric edge cases
+    @test DiscreteUniform(5) == DiscreteUniform(b = 5)
+    @test_throws ArgumentError DiscreteUniform(true)
+    @test !insupportof(DiscreteUniform(1.5, 4.5), 2)
+    du_big = DiscreteUniform(1, 10^16)
+    @test invsmf(du_big, 10, smf(du_big, 10, 15)) == 15
+    hg_zero = Hypergeometric(0, 0, 0)
+    @test rand(hg_zero) == 0 && invsmf(hg_zero, 0.5) == 0 && mean(hg_zero) == 0.0
+    @test MeasureBase.logdensity_def(hg1, nothing) isa Float64
+    hg_tail = Hypergeometric(100, 100, 50)
+    @test invsmf(hg_tail, 48, 0.0) == 48
+    @test smf(hg_tail, 47, 48) > 0.0
+    @test mean(Hypergeometric(10^10, 10^10, 10^10)) ≈ 5e9
 end
 
 include("supposition.jl")

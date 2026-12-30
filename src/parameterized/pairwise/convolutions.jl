@@ -165,6 +165,54 @@ function convolve(μ::NegativeBinomial, ν::NegativeBinomial)
     return _same_param(p1, p2) ? NegativeBinomial((r = μ.r + ν.r, p = p1)) : Convolution(μ, ν)
 end
 
+_geom_as_negbin(::Geometric{()}) = NegativeBinomial((r = 1, p = 0.5))
+_geom_as_negbin(d::Geometric{(:p,)}) = NegativeBinomial((r = 1, p = d.p))
+_geom_as_negbin(d::Geometric{(:logitp,)}) = NegativeBinomial((r = 1, logitp = d.logitp))
+_geom_as_negbin(d::Geometric{(:probitp,)}) = NegativeBinomial((r = 1, p = Φ(d.probitp)))
+_geom_as_negbin(d::Geometric{(:μ,)}) = NegativeBinomial((r = 1, λ = d.μ))
+_geom_as_negbin(d::Geometric{(:logμ,)}) = NegativeBinomial((r = 1, logλ = d.logμ))
+
+@inline _geom_saturated_probit(d::Geometric{(:probitp,)}) =
+    isfinite(d.probitp) && !(zero(Φ(d.probitp)) < Φ(d.probitp) < one(Φ(d.probitp)))
+@inline _geom_saturated_probit(_) = false
+
+function convolve(μ::Geometric, ν::Geometric)
+    (_geom_valid_params(μ) && _geom_valid_params(ν)) || return Convolution(μ, ν)
+    if μ isa Geometric{(:probitp,)} && ν isa Geometric{(:probitp,)}
+        (_same_param(μ.probitp, ν.probitp) && !_geom_saturated_probit(μ)) ||
+            return Convolution(μ, ν)
+        return NegativeBinomial((r = 2, p = Φ(μ.probitp)))
+    end
+    (_geom_saturated_probit(μ) || _geom_saturated_probit(ν)) && return Convolution(μ, ν)
+    res = convolve(_geom_as_negbin(μ), _geom_as_negbin(ν))
+    return res isa Convolution ? Convolution(μ, ν) : res
+end
+function convolve(μ::NegativeBinomial, ν::Geometric)
+    (_geom_valid_params(ν) && !_geom_saturated_probit(ν)) || return Convolution(μ, ν)
+    res = convolve(μ, _geom_as_negbin(ν))
+    return res isa Convolution ? Convolution(μ, ν) : res
+end
+function convolve(μ::Geometric, ν::NegativeBinomial)
+    (_geom_valid_params(μ) && !_geom_saturated_probit(μ)) || return Convolution(μ, ν)
+    res = convolve(_geom_as_negbin(μ), ν)
+    return res isa Convolution ? Convolution(μ, ν) : res
+end
+
+function convolve(μ::Skellam, ν::Skellam)
+    (_skellam_valid_params(μ) && _skellam_valid_params(ν)) || return Convolution(μ, ν)
+    if μ isa Skellam{(:logλ1, :logλ2)} && ν isa Skellam{(:logλ1, :logλ2)}
+        return Skellam((
+            logλ1 = LogExpFunctions.logaddexp(μ.logλ1, ν.logλ1),
+            logλ2 = LogExpFunctions.logaddexp(μ.logλ2, ν.logλ2),
+        ))
+    end
+    (a1, a2, _, _) = _skellam_rates(μ)
+    (b1, b2, _, _) = _skellam_rates(ν)
+    s1, s2 = a1 + b1, a2 + b2
+    (isfinite(s1) && isfinite(s2)) || return Convolution(μ, ν)
+    return Skellam(s1, s2)
+end
+
 # 4. Multivariate Normal (sums of independent full-rank MvNormals add means and covariances)
 function convolve(μ::MvNormal, ν::MvNormal)
     m1, m2 = mean(μ), mean(ν)
