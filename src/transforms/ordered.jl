@@ -92,6 +92,14 @@ function TV.inverse_at!(x::AbstractVector, index, t::Ordered, y::AbstractVector)
 end
 
 export Sorted
+
+"""
+    Sorted(μ, n::Int)
+
+Joint distribution of `n` i.i.d. draws from a univariate measure `μ` sorted in
+nondecreasing order `x[1] ≤ x[2] ≤ … ≤ x[n]`. For the marginal distribution of
+a single rank `r`, see [`OrderStatistic`](@ref).
+"""
 struct Sorted{M} <: AbstractMeasure
     μ::M
     n::Int

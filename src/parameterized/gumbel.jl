@@ -18,6 +18,13 @@ MeasureBase.mspace_flatsize(::Type{<:Gumbel}) = ()
 MeasureBase.mspace_elsize(::Gumbel) = ()
 MeasureBase.massof(::Gumbel) = static(1.0)
 
+Statistics.mean(::Gumbel{()}) = Float64(Base.MathConstants.eulergamma)
+Statistics.var(::Gumbel{()}) = π^2 / 6
+Statistics.std(::Gumbel{()}) = π / sqrt(6.0)
+Statistics.mean(d::Gumbel) = mean(proxy(d))
+Statistics.var(d::Gumbel) = var(proxy(d))
+Statistics.std(d::Gumbel) = std(proxy(d))
+
 # map affine names to those more common for Gumbel
 for N in [(:μ,), (:σ,), (:μ, :σ)]
     G = tuple(replace(collect(N), :σ => :β)...)

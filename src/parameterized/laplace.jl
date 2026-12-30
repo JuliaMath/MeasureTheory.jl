@@ -1,7 +1,7 @@
 
 # Laplace distribution
 
-export Laplace
+export Laplace, HalfLaplace
 
 @parameterized Laplace(μ, σ)
 
@@ -11,6 +11,16 @@ export Laplace
 @kwstruct Laplace(μ, σ)
 @kwstruct Laplace(λ)
 @kwstruct Laplace(μ, λ)
+
+Statistics.mean(::Laplace{()}) = 0.0
+Statistics.var(::Laplace{()}) = 2.0
+Statistics.std(::Laplace{()}) = sqrt(2.0)
+Statistics.mean(d::Laplace) = mean(proxy(d))
+Statistics.var(d::Laplace) = var(proxy(d))
+Statistics.std(d::Laplace) = std(proxy(d))
+
+@half Laplace
+HalfLaplace(σ) = HalfLaplace((σ = σ,))
 
 MeasureBase.mspace_flatsize(::Type{<:Laplace}) = ()
 MeasureBase.mspace_elsize(::Laplace) = ()
@@ -49,10 +59,22 @@ function MeasureBase.smf(::Laplace{()}, x)
     x < zero(x) ? T(0.5) * exp(x) : one(T) - T(0.5) * exp(-x)
 end
 
+function MeasureBase.csmf(::Laplace{()}, x)
+    T = float(typeof(x))
+    isnan(x) && return T(NaN)
+    x > zero(x) ? T(0.5) * exp(-x) : one(T) - T(0.5) * exp(x)
+end
+
 function MeasureBase.invsmf(::Laplace{()}, p)
     T = float(typeof(p))
     (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
     p ≤ T(0.5) ? log(2 * p) : -log(2 * (one(T) - p))
+end
+
+function MeasureBase.invcsmf(::Laplace{()}, q)
+    T = float(typeof(q))
+    (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
+    q ≤ T(0.5) ? -log(2 * q) : log(2 * (one(T) - q))
 end
 
 distproxy(::Laplace{()}) = Dists.Laplace()

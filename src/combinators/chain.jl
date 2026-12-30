@@ -581,6 +581,13 @@ function MeasureBase.logdensityof_impl(::InfiniteGaussianProcess, _)
     )
 end
 
+"""
+    MemoizedGPRealization
+
+Callable and indexable lazy sample path drawn from an
+[`InfiniteGaussianProcess`](@ref), conditioning each newly queried finite
+location on all previously realized locations.
+"""
 mutable struct MemoizedGPRealization{GP<:InfiniteGaussianProcess,RNG<:AbstractRNG,T<:AbstractFloat} <: Function
     const gp::GP
     const rng::RNG

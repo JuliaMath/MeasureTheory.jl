@@ -24,8 +24,8 @@ The `logdensity` method for this measure applies for `LowerTriangular`,
 `UpperTriangular`, or `Diagonal` matrices, and will "do the right thing". The
 `logdensity` **does not check if `L*U` yields a valid correlation matrix**.
 
-Valid values are ``η > 0``. When ``η > 1``, the distribution is unimodal with a
-peak at `I`, while ``0 < η < 1`` yields a trough. ``η = 2`` is recommended as a vague prior.
+Valid values are `η > 0`. When `η > 1`, the distribution is unimodal with a
+peak at `I`, while `0 < η < 1` yields a trough. `η = 2` is recommended as a vague prior.
 
 Adapted from
 https://github.com/tpapp/AltDistributions.jl

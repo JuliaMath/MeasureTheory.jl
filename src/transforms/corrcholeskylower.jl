@@ -8,7 +8,7 @@ export CorrCholeskyLower
 """
     CorrCholeskyLower(n)
 Lower Cholesky factor of a correlation matrix of size `n`.
-Transforms ``n(n-1)/2`` real numbers to an ``n×n`` lower-triangular matrix `L`, such that
+Transforms `n * (n - 1) ÷ 2` real numbers to an `n × n` lower-triangular matrix `L`, such that
 `L*L'` is a correlation matrix (positive definite, with unit diagonal).
 
 # Notes

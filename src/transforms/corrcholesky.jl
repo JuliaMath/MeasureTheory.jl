@@ -6,8 +6,8 @@ export CorrCholesky
     CorrCholesky(n)
 
 Cholesky factorization of a correlation matrix of size `n`.
-Transforms ``n(n-1)/2`` real numbers to a `LinearAlgebra.Cholesky` factorization `C`
-of an ``n×n`` correlation matrix `C.L * C.U` (positive definite, with unit diagonal).
+Transforms `n * (n - 1) ÷ 2` real numbers to a `LinearAlgebra.Cholesky` factorization `C`
+of an `n × n` correlation matrix `C.L * C.U` (positive definite, with unit diagonal).
 
 # Notes
 If

@@ -185,3 +185,36 @@ end
     T = float(promote_type(typeof(a), typeof(b)))
     return abs(a - b) <= 8 * eps(T) * scale
 end
+
+import StatsFuns
+
+@inline _primal_val(x::Real) = x
+
+@inline _probit_logp(z::Real) = StatsFuns.normlogcdf(z)
+@inline _probit_logp(z) = log(Φ(z))
+@inline _probit_log1mp(z::Real) = StatsFuns.normlogccdf(z)
+@inline _probit_log1mp(z) = log(Φ(-z))
+
+# Pure-Julia log-space Marsaglia–Tsang draw of log(G) for G ~ Gamma(a, 1), a >= 1
+function _log_gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+    d = a - one(T) / 3
+    c = inv(sqrt(9 * d))
+    while true
+        z = randn(rng, T)
+        v = (1 + c * z)^3
+        v > 0 || continue
+        u = rand(rng, T)
+        if u < 1 - z^4 * (T(331) / T(10000)) || log(u) < z^2 / 2 + d - d * v + d * log(v)
+            return log(d) + log(v)
+        end
+    end
+end
+
+# Draw log(G) for any shape a > 0 (using Ahrens–Dieter boost for 0 < a < 1)
+@inline function _log_gamma_any(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+    if a < one(T)
+        e = randexp(rng, T)
+        return _log_gamma_draw(rng, one(T) + a) - e / a
+    end
+    return _log_gamma_draw(rng, a)
+end

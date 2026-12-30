@@ -10,16 +10,29 @@ import StatsFuns
 @kwstruct Beta(α)
 @kwstruct Beta(β)
 @kwstruct Beta(α, β)
+@kwstruct Beta(μ, ν)
+@kwstruct Beta(logitμ, ν)
 
 @kwalias Beta [
-    a => α
+    a     => α
     alpha => α
-    b => β
-    beta => β
+    b     => β
+    beta  => β
+    df    => ν
+    nu    => ν
+    κ     => ν
+    kappa => ν
 ]
 
 @inline _beta_float_type(::Type{T}) where {T<:AbstractFloat} = T
 @inline _beta_float_type(::Type) = Float64
+
+@inline _beta_ab(::Beta{()}) = (1.0, 1.0)
+@inline _beta_ab(d::Beta{(:α,)}) = (d.α, one(d.α))
+@inline _beta_ab(d::Beta{(:β,)}) = (one(d.β), d.β)
+@inline _beta_ab(d::Beta{(:α, :β)}) = (d.α, d.β)
+@inline _beta_ab(d::Beta{(:μ, :ν)}) = (d.μ * d.ν, (one(d.μ) - d.μ) * d.ν)
+@inline _beta_ab(d::Beta{(:logitμ, :ν)}) = (logistic(d.logitμ) * d.ν, logistic(-d.logitμ) * d.ν)
 
 MeasureBase.mspace_flatsize(::Type{<:Beta}) = ()
 MeasureBase.mspace_elsize(::Beta) = ()
@@ -113,7 +126,6 @@ end
 
 Statistics.mean(d::Beta{(:α,)}) = d.α / (d.α + 1)
 Statistics.var(d::Beta{(:α,)}) = d.α / ((d.α + 1)^2 * (d.α + 2))
-Statistics.std(d::Beta{(:α,)}) = sqrt(var(d))
 
 distproxy(d::Beta{(:α,)}) = Dists.Beta(d.α, one(d.α))
 
@@ -175,67 +187,118 @@ end
 
 Statistics.mean(d::Beta{(:β,)}) = inv(d.β + 1)
 Statistics.var(d::Beta{(:β,)}) = d.β / ((d.β + 1)^2 * (d.β + 2))
-Statistics.std(d::Beta{(:β,)}) = sqrt(var(d))
 
 distproxy(d::Beta{(:β,)}) = Dists.Beta(one(d.β), d.β)
 
 ###############################################################################
-# Beta(α, β)
+# Two-parameter Beta(α, β), Beta(μ, ν), Beta(logitμ, ν)
 
-@inline function MeasureBase.logdensity_def(d::Beta{(:α, :β),Tuple{A,B}}, x::X) where {A,B,X}
+@inline function MeasureBase.logdensity_def(d::Beta, x)
+    (α, β) = _beta_ab(d)
     _x = _unit(x)
-    return _xlogy(d.α - 1, _x) + _xlog1py(d.β - 1, -_x)
+    return _xlogy(α - 1, _x) + _xlog1py(β - 1, -_x)
 end
 
-@inline function MeasureBase.basemeasure(d::Beta{(:α, :β)})
-    ℓ = -logbeta(d.α, d.β)
+@inline function MeasureBase.basemeasure(d::Beta)
+    (α, β) = _beta_ab(d)
+    ℓ = -logbeta(α, β)
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::Beta{(:α, :β)}) = _dist_rand(rng, T, Dists.Beta(μ.α, μ.β))
-
-function MeasureBase.smf(d::Beta{(:α, :β)}, x::Real)
-    StatsFuns.betacdf(d.α, d.β, x)
+@inline function MeasureBase.basemeasure(d::Beta{(:logitμ, :ν)})
+    (α, β) = _beta_ab(d)
+    ℓ =
+        log(d.ν) - LogExpFunctions.log1pexp(-d.logitμ) -
+        LogExpFunctions.log1pexp(d.logitμ) + loggamma(d.ν + one(d.ν)) -
+        loggamma(α + one(α)) - loggamma(β + one(β))
+    weightedmeasure(ℓ, LebesgueBase())
 end
 
-function MeasureBase.csmf(d::Beta{(:α, :β)}, x::Real)
-    StatsFuns.betaccdf(d.α, d.β, x)
+function Base.rand(rng::AbstractRNG, T::Type, μ::Beta)
+    (α, β) = _beta_ab(μ)
+    _dist_rand(rng, T, Dists.Beta(α, β))
 end
 
-function MeasureBase.invsmf(d::Beta{(:α, :β)}, p)
-    StatsFuns.betainvcdf(d.α, d.β, p)
+function MeasureBase.smf(d::Beta, x::Real)
+    (α, β) = _beta_ab(d)
+    StatsFuns.betacdf(α, β, x)
 end
 
-function MeasureBase.invcsmf(d::Beta{(:α, :β)}, q)
-    StatsFuns.betainvccdf(d.α, d.β, q)
+function MeasureBase.csmf(d::Beta, x::Real)
+    (α, β) = _beta_ab(d)
+    StatsFuns.betaccdf(α, β, x)
 end
 
-distproxy(d::Beta{(:α, :β)}) = Dists.Beta(d.α, d.β)
+function MeasureBase.logsmf(d::Beta, x::Real)
+    (α, β) = _beta_ab(d)
+    StatsFuns.betalogcdf(α, β, x)
+end
+
+function MeasureBase.logcsmf(d::Beta, x::Real)
+    (α, β) = _beta_ab(d)
+    StatsFuns.betalogccdf(α, β, x)
+end
+
+function MeasureBase.invsmf(d::Beta, p)
+    (α, β) = _beta_ab(d)
+    StatsFuns.betainvcdf(α, β, p)
+end
+
+function MeasureBase.invcsmf(d::Beta, q)
+    (α, β) = _beta_ab(d)
+    StatsFuns.betainvccdf(α, β, q)
+end
+
+function MeasureBase.invlogsmf(d::Beta, lp)
+    (α, β) = _beta_ab(d)
+    StatsFuns.betainvlogcdf(α, β, lp)
+end
+
+function MeasureBase.invlogcsmf(d::Beta, lq)
+    (α, β) = _beta_ab(d)
+    StatsFuns.betainvlogccdf(α, β, lq)
+end
+
+function distproxy(d::Beta)
+    (α, β) = _beta_ab(d)
+    Dists.Beta(α, β)
+end
 
 Statistics.mean(d::Beta{(:α, :β)}) = d.α / (d.α + d.β)
+Statistics.mean(d::Beta{(:μ, :ν)}) = d.μ
+Statistics.mean(d::Beta{(:logitμ, :ν)}) = logistic(d.logitμ)
+
 function Statistics.var(d::Beta{(:α, :β)})
-    s = d.α + d.β
-    return (d.α * d.β) / (s^2 * (s + one(s)))
+    T = float(promote_type(typeof(d.α), typeof(d.β)))
+    α, β = T(d.α), T(d.β)
+    s = α + β
+    return (α * β) / (s^2 * (s + one(T)))
 end
-Statistics.std(d::Beta{(:α, :β)}) = sqrt(var(d))
+Statistics.var(d::Beta{(:μ, :ν)}) = d.μ * (one(d.μ) - d.μ) / (d.ν + one(d.ν))
+Statistics.var(d::Beta{(:logitμ, :ν)}) =
+    logistic(d.logitμ) * logistic(-d.logitμ) / (d.ν + one(d.ν))
+
+Statistics.std(d::Beta) = sqrt(var(d))
 
 MeasureBase.preferred_stdmeasure(::Type{<:Beta}) = MeasureBase.StdLogistic
 
-@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Beta{(:α, :β)}, x)
+@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Beta, x)
+    (α, β) = _beta_ab(d)
     MeasureBase.transport_to_std(
         MeasureBase.StdLogistic,
-        Dists.Beta(d.α, d.β; check_args = false),
+        Dists.Beta(α, β; check_args = false),
         x,
     )
 end
 @inline function MeasureBase.transport_from_std(
     ::Type{MeasureBase.StdLogistic},
-    d::Beta{(:α, :β)},
+    d::Beta,
     l,
 )
+    (α, β) = _beta_ab(d)
     MeasureBase.transport_from_std(
         MeasureBase.StdLogistic,
-        Dists.Beta(d.α, d.β; check_args = false),
+        Dists.Beta(α, β; check_args = false),
         l,
     )
 end

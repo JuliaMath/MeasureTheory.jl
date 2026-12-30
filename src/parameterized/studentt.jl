@@ -63,6 +63,19 @@ HalfStudentT(ν, σ) = HalfStudentT((ν = ν, σ = σ))
 MeasureBase.insupportof(::StudentT, x) = _isfinite_real(x)
 MeasureBase.insupportof(::StudentT) = _isfinite_real
 
+function Statistics.mean(d::StudentT{(:ν,)})
+    T = float(typeof(d.ν))
+    return d.ν > one(d.ν) ? zero(T) : T(NaN)
+end
+Statistics.mean(d::StudentT) = mean(proxy(d))
+
+function Statistics.var(d::StudentT{(:ν,)})
+    T = float(typeof(d.ν))
+    return d.ν > 2 ? d.ν / (d.ν - 2) : (d.ν > one(d.ν) ? T(Inf) : T(NaN))
+end
+Statistics.var(d::StudentT) = var(proxy(d))
+Statistics.std(d::StudentT) = sqrt(var(d))
+
 distproxy(d::StudentT{(:ν,)}) = Dists.TDist(d.ν)
 
 MeasureBase.smf(d::StudentT, x) = smf(proxy(d), x)
