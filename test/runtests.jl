@@ -12,14 +12,18 @@ using MeasureBase.Interface
 using Aqua
 using IfElse
 using ForwardDiff
+using InfiniteArrays
 # using JET
 
 @testset "Code quality (Aqua.jl)" begin
     Aqua.test_all(MeasureTheory, ambiguities = false)
     ext = Base.get_extension(MeasureTheory, :MeasureTheoryForwardDiffExt)
+    ext_inf = Base.get_extension(MeasureTheory, :MeasureTheoryInfiniteArraysExt)
     @test ext isa Module
+    @test ext_inf isa Module
     @test !isdefined(MeasureTheory, :ForwardDiff)
-    Aqua.test_ambiguities([MeasureTheory, ext])
+    @test !isdefined(MeasureTheory, :InfiniteArrays)
+    Aqua.test_ambiguities([MeasureTheory, ext, ext_inf])
 end
 
 # @testset "Code linting (JET.jl)" begin
@@ -905,8 +909,11 @@ end
         ForwardDiff,
     ]
     shadowed = Tuple{Symbol,Symbol,Symbol}[]
-    ext_mod = Base.get_extension(MeasureTheory, :MeasureTheoryForwardDiffExt)
-    pkg_modules = ext_mod isa Module ? [MeasureTheory, ext_mod] : [MeasureTheory]
+    ext_fd = Base.get_extension(MeasureTheory, :MeasureTheoryForwardDiffExt)
+    ext_inf = Base.get_extension(MeasureTheory, :MeasureTheoryInfiniteArraysExt)
+    pkg_modules = Module[MeasureTheory]
+    ext_fd isa Module && push!(pkg_modules, ext_fd)
+    ext_inf isa Module && push!(pkg_modules, ext_inf)
     for pkg_m in pkg_modules, m in checked_modules, s in names(pkg_m; all = true)
         s in (nameof(pkg_m), :eval, :include) && continue
         startswith(String(s), "#") && continue
@@ -2632,3 +2639,4 @@ end
 end
 
 include("supposition.jl")
+include("nonparametrics.jl")

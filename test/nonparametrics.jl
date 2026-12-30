@@ -1,0 +1,441 @@
+using InfiniteArrays: InfiniteArrays, ℵ₀, OneToInf
+using Random: Xoshiro
+using Supposition
+using Supposition: Data
+using ForwardDiff
+using StatsFuns
+
+# Enumerate all canonical restricted growth strings (set partitions) of length n
+function _canonical_partitions(n::Int)
+    n == 0 && return [Int[]]
+    prev = _canonical_partitions(n - 1)
+    out = Vector{Int}[]
+    for p in prev
+        m = isempty(p) ? 0 : maximum(p)
+        for k in 1:(m + 1)
+            push!(out, vcat(p, k))
+        end
+    end
+    return out
+end
+
+@testset "Nonparametrics, Beta specializations, and Categorical" begin
+    @testset "InfiniteArrays extension quality" begin
+        ext_inf = Base.get_extension(MeasureTheory, :MeasureTheoryInfiniteArraysExt)
+        @test ext_inf isa Module
+        @test !isdefined(MeasureTheory, :InfiniteArrays)
+    end
+
+    @testset "Beta zero- and single-parameter specializations" begin
+        for d in (Beta(), Beta(α = 0.6), Beta(α = 3.2), Beta(β = 0.7), Beta(β = 2.8))
+            test_interface(d)
+            test_smf(d)
+            test_transport(d, Normal())
+            test_transport(MeasureBase.StdUniform(), d)
+        end
+        test_transport(Beta(α = 2.5), Beta(β = 1.8))
+        test_transport(Beta(), Beta(α = 0.5))
+        test_transport(Beta(2.0, 3.0), Beta(α = 2.5))
+
+        @test Beta(a = 2.5) == Beta(α = 2.5)
+        @test Beta(alpha = 2.5) == Beta(α = 2.5)
+        @test Beta(b = 3.5) == Beta(β = 3.5)
+        @test Beta(beta = 3.5) == Beta(β = 3.5)
+
+        for x in (0.0, 0.15, 0.5, 0.92, 1.0, -0.5, 1.5, Inf, -Inf)
+            @test logdensityof(Beta(), x) ≈ logdensityof(Beta(1.0, 1.0), x)
+            @test logdensityof(Beta(α = 2.4), x) ≈ logdensityof(Beta(2.4, 1.0), x)
+            @test logdensityof(Beta(β = 3.1), x) ≈ logdensityof(Beta(1.0, 3.1), x)
+            @test logdensityof(Beta(α = 0.5), x) == logdensityof(Beta(0.5, 1.0), x)
+            @test logdensityof(Beta(β = 0.5), x) == logdensityof(Beta(1.0, 0.5), x)
+        end
+
+        for (d1, d2) in (
+            (Beta(), Beta(1.0, 1.0)),
+            (Beta(α = 2.7), Beta(2.7, 1.0)),
+            (Beta(β = 1.9), Beta(1.0, 1.9)),
+        )
+            @test mean(d1) ≈ mean(d2)
+            @test var(d1) ≈ var(d2)
+            @test std(d1) ≈ std(d2)
+            @test smf(d1, 0.37) ≈ smf(d2, 0.37)
+            @test csmf(d1, 0.37) ≈ csmf(d2, 0.37)
+            @test invsmf(d1, 0.42) ≈ invsmf(d2, 0.42)
+            @test invcsmf(d1, 0.42) ≈ invcsmf(d2, 0.42)
+            @test logdensityof(d1, 0.37) ≈ Dists.logpdf(distproxy(d1), 0.37)
+        end
+
+        rng = Xoshiro(2026)
+        draws_a = rand(rng, Beta(α = 2.5)^20_000)
+        @test isapprox(mean(draws_a), mean(Beta(α = 2.5)); atol = 1e-2)
+        @test isapprox(var(draws_a), var(Beta(α = 2.5)); atol = 5e-3)
+
+        draws_b = rand(rng, Beta(β = 3.0)^20_000)
+        @test isapprox(mean(draws_b), mean(Beta(β = 3.0)); atol = 1e-2)
+        @test isapprox(var(draws_b), var(Beta(β = 3.0)); atol = 5e-3)
+    end
+
+    @testset "Categorical" begin
+        p = [0.2, 0.5, 0.3]
+        lp = log.(p) .+ 4.2
+        c_p = Categorical(p)
+        c_lp = Categorical(logp = lp)
+        test_interface(c_p)
+        test_interface(c_lp)
+        test_smf(c_p)
+        test_smf(c_lp)
+
+        for k in 1:3
+            @test logdensityof(c_p, k) ≈ log(p[k])
+            @test logdensityof(c_lp, k) ≈ log(p[k])
+        end
+        for bad in (0, 4, -1, 1.5, Inf, -Inf, NaN)
+            @test !insupportof(c_p, bad)
+            @test isnan(bad) || logdensityof(c_p, bad) == -Inf
+            @test isnan(bad) || logdensityof(c_lp, bad) == -Inf
+        end
+
+        c_zero = Categorical([0.0, 0.4, 0.6])
+        test_interface(c_zero)
+        @test logdensityof(c_zero, 1) == -Inf
+        @test logdensityof(c_zero, 2) ≈ log(0.4)
+
+        t_cat = asparams(c_p)
+        z_cat = randn(Xoshiro(11), TV.dimension(t_cat))
+        c_rt = Categorical(TV.transform(t_cat, z_cat))
+        @test sum(c_rt.p) ≈ 1.0
+    end
+
+    @testset "Lazy infinite sequences, logprod, and InfiniteArrays ext" begin
+        v = InfiniteVector(i -> i^2)
+        @test v[1] == 1
+        @test v[4] == 16
+        @test v[2:5] == [4, 9, 16, 25]
+        @test first(v, 3) == [1, 4, 9]
+        @test view(v, 2:4) == [4, 9, 16]
+        @test length(v) == ℵ₀
+        @test size(v) == (ℵ₀,)
+        @test axes(v) == (OneToInf(),)
+
+        av = AbstractVector(v)
+        @test av isa AbstractVector{Int}
+        @test length(av) == ℵ₀
+        @test av[5] == 25
+
+        f = InfiniteFill(7)
+        @test f[100] == 7
+        @test f[1:4] == [7, 7, 7, 7]
+
+        bc = v .* 2 .+ f
+        @test bc isa BroadcastedInfiniteVector
+        @test bc[1:4] == [9, 15, 25, 39]
+
+        idx = InfiniteVector(i -> 2 * i)
+        comp = v[idx]
+        @test comp isa InfiniteIndexed
+        @test comp[1:3] == [4, 16, 36]
+
+        # Reproducibility of forked RNG stream
+        rng1 = Xoshiro(99)
+        s1 = rand(rng1, iid(Normal()))
+        _ = s1[500]
+        after1 = rand(rng1)
+
+        rng2 = Xoshiro(99)
+        s2 = rand(rng2, iid(Normal()))
+        _ = s2[2]
+        after2 = rand(rng2)
+        @test after1 == after2
+        @test s1[1:10] == s2[1:10]
+
+        # logprod overflow/underflow immunity
+        tiny = fill(1e-300, 50)
+        huge = fill(1e300, 50)
+        @test logprod(tiny) ≈ 50 * log(1e-300)
+        @test logprod(huge) ≈ 50 * log(1e300)
+        @test logprod([0.5, 0.0, 0.2]) == -Inf
+    end
+
+    @testset "IID / iid combinator and sufficient statistics" begin
+        @test iid(Normal(), 4) == Normal()^4
+        @test (Normal() |> iid(4)) == Normal()^4
+        @test (Normal() |> iid(2, 3)) == Normal()^(2, 3)
+        @test (Normal()^ℵ₀) == iid(Normal())
+        @test iid(Normal(), ℵ₀) == iid(Normal())
+        @test (Normal() |> iid(ℵ₀)) == iid(Normal())
+        proj = project_finite(iid(Normal()), [1, 5, 1])
+        @test proj.distinct_indices == [1, 5] && proj.slot_map == [1, 2, 1] && proj.measure == Normal()^2
+
+        rng = Xoshiro(42)
+        xs_norm = randn(rng, 25)
+
+        # Verify all 11 Normal parameterizations with IID and NormalSuffStat
+        normal_variants = (
+            Normal(),
+            Normal(μ = 1.5),
+            Normal(σ = 2.2),
+            Normal(1.5, 2.2),
+            Normal(λ = 0.7),
+            Normal(μ = 1.5, λ = 0.7),
+            Normal(σ² = 4.84),
+            Normal(μ = 1.5, σ² = 4.84),
+            Normal(τ = 0.25),
+            Normal(μ = 1.5, τ = 0.25),
+            Normal(μ = 1.5, logσ = 0.8),
+        )
+        for d in normal_variants
+            d_iid = iid(d)
+            tv = testvalue(Float64, d_iid)
+            @test insupportof(d_iid, tv)
+            @test MeasureBase.basemeasure_depth(d_iid) == MeasureBase.basemeasure_depth(d)
+            s = suffstat(d_iid, xs_norm)
+            @test logdensityof(d_iid, xs_norm) ≈ logdensityof(d^length(xs_norm), xs_norm)
+            @test logdensityof(d_iid, s) ≈ logdensityof(d^length(xs_norm), xs_norm)
+            @test logdensity_def(d_iid, xs_norm) + logdensityof(basemeasure(d_iid), xs_norm) ≈
+                  logdensityof(d_iid, xs_norm)
+        end
+        @test logdensity_rel(iid(Normal(1.0, 2.0)), Normal()^25, xs_norm) ≈
+              logdensityof(Normal(1.0, 2.0)^25, xs_norm) - logdensityof(Normal()^25, xs_norm)
+
+        # Beta(α = ...) and Beta(β = ...) IID + SuffStat + Gamma conjugacy
+        xs_u = rand(rng, Beta(α = 2.3)^30)
+        for d_b in (Beta(α = 2.3), Beta(β = 1.8))
+            d_iid = iid(d_b)
+            s_b = suffstat(d_iid, xs_u)
+            @test logdensityof(d_iid, xs_u) ≈ logdensityof(d_b^length(xs_u), xs_u)
+            @test logdensityof(d_iid, s_b) ≈ logdensityof(d_b^length(xs_u), xs_u)
+        end
+
+        g_prior = Gamma(k = 2.0, λ = 1.5)
+        s_ba = suffstat(iid(Beta(α = 1.0)), xs_u)
+        g_post = g_prior | s_ba
+        # Posterior ratio at two α values must match prior * likelihood ratio
+        α1, α2 = 1.7, 3.4
+        @test (logdensityof(g_post, α1) - logdensityof(g_post, α2)) ≈
+              (logdensityof(g_prior, α1) + logdensityof(iid(Beta(α = α1)), xs_u)) -
+              (logdensityof(g_prior, α2) + logdensityof(iid(Beta(α = α2)), xs_u))
+
+        # NormalInvChiSq conjugacy
+        nic_prior = NormalInvChiSq(0.5, 2.0, 1.5, 4.0)
+        s1 = suffstat(iid(Normal()), xs_norm[1:10])
+        s2 = suffstat(iid(Normal()), xs_norm[11:25])
+        nic_post1 = (nic_prior | s1) | s2
+        nic_post2 = nic_prior | merge(s1, s2)
+        for field in (:μ, :σ², :κ, :ν)
+            @test getproperty(nic_post1, field) ≈ getproperty(nic_post2, field)
+        end
+        θ1 = (μ = 0.2, σ = 1.4)
+        θ2 = (μ = -0.7, σ = 2.1)
+        @test (logdensityof(nic_post2, θ1) - logdensityof(nic_post2, θ2)) ≈
+              (logdensityof(nic_prior, θ1) + logdensityof(iid(Normal(θ1)), xs_norm)) -
+              (logdensityof(nic_prior, θ2) + logdensityof(iid(Normal(θ2)), xs_norm))
+
+        # Categorical + Dirichlet conjugacy
+        cat_d = Categorical([0.2, 0.5, 0.3])
+        ws = rand(rng, cat_d^40)
+        s_cat = suffstat(iid(cat_d), ws)
+        @test logdensityof(iid(cat_d), ws) ≈ logdensityof(cat_d^40, ws)
+        @test logdensityof(iid(cat_d), s_cat) ≈ logdensityof(cat_d^40, ws)
+        dir_prior = Dirichlet([1.5, 2.0, 0.8])
+        dir_post = dir_prior | s_cat
+        @test dir_post isa Dirichlet
+        @test dir_post.α == [1.5, 2.0, 0.8] .+ s_cat.counts
+        cat_pred = dir_prior ▷ Categorical
+        @test cat_pred isa Categorical
+        @test cat_pred.p ≈ [1.5, 2.0, 0.8] ./ sum([1.5, 2.0, 0.8])
+
+        # Property check: NormalSuffStat incremental insert / delete / merge
+        @check max_examples = 80 db = false function normal_suffstat_invariants(
+            x = Data.Floats{Float64}(; minimum = -500.0, maximum = 500.0, infs = false, nans = false),
+            xs = Data.Vectors(
+                Data.Floats{Float64}(; minimum = -500.0, maximum = 500.0, infs = false, nans = false);
+                max_size = 40,
+            ),
+        )
+            s_batch = suffstat(iid(Normal()), xs)
+            s_inc = foldl(insert, xs; init = NormalSuffStat())
+            s_ins = insert(s_batch, x)
+            s_del = delete(s_ins, x)
+            s_batch.n == s_inc.n == s_del.n &&
+                isapprox(s_batch.x̄, s_inc.x̄; atol = 1e-9, rtol = 1e-9) &&
+                isapprox(s_batch.∑Δx², s_inc.∑Δx²; atol = 1e-8, rtol = 1e-8) &&
+                isapprox(s_del.x̄, s_batch.x̄; atol = 1e-8, rtol = 1e-8) &&
+                isapprox(s_del.∑Δx², s_batch.∑Δx²; atol = 1e-7, rtol = 1e-7)
+        end
+    end
+
+    @testset "StickBreaking, StickBreakingDiscrete, and marginalized predictives" begin
+        rng = Xoshiro(77)
+        for sb in (
+            StickBreaking(3.5),
+            StickBreaking(2.0, 0.25),
+            StickBreaking(3.5, [(4.0, 2.0), (2.0, 2.0)]),
+            StickBreaking(2.0, 0.25, [(3.0, 1.0), (1.0, 2.0)]),
+        )
+            # 1D marginal of w₁ must equal Beta(1 - d + dβ₁, α + d + dα₁)
+            dα1, dβ1 = isempty(sb.dα_dβ) ? (0.0, 0.0) : sb.dα_dβ[1]
+            b1 = Beta(1.0 - sb.d + dβ1, sb.α + sb.d + dα1)
+            @test logdensityof(sb, [0.35]) ≈ logdensityof(b1, 0.35)
+
+            # 2D prefix [w₁, w₂] must equal exact sequential Beta density with Jacobian -log(1 - w₁)
+            dα2, dβ2 = length(sb.dα_dβ) ≥ 2 ? sb.dα_dβ[2] : (0.0, 0.0)
+            b2 = Beta(1.0 - sb.d + dβ2, sb.α + 2 * sb.d + dα2)
+            w1, w2 = 0.3, 0.25
+            expected_2d = logdensityof(b1, w1) + logdensityof(b2, w2 / (1 - w1)) - log(1 - w1)
+            @test logdensityof(sb, [w1, w2]) ≈ expected_2d
+        end
+
+        # Out-of-support safety and ForwardDiff wrt α
+        sb0 = StickBreaking(2.5)
+        @test logdensityof(sb0, [-0.1, 0.3]) == -Inf
+        @test logdensityof(sb0, [0.6, 0.5]) == -Inf
+        @test logdensityof(sb0, [0.5, 0.5]) == -Inf
+        g_ad = ForwardDiff.derivative(a -> logdensityof(StickBreaking(a), [0.2, 0.3]), 2.5)
+        eps_fd = 1e-6
+        g_fd = (
+            logdensityof(StickBreaking(2.5 + eps_fd), [0.2, 0.3]) -
+            logdensityof(StickBreaking(2.5 - eps_fd), [0.2, 0.3])
+        ) / (2 * eps_fd)
+        @test isapprox(g_ad, g_fd; rtol = 1e-6)
+
+        # StickSequence & StickBreakingDiscrete
+        seq = rand(rng, StickBreaking(4.0))
+        @test all(>(0), seq[1:50])
+        @test sum(seq[1:50]) ≈ 1.0 - seq.ccdf.prefix[51]
+
+        sbd = Categorical(seq)
+        @test sbd isa StickBreakingDiscrete
+        test_interface(sbd)
+        @test logdensityof(sbd, 3) ≈ log(seq[3])
+        @test logdensityof(sbd, 0) == -Inf
+        @test logdensityof(sbd, 1.5) == -Inf
+        @test smf(sbd, 4) ≈ sum(seq[1:4])
+        @test invsmf(sbd, smf(sbd, 3)) == 3
+
+        # StickBreakingSuffStat -> Gamma posterior
+        g0 = Gamma(k = 2.0, λ = 0.5)
+        _ = seq[25]
+        sb_stat = suffstat(StickBreaking(4.0), seq)
+        @test sb_stat.num_breaks ≥ 25
+        g_post = g0 | sb_stat
+        @test g_post.k == 2.0 + sb_stat.num_breaks
+        @test g_post.λ ≈ 0.5 - sb_stat.∑logq
+
+        # StickBreakingDiscreteSuffStat -> StickBreaking & BetaPrime posteriors
+        obs_k = rand(rng, sbd^120)
+        sbd_stat = suffstat(iid(sbd), obs_k)
+        @test logdensityof(iid(sbd), sbd_stat) ≈ sum(k -> logdensityof(sbd, k), obs_k)
+
+        bp_prior = BetaPrime(2.0, 3.0)
+        bp_post = bp_prior | sbd_stat
+        pred1 = StickBreaking(2.5) ▷ Categorical
+        @test pred1 isa StickBreakingPredictive
+        test_interface(pred1)
+        # BetaPrime is conjugate to iid draws from the marginalized prior predictive
+        a1, a2 = 1.5, 4.0
+        marg_p1 = iid(StickBreaking(a1) ▷ StickBreakingDiscrete)
+        marg_p2 = iid(StickBreaking(a2) ▷ StickBreakingDiscrete)
+        @test (logdensityof(bp_post, a1) - logdensityof(bp_post, a2)) ≈
+              (logdensityof(bp_prior, a1) + logdensityof(marg_p1, obs_k)) -
+              (logdensityof(bp_prior, a2) + logdensityof(marg_p2, obs_k))
+
+        # Chain-rule consistency between sequential StickBreakingPredictive and StickBreakingIIDPredictive
+        # across both small counts (iterative path) and >64 counts (logbeta path)
+        for sb_init in (StickBreaking(2.2), StickBreaking(1.8, 0.3))
+            chain_ℓ = 0.0
+            sb_running = sb_init
+            for k in obs_k
+                chain_ℓ += logdensityof(sb_running ▷ StickBreakingDiscrete, k)
+                sb_running = sb_running | CountVector(vcat(zeros(Int, k - 1), 1))
+            end
+            joint_ℓ = logdensityof(sb_init ▷ (iid ∘ StickBreakingDiscrete), obs_k)
+            @test isapprox(chain_ℓ, joint_ℓ; rtol = 1e-10, atol = 1e-10)
+            @test sb_running == (sb_init | sbd_stat)
+        end
+    end
+
+    @testset "CountVector, Assignment, DirichletProcess, PitmanYorProcess, and MixtureProcess" begin
+        cv = CountVector([2, 0, 3])
+        @test isconsistent(cv)
+        @test sum(cv) == 5
+        @test num_nonzeros(cv) == 2
+        @test cv[1:5] == [2, 0, 3, 0, 0]
+        @test num_nonzeros(cv) == 2  # range indexing must not corrupt empties
+
+        asgn = Assignment(4)
+        insert!(asgn, 1, 2)
+        insert!(asgn, 3, 2)
+        @test isconsistent(asgn)
+        @test asgn[1] == 2 && ismissing(asgn[2]) && asgn[3] == 2
+        @test popat!(asgn, 1) == 2
+        @test !assignedat(asgn, 1) && isconsistent(asgn)
+
+        # EPPF exact normalization & sequential CRP chain-rule agreement
+        for proc in (
+            DirichletProcess(2.5),
+            PitmanYorProcess(2.5, 0.3),
+            PitmanYorProcess(0.0, 0.5),
+            ChineseRestaurant(1.5, 0.2),
+        )
+            for n in 1:4
+                parts = _canonical_partitions(n)
+                total_prob = sum(z -> exp(logdensityof(proc, z)), parts)
+                @test isapprox(total_prob, 1.0; atol = 1e-12)
+            end
+
+            # Chain rule: sequential proc | counts matches joint EPPF logdensityof(proc, z)
+            z_test = [1, 2, 1, 3, 2, 1, 2]
+            running_cv = CountVector()
+            seq_ℓ = 0.0
+            for zi in z_test
+                choice = running_cv[zi] == 0 ? NewCat : OldCat(zi)
+                seq_ℓ += logdensityof(proc | running_cv, choice)
+                push!(running_cv, zi)
+            end
+            @test isapprox(seq_ℓ, logdensityof(proc, z_test); rtol = 1e-12, atol = 1e-12)
+
+            # Non-canonical label vectors are out of support
+            @test !insupportof(proc, [2, 1])
+            @test logdensityof(proc, [2, 1]) == -Inf
+            @test !insupportof(proc, [1, 3])
+            @test logdensityof(proc, [1, 3]) == -Inf
+        end
+
+        # expected_distinct vs Monte Carlo
+        rng = Xoshiro(314)
+        py = PitmanYorProcess(2.0, 0.25)
+        mc_distinct = mean(1:1500) do _
+            tr = truncate(rand(rng, py), 30)
+            num_nonzeros(tr.counts)
+        end
+        @test isapprox(mc_distinct, expected_distinct(py, 30); rtol = 0.06)
+
+        # Random discrete measure form: DirichletProcess(α, G₀) and PitmanYorProcess(α, d, G₀)
+        dp_meas = DirichletProcess(2.0, Normal(0.0, 5.0))
+        G = rand(rng, dp_meas)
+        @test G isa AtomicMeasure
+        draws_G = rand(rng, G^40)
+        @test length(draws_G) == 40
+        @test length(unique(draws_G)) < 35  # exhibits exact DP clustering ties
+
+        py_meas = PitmanYorProcess(1.5, 0.3, NormalInvChiSq(0.0, 1.0, 1.0, 3.0))
+        G_py = rand(rng, py_meas)
+        θs = rand(rng, G_py |> iid(25))
+        @test length(θs) == 25 && length(unique(θs)) < 25
+
+        # Generative MixtureProcess (with DP, PY, StickBreaking, and 2-arg DP-with-base)
+        prior = NormalInvChiSq(0.0, 1.0, 1.0, 3.0)
+        for mp in (
+            MixtureProcess(Normal, prior, DirichletProcess(3.0)),
+            MixtureProcess(iid ∘ Normal, prior, PitmanYorProcess(3.0, 0.2)),
+            MixtureProcess(Normal, prior, StickBreaking(3.0, 0.2)),
+            MixtureProcess(Normal, DirichletProcess(3.0, prior)),
+        )
+            mix = rand(rng, mp)
+            @test mix isa InfiniteMixtureSample
+            ys = mix[1:15]
+            @test length(ys) == 15 && all(isfinite, ys)
+            @test length(mix.assignments[1:15]) == 15
+        end
+    end
+end

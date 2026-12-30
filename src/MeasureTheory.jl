@@ -165,4 +165,11 @@ include("parameterized.jl")
 include("parameterized/pairwise/normal_normal.jl")
 include("parameterized/pairwise/convolutions.jl")
 
+include("nonparametrics/sequences.jl")
+include("nonparametrics/iid.jl")
+include("nonparametrics/counts.jl")
+include("nonparametrics/suffstats.jl")
+include("nonparametrics/sticks.jl")
+include("nonparametrics/processes.jl")
+
 end # module

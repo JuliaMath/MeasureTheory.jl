@@ -31,9 +31,11 @@ TransformVariables = "84d833dd-6860-57f9-a1a7-6da5db126cff"
 
 [weakdeps]
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+InfiniteArrays = "4858937d-0d70-526a-a4dd-2d5cb5dd786c"
 
 [extensions]
 MeasureTheoryForwardDiffExt = "ForwardDiff"
+MeasureTheoryInfiniteArraysExt = "InfiniteArrays"
 
 [compat]
 ChangesOfVariables = "0.1"
@@ -44,6 +46,7 @@ Distributions = "0.25"
 FillArrays = "1"
 ForwardDiff = "0.10, 1"
 IfElse = "0.1"
+InfiniteArrays = "0.14, 0.15, 0.16"
 InverseFunctions = "0.1"
 KeywordCalls = "0.2"
 LinearAlgebra = "1"
