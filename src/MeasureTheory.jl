@@ -121,11 +121,7 @@ include("combinators/affine.jl")
 include("combinators/convolve.jl")
 include("combinators/weighted.jl")
 include("combinators/transforms.jl")
-# include("combinators/exponential-families.jl")
-# TODO: Clean these up and re-add them
-# include("resettable-rng.jl")
-# include("realized.jl")
-# include("combinators/chain.jl")
+include("combinators/chain.jl")
 
 include("distributions.jl")
 include("smart-constructors.jl")

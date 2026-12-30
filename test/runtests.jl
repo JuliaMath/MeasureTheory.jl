@@ -52,7 +52,21 @@ x = randn(10, 3)
 λ = MeasureTheory.getL(Λ)
 
 test_measures = Any[
-    # Chain(x -> Normal(μ=x), Normal(μ=0.0))
+    MarkovChain(Normal(), x -> Normal(0.8 * x, 0.5), 1)
+    MarkovChain(Normal(), x -> Normal(0.8 * x, 0.5), 4)
+    MarkovChain(Poisson(2.0), k -> Poisson(k + 1.0), 3)
+    Autoregressive(ctx -> Normal(isempty(ctx) ? 0.0 : 0.5 * sum(ctx) / length(ctx), 0.7), [1.0], 0)
+    Autoregressive(ctx -> Normal(isempty(ctx) ? 0.0 : 0.5 * sum(ctx) / length(ctx), 0.7), [1.0], 1)
+    Autoregressive(ctx -> Normal(isempty(ctx) ? 0.0 : 0.5 * sum(ctx) / length(ctx), 0.7), [1.0], 3)
+    Autoregressive(
+        interpolate_kernels(
+            ctx -> Normal(0.0, 1.0),
+            ctx -> Normal(isempty(ctx) ? 0.0 : last(ctx), 0.5),
+            0.35,
+        ),
+        [0.5],
+        3,
+    )
     For(3) do j
         Normal(σ = j)
     end
@@ -2399,6 +2413,222 @@ end
     @test ForwardDiff.derivative(lo -> logdensityof(censor(Normal(), lo, 1.5), lo), -0.5) ≈
           exp(logdensityof(Normal(), -0.5)) / smf(Normal(), -0.5)
     @test rand(censor(Normal(), ForwardDiff.Dual(-1.0, 1.0), 1.5)) isa Real
+end
+
+@testset "Sequential MarkovChain, Autoregressive, and projective infinite measures" begin
+    # 0. Guardrail: DynamicIterators-free implementation and Project.toml
+    proj_txt = read(joinpath(@__DIR__, "..", "Project.toml"), String)
+    @test !occursin("DynamicIterators", proj_txt)
+    @test !isdefined(MeasureTheory, :DynamicIterators)
+    @test !isfile(joinpath(@__DIR__, "..", "src", "realized.jl"))
+    @test !isfile(joinpath(@__DIR__, "..", "src", "resettable-rng.jl"))
+
+    # 1. MarkovChain / markov_chain (continuous, discrete, do-block, AD, Float32, out-of-support)
+    @test_throws ArgumentError MarkovChain(Normal(), x -> Normal(x, 1.0), 0)
+    mc_ar1 = markov_chain(Normal(0.0, 1.2), x -> Normal(0.75 * x, 0.5), 4)
+    mc_do = markov_chain(Normal(0.0, 1.2), 4) do x
+        Normal(0.75 * x, 0.5)
+    end
+    @test mc_ar1 isa MarkovChain && mc_do isa MarkovChain
+    @test massof(mc_ar1) == 1.0
+    @test basemeasure(mc_ar1) == MeasureBase.LebesgueBase()^4
+
+    xs_mc = [0.4, -0.2, 0.3, 0.1]
+    expected_mc_ld =
+        logdensityof(Normal(0.0, 1.2), xs_mc[1]) +
+        sum(t -> logdensityof(Normal(0.75 * xs_mc[t - 1], 0.5), xs_mc[t]), 2:4)
+    @test logdensityof(mc_ar1, xs_mc) ≈ expected_mc_ld
+    @test logdensity_rel(mc_ar1, Normal()^4, xs_mc) ≈ expected_mc_ld - logdensityof(Normal()^4, xs_mc)
+    @test !insupportof(mc_ar1, [1.0, 2.0])
+    @test_throws ArgumentError logdensityof(mc_ar1, [1.0, 2.0])
+    @test logdensityof(mc_ar1, [0.4, Inf, 0.3, 0.1]) == -Inf
+
+    # TransformVariables.as bridge for MarkovChain
+    mc_pos = MarkovChain(Exponential(1.5), x -> Gamma(2.0, x), 3)
+    t_mc = as(mc_pos)
+    @test TV.dimension(t_mc) == 3
+    v_mc = TV.transform(t_mc, [-0.5, 0.2, 0.8])
+    @test insupportof(mc_pos, v_mc)
+    # Out-of-support early exit before evaluating invalid Gamma(2.0, -1.0)
+    @test logdensityof(mc_pos, [-1.0, 0.5, 0.5]) == -Inf
+
+    # Float32 GenContext & discrete Counting MarkovChain
+    x_mc32 = rand(MeasureBase.GenContext{Float32}(), MarkovChain(Normal(0.0f0, 1.0f0), x -> Normal(0.5f0 * x, 1.0f0), 5))
+    @test length(x_mc32) == 5 && eltype(x_mc32) === Float32
+
+    mc_disc = MarkovChain(Poisson(2.0), k -> Poisson(k + 0.5), 3)
+    @test basemeasure(mc_disc) == MeasureBase.CountingBase()^3
+    ks_mc = [2, 1, 3]
+    @test logdensityof(mc_disc, ks_mc) ≈
+          logdensityof(Poisson(2.0), 2) + logdensityof(Poisson(2.5), 1) + logdensityof(Poisson(1.5), 3)
+    @test logdensityof(mc_disc, [2, -1, 3]) == -Inf
+
+    P_cat = ([0.8, 0.2], [0.3, 0.7])
+    mc_cat = MarkovChain(Categorical([0.6, 0.4]), s -> Categorical(P_cat[s]), 3)
+    @test basemeasure(mc_cat) == MeasureBase.CountingBase()^3
+    @test logdensityof(mc_cat, [1, 2, 2]) ≈ log(0.6) + log(0.2) + log(0.7)
+    @test logdensityof(mc_cat, [1, 3, 2]) == -Inf
+
+    # ForwardDiff gradients w.r.t. transition parameters and trajectory states
+    g_mc_θ = ForwardDiff.gradient(
+        θ -> logdensityof(MarkovChain(Normal(0.0, θ[1]), x -> Normal(θ[2] * x, θ[3]), 4), xs_mc),
+        [1.2, 0.75, 0.5],
+    )
+    g_mc_θ_ref = ForwardDiff.gradient(
+        θ ->
+            logdensityof(Normal(0.0, θ[1]), xs_mc[1]) +
+            sum(t -> logdensityof(Normal(θ[2] * xs_mc[t - 1], θ[3]), xs_mc[t]), 2:4),
+        [1.2, 0.75, 0.5],
+    )
+    @test g_mc_θ ≈ g_mc_θ_ref
+    @test ForwardDiff.gradient(y -> logdensityof(mc_ar1, y), xs_mc) ≈
+          ForwardDiff.gradient(
+              y ->
+                  logdensityof(Normal(0.0, 1.2), y[1]) +
+                  sum(t -> logdensityof(Normal(0.75 * y[t - 1], 0.5), y[t]), 2:4),
+              xs_mc,
+          )
+
+    # 2. Autoregressive & interpolate_kernels (local per-token vs global sequence mixture!)
+    @test_throws ArgumentError Autoregressive(ctx -> Normal(), Float64[], -1)
+    ar0 = autoregressive(ctx -> Normal(), [1.0, 2.0], 0)
+    @test massof(ar0) == 1.0
+    @test insupportof(ar0, Float64[])
+    @test logdensityof(ar0, Float64[]) == 0.0
+    @test rand(ar0) == Float64[]
+
+    k_mean = ctx -> Normal(isempty(ctx) ? 0.0 : 0.6 * sum(ctx) / length(ctx), 0.4)
+    k_last = ctx -> Normal(isempty(ctx) ? 0.0 : -0.5 * last(ctx), 0.9)
+    @test_throws DomainError interpolate_kernels(k_mean, k_last, 1.2)
+
+    λ_w = 0.35
+    k_interp = interpolate_kernels(k_mean, k_last, λ_w)
+    pfx = [0.8, -0.4]
+    # At length n = 1, local kernel interpolation coincides with global 2-component sequence mixture
+    ar1_loc = autoregressive(k_interp, pfx, 1)
+    seq1 = [0.5]
+    glob1 = log(
+        λ_w * exp(logdensityof(autoregressive(k_mean, pfx, 1), seq1)) +
+        (1 - λ_w) * exp(logdensityof(autoregressive(k_last, pfx, 1), seq1)),
+    )
+    @test logdensityof(ar1_loc, seq1) ≈ glob1
+
+    # At length n = 3, per-step convex kernel interpolation strictly diverges from global sequence mixture
+    ar3_loc = autoregressive(k_interp, pfx, 3)
+    seq3 = [0.5, -0.2, 0.7]
+    manual_loc3 =
+        logdensityof(k_interp(pfx), seq3[1]) +
+        logdensityof(k_interp(vcat(pfx, seq3[1:1])), seq3[2]) +
+        logdensityof(k_interp(vcat(pfx, seq3[1:2])), seq3[3])
+    glob3 = log(
+        λ_w * exp(logdensityof(autoregressive(k_mean, pfx, 3), seq3)) +
+        (1 - λ_w) * exp(logdensityof(autoregressive(k_last, pfx, 3), seq3)),
+    )
+    @test logdensityof(ar3_loc, seq3) ≈ manual_loc3
+    @test abs(logdensityof(ar3_loc, seq3) - glob3) > 1e-3
+
+    # Context-dependent interpolation weight λ(ctx) & ForwardDiff through λ
+    k_ctx_interp = interpolate_kernels(k_mean, k_last, ctx -> inv(1.0 + length(ctx)))
+    ar_ctx = autoregressive(k_ctx_interp, pfx, 2)
+    @test length(rand(ar_ctx)) == 2
+    @test isfinite(logdensityof(ar_ctx, [0.2, -0.1]))
+    g_ar_λ = ForwardDiff.derivative(
+        w -> logdensityof(autoregressive(interpolate_kernels(k_mean, k_last, w), pfx, 2), [0.5, -0.2]),
+        0.35,
+    )
+    @test isfinite(g_ar_λ)
+
+    # 3. Projective InfiniteIID & MemoizedSequence
+    inf_norm = InfiniteIID(Normal(1.0, 2.0))
+    @test massof(inf_norm) == 1.0
+    @test_throws ArgumentError logdensityof(inf_norm, [1.0, 2.0])
+
+    seq_draw = rand(Xoshiro(42), inf_norm)
+    @test seq_draw isa MemoizedSequence
+    v_billion = seq_draw[10^9]
+    @test v_billion isa Float64
+    @test seq_draw[10^9] === v_billion
+    slice_vals = seq_draw[[1, 37, 1, 10^9, 37]]
+    @test slice_vals[1] === slice_vals[3]
+    @test slice_vals[2] === slice_vals[5]
+    @test slice_vals[4] === v_billion
+
+    seq_f32 = rand(MeasureBase.GenContext{Float32}(Xoshiro(7)), InfiniteIID(Normal(0.0f0, 1.0f0)))
+    @test seq_f32[5] isa Float32
+
+    proj_iid = project_finite(inf_norm, [10, 37, 10, 10^9, 37])
+    @test proj_iid.distinct_indices == [10, 37, 10^9]
+    @test proj_iid.slot_map == [1, 2, 1, 3, 2]
+    @test logdensityof(proj_iid.measure, [0.5, -0.3, 1.8]) ≈
+          logdensityof(Normal(1.0, 2.0)^3, [0.5, -0.3, 1.8])
+
+    # 4. Projective InfiniteGaussianProcess & MemoizedGPRealization
+    @test_throws ArgumentError InfiniteGaussianProcess(x -> 0.0, (a, b) -> exp(-(a - b)^2); jitter = -1e-6)
+    rbf_gp(ℓ, σ) = InfiniteGaussianProcess(
+        x -> 0.5 * sin(x),
+        (x, y) -> σ^2 * exp(-0.5 * ((x - y) / ℓ)^2);
+        jitter = 1e-8,
+    )
+    gp = rbf_gp(1.2, 0.8)
+    @test massof(gp) == 1.0
+    @test_throws ArgumentError logdensityof(gp, [0.1, 0.2])
+
+    f_gp = rand(Xoshiro(123), gp)
+    @test f_gp isa MemoizedGPRealization
+    y_at_1 = f_gp(1.0)
+    @test f_gp(1.0) === y_at_1 && f_gp[1.0] === y_at_1
+    ys_grid = f_gp[[0.0, 1.0, 2.0, 1.0]]
+    @test ys_grid[2] === y_at_1 && ys_grid[4] === y_at_1
+    # Smoothness: ultra-nearby query x = 1.0 + 1e-6 should stay close to f(1.0)
+    @test abs(f_gp(1.0 + 1e-6) - y_at_1) < 0.05
+
+    proj_gp = project_finite(gp, [0.0, 1.5, 0.0, 3.0])
+    @test proj_gp.distinct_indices == [0.0, 1.5, 3.0]
+    @test proj_gp.slot_map == [1, 2, 1, 3]
+    @test proj_gp.measure isa MvNormal
+    y_obs = [0.2, 0.6, -0.1]
+    @test isfinite(logdensityof(proj_gp.measure, y_obs))
+
+    # ForwardDiff gradient w.r.t. GP kernel hyperparameters through project_finite
+    g_gp = ForwardDiff.gradient(
+        θ -> logdensityof(project_finite(rbf_gp(θ[1], θ[2]), [0.0, 1.5, 3.0]).measure, y_obs),
+        [1.2, 0.8],
+    )
+    @test length(g_gp) == 2 && all(isfinite, g_gp)
+
+    proj_gp_empty = project_finite(gp, Float64[])
+    @test isempty(proj_gp_empty.distinct_indices) && logdensityof(proj_gp_empty.measure, Float64[]) == 0.0
+
+    # Additional PR 3 edge-case regressions:
+    # - Out-of-support early exit with ForwardDiff.Dual inside mc.transition
+    d_dual_tr = MarkovChain(Exponential(1.5), x -> Gamma(ForwardDiff.Dual(2.0, 1.0), x), 3)
+    v_oot = logdensityof(d_dual_tr, [-1.0, 0.5, 0.5])
+    @test v_oot isa ForwardDiff.Dual && ForwardDiff.value(v_oot) == -Inf
+
+    # - Boundary λ = 0.0 and λ = 1.0 in interpolate_kernels (even with mixed Dirac + Lebesgue!)
+    k_b0 = interpolate_kernels(ctx -> Dirac(0.0), ctx -> Normal(0.0, 1.0), 0.0)
+    k_b1 = interpolate_kernels(ctx -> Dirac(0.0), ctx -> Normal(0.0, 1.0), 1.0)
+    @test logdensityof(k_b0(Float64[]), 0.0) ≈ logdensityof(Normal(0.0, 1.0), 0.0)
+    @test logdensityof(k_b1(Float64[]), 0.0) == 0.0
+
+    # - Heterogeneous step widening (Dirac(0) initial -> Normal float transitions)
+    mc_het = MarkovChain(Dirac(0), x -> Normal(x + 0.5, 1.0), 3)
+    @test eltype(rand(mc_het)) === Float64 && eltype(testvalue(mc_het)) === Float64
+
+    # - Float32 MemoizedGPRealization at nearby points + -0.0 / integer / invalid GP checks
+    f_gp32 = rand(MeasureBase.GenContext{Float32}(Xoshiro(99)), rbf_gp(1.0f0, 0.8f0))
+    y32_a = f_gp32(0.0f0)
+    y32_b = f_gp32(1.0f-4)
+    y32_c = f_gp32(1.0f0)
+    @test all(x -> x isa Float32 && isfinite(x), (y32_a, y32_b, y32_c))
+    @test insupportof(gp, f_gp) && !insupportof(gp, [1.0, 2.0])
+    @test insupportof(inf_norm, seq_draw) && !insupportof(inf_norm, [1.0, 2.0])
+    @test_throws DomainError f_gp(NaN)
+    @test length(project_finite(gp, [0.0, -0.0]).distinct_indices) == 1
+    @test project_finite(gp, [1, 2, 1]).slot_map == [1, 2, 1]
+    bad_gp = InfiniteGaussianProcess(x -> 0.0, (x, y) -> -1.0)
+    @test_throws DomainError rand(bad_gp)(0.0)
+    @test_throws DomainError project_finite(bad_gp, [0.0])
 end
 
 include("supposition.jl")
