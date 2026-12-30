@@ -222,6 +222,23 @@ test_measures = Any[
     DiscreteLaplace(λ = 0.6)
     DiscreteLaplace(p = 0.45)
     DiscreteLaplace(3, 2.0)
+    MvStudentT(4.0, [0.5, -1.0])
+    MvStudentT(4.0, [0.5, -1.0], σ[1:2, 1:2])
+    MvStudentT(ν = 4.0, μ = [0.5, -1.0], λ = UpperTriangular([1.5 0.3; 0.0 0.8]))
+    MvStudentT(4.0, Σ)
+    MvStudentT(4.0, ones(3), Σ)
+    MvStudentT(ν = 4.0, Λ = Λ)
+    MvStudentT(ν = 4.0, σ = [1.0 0.0; 0.0 1.0; 1.0 -0.5])
+    DirichletMultinomial(10, [2.0, 3.0, 5.0])
+    DirichletMultinomial(10, 3, 2.0)
+    DirichletMultinomial(n = 10, μ = [0.2, 0.3, 0.5], ν = 10.0)
+    Wishart(5.0, Matrix(Σ))
+    Wishart(5.0, Σ)
+    Wishart(ν = 5.0, σ = σ)
+    Wishart(ν = 5.0, λ = UpperTriangular(λ'))
+    InverseWishart(6.0, Matrix(Σ))
+    InverseWishart(6.0, Σ)
+    InverseWishart(ν = 6.0, σ = σ)
     ScaleFree()
     ScaledInvChiSq(2, 3)
     NormalInvChiSq(0, 100, 1, 1)
@@ -3282,6 +3299,222 @@ end
     @test invsmf(hg_tail, 48, 0.0) == 48
     @test smf(hg_tail, 47, 48) > 0.0
     @test mean(Hypergeometric(10^10, 10^10, 10^10)) ≈ 5e9
+end
+
+@testset "Batch D: Multivariate and matrix-variate distributions" begin
+    Dists = MeasureTheory.Dists
+    TV = MeasureTheory.TV
+
+    # 1. MvStudentT: parity with Distributions.MvTDist (spherical, NOT independent StudentT^k!),
+    # all 9 parameterizations, batching, moments, subspace embeddings, and Rosenblatt transport
+    μ2 = [0.6, -1.1]
+    L2 = LowerTriangular([2.0 0.0; -0.5 1.4])
+    Σ2_mat = Matrix(L2 * L2')
+    Σ2_chol = cholesky(Symmetric(Σ2_mat))
+    Λ2_chol = cholesky(Symmetric(inv(Σ2_mat)))
+    U2_prec = MeasureTheory.getU(Λ2_chol)
+
+    d_mvt_ref = Dists.MvTDist(4.5, μ2, Σ2_mat)
+    mvt_variants = [
+        MvStudentT(4.5, μ2, L2),
+        MvStudentT(ν = 4.5, μ = μ2, λ = U2_prec),
+        MvStudentT(4.5, μ2, Σ2_chol),
+        MvStudentT(ν = 4.5, μ = μ2, Λ = Λ2_chol),
+    ]
+    y2 = [1.3, -0.4]
+    Y2_batch = [1.3 0.2 -0.8; -0.4 1.1 0.5]
+    for mvt in mvt_variants
+        @test logdensityof(mvt, y2) ≈ Dists.logpdf(d_mvt_ref, y2) atol = 1e-11
+        @test logdensities(mvt, Y2_batch) ≈ [Dists.logpdf(d_mvt_ref, Y2_batch[:, j]) for j in 1:3] atol = 1e-11
+        @test mean(mvt) ≈ μ2
+        @test cov(mvt) ≈ (4.5 / 2.5) .* Σ2_mat
+        @test var(mvt) ≈ diag(cov(mvt))
+        test_transport(mvt, Normal()^2)
+        f_mvt = transport_to(mvt, MeasureBase.StdLogistic()^2)
+        l0 = [0.3, -0.5]
+        _, ladj_mvt = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_mvt, l0)
+        J_mvt = ForwardDiff.jacobian(f_mvt, l0)
+        @test first(logabsdet(J_mvt)) ≈ ladj_mvt atol = 1e-6 rtol = 1e-6
+    end
+    # Confirm spherical MvStudentT != product of independent StudentT
+    @test abs(logdensityof(MvStudentT(3.0, zeros(2)), [1.2, -1.5]) - logdensityof(StudentT(3.0)^2, [1.2, -1.5])) > 1e-2
+    @test all(isnan, mean(MvStudentT(1.0, μ2, L2)))
+    @test all(isinf, cov(MvStudentT(2.0, μ2, L2)))
+    # Tall subspace MvStudentT transport & masking
+    mvt_sub = MvStudentT(ν = 4.0, μ = [1.0, 2.0, 0.5], σ = [1.0 0.0; 0.0 1.5; 0.5 -1.0])
+    test_transport(mvt_sub, Normal()^2)
+    g_mvt = ForwardDiff.gradient(
+        θ -> logdensityof(MvStudentT(θ[1], [θ[2], θ[3]], L2), y2),
+        [4.5, 0.6, -1.1],
+    )
+    @test length(g_mvt) == 3 && all(isfinite, g_mvt)
+
+    # 2. DirichletMultinomial: parity with Distributions.DirichletMultinomial, (n, μ, ν), Fill cov, batching, AD
+    α_dm = [2.0, 3.0, 5.0]
+    dm1 = DirichletMultinomial(8, α_dm)
+    dm2 = DirichletMultinomial(n = 8, μ = [0.2, 0.3, 0.5], ν = 10.0)
+    ddm = Dists.DirichletMultinomial(8, α_dm)
+    x_dm = [2, 2, 4]
+    @test logdensityof(dm1, x_dm) ≈ Dists.logpdf(ddm, x_dm) atol = 1e-11
+    @test logdensityof(dm2, x_dm) ≈ Dists.logpdf(ddm, x_dm) atol = 1e-11
+    @test mean(dm1) ≈ Dists.mean(ddm) && var(dm1) ≈ Dists.var(ddm) && cov(dm1) ≈ Dists.cov(ddm)
+    # Symmetric Fill cov works without setindex! mutation error
+    dm_sym = DirichletMultinomial(6, 3, 2.0)
+    @test size(cov(dm_sym)) == (3, 3) && isapprox(cov(dm_sym), cov(DirichletMultinomial(6, fill(2.0, 3))))
+    X_dm = [2 1 3; 2 3 9; 4 4 0]
+    @test logdensities(dm1, X_dm) ≈ [Dists.logpdf(ddm, X_dm[:, 1]), Dists.logpdf(ddm, X_dm[:, 2]), -Inf]
+    g_dm = ForwardDiff.gradient(a -> logdensityof(DirichletMultinomial(8, a), x_dm), α_dm)
+    @test length(g_dm) == 3 && all(isfinite, g_dm)
+
+    # 3. Wishart, InverseWishart, and PSDMatrix transform: parity with Distributions.jl, logdensity_rel, Bartlett transport, AD
+    S2 = [2.5 0.6; 0.6 1.8]
+    C2 = cholesky(Symmetric(S2))
+    LS2 = MeasureTheory.getL(C2)
+    U_invS2 = MeasureTheory.getU(cholesky(Symmetric(inv(S2))))
+    X_spd = [3.2 0.7; 0.7 2.4]
+
+    dw_ref = Dists.Wishart(5.5, S2)
+    for w in (Wishart(5.5, S2), Wishart(5.5, C2), Wishart(ν = 5.5, σ = LS2), Wishart(ν = 5.5, λ = U_invS2))
+        @test logdensityof(w, X_spd) ≈ Dists.logpdf(dw_ref, X_spd) atol = 1e-11
+        @test mean(w) ≈ Dists.mean(dw_ref)
+        @test var(w) ≈ Dists.var(dw_ref)
+        @test logdensityof(w, [1.0 2.0; 2.0 1.0]) == -Inf # not PD
+        @test logdensityof(w, [2.0 0.5; 0.1 2.0]) == -Inf # not symmetric
+    end
+
+    diw_ref = Dists.InverseWishart(6.5, S2)
+    for iw in (InverseWishart(6.5, S2), InverseWishart(6.5, C2), InverseWishart(ν = 6.5, σ = LS2), InverseWishart(df = 6.5, Ψ = S2))
+        @test logdensityof(iw, X_spd) ≈ Dists.logpdf(diw_ref, X_spd) atol = 1e-11
+        @test mean(iw) ≈ Dists.mean(diw_ref)
+        @test var(iw) ≈ Dists.var(diw_ref)
+    end
+
+    # Shared _SPDMatricesTag root enables direct Radon-Nikodym logdensity_rel between Wishart and InverseWishart
+    w_a = Wishart(5.5, S2)
+    iw_a = InverseWishart(6.5, S2)
+    @test MeasureBase.logdensity_rel(w_a, iw_a, X_spd) ≈ logdensityof(w_a, X_spd) - logdensityof(iw_a, X_spd)
+
+    # PSDMatrix TransformVariables bijection + logjac matches ForwardDiff Jacobian on vech(X)
+    t_psd = as(w_a)
+    z_psd = [0.3, -0.4, 0.2]
+    X_tr, lj_psd = TV.transform_and_logjac(t_psd, z_psd)
+    @test TV.inverse(t_psd, X_tr) ≈ z_psd
+    vech2(M) = [M[1, 1], M[2, 1], M[2, 2]]
+    J_psd = ForwardDiff.jacobian(z -> vech2(TV.transform(t_psd, z)), z_psd)
+    @test first(logabsdet(J_psd)) ≈ lj_psd atol = 1e-8
+
+    # Bartlett StdLogistic transport + vech Jacobian check for BOTH Wishart and InverseWishart
+    for mat_d in (w_a, iw_a)
+        f_mat = transport_to(mat_d, MeasureBase.StdLogistic()^3)
+        f_mat_inv = MeasureBase.InverseFunctions.inverse(f_mat)
+        l_mat = [0.25, -0.35, 0.45]
+        M_out, ladj_mat = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_mat, l_mat)
+        @test f_mat_inv(M_out) ≈ l_mat atol = 1e-8
+        J_mat = ForwardDiff.jacobian(l -> vech2(f_mat(l)), l_mat)
+        @test first(logabsdet(J_mat)) ≈ ladj_mat atol = 1e-6 rtol = 1e-6
+        _, ladj_inv_mat = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_mat_inv, M_out)
+        @test ladj_mat ≈ -ladj_inv_mat atol = 1e-6
+        # Measure preservation: logdensityof(StdLogistic^3, l) == logdensityof(mat_d, M_out) + ladj_mat
+        @test logdensityof(MeasureBase.StdLogistic()^3, l_mat) ≈ logdensityof(mat_d, M_out) + ladj_mat atol = 1e-8
+    end
+
+    # ForwardDiff through Wishart & InverseWishart logdensity wrt ν and Cholesky factor σ
+    g_w_nu = ForwardDiff.derivative(nu -> logdensityof(Wishart(ν = nu, σ = LS2), X_spd), 5.5)
+    g_iw_nu = ForwardDiff.derivative(nu -> logdensityof(InverseWishart(ν = nu, σ = LS2), X_spd), 6.5)
+    @test isfinite(g_w_nu) && isfinite(g_iw_nu)
+
+    # 4. Adversarial review regressions across Batch D
+    # - PSDMatrix <: TV.VectorTransform, Cholesky inverse, and AdaptRootMeasure pushfwd/pullbck
+    @test t_psd isa TV.VectorTransform
+    @test TV.inverse(t_psd, C2) ≈ TV.inverse(t_psd, S2)
+    pb_w = MeasureBase.pullbck(MeasureTheory.tvtransform(t_psd), w_a)
+    @test MeasureBase.rootmeasure(pb_w) == MeasureBase.LebesgueBase()^3
+    @test logdensityof(pb_w, z_psd) ≈ logdensityof(w_a, X_tr) + lj_psd
+    pf_psd = MeasureBase.pushfwd(MeasureTheory.tvtransform(t_psd), Normal()^3)
+    @test isfinite(MeasureBase.logdensity_rel(pf_psd, w_a, X_spd))
+
+    # - Negative-diagonal σ in Wishart Bartlett transport round-trip & uplo == 'L' Cholesky
+    LS2_neg = LowerTriangular([-LS2[1, 1] 0.0; -LS2[2, 1] LS2[2, 2]])
+    w_negσ = Wishart(ν = 5.5, σ = LS2_neg)
+    f_negσ = transport_to(w_negσ, MeasureBase.StdLogistic()^3)
+    @test MeasureBase.InverseFunctions.inverse(f_negσ)(f_negσ([0.2, -0.3, 0.4])) ≈ [0.2, -0.3, 0.4] atol = 1e-8
+    C2_L = Cholesky(Matrix(LS2), 'L', 0)
+    @test logdensityof(Wishart(5.5, C2_L), X_spd) ≈ logdensityof(w_a, X_spd)
+    @test logdensityof(InverseWishart(6.5, C2_L), X_spd) ≈ logdensityof(iw_a, X_spd)
+    Σ2_L = Cholesky(Matrix(L2), 'L', 0)
+    @test logdensityof(MvStudentT(4.5, μ2, Σ2_L), y2) ≈ logdensityof(MvStudentT(4.5, μ2, Σ2_chol), y2)
+
+    # - Isotropic & dense-matrix Σ MvStudentT, batched transports, std(), and constrained ν > p - 1 in asparams
+    @test logdensityof(MvStudentT(4.5, μ2, 2.0), y2) ≈ Dists.logpdf(Dists.MvTDist(4.5, μ2, 4.0 * Matrix(1.0I, 2, 2)), y2)
+    @test logdensityof(MvStudentT(ν = 4.5, μ = μ2, Σ = Σ2_mat), y2) ≈ Dists.logpdf(d_mvt_ref, y2)
+    Z_mvt_b = MeasureBase.batched_transport_to_std(MeasureBase.StdNormal, MvStudentT(4.5, μ2, L2), Y2_batch)
+    @test MeasureBase.batched_transport_from_std(MeasureBase.StdNormal, MvStudentT(4.5, μ2, L2), Z_mvt_b) ≈ Y2_batch
+    @test std(dm1) ≈ sqrt.(var(dm1))
+    @test std(w_a) ≈ sqrt.(var(w_a)) && std(iw_a) ≈ sqrt.(var(iw_a))
+    tp_w3 = asparams(Wishart(5.0, Matrix(1.0I, 3, 3)))
+    @test TV.transform(tp_w3, fill(-10.0, TV.dimension(tp_w3))).ν > 2.0
+
+    # - Invalid parameter guards, small skew-asymmetric & complex matrix rejection, and 3D flat batch logdensities
+    @test !insupportof(w_a, [1e-18 0.5e-18; -0.5e-18 1e-18])
+    @test !insupportof(w_a, [1.0 0.5im; -0.5im 1.0])
+    @test !insupportof(MvStudentT(-1.5, zeros(2)), zeros(2)) && logdensityof(MvStudentT(-1.5, zeros(2)), zeros(2)) == -Inf
+    @test !insupportof(Wishart(ν = 5.0, σ = zeros(2, 2)), X_spd) && logdensityof(Wishart(ν = 5.0, σ = zeros(2, 2)), X_spd) == -Inf
+    @test !insupportof(DirichletMultinomial(-2, [1.0, 2.0]), [0, 0]) && logdensityof(DirichletMultinomial(-2, [1.0, 2.0]), [0, 0]) == -Inf
+    @test rand(DirichletMultinomial(0, Float64[])) == Int[]
+    X3_spd = cat(X_spd, S2; dims = 3)
+    @test logdensities(w_a, X3_spd) ≈ [logdensityof(w_a, X_spd), logdensityof(w_a, S2)]
+
+    # 5. Additional coverage for zero-mean / dense-matrix parameterizations, distproxy, as, asparams, and batched helpers
+    d_mvt0_ref = Dists.MvTDist(4.5, zeros(2), Σ2_mat)
+    Λ2_mat = Matrix(Symmetric(inv(Σ2_mat)))
+    for mvt0 in (
+        MvStudentT(ν = 4.5, σ = L2),
+        MvStudentT(ν = 4.5, λ = U2_prec),
+        MvStudentT(4.5, Σ2_chol),
+        MvStudentT(ν = 4.5, Σ = Σ2_mat),
+        MvStudentT(ν = 4.5, Λ = Λ2_chol),
+        MvStudentT(ν = 4.5, Λ = Λ2_mat),
+    )
+        @test logdensityof(mvt0, y2) ≈ Dists.logpdf(d_mvt0_ref, y2) atol = 1e-11
+        @test mean(mvt0) ≈ zeros(2)
+    end
+    @test logdensityof(MvStudentT(ν = 4.5, μ = μ2, Λ = Λ2_mat), y2) ≈ Dists.logpdf(d_mvt_ref, y2) atol = 1e-11
+    mvt_main = MvStudentT(4.5, μ2, L2)
+    @test std(mvt_main) ≈ sqrt.(var(mvt_main))
+    @test MeasureTheory.distproxy(mvt_main) isa Dists.GenericMvTDist
+    @test MeasureTheory.distproxy(dm1) isa Dists.DirichletMultinomial
+    @test MeasureTheory.distproxy(w_a) isa Dists.Wishart
+    @test MeasureTheory.distproxy(iw_a) isa Dists.InverseWishart
+    @test TV.dimension(as(mvt_main)) == 2
+    @test MeasureBase.batched_logdensity_def(mvt_main, Y2_batch) ≈
+          [MeasureBase.logdensity_def(mvt_main, Y2_batch[:, j]) for j in 1:3]
+    @test size(MeasureBase.batched_rand_impl(MeasureBase.GenContext(Xoshiro(1)), mvt_main, (3, 2))) == (2, 3, 2)
+    @test size(MeasureBase.batched_rand_impl(MeasureBase.GenContext(MeasureTheory.ConstantRNG()), mvt_main, (3,))) == (2, 3)
+    @test size(MeasureBase.batched_rand_impl(MeasureBase.GenContext(Xoshiro(2)), dm1, (3, 2))) == (3, 3, 2)
+    @test size(MeasureBase.batched_rand_impl(MeasureBase.GenContext(MeasureTheory.ConstantRNG()), dm1, (3,))) == (3, 3)
+    @test rand(MeasureTheory.ConstantRNG(), Float64, w_a) == testvalue(w_a)
+    @test rand(MeasureTheory.ConstantRNG(), Float64, iw_a) == testvalue(iw_a)
+    l_1d = MeasureBase.batched_transport_to_std(MeasureBase.StdLogistic, mvt_main, y2)
+    @test MeasureBase.batched_transport_from_std(MeasureBase.StdLogistic, mvt_main, l_1d) ≈ y2
+    std_t2 = parent(MeasureBase.proxy(mvt_main))
+    @test std_t2 == MeasureTheory._StdMvStudentT(4.5, 2) && isequal(std_t2, MeasureTheory._StdMvStudentT(4.5, 2))
+    @test hash(std_t2) == hash(MeasureTheory._StdMvStudentT(4.5, 2))
+    @test MeasureBase.Adapt.adapt(identity, std_t2) == std_t2
+    @test MeasureBase.getdof(std_t2) == 2 && MeasureBase.fast_dof(std_t2) == 2
+    @test mean(std_t2) == zeros(2) && std(std_t2) ≈ sqrt.(var(std_t2)) && cov(std_t2) ≈ (4.5 / 2.5) .* Matrix(1.0I, 2, 2)
+    @test all(isinf, var(MeasureTheory._StdMvStudentT(1.5, 2))) && all(isinf, cov(MeasureTheory._StdMvStudentT(1.5, 2)))
+    @test all(isnan, mean(MeasureTheory._StdMvStudentT(0.8, 2))) && all(isnan, var(MeasureTheory._StdMvStudentT(0.8, 2))) && all(isnan, cov(MeasureTheory._StdMvStudentT(0.8, 2)))
+    @test all(isnan, mean(InverseWishart(2.5, S2))) && all(isnan, var(InverseWishart(2.5, S2)))
+    @test all(isinf, var(InverseWishart(4.5, S2)))
+    @test TV.dimension(asparams(mvt_main)) == 7
+    @test TV.dimension(asparams(MvStudentT(ν = 4.5, μ = μ2, λ = U2_prec))) == 7
+    @test TV.dimension(asparams(dm1, (n = 8,))) == 3
+    @test TV.dimension(asparams(dm2, (n = 8,))) == 3
+    @test TV.dimension(asparams(Wishart(ν = 5.5, σ = LS2))) == 5
+    @test TV.dimension(asparams(Wishart(ν = 5.5, λ = U_invS2))) == 5
+    @test TV.dimension(asparams(iw_a)) == 4
+    @test TV.dimension(asparams(InverseWishart(ν = 6.5, σ = LS2))) == 5
+    @test asparams(Wishart, :ν) == TV.asℝ₊ && asparams(InverseWishart, :ν) == TV.asℝ₊
 end
 
 include("supposition.jl")

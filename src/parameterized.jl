@@ -115,6 +115,28 @@ asparams(d::MvNormal, ::StaticSymbol{:μ}) = as(Array, asℝ, size(d.μ))
 asparams(d::MvNormal, ::StaticSymbol{:σ}) = as(Array, asℝ, size(d.σ))
 asparams(d::MvNormal, ::StaticSymbol{:λ}) = as(Array, asℝ, size(d.λ))
 
+asparams(::Type{<:MvStudentT}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(d::MvStudentT, ::StaticSymbol{:μ}) = as(Array, asℝ, size(d.μ))
+asparams(d::MvStudentT, ::StaticSymbol{:σ}) = as(Array, asℝ, size(d.σ))
+asparams(d::MvStudentT, ::StaticSymbol{:λ}) = as(Array, asℝ, size(d.λ))
+
+asparams(d::DirichletMultinomial{(:n, :α)}, ::StaticSymbol{:α}) = as(Array, asℝ₊, size(d.α))
+asparams(d::DirichletMultinomial{(:n, :μ, :ν)}, ::StaticSymbol{:μ}) = TV.UnitSimplex(length(d.μ))
+asparams(::Type{<:DirichletMultinomial}, ::StaticSymbol{:ν}) = asℝ₊
+
+asparams(::Type{<:Wishart}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(d::Wishart, ::StaticSymbol{:ν}) =
+    (p = _wishart_dim(d); p <= 1 ? asℝ₊ : as(Real, float(p - 1), TV.∞))
+asparams(d::Wishart{(:ν, :Σ)}, ::StaticSymbol{:Σ}) = PSDMatrix(size(d.Σ, 1))
+asparams(d::Wishart{(:ν, :σ)}, ::StaticSymbol{:σ}) = as(Array, asℝ, size(d.σ))
+asparams(d::Wishart{(:ν, :λ)}, ::StaticSymbol{:λ}) = as(Array, asℝ, size(d.λ))
+
+asparams(::Type{<:InverseWishart}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(d::InverseWishart, ::StaticSymbol{:ν}) =
+    (p = _invwishart_dim(d); p <= 1 ? asℝ₊ : as(Real, float(p - 1), TV.∞))
+asparams(d::InverseWishart{(:ν, :Σ)}, ::StaticSymbol{:Σ}) = PSDMatrix(size(d.Σ, 1))
+asparams(d::InverseWishart{(:ν, :σ)}, ::StaticSymbol{:σ}) = as(Array, asℝ, size(d.σ))
+
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:p}) = as𝕀
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:logitp}) = asℝ
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:probitp}) = asℝ
