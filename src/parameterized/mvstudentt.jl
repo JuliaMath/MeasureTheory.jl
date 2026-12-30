@@ -32,7 +32,9 @@ Base.size(d::_StdMvStudentT) = (d.k,)
     fν = T(_pos(ν))
     hk = T(k) / T(2)
     hν = fν / T(2)
-    return convert(T, T(loggamma(hν + hk)) - T(loggamma(hν)) - hk * (log(fν) + T(logπ)))
+    # log(Γ(hν + hk) / Γ(hν)): for large ν, the `loggamma`s would cancel
+    logratio = fν > 1000 ? T(loggamma(hk)) - T(logbeta(hν, hk)) : T(loggamma(hν + hk)) - T(loggamma(hν))
+    return convert(T, logratio - hk * (log(fν) + T(logπ)))
 end
 
 @inline function MeasureBase.basemeasure(d::_StdMvStudentT)

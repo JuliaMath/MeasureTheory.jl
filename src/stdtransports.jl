@@ -229,33 +229,25 @@ end
 end
 
 # 6. StudentT(ν) SMFs, quantiles, and StdLogistic transport via u = ν / (ν + x²) ~ Beta(ν/2, 1/2)
-@inline _tdist_pdf0(ν) = exp(loggamma((ν + 1) / 2) - loggamma(ν / 2) - log(π * ν) / 2)
+@inline _tdist_pdf0(ν) = exp(_tdist_lognorm(ν))
 
-# log P(X > |x|) = log(I_u(ν/2, 1/2) / 2) for u = ν / (ν + x²), by the continued fraction of the incomplete
-# beta function (DLMF 8.17.22) in log space, so that neither x² nor the tail probability can over- or underflow.
+# log P(X > |x|) in the far tail, where the probability underflows or x² overflows. With w = ν / x²,
+#     P(X > |x|) = (1 + 1/w)^(-ν/2) √(1 + w) / (ν B(ν/2, 1/2)) · Σₖ (-1)ᵏ (1/2)ₖ / (ν/2 + 1)ₖ wᵏ
+# Each term is less than (2k + 1) / x² times the one before it, for any ν. A tail that underflows has |x| > 37
+# (|x| > 12 for Float32), so a handful of terms suffices.
 function _tdist_logtail(ν, x)
     T = float(promote_type(typeof(ν), typeof(x)))
-    a, b = T(ν) / 2, T(0.5)
+    a = T(ν) / 2
     w = T(ν) / x / x
-    u = w / (1 + w)
-    tiny = floatmin(typeof(_primal_val(u)))
-    guard(t) = abs(_primal_val(t)) < tiny ? oftype(t, tiny) : t
-    c = one(T)
-    d = inv(guard(1 - (a + b) * u / (a + 1)))
-    h = d
-    for m in 1:10_000
-        for t in (
-            m * (b - m) * u / ((a + 2m - 1) * (a + 2m)),
-            -(a + m) * (a + b + m) * u / ((a + 2m) * (a + 2m + 1)),
-        )
-            d = inv(guard(1 + t * d))
-            c = guard(1 + t / c)
-            h *= c * d
-        end
-        abs(_primal_val(c * d) - 1) < 2 * eps(typeof(tiny)) && break
+    s = t = one(T)
+    for k in 0:20
+        t *= -(k + T(0.5)) * w / (a + 1 + k)
+        s += t
+        abs(_primal_val(t)) < eps(typeof(_primal_val(t))) && break
     end
-    logu = log(T(ν)) - 2 * log(abs(T(x))) - log1p(w)
-    return a * logu - b * log1p(w) - log(2 * a) - logbeta(a, b) + log(h)
+    # log(ν / (ν + x²)), accurate as ν → ∞ and without overflow in x²
+    logu = _primal_val(w) > 1 ? -log1p(inv(w)) : log(T(ν)) - 2 * log(abs(T(x))) - log1p(w)
+    return a * logu + (log1p(w) - log(T(ν))) / 2 + _tdist_lognorm(T(ν)) + log(s)
 end
 
 @inline function _tdist_tails(ν, x)

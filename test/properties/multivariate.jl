@@ -277,3 +277,11 @@ end
             bijection_laws(ord, x[1:k])
     end
 end
+
+# To first order in 1 / ν, the log-density exceeds that of MvNormal by (r⁴ - 2k r² + k (k - 2)) / (4ν) for r = |y|
+check("MvStudentT approaches MvNormal as ν grows", positive(1e8, 1e20), vectors(reals, 1, 5)) do ν, y
+    k, r2 = length(y), sum(abs2, y)
+    normal = -(k * log(2π) + r2) / 2
+    isapprox(logdensityof(MvStudentT(ν, zeros(k), 1.0), y), normal + (r2^2 - 2k * r2 + k * (k - 2)) / (4ν);
+        atol = (1 + r2)^3 / ν^2 + 1e-12 * (1 + r2 / 10))
+end

@@ -205,11 +205,13 @@ function _invgauss_inv_logit(μ, λ, l)
         δ *= 2.0
     end
     y = clamp(y0, lo, hi)
+    scale = max(1.0, abs(lp_val))
+    g_prev = Inf
     for _ in 1:200
         xy = exp(y)
         (ls, lc) = _invgauss_logsmf_pair(μp, λp, xy)
         gy = (ls - lc) - lp_val
-        abs(gy) <= 4 * eps(Float64) * max(1.0, abs(lp_val)) && break
+        abs(gy) <= 4 * eps(Float64) * scale && break
         if gy < 0.0
             lo = max(lo, y)
         else
@@ -219,8 +221,12 @@ function _invgauss_inv_logit(μ, λ, l)
         log_fy = (log(λp) - Float64(log2π) - 3.0 * y - λp * u^2) / 2.0
         gp = exp(y + log_fy - ls - lc)
         y_new = (isfinite(gp) && gp > 0.0) ? (y - gy / gp) : 0.5 * (lo + hi)
-        !(lo < y_new < hi) && (y_new = 0.5 * (lo + hi))
-        if abs(y_new - y) <= 2 * eps(Float64) * max(1.0, abs(y_new))
+        ytol = 2 * eps(Float64) * max(1.0, abs(y))
+        # Far in the left tail, `gp` can be inflated by rounding. So away from the root, bisect if Newton makes no progress.
+        stalled = abs(gy) > 1e-6 * scale && (abs(gy) > 0.5 * g_prev || abs(y_new - y) <= ytol)
+        (lo < y_new < hi && !stalled) || (y_new = 0.5 * (lo + hi))
+        g_prev = abs(gy)
+        if abs(y_new - y) <= ytol
             y = y_new
             break
         end

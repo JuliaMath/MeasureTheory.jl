@@ -210,7 +210,10 @@ applies(fam::Family, law::Symbol) = !(law in fam.skip)
 "Place a variate at quantile level `u`"
 function variate(fam::Family, p, u)
     fam.point === nothing || return fam.point(p, u)
-    fam.ref === nothing || return Dists.quantile(fam.ref(p), u)
+    if fam.ref !== nothing
+        x = Dists.quantile(fam.ref(p), u)
+        isfinite(x) && return x    # `quantile(FDist(2.0, 0.3), 0.997)` is `Inf`
+    end
     return invsmf(first(fam.variants(p)), u)
 end
 variate(fam::Family{G,V,Nothing}, p, u) where {G,V} =
@@ -265,10 +268,9 @@ function common_laws(fam::Family)
         !(isfinite(la) && isfinite(lb)) ||
             (approx(logdensity_rel(a, b, x), la - lb) && approx(logdensity_rel(b, a, x), lb - la))
     end
-    # keep clear of singular endpoints, which finite differences cannot resolve
     applies(fam, :gradient) && for (name, F) in (("log-density", logdensityof), ("smf", smf))
         F === smf && !applies(fam, :smf) && continue
-        check("ForwardDiff gradient of the $name in parameters matches finite differences", fam.params, between(0.02, 0.98)) do p, u
+        check("ForwardDiff gradient of the $name in parameters matches finite differences", fam.params, smooth_level) do p, u
             x = variate(fam, p, u)
             names = filter(k -> p[k] isa AbstractFloat, keys(p))
             fixed = p[filter(k -> !(k in names), keys(p))]
@@ -391,4 +393,44 @@ check("StudentT log-tails do not underflow", positive(0.3, 1e4), positive(1e5, 1
     ℓ = MB.logcsmf(d, x * sqrt(ν))
     approx(MB.logcsmf(StudentT(2.0), x), -log(2) - 2 * log(x); rtol = 1e-9) && isfinite(ℓ) && ℓ == MB.logsmf(d, -x * sqrt(ν)) &&
         approx(MB.logcsmf(d, 2 * x * sqrt(ν)) - ℓ, -ν * log(2); rtol = 1e-7, atol = 1e-7)
+end
+# Reference values from the continued fraction of the incomplete beta function (DLMF 8.17.22) in 500-bit arithmetic
+@testset "StudentT log-tails match high-precision values" begin
+    @testset "ν = $ν, x = $x" for (ν, x, ℓ) in (
+        (0.3, 1.0e300, -208.2839080170067),
+        (3.0, 1.0e200, -1381.4533323573828),
+        (200.0, 10000.0, -1315.8058839614055),
+        (1000.0, 300.0, -2259.7973056016126),
+        (10000.0, 50.0, -1120.4375708550824),
+        (1.0e6, 39.0, -764.5046224299493),
+        (1.0e10, 39.0, -765.0830986523333),
+        (1.0e15, 10000.0, -5.000000762927903e7),
+        (1.0e19, 39.0, -765.0831565643775),
+    )
+        @test MB.logcsmf(StudentT(ν), x) ≈ ℓ rtol = 1e-13
+        @test MB.logsmf(StudentT(ν), -x) ≈ ℓ rtol = 1e-13
+    end
+end
+# To first order in 1 / ν, the log-density exceeds that of Normal by (x⁴ - 2x² - 1) / (4ν), and the tail by φ(x) (x³ + x) / (4ν)
+check("StudentT approaches Normal as ν grows", positive(1e8, 1e20), between(0.0, 60.0)) do ν, x
+    d, z = StudentT(ν), Normal()
+    atol = (1 + x^6) / ν^2 + 1e-12 * (1 + x^2 / 10)
+    hazard = exp(logdensityof(z, x) - MB.logcsmf(z, x))
+    tail = MB.logcsmf(z, x) + hazard * (x^3 + x) / (4ν)
+    approx(MB.logcsmf(d, x), tail; rtol = 0.0, atol) && approx(MB.logsmf(d, -x), tail; rtol = 0.0, atol) &&
+        approx(logdensityof(d, x), logdensityof(z, x) + (x^4 - 2x^2 - 1) / (4ν); rtol = 0.0, atol)
+end
+
+# Starting far in the left tail, the root finder used to stop at once: `smf` was 0 at these quantiles
+@testset "InverseGaussian quantiles at extreme skew" begin
+    @testset "μ = $μ, λ = $λ, p = $p" for (μ, λ, p) in (
+        (87.54189781536347, 0.030784047094141155, 7.100348265834396e-12),
+        (122.47850895599066, 0.10844849273090562, 0.001057109410402116),
+        (13.788840329884387, 0.020679615296630784, 1.0162713679566589e-8),
+        (20.41849179723989, 0.037361053408632584, 2.7748626843081994e-9),
+    )
+        d = InverseGaussian(μ, λ)
+        @test smf(d, invsmf(d, p)) ≈ p rtol = 1e-9
+        @test MB.csmf(d, MB.invcsmf(d, p)) ≈ p rtol = 1e-9
+    end
 end
