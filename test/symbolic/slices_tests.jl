@@ -9,6 +9,12 @@ using Random
     @test !haskey(Base.loaded_modules, Base.PkgId(Base.UUID("73a6ac3c-4b34-4cca-a813-308f7589d80d"), "Tilde"))
     @test isempty(setdiff(intersect(union(names(Base), names(MeasureTheory), names(MeasureBase)), names(MeasureTheory.Symbolic)), [:Symbolic]))
 
+    @testset "normalize_and_mass is one function for measures and symbolic terms" begin
+        d = Scale(2.0, Normal())
+        @test normalize_and_mass(d) == NormalizeAndMass(d)
+        @test normalize_and_mass(Normal(0.0, 1.0)) == (Normal(0.0, 1.0), 1.0)
+    end
+
     @testset "Slice A: Transparent IndexedProduct, binder inspection, IID Power & finite projections" begin
         n = variable(:n)
         μ = variable(:μ)

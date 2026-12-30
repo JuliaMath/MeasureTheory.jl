@@ -50,7 +50,7 @@ export Scale, Weight, LogWeight, RestrictTerm, Superpose
 export Product, NamedProduct, Power, IndexedProduct, SymPushforward, SymBind, Joint, Scan
 export Mass, LogMass, Integral, Marginal, Disintegrate, Conditioned
 export Normalize, NormalizeAndMass, LogDensity, LogDensityRel
-export marginal, disintegrate, condition_measure, normalize_measure, normalize_and_mass, integral
+export marginal, disintegrate, condition_measure, normalize_measure, integral
 export materialize
 export RefRelation, REL_EQUIVALENT, REL_DOMINATED, REL_SINGULAR, REL_UNKNOWN
 export is_probability, reference_relation, is_dominated_by, is_mutually_singular
