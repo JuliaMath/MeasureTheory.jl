@@ -365,6 +365,11 @@ end
     MeasureBase.insupportof(MeasureBase.ProductMeasure(marginals(d)), x)
 end
 
+# Variates are arrays: anything else is outside the support, rather than an iterator to zip with the marginals
+MeasureBase.insupportof(::For, _) = false
+MeasureBase.insupportof(d::For, x::AbstractArray) =
+    invoke(MeasureBase.insupportof, Tuple{MeasureBase.AbstractProductMeasure,AbstractArray}, d, x)
+
 @inline function MeasureBase._relative_support(
     d::For{T,F,I},
     x::AbstractArray,

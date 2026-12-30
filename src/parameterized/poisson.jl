@@ -28,13 +28,13 @@ MeasureBase.basemeasure(::Poisson) = Counting(BoundedInts(static(0), static(Inf)
 
 @inline function MeasureBase.logdensity_def(d::Poisson{()}, y::T) where {T}
     _y = _nonneg(y)
-    return -one(float(T)) - loggamma(one(T) + _y)
+    return -one(float(T)) - loggamma(_succ(_y))
 end
 
 @inline function MeasureBase.logdensity_def(d::Poisson{(:λ,)}, y)
     _y = _nonneg(y)
     λ = d.λ
-    lg = loggamma(1 + _y)
+    lg = loggamma(_succ(_y))
     lg isa Real && isinf(lg) && λ isa Real && isfinite(λ) && return oftype(lg, -Inf)
     return _xlogy(_y, λ) - λ - lg
 end
@@ -43,7 +43,7 @@ end
 
 @inline function MeasureBase.logdensity_def(d::Poisson{(:logλ,)}, y)
     _y = _nonneg(y)
-    lg = loggamma(1 + _y)
+    lg = loggamma(_succ(_y))
     lg isa Real && isinf(lg) && d.logλ isa Real && isfinite(d.logλ) && return oftype(lg, -Inf)
     return _mul_logp(_y, d.logλ) - exp(d.logλ) - lg
 end
@@ -79,7 +79,9 @@ function MeasureBase.smf(d::Poisson, x)
     _primal_val(x) < 0 && return zero(T)
     isinf(_primal_val(x)) && return one(T)
     if _is_ad_dual(λ) || _is_ad_dual(x)
-        kmax = trunc(Int, floor(_primal_val(x)))
+        # terms this far above the mean vanish
+        λp = _primal_val(λ)
+        kmax = trunc(Int, min(floor(_primal_val(x)), λp + 50 * sqrt(λp) + 200))
         acc = zero(T)
         for k in 0:kmax
             acc += exp(DensityInterface.logdensityof(d, k))
@@ -87,7 +89,7 @@ function MeasureBase.smf(d::Poisson, x)
         return clamp(acc, zero(T), one(T))
     end
     iszero(λ) && return one(T)
-    return convert(T, StatsFuns.poiscdf(λ, trunc(Int, floor(x))))
+    return convert(T, StatsFuns.poiscdf(λ, floor(float(x))))
 end
 
 function MeasureBase.invsmf(d::Poisson, p::Real)

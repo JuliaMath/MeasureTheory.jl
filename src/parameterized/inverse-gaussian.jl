@@ -99,11 +99,12 @@ function _erfcx_diff_pos(b1::T, a2::T) where {T}
         c2pi = 2 / sqrt(T(π))
         return δ * (c2pi - s1 + (2 * c2pi / 3) * s2 - s1 * (a2^2 + b1^2) / 2)
     elseif _primal_val(b1) > 20 && _primal_val(δ) < 1e-3 * _primal_val(b1)
-        p = b1 * a2
-        s2 = b1^2 + p + a2^2
-        c1 = inv(p)
-        c3 = s2 / (2 * p^3)
-        c5 = 3 * (b1^4 + b1^3 * a2 + b1^2 * a2^2 + b1 * a2^3 + a2^4) / (4 * p^5)
+        # in terms of ρ = a2 / b1, so that powers of b1 cannot overflow
+        ρ = a2 / b1
+        w = inv(ρ * b1^2)
+        c1 = w
+        c3 = evalpoly(ρ, (1, 1, 1)) * w^2 / (2 * ρ)
+        c5 = 3 * evalpoly(ρ, (1, 1, 1, 1, 1)) * w^3 / (4 * ρ^2)
         return (δ / sqrt(T(π))) * (c1 - c3 + c5)
     end
     R = float(typeof(_primal_val(zero(T))))
@@ -127,6 +128,8 @@ function _invgauss_logsmf_pair(μ, λ, x)
         ls = -z1^2 / 2 - T(logtwo) + log(SpecialFunctions.erfcx(a1) + SpecialFunctions.erfcx(a2))
         lc = LogExpFunctions.log1mexp(min(ls, -T(floatmin(R))))
         return (ls, lc)
+    elseif isinf(_primal_val(r))
+        return (zero(T), T(-Inf))
     else
         b1 = z1 * inv_rt2
         lc = -z1^2 / 2 - T(logtwo) + log(_erfcx_diff_pos(b1, a2))
@@ -202,7 +205,7 @@ function _invgauss_inv_logit(μ, λ, l)
         δ *= 2.0
     end
     y = clamp(y0, lo, hi)
-    for _ in 1:36
+    for _ in 1:200
         xy = exp(y)
         (ls, lc) = _invgauss_logsmf_pair(μp, λp, xy)
         gy = (ls - lc) - lp_val

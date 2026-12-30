@@ -61,6 +61,15 @@ inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 @inline _isnonneg_int(x) = x isa Real && isfinite(x) && isinteger(x) && x ≥ 0
 @inline _is_int(x) = x isa Real && !(x isa Bool) && isfinite(x) && isinteger(x)
 
+# `abs(x - y)`, exact and without wrapping for machine integers
+@inline _absdiff(x, y) = abs(x - y)
+@inline _absdiff(x::T, y::T) where {T<:Base.BitSigned} =
+    ifelse(x < y, unsigned(y) - unsigned(x), unsigned(x) - unsigned(y))
+
+# `x + 1`, saturating instead of wrapping for machine integers
+@inline _succ(x) = x + 1
+@inline _succ(x::Base.BitInteger) = ifelse(x == typemax(x), x, x + one(x))
+
 @inline _pos(x::Real) = ifelse(x > zero(x) && isfinite(x), x, one(x))
 @inline _pos(x) = x
 

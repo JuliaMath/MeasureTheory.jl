@@ -57,12 +57,12 @@ StudentT(ν, μ, σ) = StudentT((ν = ν, μ = μ, σ = σ))
 
 @inline function MeasureBase.logdensity_def(d::StudentT{(:ν,),Tuple{T}}, x::Number) where {T<:Number}
     ν = d.ν
-    return _xlog1py((ν + 1) / (-2), x^2 / ν)
+    return _xlog1py((ν + 1) / (-2), x * (x / ν))
 end
 
 @inline function MeasureBase.logdensity_def(d::StudentT{(:ν,)}, x)
     ν = d.ν
-    return (ν + 1) / (-2) * log1p(x^2 / ν)
+    return (ν + 1) / (-2) * log1p(x * (x / ν))
 end
 
 @inline function MeasureBase.basemeasure(d::StudentT{(:ν,)})

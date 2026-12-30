@@ -33,7 +33,7 @@ MeasureBase._symmetric_about_zero(d::Cauchy) = MeasureBase._symmetric_about_zero
 # @affinepars Cauchy
 
 @inline function MeasureBase.logdensity_def(d::Cauchy{()}, x)
-    return -log1p(x^2)
+    return -log1p(abs2(float(x)))
 end
 
 Base.rand(rng::AbstractRNG, T::Type, μ::Cauchy{()}) = randn(rng, T) / randn(rng, T)
@@ -69,6 +69,12 @@ MeasureBase.insupportof(::Cauchy, x) = _isfinite_real(x)
 
 function MeasureBase.smf(::Cauchy{()}, x)
     invπ * atan(x) + 0.5
+end
+
+MeasureBase.csmf(::Cauchy{()}, x) = invπ * atan(one(float(x)), float(x))
+
+function MeasureBase.invcsmf(::Cauchy{()}, q)
+    MeasureBase._nan_outside(MeasureBase.StdUniform(), q, cospi(q) / sinpi(q))
 end
 
 function MeasureBase.invsmf(::Cauchy{()}, p)
