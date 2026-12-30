@@ -110,6 +110,13 @@ test_measures = Any[
     Uniform()
     Uniform(2, 5)
     Dirac(0.0) + Normal()
+    contaminate(Normal(), Normal(0.0, 10.0), 0.1)
+    zero_inflate(Normal(), 0.2)
+    zero_inflate(Poisson(3.0), 0.25)
+    MissingAtRandom(Normal(), 0.2)
+    censor(Normal(), -1.0, 1.5)
+    censor(Poisson(3.0), 1, 4)
+    truncated(Normal(), -1.0, 2.0)
     InverseGamma(2)
     InverseGamma(2, 3)
     ScaleFree()
@@ -2227,6 +2234,171 @@ end
     @test cn_conv isa CompoundNormal
     @test collect(mean(cn_conv)) ≈ collect(mean(cn)) + collect(mean(cn_b))
     @test cov(cn_conv) ≈ cov(cn) + cov(cn_b)
+end
+
+@testset "Composable mixture, contamination, zero_inflate, MissingAtRandom, truncated, and censor decorators" begin
+    # 1. mixture (vector and tuple forms), ForwardDiff.Dual weights, and mixed continuous+atomic roots
+    mix_vec = mixture([0.3, 0.7], [Normal(-1.0, 0.5), Normal(2.0, 0.8)])
+    mix_tup = mixture((0.3, 0.7), (Normal(-1.0, 0.5), Normal(2.0, 0.8)))
+    @test massof(mix_vec) ≈ 1.0
+    @test massof(mix_tup) ≈ 1.0
+    @test logdensityof(mix_vec, 0.4) ≈
+          log(0.3 * exp(logdensityof(Normal(-1.0, 0.5), 0.4)) + 0.7 * exp(logdensityof(Normal(2.0, 0.8), 0.4)))
+    @test logdensityof(mix_tup, 0.4) ≈ logdensityof(mix_vec, 0.4)
+    @test logdensities(mix_vec, [-1.0, 0.4, 2.0]) ≈ [logdensityof(mix_vec, x) for x in (-1.0, 0.4, 2.0)]
+    @test_throws ArgumentError mixture([0.3, 0.3], [Normal(), Normal()])
+    @test_throws DomainError mixture([-0.2, 1.2], [Normal(), Normal()])
+
+    g_mix = ForwardDiff.gradient(
+        w -> logdensityof(mixture(w, [Normal(-1.0, 0.5), Normal(2.0, 0.8)]), 0.4),
+        [0.3, 0.7],
+    )
+    p1 = exp(logdensityof(Normal(-1.0, 0.5), 0.4))
+    p2 = exp(logdensityof(Normal(2.0, 0.8), 0.4))
+    @test g_mix ≈ [p1, p2] ./ (0.3 * p1 + 0.7 * p2)
+
+    # 2. contaminate and zero_inflate (direct and curried |> forms, continuous + atomic MeasureJoin)
+    c_norm = Normal(0.0, 1.0) |> contaminate(Normal(0.0, 10.0), 0.05)
+    @test c_norm == contaminate(Normal(0.0, 1.0), Normal(0.0, 10.0), 0.05)
+    @test massof(c_norm) ≈ 1.0
+    @test logdensityof(c_norm, 0.5) ≈
+          log(0.95 * exp(logdensityof(Normal(0.0, 1.0), 0.5)) + 0.05 * exp(logdensityof(Normal(0.0, 10.0), 0.5)))
+
+    # Continuous zero_inflate: at x == 0.0, Dirac(0.0) dominates Lebesgue -> log(0.2); at x != 0 -> log(0.8) + logd(Normal)
+    zi_norm = Normal(0.0, 1.0) |> zero_inflate(0.2)
+    @test massof(zi_norm) ≈ 1.0
+    @test logdensityof(zi_norm, 0.0) ≈ log(0.2)
+    @test logdensityof(zi_norm, 1.2) ≈ log(0.8) + logdensityof(Normal(0.0, 1.0), 1.2)
+    @test ForwardDiff.derivative(p -> logdensityof(zero_inflate(Normal(), p), 0.0), 0.2) ≈ 1 / 0.2
+    @test ForwardDiff.derivative(p -> logdensityof(zero_inflate(Normal(), p), 1.2), 0.2) ≈ -1 / 0.8
+
+    # Discrete zero_inflate: at k == 0, both share Counting root -> log(0.2 + 0.8 * P(X == 0))!
+    zi_pois = Poisson(3.0) |> zero_inflate(0.2)
+    @test logdensityof(zi_pois, 0) ≈ log(0.2 + 0.8 * exp(logdensityof(Poisson(3.0), 0)))
+    @test logdensityof(zi_pois, 2) ≈ log(0.8) + logdensityof(Poisson(3.0), 2)
+
+    # 3. MissingAtRandom / missing_at_random (direct, curried, boundaries p = 0 / p = 1, ForwardDiff.Dual)
+    mar = Normal(1.0, 2.0) |> missing_at_random(0.15)
+    @test mar == MissingAtRandom(Normal(1.0, 2.0), 0.15)
+    @test massof(mar) ≈ 1.0
+    @test insupportof(mar, missing)
+    @test insupportof(mar, 0.5)
+    @test logdensityof(mar, missing) ≈ log(0.15)
+    @test logdensityof(mar, 0.5) ≈ log(0.85) + logdensityof(Normal(1.0, 2.0), 0.5)
+    draws_mar = [rand(Xoshiro(i), mar) for i in 1:400]
+    @test any(ismissing, draws_mar) && any(x -> x isa Float64, draws_mar)
+    @test ForwardDiff.derivative(p -> logdensityof(missing_at_random(Normal(), p), missing), 0.25) ≈ 4.0
+    @test ForwardDiff.derivative(p -> logdensityof(missing_at_random(Normal(), p), 0.3), 0.25) ≈ -1 / 0.75
+
+    mar0 = missing_at_random(Normal(), 0.0)
+    @test !insupportof(mar0, missing) && logdensityof(mar0, missing) == -Inf
+    @test logdensityof(mar0, 0.5) ≈ logdensityof(Normal(), 0.5)
+    mar1 = missing_at_random(Normal(), 1.0)
+    @test insupportof(mar1, missing) && !insupportof(mar1, 0.5)
+    @test logdensityof(mar1, missing) == 0.0 && logdensityof(mar1, 0.5) == -Inf
+    @test rand(mar1) === missing && @inferred(testvalue(mar)) == 1.0
+
+    # 4. truncated vs censor (OpenInterval interior: continuous, discrete, mixed, lo == hi collapse, extreme tails)
+    tr = Normal(0.0, 1.0) |> truncated(-1.0, 1.5)
+    cs = Normal(0.0, 1.0) |> censor(-1.0, 1.5)
+    @test massof(tr) == 1
+    @test massof(cs) == 1
+    @test logdensityof(tr, -1.5) == -Inf && logdensityof(cs, -1.5) == -Inf
+    @test logdensityof(tr, 2.0) == -Inf && logdensityof(cs, 2.0) == -Inf
+    @test logdensityof(tr, 0.2) > logdensityof(Normal(), 0.2)
+    @test logdensityof(cs, 0.2) ≈ logdensityof(Normal(), 0.2)
+    @test logdensityof(cs, -1.0) ≈ log(smf(Normal(), -1.0))
+    @test logdensityof(cs, 1.5) ≈ log(MeasureBase.csmf(Normal(), 1.5))
+    @test logdensities(cs, [-1.5, -1.0, 0.2, 1.5, 2.0]) ≈
+          [-Inf, log(smf(Normal(), -1.0)), logdensityof(Normal(), 0.2), log(MeasureBase.csmf(Normal(), 1.5)), -Inf]
+    @test smf(cs, -1.2) == 0.0
+    @test smf(cs, -1.0) ≈ smf(Normal(), -1.0)
+    @test smf(cs, 0.3) ≈ smf(Normal(), 0.3)
+    @test smf(cs, 1.5) == 1.0
+
+    # Discrete censoring: strictly disjoint {1}, OpenInterval(1, 4) = {2, 3}, {4} — zero double counting!
+    d_pois = Poisson(2.5)
+    cs_pois = censor(d_pois, 1, 4)
+    p_le1 = exp(logdensityof(d_pois, 0)) + exp(logdensityof(d_pois, 1))
+    p_2 = exp(logdensityof(d_pois, 2))
+    p_3 = exp(logdensityof(d_pois, 3))
+    p_ge4 = 1.0 - (p_le1 + p_2 + p_3)
+    @test exp(logdensityof(cs_pois, 1)) ≈ p_le1
+    @test exp(logdensityof(cs_pois, 2)) ≈ p_2
+    @test exp(logdensityof(cs_pois, 3)) ≈ p_3
+    @test exp(logdensityof(cs_pois, 4)) ≈ p_ge4
+    @test sum(exp(logdensityof(cs_pois, k)) for k in 1:4) ≈ 1.0
+    @test logdensityof(cs_pois, 0) == -Inf && logdensityof(cs_pois, 5) == -Inf
+
+    # Mixed censoring at an existing atom (`zero_inflate(Normal(), 0.2)` censored at [0.0, 1.5])
+    cs_zi = censor(zi_norm, 0.0, 1.5)
+    @test exp(logdensityof(cs_zi, 0.0)) ≈ 0.2 + 0.8 * 0.5
+    @test logdensityof(cs_zi, 0.7) ≈ log(0.8) + logdensityof(Normal(), 0.7)
+    @test exp(logdensityof(cs_zi, 1.5)) ≈ 0.8 * MeasureBase.csmf(Normal(), 1.5)
+
+    # Point-collapsed lo == hi (both unit-mass and weighted measures!)
+    @test censor(Normal(), 2.5, 2.5) == Dirac(2.5)
+    cs_w_pt = censor(weightedmeasure(log(3.5), Normal()), 2.5, 2.5)
+    @test massof(cs_w_pt) ≈ 3.5 && logdensityof(cs_w_pt, 2.5) ≈ log(3.5)
+
+    # Extreme tail censoring preserves finite log-mass without Float64 underflow
+    cs_tail = censor(Normal(), -20.0, 20.0)
+    @test isfinite(logdensityof(cs_tail, -20.0))
+    @test isfinite(logdensityof(cs_tail, 20.0))
+
+    # Composed pipeline: Normal |> contaminate |> censor |> missing_at_random
+    pipe =
+        Normal(50.0, 25.0) |>
+        contaminate(Normal(50.0, 100.0), 0.1) |>
+        censor(0.0, 100.0) |>
+        missing_at_random(0.08)
+    @test massof(pipe) ≈ 1.0
+    @test logdensityof(pipe, missing) ≈ log(0.08)
+    @test isfinite(logdensityof(pipe, 0.0))
+    @test isfinite(logdensityof(pipe, 50.0))
+    @test isfinite(logdensityof(pipe, 100.0))
+    @test logdensityof(pipe, -1.0) == -Inf
+
+    # Additional PR 4 edge-case regressions:
+    # - mixture(Vector, Tuple) with Dual weights & mixed roots
+    g_mix_vt = ForwardDiff.gradient(
+        w -> logdensityof(mixture(w, (Normal(0.0, 1.0), Dirac(0.0))), 0.0),
+        [0.4, 0.6],
+    )
+    @test g_mix_vt ≈ [0.0, inv(0.6)]
+
+    # - MissingAtRandom batched sampling, batched logdensities, logdensity_rel, and Dual massof
+    mar_batch = rand(mar^20)
+    @test mar_batch isa Vector{Union{Missing,Float64}} && length(mar_batch) == 20
+    @test logdensities(mar, [0.5, missing, 1.2]) ≈
+          [logdensityof(mar, 0.5), logdensityof(mar, missing), logdensityof(mar, 1.2)]
+    mar_ref = missing_at_random(Normal(0.0, 1.0), 0.25)
+    @test logdensity_rel(mar, mar_ref, missing) ≈ log(0.15 / 0.25)
+    @test logdensity_rel(mar, mar_ref, 0.5) ≈ logdensityof(mar, 0.5) - logdensityof(mar_ref, 0.5)
+    @test ForwardDiff.derivative(p -> massof(missing_at_random(Normal(), p)), 0.3) == 0.0
+
+    # - Half-infinite censoring (continuous & discrete preserving Int draws)
+    cs_half_hi = censor(Normal(), -Inf, 1.5)
+    @test !insupportof(cs_half_hi, -Inf) && logdensityof(cs_half_hi, -Inf) == -Inf
+    @test logdensityof(cs_half_hi, 0.0) ≈ logdensityof(Normal(), 0.0)
+    @test logdensityof(cs_half_hi, 1.5) ≈ MeasureBase.logcsmf(Normal(), 1.5)
+    cs_pois_lo = censor(Poisson(3.0), 2, Inf)
+    @test rand(cs_pois_lo) isa Int && eltype(rand(cs_pois_lo^5)) === Int
+    @test exp(logdensityof(cs_pois_lo, 2)) ≈ smf(Poisson(3.0), 2)
+
+    # - Non-scalar rejection on censor fast paths & zero-mass lo == hi collapse
+    @test_throws ArgumentError censor(MvNormal(μ = zeros(2)), 1.0, 1.0)
+    @test_throws ArgumentError censor(MvNormal(μ = zeros(2)), -Inf, Inf)
+    cs_zero = censor(weightedmeasure(-Inf, Normal()), 2.5, 2.5)
+    @test massof(cs_zero) == 0.0 && logdensityof(cs_zero, 2.5) == -Inf
+
+    # - ForwardDiff across discrete / boundary-atom / Dual-bound censor
+    @test isfinite(ForwardDiff.derivative(λ -> logdensityof(censor(Poisson(λ), 1, 4), 4), 2.5))
+    @test ForwardDiff.derivative(p -> logdensityof(censor(Bernoulli(p), -1, 0), 0), 0.0) ≈ 0.0
+    @test ForwardDiff.derivative(w -> logdensityof(censor(weightedmeasure(w, Normal()), 2.5, 2.5), 2.5), 0.0) ≈ 1.0
+    @test ForwardDiff.derivative(lo -> logdensityof(censor(Normal(), lo, 1.5), lo), -0.5) ≈
+          exp(logdensityof(Normal(), -0.5)) / smf(Normal(), -0.5)
+    @test rand(censor(Normal(), ForwardDiff.Dual(-1.0, 1.0), 1.5)) isa Real
 end
 
 include("supposition.jl")

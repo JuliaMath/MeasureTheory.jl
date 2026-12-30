@@ -238,12 +238,42 @@ MeasureBase.transport_from_std(::Type{StdNormal}, d::Normal, z) = float(muladd(s
 
 MeasureBase.smf(::Normal{()}, x) = Φ(x)
 MeasureBase.invsmf(::Normal{()}, p) = Φinv(p)
+MeasureBase.csmf(::Normal{()}, x) = MeasureBase.csmf(StdNormal(), x)
+MeasureBase.invcsmf(::Normal{()}, p) = MeasureBase.invcsmf(StdNormal(), p)
+MeasureBase.logsmf(::Normal{()}, x) = MeasureBase.logsmf(StdNormal(), x)
+MeasureBase.logcsmf(::Normal{()}, x) = MeasureBase.logcsmf(StdNormal(), x)
+MeasureBase.invlogsmf(::Normal{()}, lp) = MeasureBase.invlogsmf(StdNormal(), lp)
+MeasureBase.invlogcsmf(::Normal{()}, lp) = MeasureBase.invlogcsmf(StdNormal(), lp)
 
 MeasureBase.smf(d::Normal{(:σ²,)}, x) = Φ(x / sqrt(d.σ²))
 MeasureBase.invsmf(d::Normal{(:σ²,)}, p) = sqrt(d.σ²) * Φinv(p)
+MeasureBase.csmf(d::Normal{(:σ²,)}, x) = MeasureBase.csmf(StdNormal(), x / sqrt(d.σ²))
+MeasureBase.invcsmf(d::Normal{(:σ²,)}, p) = sqrt(d.σ²) * MeasureBase.invcsmf(StdNormal(), p)
+MeasureBase.logsmf(d::Normal{(:σ²,)}, x) = MeasureBase.logsmf(StdNormal(), x / sqrt(d.σ²))
+MeasureBase.logcsmf(d::Normal{(:σ²,)}, x) = MeasureBase.logcsmf(StdNormal(), x / sqrt(d.σ²))
+MeasureBase.invlogsmf(d::Normal{(:σ²,)}, lp) = sqrt(d.σ²) * MeasureBase.invlogsmf(StdNormal(), lp)
+MeasureBase.invlogcsmf(d::Normal{(:σ²,)}, lp) = sqrt(d.σ²) * MeasureBase.invlogcsmf(StdNormal(), lp)
 
 MeasureBase.smf(d::Normal{(:τ,)}, x) = Φ(x * sqrt(d.τ))
 MeasureBase.invsmf(d::Normal{(:τ,)}, p) = Φinv(p) / sqrt(d.τ)
+MeasureBase.csmf(d::Normal{(:τ,)}, x) = MeasureBase.csmf(StdNormal(), x * sqrt(d.τ))
+MeasureBase.invcsmf(d::Normal{(:τ,)}, p) = MeasureBase.invcsmf(StdNormal(), p) / sqrt(d.τ)
+MeasureBase.logsmf(d::Normal{(:τ,)}, x) = MeasureBase.logsmf(StdNormal(), x * sqrt(d.τ))
+MeasureBase.logcsmf(d::Normal{(:τ,)}, x) = MeasureBase.logcsmf(StdNormal(), x * sqrt(d.τ))
+MeasureBase.invlogsmf(d::Normal{(:τ,)}, lp) = MeasureBase.invlogsmf(StdNormal(), lp) / sqrt(d.τ)
+MeasureBase.invlogcsmf(d::Normal{(:τ,)}, lp) = MeasureBase.invlogcsmf(StdNormal(), lp) / sqrt(d.τ)
 
 MeasureBase.smf(d::Normal{(:μ, :logσ)}, x) = Φ((x - d.μ) * exp(-d.logσ))
 MeasureBase.invsmf(d::Normal{(:μ, :logσ)}, p) = muladd(exp(d.logσ), Φinv(p), d.μ)
+MeasureBase.csmf(d::Normal{(:μ, :logσ)}, x) =
+    MeasureBase.csmf(StdNormal(), (x - d.μ) * exp(-d.logσ))
+MeasureBase.invcsmf(d::Normal{(:μ, :logσ)}, p) =
+    muladd(exp(d.logσ), MeasureBase.invcsmf(StdNormal(), p), d.μ)
+MeasureBase.logsmf(d::Normal{(:μ, :logσ)}, x) =
+    MeasureBase.logsmf(StdNormal(), (x - d.μ) * exp(-d.logσ))
+MeasureBase.logcsmf(d::Normal{(:μ, :logσ)}, x) =
+    MeasureBase.logcsmf(StdNormal(), (x - d.μ) * exp(-d.logσ))
+MeasureBase.invlogsmf(d::Normal{(:μ, :logσ)}, lp) =
+    muladd(exp(d.logσ), MeasureBase.invlogsmf(StdNormal(), lp), d.μ)
+MeasureBase.invlogcsmf(d::Normal{(:μ, :logσ)}, lp) =
+    muladd(exp(d.logσ), MeasureBase.invlogcsmf(StdNormal(), lp), d.μ)

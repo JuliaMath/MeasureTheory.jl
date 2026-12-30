@@ -160,6 +160,7 @@ include("parameterized/normal-invchisq.jl")
 include("parameterized/compound-normal.jl")
 
 include("combinators/ifelse.jl")
+include("combinators/decorators.jl")
 
 include("transforms/corrcholesky.jl")
 include("transforms/ordered.jl")
