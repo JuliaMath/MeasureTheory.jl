@@ -101,6 +101,11 @@ function asparams(
     return as(NamedTuple{N}(merge(t1, t2)))
 end
 
+asparams(d::Categorical{(:p,)}, ::StaticSymbol{:p}) = TV.UnitSimplex(length(d.p))
+asparams(d::Categorical{(:logp,)}, ::StaticSymbol{:logp}) = as(Array, asℝ, size(d.logp))
+asparams(::Type{<:CompoundNormal}, ::StaticSymbol{:μ}) = asℝ
+asparams(::Type{<:CompoundNormal}, ::StaticSymbol{:τ}) = asℝ₊
+asparams(::Type{<:CompoundNormal}, ::StaticSymbol{:σ}) = asℝ₊
 asparams(d::Dirichlet, ::StaticSymbol{:α}) = as(Array, asℝ₊, size(d.α))
 asparams(d::Multinomial, ::StaticSymbol{:p}) = TV.UnitSimplex(length(d.p))
 asparams(d::MvNormal, ::StaticSymbol{:μ}) = as(Array, asℝ, size(d.μ))
@@ -256,6 +261,7 @@ function as(d::MvNormal{(:λ,),Tuple{M}}) where {M<:Triangular}
 end
 
 as(::Normal) = asℝ
+as(d::CompoundNormal) = as(Array, asℝ, Int(d.n))
 as(::SnedecorF) = asℝ₊
 as(::StudentT) = asℝ
 as(::Uniform{()}) = as𝕀
@@ -303,7 +309,7 @@ end
 @inline _mv_masked(ℓ::Number, ins::Bool) = ifelse(ins, ℓ, oftype(ℓ, -Inf))
 @inline _mv_masked(ℓ::AbstractArray, ins) = ifelse.(ins, ℓ, eltype(ℓ)(-Inf))
 
-@inline _mv_as_row(ins::Bool) = ins
+@inline _mv_as_row(x::Number) = x
 @inline _mv_as_row(ins::AbstractVector) = reshape(ins, 1, :)
 @inline _mv_nan_columns(Z::AbstractArray, ins) =
     ifelse.(_mv_as_row(ins), Z, float(eltype(Z))(NaN))
