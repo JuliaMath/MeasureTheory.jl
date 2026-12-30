@@ -1293,8 +1293,13 @@ end
 
 @inline _flip_smf(parent_d, p::MeasureBase.NoSMF) = p
 @inline function _flip_smf(parent_d, p)
-    m = dynamic(massof(parent_d))
-    m isa Real && isfinite(m) ? m - p : one(p) - p
+    fp = float(p)
+    m = massof(parent_d)
+    if m === static(1.0) || m === static(1)
+        return one(fp) - fp
+    end
+    md = dynamic(m)
+    return md isa Real && isfinite(md) ? md - fp : one(fp) - fp
 end
 
 @inline _affine_1d_pullback(f::AffineTransform{(:μ,)}, x) = x - f.μ
@@ -1383,6 +1388,77 @@ end
 @inline function MeasureBase.smf(d::AffinePushfwd{(:μ, :λ)}, x)
     f = getfield(d, :f)
     d.λ > 0 ? smf(parent(d), _affine_1d_pullback(f, x)) : _neg_scale_smf(d, x)
+end
+
+###############################################################################
+# csmf / logsmf / logcsmf / invcsmf / invlogsmf / invlogcsmf (atom-free 1D parents)
+
+@inline function _affine_1d_csmf(d::AffinePushfwd, x)
+    p_d = parent(d)
+    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
+    z = _affine_1d_pullback(getfield(d, :f), x)
+    c = MeasureBase.csmf(p_d, z)
+    c isa MeasureBase.NoSMF && return c
+    return _affine_1d_pos_scale(d) ? c : smf(p_d, z)
+end
+
+@inline function _affine_1d_logsmf(d::AffinePushfwd, x)
+    p_d = parent(d)
+    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
+    z = _affine_1d_pullback(getfield(d, :f), x)
+    MeasureBase.csmf(p_d, z) isa MeasureBase.NoSMF && return MeasureBase.NoSMF()
+    return _affine_1d_pos_scale(d) ? MeasureBase.logsmf(p_d, z) : MeasureBase.logcsmf(p_d, z)
+end
+
+@inline function _affine_1d_logcsmf(d::AffinePushfwd, x)
+    p_d = parent(d)
+    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
+    z = _affine_1d_pullback(getfield(d, :f), x)
+    MeasureBase.csmf(p_d, z) isa MeasureBase.NoSMF && return MeasureBase.NoSMF()
+    return _affine_1d_pos_scale(d) ? MeasureBase.logcsmf(p_d, z) : MeasureBase.logsmf(p_d, z)
+end
+
+@inline function _affine_1d_invcsmf(d::AffinePushfwd, q)
+    p_d = parent(d)
+    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMFInverse()
+    ci = MeasureBase.invcsmf(p_d, q)
+    ci isa MeasureBase.NoSMFInverse && return ci
+    f = getfield(d, :f)
+    return _affine_1d_pos_scale(d) ? _apply_or_noinv(f, ci) :
+           _apply_or_noinv(f, invsmf(p_d, q))
+end
+
+@inline function _affine_1d_invlogsmf(d::AffinePushfwd, lp)
+    p_d = parent(d)
+    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMFInverse()
+    f = getfield(d, :f)
+    return _affine_1d_pos_scale(d) ? _apply_or_noinv(f, MeasureBase.invlogsmf(p_d, lp)) :
+           _apply_or_noinv(f, MeasureBase.invlogcsmf(p_d, lp))
+end
+
+@inline function _affine_1d_invlogcsmf(d::AffinePushfwd, lq)
+    p_d = parent(d)
+    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMFInverse()
+    f = getfield(d, :f)
+    return _affine_1d_pos_scale(d) ? _apply_or_noinv(f, MeasureBase.invlogcsmf(p_d, lq)) :
+           _apply_or_noinv(f, MeasureBase.invlogsmf(p_d, lq))
+end
+
+for N_af in ((:μ,), (:σ,), (:μ, :σ), (:λ,), (:μ, :λ))
+    @eval begin
+        @inline MeasureBase.csmf(d::AffinePushfwd{$N_af,M,T}, x) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
+            _affine_1d_csmf(d, x)
+        @inline MeasureBase.logsmf(d::AffinePushfwd{$N_af,M,T}, x) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
+            _affine_1d_logsmf(d, x)
+        @inline MeasureBase.logcsmf(d::AffinePushfwd{$N_af,M,T}, x) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
+            _affine_1d_logcsmf(d, x)
+        @inline MeasureBase.invcsmf(d::AffinePushfwd{$N_af,M,T}, q) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
+            _affine_1d_invcsmf(d, q)
+        @inline MeasureBase.invlogsmf(d::AffinePushfwd{$N_af,M,T}, lp) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
+            _affine_1d_invlogsmf(d, lp)
+        @inline MeasureBase.invlogcsmf(d::AffinePushfwd{$N_af,M,T}, lq) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
+            _affine_1d_invlogcsmf(d, lq)
+    end
 end
 
 ###############################################################################

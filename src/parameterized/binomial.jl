@@ -5,13 +5,6 @@ import Base
 import StatsFuns
 using SpecialFunctions
 
-probit(p) = Φinv(p)
-
-@inline _probit_logp(z::Real) = StatsFuns.normlogcdf(z)
-@inline _probit_logp(z) = log(Φ(z))
-@inline _probit_log1mp(z::Real) = StatsFuns.normlogccdf(z)
-@inline _probit_log1mp(z) = log(Φ(-z))
-
 @parameterized Binomial(n, p)
 
 MeasureBase.mspace_flatsize(::Type{<:Binomial}) = ()

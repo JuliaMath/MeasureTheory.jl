@@ -7,6 +7,13 @@ export SnedecorF
 
 @kwstruct SnedecorF(ν1, ν2)
 
+@kwalias SnedecorF [
+    df1 => ν1
+    nu1 => ν1
+    df2 => ν2
+    nu2 => ν2
+]
+
 @inline function MeasureBase.logdensity_def(d::SnedecorF{(:ν1, :ν2)}, y)
     ν1, ν2 = d.ν1, d.ν2
     _y = _pos(y)
@@ -32,8 +39,35 @@ distproxy(d::SnedecorF{(:ν1, :ν2)}) = Dists.FDist(d.ν1, d.ν2)
 
 MeasureBase.insupportof(::SnedecorF, x) = _ispos_real(x)
 
-# cdf(d::SnedecorF, x) = StatsFuns.fdistcdf(d.ν1, d.ν2, x)
-# ccdf(d::SnedecorF, x) = StatsFuns.fdistccdf(d.ν1, d.ν2, x)
+function Statistics.mean(d::SnedecorF{(:ν1, :ν2)})
+    T = float(promote_type(typeof(d.ν1), typeof(d.ν2)))
+    ν2 = T(d.ν2)
+    return ν2 > 2 ? ν2 / (ν2 - 2) : T(NaN)
+end
+
+function Statistics.var(d::SnedecorF{(:ν1, :ν2)})
+    T = float(promote_type(typeof(d.ν1), typeof(d.ν2)))
+    ν1, ν2 = T(d.ν1), T(d.ν2)
+    return ν2 > 4 ? 2 * ν2^2 * (ν1 + ν2 - 2) / (ν1 * (ν2 - 2)^2 * (ν2 - 4)) : T(NaN)
+end
+Statistics.std(d::SnedecorF) = sqrt(var(d))
+
+function MeasureBase.smf(d::SnedecorF{(:ν1, :ν2)}, x::Real)
+    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(x)))
+    isnan(x) && return T(NaN)
+    x ≤ zero(x) && return zero(T)
+    return convert(T, StatsFuns.fdistcdf(d.ν1, d.ν2, x))
+end
+
+function MeasureBase.csmf(d::SnedecorF{(:ν1, :ν2)}, x::Real)
+    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(x)))
+    isnan(x) && return T(NaN)
+    x ≤ zero(x) && return one(T)
+    return convert(T, StatsFuns.fdistccdf(d.ν1, d.ν2, x))
+end
+
+MeasureBase.invsmf(d::SnedecorF{(:ν1, :ν2)}, p::Real) = StatsFuns.fdistinvcdf(d.ν1, d.ν2, p)
+MeasureBase.invcsmf(d::SnedecorF{(:ν1, :ν2)}, q::Real) = StatsFuns.fdistinvccdf(d.ν1, d.ν2, q)
 
 MeasureBase.preferred_stdmeasure(::Type{<:SnedecorF}) = MeasureBase.StdLogistic
 

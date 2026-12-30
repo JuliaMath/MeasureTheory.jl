@@ -106,19 +106,29 @@ Statistics.var(d::Exponential{(:logλ,)}) = exp(-2 * d.logλ)
 Statistics.std(d::Exponential{(:logλ,)}) = exp(-d.logλ)
 
 MeasureBase.smf(::Exponential{()}, x) = smf(StdExponential(), x)
+MeasureBase.csmf(::Exponential{()}, x) = MeasureBase.csmf(StdExponential(), x)
 MeasureBase.invsmf(::Exponential{()}, p) = invsmf(StdExponential(), p)
+MeasureBase.invcsmf(::Exponential{()}, q) = MeasureBase.invcsmf(StdExponential(), q)
 
 MeasureBase.smf(d::Exponential{(:β,)}, x) = smf(StdExponential(), x / d.β)
+MeasureBase.csmf(d::Exponential{(:β,)}, x) = MeasureBase.csmf(StdExponential(), x / d.β)
 MeasureBase.invsmf(d::Exponential{(:β,)}, p) = invsmf(StdExponential(), p) * d.β
+MeasureBase.invcsmf(d::Exponential{(:β,)}, q) = MeasureBase.invcsmf(StdExponential(), q) * d.β
 
 MeasureBase.smf(d::Exponential{(:logβ,)}, x) = smf(StdExponential(), _mul_nonneg_rate(x, exp(-d.logβ)))
+MeasureBase.csmf(d::Exponential{(:logβ,)}, x) = MeasureBase.csmf(StdExponential(), _mul_nonneg_rate(x, exp(-d.logβ)))
 MeasureBase.invsmf(d::Exponential{(:logβ,)}, p) = invsmf(StdExponential(), p) * exp(d.logβ)
+MeasureBase.invcsmf(d::Exponential{(:logβ,)}, q) = MeasureBase.invcsmf(StdExponential(), q) * exp(d.logβ)
 
 MeasureBase.smf(d::Exponential{(:λ,)}, x) = smf(StdExponential(), x * d.λ)
+MeasureBase.csmf(d::Exponential{(:λ,)}, x) = MeasureBase.csmf(StdExponential(), x * d.λ)
 MeasureBase.invsmf(d::Exponential{(:λ,)}, p) = invsmf(StdExponential(), p) / d.λ
+MeasureBase.invcsmf(d::Exponential{(:λ,)}, q) = MeasureBase.invcsmf(StdExponential(), q) / d.λ
 
 MeasureBase.smf(d::Exponential{(:logλ,)}, x) = smf(StdExponential(), _mul_nonneg_rate(x, exp(d.logλ)))
+MeasureBase.csmf(d::Exponential{(:logλ,)}, x) = MeasureBase.csmf(StdExponential(), _mul_nonneg_rate(x, exp(d.logλ)))
 MeasureBase.invsmf(d::Exponential{(:logλ,)}, p) = invsmf(StdExponential(), p) * exp(-d.logλ)
+MeasureBase.invcsmf(d::Exponential{(:logλ,)}, q) = MeasureBase.invcsmf(StdExponential(), q) * exp(-d.logλ)
 
 MeasureBase.preferred_stdmeasure(::Type{<:Exponential}) = MeasureBase.StdExponential
 

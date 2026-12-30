@@ -5,6 +5,8 @@ _gamma_shape_scale(::Gamma{()}) = (1, 1)
 _gamma_shape_scale(d::Gamma{(:k,)}) = (d.k, one(d.k))
 _gamma_shape_scale(d::Gamma{(:k, :σ)}) = (d.k, d.σ)
 _gamma_shape_scale(d::Gamma{(:k, :λ)}) = (d.k, inv(d.λ))
+_gamma_shape_scale(d::Gamma{(:k, :logσ)}) = (d.k, exp(d.logσ))
+_gamma_shape_scale(d::Gamma{(:k, :logλ)}) = (d.k, exp(-d.logλ))
 _gamma_shape_scale(d::Gamma{(:μ, :ϕ)}) = (inv(d.ϕ), d.μ * d.ϕ)
 
 _gamma_shape_scale(::Exponential{()}) = (1, 1)
@@ -17,6 +19,14 @@ _gamma_rate_if_direct(d::Gamma{(:k, :λ)}) = d.λ
 _gamma_rate_if_direct(d::Exponential{(:λ,)}) = d.λ
 _gamma_rate_if_direct(_) = nothing
 
+_gamma_logscale(d::Gamma{(:k, :logσ)}) = (d.k, d.logσ)
+_gamma_logscale(d::Exponential{(:logβ,)}) = (1, d.logβ)
+_gamma_logscale(_) = nothing
+
+_gamma_lograte(d::Gamma{(:k, :logλ)}) = (d.k, d.logλ)
+_gamma_lograte(d::Exponential{(:logλ,)}) = (1, d.logλ)
+_gamma_lograte(_) = nothing
+
 @inline _pos_finite(x) = isfinite(x) && x > zero(x)
 
 function _convolve_gamma_like(μ, ν)
@@ -25,14 +35,18 @@ function _convolve_gamma_like(μ, ν)
         k1, _ = _gamma_shape_scale(μ)
         k2, _ = _gamma_shape_scale(ν)
         return Gamma((k = k1 + k2,))
-    elseif μ isa Exponential{(:logβ,)} && ν isa Exponential{(:logβ,)}
-        _same_param(μ.logβ, ν.logβ) || return Convolution(μ, ν)
-        β = exp(μ.logβ)
-        return _pos_finite(β) ? Gamma((k = 2, σ = β)) : Convolution(μ, ν)
-    elseif μ isa Exponential{(:logλ,)} && ν isa Exponential{(:logλ,)}
-        _same_param(μ.logλ, ν.logλ) || return Convolution(μ, ν)
-        λ = exp(μ.logλ)
-        return _pos_finite(λ) ? Gamma((k = 2, λ = λ)) : Convolution(μ, ν)
+    end
+    ls1, ls2 = _gamma_logscale(μ), _gamma_logscale(ν)
+    if ls1 !== nothing && ls2 !== nothing
+        (k1, lσ1), (k2, lσ2) = ls1, ls2
+        return (_same_param(lσ1, lσ2) && isfinite(lσ1)) ? Gamma((k = k1 + k2, logσ = lσ1)) :
+               Convolution(μ, ν)
+    end
+    lr1, lr2 = _gamma_lograte(μ), _gamma_lograte(ν)
+    if lr1 !== nothing && lr2 !== nothing
+        (k1, lλ1), (k2, lλ2) = lr1, lr2
+        return (_same_param(lλ1, lλ2) && isfinite(lλ1)) ? Gamma((k = k1 + k2, logλ = lλ1)) :
+               Convolution(μ, ν)
     end
     λ1 = _gamma_rate_if_direct(μ)
     λ2 = _gamma_rate_if_direct(ν)
@@ -57,6 +71,7 @@ convolve(μ::Exponential, ν::Gamma) = _convolve_gamma_like(μ, ν)
 _binom_trials_prob(::Bernoulli{()}) = (1, 0.5)
 _binom_trials_prob(d::Bernoulli{(:p,)}) = (1, d.p)
 _binom_trials_prob(d::Bernoulli{(:logitp,)}) = (1, logistic(d.logitp))
+_binom_trials_prob(d::Bernoulli{(:probitp,)}) = (1, Φ(d.probitp))
 _binom_trials_prob(::Binomial{()}) = (1, 0.5)
 _binom_trials_prob(d::Binomial{(:n, :p)}) = (d.n, d.p)
 _binom_trials_prob(d::Binomial{(:n, :logitp)}) = (d.n, logistic(d.logitp))
@@ -66,10 +81,12 @@ _binom_logitp(d::Bernoulli{(:logitp,)}) = d.logitp
 _binom_logitp(d::Binomial{(:n, :logitp)}) = d.logitp
 _binom_logitp(_) = nothing
 
+_binom_probitp(d::Bernoulli{(:probitp,)}) = d.probitp
 _binom_probitp(d::Binomial{(:n, :probitp)}) = d.probitp
 _binom_probitp(_) = nothing
 
 _has_finite_link_prob(d::Bernoulli{(:logitp,)}) = isfinite(d.logitp)
+_has_finite_link_prob(d::Bernoulli{(:probitp,)}) = isfinite(d.probitp)
 _has_finite_link_prob(d::Binomial{(:n, :logitp)}) = isfinite(d.logitp)
 _has_finite_link_prob(d::Binomial{(:n, :probitp)}) = isfinite(d.probitp)
 _has_finite_link_prob(_) = false

@@ -106,23 +106,35 @@ asparams(d::Categorical{(:logp,)}, ::StaticSymbol{:logp}) = as(Array, asℝ, siz
 asparams(::Type{<:CompoundNormal}, ::StaticSymbol{:μ}) = asℝ
 asparams(::Type{<:CompoundNormal}, ::StaticSymbol{:τ}) = asℝ₊
 asparams(::Type{<:CompoundNormal}, ::StaticSymbol{:σ}) = asℝ₊
-asparams(d::Dirichlet, ::StaticSymbol{:α}) = as(Array, asℝ₊, size(d.α))
-asparams(d::Multinomial, ::StaticSymbol{:p}) = TV.UnitSimplex(length(d.p))
+asparams(d::Dirichlet{(:α,)}, ::StaticSymbol{:α}) = as(Array, asℝ₊, size(d.α))
+asparams(d::Dirichlet{(:μ, :ν)}, ::StaticSymbol{:μ}) = TV.UnitSimplex(length(d.μ))
+asparams(::Type{<:Dirichlet}, ::StaticSymbol{:ν}) = asℝ₊
+asparams(d::Multinomial{(:n, :p)}, ::StaticSymbol{:p}) = TV.UnitSimplex(length(d.p))
+asparams(d::Multinomial{(:n, :logp)}, ::StaticSymbol{:logp}) = as(Array, asℝ, size(d.logp))
 asparams(d::MvNormal, ::StaticSymbol{:μ}) = as(Array, asℝ, size(d.μ))
 asparams(d::MvNormal, ::StaticSymbol{:σ}) = as(Array, asℝ, size(d.σ))
 asparams(d::MvNormal, ::StaticSymbol{:λ}) = as(Array, asℝ, size(d.λ))
 
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:p}) = as𝕀
 asparams(::Type{<:Bernoulli}, ::StaticSymbol{:logitp}) = asℝ
+asparams(::Type{<:Bernoulli}, ::StaticSymbol{:probitp}) = asℝ
 
 asparams(::Type{<:Beta}, ::StaticSymbol{:α}) = asℝ₊
 asparams(::Type{<:Beta}, ::StaticSymbol{:β}) = asℝ₊
+asparams(::Type{<:Beta}, ::StaticSymbol{:μ}) = as𝕀
+asparams(::Type{<:Beta}, ::StaticSymbol{:logitμ}) = asℝ
+asparams(::Type{<:Beta}, ::StaticSymbol{:ν}) = asℝ₊
 
 asparams(::Type{<:BetaPrime}, ::StaticSymbol{:α}) = asℝ₊
 asparams(::Type{<:BetaPrime}, ::StaticSymbol{:β}) = asℝ₊
+asparams(::Type{<:BetaPrime}, ::StaticSymbol{:μ}) = asℝ₊
+asparams(::Type{<:BetaPrime}, ::StaticSymbol{:ν}) = asℝ₊
 
 asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:α}) = asℝ₊
 asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:β}) = asℝ₊
+asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:μ}) = as𝕀
+asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:logitμ}) = asℝ
+asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:ν}) = asℝ₊
 
 asparams(::Type{<:Binomial}, ::StaticSymbol{:p}) = as𝕀
 asparams(::Type{<:Binomial}, ::StaticSymbol{:logitp}) = asℝ
@@ -140,14 +152,22 @@ asparams(::Type{<:Exponential}, ::StaticSymbol{:logλ}) = asℝ
 asparams(::Type{<:Gamma}, ::StaticSymbol{:k}) = asℝ₊
 asparams(::Type{<:Gamma}, ::StaticSymbol{:σ}) = asℝ₊
 asparams(::Type{<:Gamma}, ::StaticSymbol{:λ}) = asℝ₊
+asparams(::Type{<:Gamma}, ::StaticSymbol{:logσ}) = asℝ
+asparams(::Type{<:Gamma}, ::StaticSymbol{:logλ}) = asℝ
 asparams(::Type{<:Gamma}, ::StaticSymbol{:μ}) = asℝ₊
 asparams(::Type{<:Gamma}, ::StaticSymbol{:ϕ}) = asℝ₊
 
 asparams(::Type{<:Gumbel}, ::StaticSymbol{:μ}) = asℝ
 asparams(::Type{<:Gumbel}, ::StaticSymbol{:β}) = asℝ₊
 
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:k}) = asℝ₊
 asparams(::Type{<:InverseGamma}, ::StaticSymbol{:shape}) = asℝ₊
 asparams(::Type{<:InverseGamma}, ::StaticSymbol{:σ}) = asℝ₊
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:λ}) = asℝ₊
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:logσ}) = asℝ
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:logλ}) = asℝ
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:μ}) = asℝ₊
+asparams(::Type{<:InverseGamma}, ::StaticSymbol{:ϕ}) = asℝ₊
 
 asparams(::Type{<:Laplace}, ::StaticSymbol{:μ}) = asℝ
 asparams(::Type{<:Laplace}, ::StaticSymbol{:σ}) = asℝ₊
@@ -229,7 +249,6 @@ end
 as(::Beta) = as𝕀
 as(::BetaPrime) = asℝ₊
 as(::Cauchy) = asℝ
-as(d::Dirichlet{(:α,)}) = TV.UnitSimplex(length(d.α))
 as(::Exponential) = asℝ₊
 as(::Gamma) = asℝ₊
 as(::Gumbel) = asℝ

@@ -7,6 +7,7 @@ DocMeta.setdocmeta!(MeasureTheory, :DocTestSetup, :(using MeasureTheory); recurs
 pages = [
     "Home" => "index.md",
     "Tutorials" => [
+        "Standardized metavariables" => "metavariables.md",
         "Adding a new measure" => "adding.md",
         "AffinePushfwd transformations" => "affine.md",
         "Variate transformations" => "vartransform.md",

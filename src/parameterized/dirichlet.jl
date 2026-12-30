@@ -7,63 +7,64 @@ using FillArrays
 
 @parameterized Dirichlet(α)
 
+@kwstruct Dirichlet(α)
+@kwstruct Dirichlet(μ, ν)
+
+@kwalias Dirichlet [
+    df    => ν
+    nu    => ν
+    κ     => ν
+    kappa => ν
+]
+
+Dirichlet(k::Integer, α) = Dirichlet(Fill(α, k))
+
+@inline _dirichlet_len(d::Dirichlet{(:α,)}) = length(d.α)
+@inline _dirichlet_len(d::Dirichlet{(:μ, :ν)}) = length(d.μ)
+
+@inline _dirichlet_alpha(d::Dirichlet{(:α,)}) = d.α
+@inline _dirichlet_alpha(d::Dirichlet{(:μ, :ν)}) = d.μ .* d.ν
+
 MeasureBase.mspace_ndims(::Type{<:Dirichlet}) = 1
-MeasureBase.mspace_flatsize(d::Dirichlet{(:α,)}) = (length(d.α),)
-MeasureBase.mspace_elsize(d::Dirichlet{(:α,)}) = (length(d.α),)
+MeasureBase.mspace_flatsize(d::Dirichlet) = (_dirichlet_len(d),)
+MeasureBase.mspace_elsize(d::Dirichlet) = (_dirichlet_len(d),)
 MeasureBase.massof(::Dirichlet) = static(1.0)
 
-@inline function MeasureBase.basemeasure(μ::Dirichlet{(:α,)})
-    α = μ.α
-    # TODO: We can make this traverse α only once. Is that faster?
+@inline function MeasureBase.basemeasure(μ::Dirichlet)
+    α = _dirichlet_alpha(μ)
     logw = loggamma(sum(α)) - sum(loggamma, α)
     return WeightedMeasure(logw, Lebesgue(StdSimplex(length(α))))
 end
 
-@kwstruct Dirichlet(α)
-
-Dirichlet(k::Integer, α) = Dirichlet(Fill(α, k))
-
-@inline function MeasureBase.logdensity_def(d::Dirichlet{(:α,)}, x)
-    (isempty(d.α) || isempty(x)) && return 0.0
+@inline function MeasureBase.logdensity_def(d::Dirichlet, x)
+    α = _dirichlet_alpha(d)
+    (isempty(α) || isempty(x)) && return 0.0
     mapreduce(
         ((αj, xj),) -> _xlogy(αj - 1, _nonneg(xj)),
         MeasureBase._add_logdensities,
-        zip(d.α, x),
+        zip(α, x),
     )
 end
 
-function MeasureBase.batched_logdensity_def(d::Dirichlet{(:α,)}, X::AbstractArray)
-    k = length(d.α)
+function MeasureBase.batched_logdensity_def(d::Dirichlet, X::AbstractArray)
+    α = _dirichlet_alpha(d)
+    k = length(α)
     ndims(X) >= 1 && size(X, 1) == k || MeasureBase._throw_size_mismatch()
-    T = float(promote_type(eltype(d.α), eltype(X)))
+    T = float(promote_type(eltype(α), eltype(X)))
     bc = Broadcast.instantiate(
-        Broadcast.broadcasted((a, x) -> _xlogy(a - 1, _nonneg(x)), d.α, X),
+        Broadcast.broadcasted((a, x) -> _xlogy(a - 1, _nonneg(x)), α, X),
     )
     return MeasureBase._sum_leading_logd(bc, static(1); init = zero(T))
 end
 
-function MeasureBase.batched_logdensityof_impl(d::Dirichlet{(:α,)}, X::AbstractArray)
-    k = length(d.α)
+function MeasureBase.batched_logdensityof_impl(d::Dirichlet, X::AbstractArray)
+    α = _dirichlet_alpha(d)
+    k = length(α)
     ndims(X) >= 1 && size(X, 1) == k || MeasureBase._throw_size_mismatch()
-    α = d.α
     logw = isempty(α) ? zero(float(eltype(α))) : loggamma(sum(α)) - sum(loggamma, α)
     ℓ = MeasureBase.batched_logdensity_def(d, X) .+ logw
     ins = MeasureBase._in_stdsimplex(X)
     return ifelse.(ins, ℓ, oftype.(ℓ, -Inf))
-end
-
-function _log_gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
-    d = a - one(T) / 3
-    c = inv(sqrt(9 * d))
-    while true
-        z = randn(rng, T)
-        v = (1 + c * z)^3
-        v > 0 || continue
-        u = rand(rng, T)
-        if u < 1 - z^4 * (T(331) / T(10000)) || log(u) < z^2 / 2 + d - d * v + d * log(v)
-            return log(d) + log(v)
-        end
-    end
 end
 
 function _dirichlet_rand!(x::AbstractVector{T}, rng::AbstractRNG, α::AbstractVector) where {T}
@@ -104,64 +105,90 @@ end
     return nothing
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, μ::Dirichlet{(:α,)}) where {T}
-    _check_dirichlet_alpha(μ.α)
+function Base.rand(rng::AbstractRNG, ::Type{T}, μ::Dirichlet) where {T}
+    α = _dirichlet_alpha(μ)
+    _check_dirichlet_alpha(α)
     FT = T <: AbstractFloat ? T : Float64
-    x = Vector{FT}(undef, length(μ.α))
-    return _dirichlet_rand!(x, rng, μ.α)
+    x = Vector{FT}(undef, length(α))
+    return _dirichlet_rand!(x, rng, α)
 end
 
 function MeasureBase.batched_rand_impl(
     ctx::MeasureBase.GenContext,
-    μ::Dirichlet{(:α,)},
+    μ::Dirichlet,
     sz::MeasureBase.SizeLike,
 )
     MeasureBase._on_host(ctx) || return MeasureBase._rand_default(ctx, μ, sz)
-    _check_dirichlet_alpha(μ.α)
+    α = _dirichlet_alpha(μ)
+    _check_dirichlet_alpha(α)
     T = MeasureBase.get_precision(ctx)
     sz_ns = MeasureBase.asnonstatic(sz)
-    sz_ns === () && return _dirichlet_rand!(Vector{T}(undef, length(μ.α)), MeasureBase.get_rng(ctx), μ.α)
-    X = Array{T}(undef, length(μ.α), sz_ns...)
-    Xc = reshape(X, length(μ.α), :)
+    sz_ns === () && return _dirichlet_rand!(Vector{T}(undef, length(α)), MeasureBase.get_rng(ctx), α)
+    X = Array{T}(undef, length(α), sz_ns...)
+    Xc = reshape(X, length(α), :)
     rng = MeasureBase.get_rng(ctx)
     @inbounds for j in axes(Xc, 2)
-        _dirichlet_rand!(@view(Xc[:, j]), rng, μ.α)
+        _dirichlet_rand!(@view(Xc[:, j]), rng, α)
     end
     return X
 end
 
-function MeasureBase.testvalue(::Type{T}, d::Dirichlet{(:α,)}) where {T}
-    n = length(d.α)
+function MeasureBase.testvalue(::Type{T}, d::Dirichlet) where {T}
+    n = _dirichlet_len(d)
     Fill(inv(convert(T, n)), n)
 end
 
-@inline function MeasureBase.insupportof(d::Dirichlet{(:α,)}, x)
-    x isa AbstractVector && x ∈ StdSimplex(length(d.α))
+@inline function MeasureBase.insupportof(d::Dirichlet, x)
+    x isa AbstractVector && x ∈ StdSimplex(_dirichlet_len(d))
 end
 
-as(μ::Dirichlet) = TV.UnitSimplex(length(μ.α))
+as(μ::Dirichlet) = TV.UnitSimplex(_dirichlet_len(μ))
 
-distproxy(d::Dirichlet{(:α,)}) = Dists.Dirichlet(d.α)
+function distproxy(d::Dirichlet)
+    α = _dirichlet_alpha(d)
+    Dists.Dirichlet(collect(α))
+end
 
-@inline MeasureBase.getdof(d::Dirichlet{(:α,)}) = max(length(d.α) - 1, 0)
-@inline MeasureBase.fast_dof(d::Dirichlet{(:α,)}) = MeasureBase.getdof(d)
+Statistics.mean(d::Dirichlet{(:α,)}) = d.α ./ sum(d.α)
+Statistics.mean(d::Dirichlet{(:μ, :ν)}) = d.μ ./ sum(d.μ)
+
+function Statistics.var(d::Dirichlet)
+    α = _dirichlet_alpha(d)
+    α0 = sum(α)
+    p = α ./ α0
+    return p .* (one(eltype(p)) .- p) ./ (α0 + one(α0))
+end
+
+function Statistics.cov(d::Dirichlet)
+    α = _dirichlet_alpha(d)
+    α0 = sum(α)
+    p = α ./ α0
+    denom = inv(α0 + one(α0))
+    dp = denom .* p
+    return Diagonal(dp) - dp * transpose(p)
+end
+
+@inline MeasureBase.getdof(d::Dirichlet) = max(_dirichlet_len(d) - 1, 0)
+@inline MeasureBase.fast_dof(d::Dirichlet) = MeasureBase.getdof(d)
 MeasureBase.preferred_stdmeasure(::Type{<:Dirichlet}) = MeasureBase.StdLogistic
 
-@inline _dirichlet_dist_for_transport(d::Dirichlet{(:α,)}) =
-    Dists.Dirichlet(collect(float.(d.α)); check_args = false)
+@inline function _dirichlet_dist_for_transport(d::Dirichlet)
+    α = _dirichlet_alpha(d)
+    Dists.Dirichlet(collect(float.(α)); check_args = false)
+end
 
 @inline function MeasureBase.transport_to_std(
     ::Type{MeasureBase.StdLogistic},
-    d::Dirichlet{(:α,)},
+    d::Dirichlet,
     x::AbstractVector,
 )
-    length(x) == length(d.α) || MeasureBase._throw_size_mismatch()
+    length(x) == _dirichlet_len(d) || MeasureBase._throw_size_mismatch()
     MeasureBase.transport_to_std(MeasureBase.StdLogistic, _dirichlet_dist_for_transport(d), x)
 end
 
 @inline function MeasureBase.transport_from_std(
     ::Type{MeasureBase.StdLogistic},
-    d::Dirichlet{(:α,)},
+    d::Dirichlet,
     l::AbstractVector,
 )
     length(l) == MeasureBase.getdof(d) || MeasureBase._throw_std_length_mismatch()
@@ -170,10 +197,10 @@ end
 
 @inline function MeasureBase.batched_transport_to_std(
     ::Type{S},
-    d::Dirichlet{(:α,)},
+    d::Dirichlet,
     X::AbstractArray,
 ) where {S<:MeasureBase.StdMeasure}
-    ndims(X) >= 1 && size(X, 1) == length(d.α) || MeasureBase._throw_size_mismatch()
+    ndims(X) >= 1 && size(X, 1) == _dirichlet_len(d) || MeasureBase._throw_size_mismatch()
     L = MeasureBase.batched_transport_to_std(
         MeasureBase.StdLogistic,
         _dirichlet_dist_for_transport(d),
@@ -185,7 +212,7 @@ end
 
 @inline function MeasureBase.batched_transport_from_std(
     ::Type{S},
-    d::Dirichlet{(:α,)},
+    d::Dirichlet,
     Z::AbstractArray,
 ) where {S<:MeasureBase.StdMeasure}
     ndims(Z) >= 1 && size(Z, 1) == MeasureBase.getdof(d) ||

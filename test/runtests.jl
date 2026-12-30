@@ -135,8 +135,23 @@ test_measures = Any[
     censor(Normal(), -1.0, 1.5)
     censor(Poisson(3.0), 1, 4)
     truncated(Normal(), -1.0, 2.0)
+    InverseGamma()
     InverseGamma(2)
     InverseGamma(2, 3)
+    InverseGamma(k = 3.0, λ = 2.0)
+    InverseGamma(μ = 2.5, ϕ = 0.4)
+    HalfLaplace(2.0)
+    Beta(μ = 0.3, ν = 10.0)
+    Beta(logitμ = -0.5, ν = 10.0)
+    BetaPrime(μ = 2.0, ν = 5.0)
+    BetaBinomial(n = 10, μ = 0.3, ν = 8.0)
+    BetaBinomial(n = 10, logitμ = -0.4, ν = 8.0)
+    Dirichlet(μ = [0.2, 0.3, 0.5], ν = 10.0)
+    Bernoulli(probitp = 0.4)
+    Multinomial(n = 10, logp = [-0.5, 0.2, 0.8])
+    OrderStatistic(Normal(1.0, 2.0), 7, 3)
+    OrderStatistic(Binomial(6, 0.4), 5, 2)
+    OrderStatistic(censor(Normal(), -0.5, 1.0), 4, 1)
     ScaleFree()
     ScaledInvChiSq(2, 3)
     NormalInvChiSq(0, 100, 1, 1)
@@ -855,7 +870,13 @@ smf_measures =
             AffinePushfwd((μ = 0.1, σ = -0.3), Binomial(6, 0.4)),
             AffinePushfwd((μ = 1.5, λ = -2.0), Poisson(2.5)),
         ]
-        # [BetaBinomial(rand(5:20), 2 * rand(), 2 * rand())]
+        [BetaBinomial(8, 2.0, 3.0), BetaBinomial(n = 8, μ = 0.35, ν = 6.0), BetaBinomial(n = 8, logitμ = -0.4, ν = 6.0)]
+        [Bernoulli(), Bernoulli(0.35), Bernoulli(logitp = -0.4), Bernoulli(probitp = 0.3)]
+        [Beta(2.0, 3.0), Beta(μ = 0.35, ν = 8.0), Beta(logitμ = -0.4, ν = 8.0)]
+        [BetaPrime(2.0, 4.0), BetaPrime(μ = 1.5, ν = 4.0)]
+        [InverseGamma(), InverseGamma(2.5), InverseGamma(2.5, 1.8), InverseGamma(k = 2.5, λ = 0.8), InverseGamma(μ = 2.0, ϕ = 0.5)]
+        [ScaledInvChiSq(5.0, 1.5), SnedecorF(4.0, 6.0), HalfLaplace(1.5)]
+        [OrderStatistic(Normal(0.5, 1.5), 5, 2), OrderStatistic(Uniform(-1.0, 2.0), 6, 6), OrderStatistic(Categorical([0.2, 0.5, 0.3]), 5, 3)]
         Cauchy.(affinepars_1d)
         Laplace.(affinepars_1d)
         Normal.(affinepars_1d)
@@ -2636,6 +2657,247 @@ end
     bad_gp = InfiniteGaussianProcess(x -> 0.0, (x, y) -> -1.0)
     @test_throws DomainError rand(bad_gp)(0.0)
     @test_throws DomainError project_finite(bad_gp, [0.0])
+end
+
+@testset "Batch A: OrderStatistic and new parameterizations (#69, #104)" begin
+    # 1. OrderStatistic validation, continuous, discrete, and mixed (censored) measures
+    @test_throws ArgumentError OrderStatistic(Normal(), 0, 1)
+    @test_throws ArgumentError OrderStatistic(Normal(), 5, 0)
+    @test_throws ArgumentError OrderStatistic(Normal(), 5, 6)
+    @test_throws ArgumentError OrderStatistic(Normal(), 5, true)
+    @test_throws ArgumentError OrderStatistic(Normal()^2, 3, 1)
+    @test_throws ArgumentError OrderStatistic(weightedmeasure(0.5, Normal()), 3, 1)
+
+    # Continuous OrderStatistic: Uniform(0, 1) r-th of n is Beta(r, n - r + 1)
+    for (n_os, r_os) in ((5, 1), (5, 3), (5, 5), (1, 1))
+        os_u = OrderStatistic(Uniform(0.0, 1.0), n_os, r_os)
+        b_ref = Beta(r_os, n_os - r_os + 1)
+        for x_u in (0.05, 0.25, 0.5, 0.9)
+            @test logdensityof(os_u, x_u) ≈ logdensityof(b_ref, x_u)
+            @test smf(os_u, x_u) ≈ smf(b_ref, x_u)
+            @test MeasureBase.csmf(os_u, x_u) ≈ MeasureBase.csmf(b_ref, x_u)
+        end
+        @test logdensityof(os_u, -0.1) == -Inf
+        @test logdensityof(os_u, 1.2) == -Inf
+        @test as(os_u) == as(Uniform(0.0, 1.0))
+        test_transport(os_u, Normal())
+    end
+    @test as(OrderStatistic(Uniform(), 5, 3)) == as𝕀
+    # Boundary density of min/max Uniform(0, 1)
+    @test exp(logdensityof(OrderStatistic(Uniform(0.0, 1.0), 4, 1), 0.0)) ≈ 4.0
+    @test exp(logdensityof(OrderStatistic(Uniform(0.0, 1.0), 4, 4), 1.0)) ≈ 4.0
+
+    # Continuous OrderStatistic on shifted/scaled Normal: transport + ForwardDiff Jacobian & AD wrt params
+    os_norm = OrderStatistic(Normal(1.2, 0.8), 6, 4)
+    test_transport(os_norm, Normal())
+    f_os = transport_to(os_norm, Normal())
+    z_os = 0.4
+    _, ladj_os = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_os, z_os)
+    @test log(abs(ForwardDiff.derivative(f_os, z_os))) ≈ ladj_os atol = 1e-6 rtol = 1e-6
+    # Extreme tail round-trip stability
+    for l_ext in (-30.0, 30.0)
+        x_ext = MeasureBase.transport_from_std(MeasureBase.StdLogistic, os_norm, l_ext)
+        @test isfinite(x_ext)
+        @test MeasureBase.transport_to_std(MeasureBase.StdLogistic, os_norm, x_ext) ≈ l_ext rtol = 1e-6
+    end
+    g_os = ForwardDiff.gradient(
+        θ -> logdensityof(OrderStatistic(Normal(θ[1], θ[2]), 5, 2), 0.7),
+        [1.0, 1.5],
+    )
+    @test length(g_os) == 2 && all(isfinite, g_os)
+    @test eltype(rand(MeasureBase.GenContext{Float32}(Xoshiro(11)), OrderStatistic(Normal(0.0f0, 1.0f0), 5, 2))) === Float32
+
+    # Discrete OrderStatistic: probabilities sum to 1 and match exact CDF differences + ForwardDiff
+    d_cat = Categorical([0.15, 0.35, 0.30, 0.20])
+    for r_c in 1:6
+        os_cat = OrderStatistic(d_cat, 6, r_c)
+        pmf_os = [exp(logdensityof(os_cat, k)) for k in 1:4]
+        @test sum(pmf_os) ≈ 1.0 atol = 1e-13
+        for k in 1:4
+            F_hi = smf(d_cat, k)
+            F_lo = smf(d_cat, k - 1)
+            ref_p = StatsFuns.betacdf(r_c, 6 - r_c + 1, F_hi) - StatsFuns.betacdf(r_c, 6 - r_c + 1, F_lo)
+            @test pmf_os[k] ≈ ref_p atol = 1e-13
+        end
+    end
+    # Large n > 32 discrete OrderStatistic + ForwardDiff wrt discrete parameter p
+    os_bin40 = OrderStatistic(Binomial(4, 0.35), 40, 25)
+    @test sum(exp(logdensityof(os_bin40, k)) for k in 0:4) ≈ 1.0 atol = 1e-11
+    g_os_disc = ForwardDiff.derivative(
+        p -> logdensityof(OrderStatistic(Bernoulli(p), 5, 3), true),
+        0.4,
+    )
+    # P(X_(3) = 1) for Bernoulli(p), n=5: X_(3)=1 iff #{1s} >= 3, so d/dp log I_p(3, 3) = (p^2 (1-p)^2 / B(3, 3)) / I_p(3, 3)
+    @test g_os_disc ≈
+          (0.4^2 * 0.6^2) /
+          (exp(MeasureTheory.SpecialFunctions.logbeta(3, 3)) * StatsFuns.betacdf(3, 3, 0.4)) atol = 1e-10
+
+    # Mixed continuous + boundary-atom OrderStatistic on censor(Normal(), lo, hi): total mass integrates + sums to 1!
+    cm = censor(Normal(0.2, 1.0), -0.5, 0.8)
+    os_cm = OrderStatistic(cm, 4, 2)
+    p_lo = exp(MeasureBase.logdensity_rel(os_cm, Dirac(-0.5), -0.5))
+    p_hi = exp(MeasureBase.logdensity_rel(os_cm, Dirac(0.8), 0.8))
+    # Midpoint Riemann check of interior integral + boundary atoms = 1
+    xs_mid = range(-0.5 + 0.65e-4, 0.8 - 0.65e-4; length = 10_000)
+    dx_mid = step(xs_mid)
+    int_mass = sum(exp(MeasureBase.logdensity_rel(os_cm, MeasureBase.LebesgueBase(), x)) for x in xs_mid) * dx_mid
+    @test p_lo + int_mass + p_hi ≈ 1.0 atol = 1e-5
+
+    # 2. Extra parameterizations on Beta, BetaPrime, BetaBinomial, Dirichlet, Bernoulli, Multinomial, Gamma, InverseGamma, HalfLaplace
+    b_mn = Beta(μ = 0.3, ν = 20.0)
+    b_lmn = Beta(logitμ = StatsFuns.logit(0.3), kappa = 20.0)
+    b_ab = Beta(6.0, 14.0)
+    @test mean(b_mn) ≈ 0.3 && mean(b_lmn) ≈ 0.3
+    @test var(b_mn) ≈ var(b_ab) && var(b_lmn) ≈ var(b_ab)
+    @test logdensityof(b_mn, 0.42) ≈ logdensityof(b_ab, 0.42)
+    @test logdensityof(b_lmn, 0.42) ≈ logdensityof(b_ab, 0.42)
+    @test transform(asparams(Beta{(:μ, :ν)}), [0.2, -0.3]) isa NamedTuple{(:μ, :ν)}
+    @test transform(asparams(Beta{(:logitμ, :ν)}), [0.2, -0.3]) isa NamedTuple{(:logitμ, :ν)}
+
+    bp_mn = BetaPrime(μ = 2.5, df = 5.0)
+    bp_ab = BetaPrime(12.5, 6.0)
+    @test mean(bp_mn) ≈ 2.5 && mean(bp_ab) ≈ 2.5
+    @test var(bp_mn) ≈ var(bp_ab)
+    @test logdensityof(bp_mn, 1.7) ≈ logdensityof(bp_ab, 1.7)
+    @test isnan(mean(BetaPrime(2.0, 0.8))) && isnan(var(BetaPrime(2.0, 1.8)))
+
+    bb_mn = BetaBinomial(n = 12, μ = 0.25, ν = 16.0)
+    bb_lmn = BetaBinomial(n = 12, logitμ = StatsFuns.logit(0.25), df = 16.0)
+    bb_ab = BetaBinomial(12, 4.0, 12.0)
+    @test mean(bb_mn) ≈ 3.0 && mean(bb_lmn) ≈ 3.0
+    @test var(bb_mn) ≈ var(bb_ab) && std(bb_mn) ≈ sqrt(var(bb_ab))
+    @test logdensityof(bb_mn, 4) ≈ logdensityof(bb_ab, 4)
+    @test logdensityof(bb_lmn, 4) ≈ logdensityof(bb_ab, 4)
+
+    dir_mn = Dirichlet(μ = [0.2, 0.3, 0.5], ν = 15.0)
+    dir_a = Dirichlet([3.0, 4.5, 7.5])
+    x_simp = [0.25, 0.35, 0.40]
+    @test logdensityof(dir_mn, x_simp) ≈ logdensityof(dir_a, x_simp)
+    @test mean(dir_mn) ≈ [0.2, 0.3, 0.5]
+    @test var(dir_mn) ≈ var(MeasureTheory.Dists.Dirichlet([3.0, 4.5, 7.5]))
+    @test cov(dir_mn) ≈ cov(MeasureTheory.Dists.Dirichlet([3.0, 4.5, 7.5]))
+    test_transport(dir_mn, Normal()^2)
+    @test transform(asparams(dir_mn), [0.1, -0.2, 0.3]) isa NamedTuple{(:μ, :ν)}
+
+    bern_pr = Bernoulli(probitp = 0.5)
+    @test logdensityof(bern_pr, true) ≈ logdensityof(Bernoulli(StatsFuns.normcdf(0.5)), true)
+    @test logdensityof(bern_pr, false) ≈ logdensityof(Bernoulli(StatsFuns.normcdf(0.5)), false)
+    @test convolve(bern_pr, bern_pr) == Binomial(n = 2, probitp = 0.5)
+
+    lp_mn = [-0.5, 0.4, 1.1]
+    p_mn = exp.(lp_mn) ./ sum(exp.(lp_mn))
+    mn_lp = Multinomial(n = 6, logp = lp_mn)
+    mn_p = Multinomial(n = 6, p = p_mn)
+    @test logdensityof(mn_lp, [1, 2, 3]) ≈ logdensityof(mn_p, [1, 2, 3])
+    X_mn = [1 0; 2 6; 3 0]
+    @test logdensities(mn_lp, X_mn) ≈ logdensities(mn_p, X_mn)
+    @test mean(mn_lp) ≈ mean(mn_p) && cov(mn_lp) ≈ cov(mn_p)
+    # Zero-probability category in Multinomial(n, logp) with 0 count does not NaN
+    @test isfinite(logdensityof(Multinomial(n = 4, logp = [0.0, -Inf, 1.0]), [1, 0, 3]))
+    @test logdensityof(Multinomial(n = 4, logp = [0.0, -Inf, 1.0]), [1, 1, 2]) == -Inf
+    g_mn_lp = ForwardDiff.gradient(v -> logdensityof(Multinomial(n = 5, logp = v), [1, 2, 2]), lp_mn)
+    @test length(g_mn_lp) == 3 && all(isfinite, g_mn_lp)
+
+    # Consistent (μ, ϕ) across Gamma and InverseGamma: identical mean μ and variance ϕ*μ²
+    ig_mp = InverseGamma(μ = 10.0, ϕ = 0.25)
+    ga_mp = Gamma(μ = 10.0, ϕ = 0.25)
+    @test mean(ig_mp) ≈ 10.0 && var(ig_mp) ≈ 25.0
+    @test mean(ga_mp) ≈ 10.0 && var(ga_mp) ≈ 25.0
+    @test logdensityof(InverseGamma(k = 3.0, λ = 2.0), 0.8) ≈
+          logdensityof(InverseGamma(3.0, 0.5), 0.8)
+    @test logdensityof(InverseGamma(k = 3.0, logσ = log(0.5)), 0.8) ≈
+          logdensityof(InverseGamma(3.0, 0.5), 0.8)
+    @test logdensityof(Gamma(k = 3.0, logσ = log(1.5)), 0.8) ≈
+          logdensityof(Gamma(3.0, 1.5), 0.8)
+    @test logdensityof(Gamma(k = 3.0, logλ = log(2.0)), 0.8) ≈
+          logdensityof(Gamma(k = 3.0, λ = 2.0), 0.8)
+    @test logdensityof(HalfLaplace(2.0), 1.3) ≈ logdensityof(Exponential(β = 2.0), 1.3)
+    @test mean(Laplace(1.5, 2.0)) ≈ 1.5 && var(Laplace(1.5, 2.0)) ≈ 8.0
+    @test mean(Gumbel(1.0, 2.0)) ≈ 1.0 + 2.0 * Base.MathConstants.eulergamma
+    @test var(Gumbel(1.0, 2.0)) ≈ 4.0 * π^2 / 6
+    @test mean(StudentT(4.0, 1.5, 2.0)) ≈ 1.5 && var(StudentT(4.0, 1.5, 2.0)) ≈ 8.0
+    @test isnan(mean(StudentT(1.0))) && isinf(var(StudentT(1.5)))
+    @test mean(ScaledInvChiSq(6.0, 2.0)) ≈ 3.0 && mean(SnedecorF(4.0, 6.0)) ≈ 1.5
+
+    # 3. Adversarial review regressions (extreme log-scales, Γ(0) poles, Fill cov, discrete tiny-p invsmf, Dual OrderStatistic, BetaPrime tails, Float32 inference, Int overflow)
+    @test isfinite(logdensityof(Gamma(k = 2.0, logσ = 800.0), 1.0))
+    @test isfinite(logdensityof(Gamma(k = 2.0, logλ = -800.0), 1.0))
+    @test isfinite(logdensityof(InverseGamma(k = 2.0, logσ = -800.0), 1.0))
+    @test isfinite(logdensityof(InverseGamma(k = 2.0, logλ = 800.0), 1.0))
+    @test isfinite(logdensityof(InverseGamma(k = 2.0, logσ = 700.0), 1e305))
+    @test convolve(Gamma(k = 2.0, logσ = 800.0), Gamma(k = 3.0, logσ = 800.0)) ==
+          Gamma(k = 5.0, logσ = 800.0)
+    @test convolve(Gamma(k = 2.0, logλ = -800.0), Gamma(k = 3.0, logλ = -800.0)) ==
+          Gamma(k = 5.0, logλ = -800.0)
+
+    @test isfinite(logdensityof(Beta(logitμ = 800.0, ν = 2.0), 0.5))
+    @test isfinite(logdensityof(Beta(logitμ = -800.0, ν = 2.0), 0.5))
+    @test logdensityof(BetaBinomial(n = 5, logitμ = 800.0, ν = 10.0), 5) ≈ 0.0 atol = 1e-12
+    @test logdensityof(BetaBinomial(n = 5, logitμ = 800.0, ν = 10.0), 4) ≈
+          log(50.0 / 14.0) - 800.0 atol = 1e-10
+    @test logdensityof(BetaBinomial(n = 5, μ = 0.0, ν = 10.0), 0) ≈ 0.0 atol = 1e-12
+    @test logdensityof(BetaBinomial(n = 5, μ = 0.0, ν = 10.0), 2) == -Inf
+
+    # Immutable FillArrays / SVector covariance on Dirichlet and Multinomial
+    @test Matrix(cov(Dirichlet(3, 2.0))) ≈ Matrix(cov(Dirichlet([2.0, 2.0, 2.0])))
+    @test Matrix(cov(Multinomial(6, FillArrays.Fill(1 / 3, 3)))) ≈
+          Matrix(cov(Multinomial(6, [1 / 3, 1 / 3, 1 / 3])))
+    @test testvalue(Multinomial(MeasureBase.static(4), [0.2, 0.8])) == [0, 4]
+    @test logdensities(Multinomial(1e20, [0.5, 0.5]), [0 1; 1 0]) == [-Inf, -Inf]
+
+    # Discrete OrderStatistic & BetaBinomial tiny-p invsmf Galois preservation
+    os_tiny_cat = OrderStatistic(Categorical([0.0, 0.5, 0.5]), 3, 1)
+    @test invsmf(os_tiny_cat, 1e-16) == 2
+    os_tiny_p = OrderStatistic(Categorical([0.0, 1e-16, 1.0 - 1e-16]), 1, 1)
+    @test invsmf(os_tiny_p, 1e-16) == 2
+    @test invsmf(os_tiny_p, 3, smf(os_tiny_p, 3, 2)) == 2
+
+    # ForwardDiff wrt x on OrderStatistic(Beta(2, 3), 5, 2) (logdensityof & both transport directions)
+    os_beta = OrderStatistic(Beta(2.0, 3.0), 5, 2)
+    x_ob = 0.37
+    fd_ob = ForwardDiff.derivative(x -> logdensityof(os_beta, x), x_ob)
+    num_ob = (logdensityof(os_beta, x_ob + 1e-7) - logdensityof(os_beta, x_ob - 1e-7)) / 2e-7
+    @test fd_ob ≈ num_ob rtol = 1e-6
+    f_ob_fwd = transport_to(os_beta, Normal())
+    f_ob_inv = transport_to(Normal(), os_beta)
+    _, ladj_ob_fwd = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_ob_fwd, 0.3)
+    _, ladj_ob_inv = MeasureBase.ChangesOfVariables.with_logabsdet_jacobian(f_ob_inv, x_ob)
+    @test log(abs(ForwardDiff.derivative(f_ob_fwd, 0.3))) ≈ ladj_ob_fwd rtol = 1e-6
+    @test log(abs(ForwardDiff.derivative(f_ob_inv, x_ob))) ≈ ladj_ob_inv rtol = 1e-6
+
+    # Deep-tail OrderStatistic logsmf/logcsmf & invlogsmf/invlogcsmf round-trip
+    os_n5 = OrderStatistic(Normal(), 5, 2)
+    lp_deep = MeasureBase.logsmf(os_n5, -40.0)
+    lq_deep = MeasureBase.logcsmf(os_n5, 40.0)
+    @test isfinite(lp_deep)
+    @test MeasureBase.invlogsmf(os_n5, lp_deep) ≈ -40.0 rtol = 1e-6
+    @test isfinite(lq_deep)
+    @test MeasureBase.invlogcsmf(os_n5, lq_deep) ≈ 40.0 rtol = 1e-6
+
+    # Float32 inference on OrderStatistic
+    os_f32 = OrderStatistic(Normal(0.0f0, 1.0f0), 5, 2)
+    @test @inferred(invsmf(os_f32, 0.3f0)) isa Float32
+    @test @inferred(MeasureBase.invcsmf(os_f32, 0.3f0)) isa Float32
+    @test @inferred(MeasureBase.invlogsmf(os_f32, -1.2f0)) isa Float32
+    @test @inferred(MeasureBase.invlogcsmf(os_f32, -1.2f0)) isa Float32
+    @test @inferred(rand(MeasureBase.GenContext{Float32}(Xoshiro(7)), OrderStatistic(Normal(), 5, 2))) isa Float32
+
+    # BetaPrime kappa alias, extreme upper tail smf/csmf/invcsmf, and tiny-shape log-space sampling
+    @test BetaPrime(μ = 2.0, kappa = 5.0) == BetaPrime(μ = 2.0, ν = 5.0)
+    bp2 = BetaPrime(2.0, 2.0)
+    @test MeasureBase.csmf(bp2, 1e17) > 0.0
+    @test isfinite(MeasureBase.invcsmf(bp2, 1e-25)) && MeasureBase.invcsmf(bp2, 1e-25) > 1e11
+    bp_tiny = BetaPrime(1e-5, 1e-5)
+    @test all(x -> isfinite(x) || x > 0, [rand(Xoshiro(i), bp_tiny) for i in 1:50])
+    @test !any(isnan, [rand(Xoshiro(i), bp_tiny) for i in 1:50])
+
+    # Integer overflow prevention in variance formulas
+    @test var(Beta(100_000, 100_000)) > 0
+    @test var(BetaPrime(100_000, 100_000)) > 0
+    @test var(BetaBinomial(100_000, 100_000, 100_000)) > 0
+    @test var(InverseGamma(100_000, 100_000)) > 0
+    @test var(ScaledInvChiSq(100_000, 100_000)) > 0
+    @test var(SnedecorF(100_000, 100_000)) > 0
 end
 
 include("supposition.jl")
