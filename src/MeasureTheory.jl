@@ -181,6 +181,11 @@ include("combinators/orderstatistic.jl")
 
 include("transforms/corrcholesky.jl")
 include("transforms/ordered.jl")
+include("transforms/psdmatrix.jl")
+
+include("parameterized/mvstudentt.jl")
+include("parameterized/dirichlet-multinomial.jl")
+include("parameterized/wishart.jl")
 
 include("parameterized.jl")
 include("parameterized/pairwise/normal_normal.jl")
