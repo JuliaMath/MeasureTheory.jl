@@ -226,6 +226,55 @@ TI.operation(::ScatterWelfordBuild) = ScatterWelfordBuild
 TI.arguments(sw::ScatterWelfordBuild) = Any[sw.domain, sw.num_groups, sw.group_map, sw.val_map]
 construct_term(::Type{ScatterWelfordBuild}, args) = ScatterWelfordBuild(args[1], args[2], args[3], args[4])
 
+"""
+    Tabulate(domains, map::Lambda)
+
+Indexed array construction (`Map` / tensor tabulation) over `R = length(domains)` finite
+domains `(J_1, …, J_R)` applying `map` (`Lambda((j_1, …, j_R), body)`), producing a
+1-based `Array` of size `(length(J_1), …, length(J_R))`.
+"""
+struct Tabulate <: SymTerm
+    domains::Vector{Any}
+    map::Any
+
+    function Tabulate(doms::AbstractVector, fn)
+        isempty(doms) && throw(ArgumentError("Tabulate requires at least 1 domain"))
+        return new(Any[tosym(d) for d in doms], tosym(fn))
+    end
+end
+
+Tabulate(doms::Tuple, fn) = Tabulate(Any[d for d in doms], fn)
+Tabulate(dom, fn) = Tabulate(Any[dom], fn)
+Tabulate(iv::Variable, dom, body) = Tabulate(Any[dom], Lambda(iv, body))
+
+sortof(::Tabulate) = SORT_POINT
+TI.operation(::Tabulate) = Tabulate
+TI.arguments(tb::Tabulate) = Any[tb.domains..., tb.map]
+construct_term(::Type{Tabulate}, args) = Tabulate(args[1:(end - 1)], args[end])
+
+function Base.show(io::IO, tb::Tabulate)
+    print(io, "Tabulate((")
+    join(io, tb.domains, ", ")
+    length(tb.domains) == 1 && print(io, ",")
+    print(io, "), ", tb.map, ")")
+end
+
+function execute_tabulate(doms::Tuple, fn)
+    vecs = map(collect, doms)
+    dims = map(length, vecs)
+    if any(==(0), dims)
+        return Array{Float64}(undef, dims...)
+    end
+    first_args = map(first, vecs)
+    first_val = fn(first_args...)
+    out = Array{typeof(first_val)}(undef, dims...)
+    for I in CartesianIndices(dims)
+        tup = ntuple(d -> @inbounds(vecs[d][I[d]]), length(dims))
+        @inbounds out[I] = fn(tup...)
+    end
+    return out
+end
+
 function execute_scatter_welford(domain, num_groups::Integer, group_fn, val_fn)
     G = Int(num_groups)
     ns = zeros(Int, G)
@@ -245,6 +294,18 @@ function execute_scatter_welford(domain, num_groups::Integer, group_fn, val_fn)
     end
     return (ns, means, m2s)
 end
+
+# Forward declarations of BLAS contraction & L2 Householder QR runtime kernels
+# (implemented in `algebra.jl`, cost-modeled in `stages.jl`).
+function gram_xtx end
+function gram_xtz end
+function gram_xty end
+function gram_yty end
+function col_sums end
+function _bilinear_form end
+function l2_qr_design end
+function l2_qr_project end
+function l2_qr_eval_ssq end
 
 ###############################################################################
 # Standalone domain-independent scalar & reduction evaluator (`eval_scalar`)
@@ -351,6 +412,10 @@ function _eval_core(t, env::Dict{Variable,Any})
             acc = acc + tbl.counts[j] * kfn(tbl.unique_keys[j])
         end
         return acc
+    elseif t isa Tabulate
+        doms = Tuple(Any[_eval_core(d, env) for d in t.domains])
+        fn = _eval_core(t.map, env)
+        return execute_tabulate(doms, fn)
     elseif t isa ScatterWelfordBuild
         dom = _eval_core(t.domain, env)
         ng = _eval_core(t.num_groups, env)
