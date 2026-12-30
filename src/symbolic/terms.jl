@@ -311,6 +311,7 @@ function SymbolicCodegen.tosym(d::MeasureTheory.For)
 end
 
 SymbolicCodegen.tosym(d::MeasureBase.WeightedMeasure) = LogWeight(tosym(MeasureBase.asnonstatic(d.logweight)), tosym(d.base))
+SymbolicCodegen.tosym(d::MeasureBase.SuperpositionMeasure) = Superpose(Any[tosym(c) for c in d.components])
 SymbolicCodegen.tosym(d::MeasureBase.PushforwardMeasure) =
     SymPushforward(d.f isa SymTerm ? d.f : OpaqueMap(d.f), tosym(d.origin))
 
@@ -323,6 +324,20 @@ function SymbolicCodegen.tosym(d::MeasureBase.Bind)
     else
         return SymBind(tosym(d.α), k)
     end
+end
+
+function SymbolicCodegen.tosym(mc::MeasureTheory.MarkovChain)
+    init = tosym(mc.initial)
+    mc.n == 1 && return Power(init, 1)
+    t, x = variable(:t), variable(:x_prev)
+    # A transition that can't be traced, such as one that branches on the state, stays opaque
+    step = try
+        tosym(trace_call(mc.transition, x))
+    catch
+        nothing
+    end
+    step isa SymTerm || (step = SymCall(mc.transition, Any[x]))
+    return Scan(init, Lambda((t, x), step), 2:mc.n)
 end
 
 MeasureBase.pushfwd(f::SymTerm, μ::MeasureBase.AbstractMeasure; varsize = nothing) = SymPushforward(f, μ)
