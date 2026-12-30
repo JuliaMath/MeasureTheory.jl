@@ -210,6 +210,12 @@ function as(d::ProductMeasure{T}) where {T<:Tuple}
     as(map(as, d.marginals))
 end
 
+function as(d::ProductMeasure{<:NamedTuple})
+    as(map(as, marginals(d)))
+end
+
+as(m::MeasureBase.AsMeasure) = as(m.obj)
+
 function as(d::ProductMeasure{<:Base.Generator})
     d1 = marginals(d).f(first(marginals(d).iter))
     as(Array, as(d1), size(marginals(d))...)

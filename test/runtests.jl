@@ -1789,4 +1789,250 @@ end
     @test eltype(s_f32.μ.α) === Float32 && s_f32.n == 2
 end
 
+function _alloc3_for(f::F, a, b, c) where {F}
+    return @allocated f(a, b, c)
+end
+
+@testset "TransformVariables.as bridges, Dual For logdensity, normalize_and_mass, and convolutions" begin
+    # 1. TransformVariables.as bridges
+    nt_prod = productmeasure((
+        a = Normal(1.0, 2.0),
+        b = Exponential(1.5),
+        c = Beta(2.0, 3.0),
+    ))
+    t_nt = as(nt_prod)
+    @test TV.dimension(t_nt) == 3
+    v_nt, lj_nt = TV.transform_and_logjac(t_nt, [0.2, -0.4, 0.7])
+    @test v_nt isa NamedTuple{(:a, :b, :c)}
+    @test insupportof(nt_prod, v_nt)
+    @test TV.inverse(t_nt, v_nt) ≈ [0.2, -0.4, 0.7]
+    @test isfinite(lj_nt)
+
+    nested_nt_prod = productmeasure((
+        α = Normal(),
+        sub = productmeasure((σ = Exponential(), p = Uniform(2.0, 5.0))),
+    ))
+    t_nested = as(nested_nt_prod)
+    @test TV.dimension(t_nested) == 3
+    v_nested = TV.transform(t_nested, [0.1, 0.3, -0.5])
+    @test insupportof(nested_nt_prod, v_nested)
+    @test TV.inverse(t_nested, v_nested) ≈ [0.1, 0.3, -0.5]
+
+    wrapped_norm = MeasureBase.asmeasure(MeasureTheory.Dists.Normal(0.0, 1.0))
+    @test wrapped_norm isa MeasureBase.AsMeasure
+    @test as(wrapped_norm) === TV.asℝ
+    t_wp = as(wrapped_norm^4)
+    @test TV.dimension(t_wp) == 4
+    @test TV.transform(t_wp, [1.0, 2.0, 3.0, 4.0]) == [1.0, 2.0, 3.0, 4.0]
+
+    # TruncatedMeasure, NormalizedMeasure{<:TruncatedMeasure}, and interval RestrictedMeasure
+    iv_op = MeasureBase.IntervalSets.:(..)
+    tr_norm = truncate(Normal(), iv_op(-1.0, 2.0))
+    norm_tr_norm = LinearAlgebra.normalize(tr_norm)
+    for m_tr in (tr_norm, norm_tr_norm, restrict(in(iv_op(-1.0, 2.0)), Normal()))
+        t_tr = as(m_tr)
+        @test TV.dimension(t_tr) == 1
+        for z in (-10.0, 0.0, 10.0)
+            y = TV.transform(t_tr, z)
+            @test -1.0 < y < 2.0
+            @test insupportof(m_tr, y)
+            @test TV.inverse(t_tr, y) ≈ z
+        end
+    end
+
+    @test as(truncate(Normal(), iv_op(0.0, Inf))) === TV.asℝ₊
+    @test as(truncate(Normal(), iv_op(0.0, 1.0))) === TV.as𝕀
+    @test as(truncate(Normal(), iv_op(-Inf, Inf))) === TV.asℝ
+    t_upper = as(truncate(Normal(), iv_op(-Inf, 3.0)))
+    @test TV.transform(t_upper, 5.0) < 3.0
+
+    # Parent-support intersection (e.g. Exponential on (0, ∞) truncated by [-2, 5] -> (0, 5))
+    tr_exp = truncate(Exponential(), iv_op(-2.0, 5.0))
+    t_exp = as(tr_exp)
+    for z in (-15.0, 0.0, 15.0)
+        y = TV.transform(t_exp, z)
+        @test 0.0 < y < 5.0
+        @test insupportof(tr_exp, y)
+    end
+    tr_beta = restrict(in(MeasureBase.IntervalSets.OpenInterval(0.2, 2.0)), Beta(2.0, 3.0))
+    t_beta = as(tr_beta)
+    for z in (-10.0, 0.0, 10.0)
+        y = TV.transform(t_beta, z)
+        @test 0.2 < y < 1.0
+        @test insupportof(tr_beta, y)
+    end
+    @test_throws ArgumentError as(restrict(in(iv_op(-3.0, -1.0)), Exponential()))
+
+    # 2. Zero-allocation For scalar logdensity under Float64 and ForwardDiff.Dual
+    xs_for = collect(range(-1.0, 1.0; length = 16))
+    ys_for = collect(range(-0.5, 1.2; length = 16))
+    f_for_vec(θ, x, y) = logdensityof(For(xi -> Normal(θ[1] + θ[2] * xi, θ[3]), x), y)
+    f_for_rng(θ, x, y) = logdensityof(For(i -> Normal(θ[1] + θ[2] * x[i], θ[3]), 1:16), y)
+    f_for_2a(θ, x, y) = logdensityof(For((a, b) -> Normal(θ[1] * a + θ[2] * b, θ[3]), x, x), y)
+    f_for_def(θ, x, y) = logdensity_def(For(xi -> Normal(θ[1] + θ[2] * xi, θ[3]), x), y)
+
+    θ_f64 = (0.4, 1.3, 0.8)
+    θ_dual = (
+        ForwardDiff.Dual(0.4, 1.0, 0.0, 0.0),
+        ForwardDiff.Dual(1.3, 0.0, 1.0, 0.0),
+        ForwardDiff.Dual(0.8, 0.0, 0.0, 1.0),
+    )
+    ys_dual = [ForwardDiff.Dual(yi, 1.0) for yi in ys_for]
+
+    for fn in (f_for_vec, f_for_rng, f_for_2a, f_for_def)
+        _alloc3_for(fn, θ_f64, xs_for, ys_for)
+        _alloc3_for(fn, θ_dual, xs_for, ys_for)
+        _alloc3_for(fn, θ_f64, xs_for, ys_dual)
+        @test _alloc3_for(fn, θ_f64, xs_for, ys_for) == 0
+        @test _alloc3_for(fn, θ_dual, xs_for, ys_for) == 0
+        @test _alloc3_for(fn, θ_f64, xs_for, ys_dual) == 0
+    end
+
+    @test ForwardDiff.gradient(
+        v -> logdensityof(For(xi -> Normal(v[1] + v[2] * xi, v[3]), xs_for), ys_for),
+        [0.4, 1.3, 0.8],
+    ) ≈ ForwardDiff.gradient(
+        v -> sum(i -> logdensityof(Normal(v[1] + v[2] * xs_for[i], v[3]), ys_for[i]), 1:16),
+        [0.4, 1.3, 0.8],
+    )
+
+    # Non-1-based range, 2D CartesianIndices For, and empty Dual For
+    d_shifted = For(i -> Normal(float(i), 1.0), 2:5)
+    @test logdensityof(d_shifted, [2.0, 3.0, 4.0, 5.0]) ≈ 4 * logdensityof(Normal(), 0.0)
+    @test_throws ArgumentError logdensityof(d_shifted, [2.0, 3.0])
+
+    d_cart2d = For(2, 3) do i, j
+        Normal(θ_dual[1] * i + θ_dual[2] * j, 1.0)
+    end
+    Y_2d = ones(2, 3)
+    @test ForwardDiff.value(logdensityof(d_cart2d, Y_2d)) ≈
+          sum(logdensityof(Normal(0.4 * i + 1.3 * j, 1.0), 1.0) for i in 1:2, j in 1:3)
+
+    d_empty_dual = For(i -> Normal(θ_dual[1], 1.0), 1:0)
+    val_empty_dual = logdensityof(d_empty_dual, Float64[])
+    @test val_empty_dual isa ForwardDiff.Dual
+    @test iszero(ForwardDiff.value(val_empty_dual))
+
+    # 3. normalize_and_mass
+    wm = weightedmeasure(-1.25, Beta(2.0, 5.0))
+    nm_p, nm_m = normalize_and_mass(wm)
+    @test nm_p == Beta(2.0, 5.0)
+    @test nm_m ≈ exp(-1.25)
+
+    tr_p, tr_m = normalize_and_mass(tr_norm)
+    @test massof(tr_p) == 1
+    @test tr_m ≈ smf(Normal(), -1.0, 2.0)
+
+    sup_m = weightedmeasure(log(0.3), Normal(-1.0, 1.0)) + weightedmeasure(log(1.2), Normal(2.0, 1.0))
+    sup_p, sup_tot = normalize_and_mass(sup_m)
+    @test massof(sup_p) == 1
+    @test sup_tot ≈ 1.5
+
+    u_p, u_m = normalize_and_mass(Normal(1.0, 2.0))
+    @test u_p == Normal(1.0, 2.0) && u_m == 1
+
+    # 4. Closed-form convolutions (Gamma/Exponential, Binomial/Bernoulli, NegativeBinomial, MvNormal)
+    @test convolve(Gamma(), Gamma()) == Gamma(k = 2)
+    @test convolve(Exponential(), Exponential()) == Gamma(k = 2)
+    @test convolve(Gamma(2), Gamma(3)) == Gamma(k = 5)
+    @test convolve(Gamma(2, 1.5), Gamma(3, 1.5)) == Gamma(k = 5, σ = 1.5)
+    @test convolve(Gamma(k = 2, λ = 4.0), Gamma(k = 3, λ = 4.0)) == Gamma(k = 5, λ = 4.0)
+    @test convolve(Exponential(λ = 4.0), Gamma(k = 3, λ = 4.0)) == Gamma(k = 4, λ = 4.0)
+    @test convolve(Exponential(β = 1.5), Gamma(3, 1.5)) == Gamma(k = 4, σ = 1.5)
+    g_mis = convolve(Gamma(2, 1.5), Gamma(3, 2.5))
+    @test g_mis isa Convolution
+    @test mean(g_mis) ≈ 2 * 1.5 + 3 * 2.5
+
+    @test convolve(Bernoulli(0.3), Bernoulli(0.3)) == Binomial(2, 0.3)
+    @test convolve(Binomial(4, 0.3), Bernoulli(0.3)) == Binomial(5, 0.3)
+    @test convolve(Bernoulli(0.3), Binomial(4, 0.3)) == Binomial(5, 0.3)
+    @test convolve(Binomial(4, 0.3), Binomial(6, 0.3)) == Binomial(10, 0.3)
+    @test convolve(Binomial(n = 4, logitp = -0.6), Bernoulli(logitp = -0.6)) ==
+          Binomial(n = 5, logitp = -0.6)
+    @test convolve(Binomial(n = 4, probitp = 0.25), Binomial(n = 3, probitp = 0.25)) ==
+          Binomial(n = 7, probitp = 0.25)
+    b_mis = convolve(Binomial(4, 0.2), Binomial(5, 0.7))
+    @test b_mis isa Convolution && mean(b_mis) ≈ 4 * 0.2 + 5 * 0.7 && var(b_mis) ≈ 4 * 0.2 * 0.8 + 5 * 0.7 * 0.3
+    for d_mom in (
+        Binomial(),
+        Binomial(8, 0.3),
+        Binomial(n = 8, logitp = -0.5),
+        Binomial(n = 8, probitp = 0.2),
+        NegativeBinomial(r = 3.0, p = 0.4),
+        NegativeBinomial(r = 3.0, logitp = -0.3),
+        NegativeBinomial(r = 3.0, λ = 5.0),
+        NegativeBinomial(r = 3.0, logλ = log(5.0)),
+        Beta(2.5, 4.0),
+        BetaBinomial(10, 2.5, 4.0),
+    )
+        @test mean(d_mom) ≈ mean(distproxy(d_mom))
+        @test var(d_mom) ≈ var(distproxy(d_mom))
+        @test std(d_mom) ≈ std(distproxy(d_mom))
+    end
+
+    nb1 = NegativeBinomial(r = 2.0, p = 0.35)
+    nb2 = NegativeBinomial(r = 3.0, p = 0.35)
+    nb_c = convolve(nb1, nb2)
+    @test nb_c == NegativeBinomial(r = 5.0, p = 0.35)
+    # Discrete PMF convolution check at k = 4
+    pmf_sum = sum(exp(logdensityof(nb1, j) + logdensityof(nb2, 4 - j)) for j in 0:4)
+    @test exp(logdensityof(nb_c, 4)) ≈ pmf_sum
+    @test convolve(NegativeBinomial(r = 2.0, logitp = -0.4), NegativeBinomial(r = 3.0, logitp = -0.4)) ==
+          NegativeBinomial(r = 5.0, logitp = -0.4)
+    @test convolve(NegativeBinomial(r = 2.0, λ = 4.0), NegativeBinomial(r = 3.0, λ = 6.0)) ==
+          NegativeBinomial(r = 5.0, λ = 10.0)
+    nb_ll = convolve(
+        NegativeBinomial(r = 2.0, logλ = log(4.0)),
+        NegativeBinomial(r = 3.0, logλ = log(6.0)),
+    )
+    @test nb_ll isa NegativeBinomial{(:r, :logλ)} && nb_ll.r == 5.0 && exp(nb_ll.logλ) ≈ 10.0
+    @test convolve(NegativeBinomial(r = 2.0, p = 0.2), NegativeBinomial(r = 3.0, p = 0.6)) isa Convolution
+
+    mv1 = MvNormal(μ = [1.0, -2.0], σ = LowerTriangular([1.5 0.0; 0.4 0.8]))
+    mv2 = MvNormal(μ = [-0.5, 3.0], Λ = cholesky(Symmetric([4.0 1.0; 1.0 2.0])))
+    mv_c = convolve(mv1, mv2)
+    @test mv_c isa MvNormal
+    @test mean(mv_c) ≈ mean(mv1) + mean(mv2)
+    @test Matrix(cov(mv_c)) ≈ Matrix(cov(mv1)) + Matrix(cov(mv2))
+    @test_throws DimensionMismatch convolve(mv1, MvNormal(μ = [1.0, 2.0, 3.0]))
+    mv_sing1 = MvNormal(σ = reshape([1.0, 2.0], 2, 1))
+    mv_sing2 = MvNormal(σ = reshape([2.0, 4.0], 2, 1))
+    mv_sc = convolve(mv_sing1, mv_sing2)
+    @test mv_sc isa Convolution
+    @test Matrix(cov(mv_sc)) ≈ Matrix(cov(mv_sing1)) + Matrix(cov(mv_sing2))
+    @test_throws ArgumentError as(restrict(in(MeasureBase.IntervalSets.:(..)(Inf, Inf)), Normal()))
+    @test_throws ArgumentError as(restrict(in(MeasureBase.IntervalSets.:(..)(-Inf, -Inf)), Normal()))
+
+    # IndexCartesian For with distinct axes across index arrays
+    d_cart_offset = For((a, b) -> Normal(a + b[1] + 10.0 * b[2], 1.0), ones(2, 3), CartesianIndices((2:3, 4:6)))
+    Y_co = zeros(2, 3)
+    @test logdensityof(d_cart_offset, Y_co) ≈
+          sum(logdensityof(Normal(1.0 + (i + 1) + 10.0 * (j + 3), 1.0), 0.0) for i in 1:2, j in 1:3)
+
+    # Dual-partial preservation in convolve when distinct parameters have equal primal values
+    @test ForwardDiff.gradient(θ -> mean(convolve(Gamma(2.0, θ[1]), Gamma(3.0, θ[2]))), [1.5, 1.5]) ≈
+          [2.0, 3.0]
+    @test ForwardDiff.derivative(σ -> mean(convolve(Gamma(2.0, σ), Gamma(3.0, σ))), 1.5) ≈ 5.0
+    @test ForwardDiff.gradient(θ -> mean(convolve(Binomial(4, θ[1]), Binomial(6, θ[2]))), [0.3, 0.3]) ≈
+          [4.0, 6.0]
+    @test ForwardDiff.gradient(
+        θ -> mean(convolve(NegativeBinomial(r = 2.0, p = θ[1]), NegativeBinomial(r = 3.0, p = θ[2]))),
+        [0.4, 0.4],
+    ) ≈ [2.0 / (1 - 0.4)^2, 3.0 / (1 - 0.4)^2]
+
+    # Underflow / overflow / link saturation safety in convolve
+    @test convolve(Exponential(logλ = 1000.0), Exponential(logλ = 900.0)) isa Convolution
+    @test convolve(Exponential(logβ = 1000.0), Exponential(logβ = 900.0)) isa Convolution
+    @test convolve(Binomial(n = 4, logitp = 40.0), Binomial(n = 3, probitp = 9.0)) isa Convolution
+    @test convolve(Binomial(n = 4, logitp = 40.0), Bernoulli(1.0)) isa Convolution
+
+    # Collinear non-dyadic singular MvNormals must NOT spuriously pass Cholesky
+    mv_nd1 = MvNormal(σ = reshape([0.1, 0.3], 2, 1))
+    mv_nd2 = MvNormal(σ = reshape(2.5 .* [0.1, 0.3], 2, 1))
+    @test convolve(mv_nd1, mv_nd2) isa Convolution
+    mv_3d1 = MvNormal(σ = reshape([0.1, 0.3, 0.7], 3, 1))
+    mv_3d2 = MvNormal(σ = reshape([0.4, -0.2, 0.5], 3, 1))
+    @test convolve(mv_3d1, mv_3d2) isa Convolution
+end
+
 include("supposition.jl")

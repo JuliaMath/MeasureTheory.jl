@@ -108,6 +108,18 @@ function distproxy(d::Binomial{(:n, :probitp),Tuple{I,A}}) where {I<:Integer,A}
     Dists.Binomial(d.n, Φ(d.probitp))
 end
 
+Statistics.mean(::Binomial{()}) = 0.5
+Statistics.var(::Binomial{()}) = 0.25
+Statistics.mean(d::Binomial{(:n, :p)}) = d.n * d.p
+Statistics.var(d::Binomial{(:n, :p)}) = d.n * d.p * (one(d.p) - d.p)
+Statistics.mean(d::Binomial{(:n, :logitp)}) = d.n * logistic(d.logitp)
+function Statistics.var(d::Binomial{(:n, :logitp)})
+    p = logistic(d.logitp)
+    return d.n * p * logistic(-d.logitp)
+end
+Statistics.mean(d::Binomial{(:n, :probitp)}) = d.n * Φ(d.probitp)
+Statistics.var(d::Binomial{(:n, :probitp)}) = d.n * Φ(d.probitp) * Φ(-d.probitp)
+
 function MeasureBase.smf(μ::Binomial{(:n, :p)}, k)
     T = float(promote_type(typeof(μ.p), typeof(k)))
     isnan(k) && return T(NaN)

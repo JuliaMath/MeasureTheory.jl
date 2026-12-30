@@ -87,4 +87,22 @@ function distproxy(d::NegativeBinomial{(:r, :logλ)})
     return Dists.NegativeBinomial(d.r, p_dists)
 end
 
+Statistics.mean(d::NegativeBinomial{(:r, :p)}) = d.r * d.p / (one(d.p) - d.p)
+Statistics.var(d::NegativeBinomial{(:r, :p)}) = d.r * d.p / (one(d.p) - d.p)^2
+
+Statistics.mean(d::NegativeBinomial{(:r, :logitp)}) = d.r * exp(d.logitp)
+function Statistics.var(d::NegativeBinomial{(:r, :logitp)})
+    e = exp(d.logitp)
+    return d.r * e * (one(e) + e)
+end
+
+Statistics.mean(d::NegativeBinomial{(:r, :λ)}) = d.λ
+Statistics.var(d::NegativeBinomial{(:r, :λ)}) = d.λ + d.λ^2 / d.r
+
+Statistics.mean(d::NegativeBinomial{(:r, :logλ)}) = exp(d.logλ)
+function Statistics.var(d::NegativeBinomial{(:r, :logλ)})
+    λ = exp(d.logλ)
+    return λ + λ^2 / d.r
+end
+
 ###############################################################################
