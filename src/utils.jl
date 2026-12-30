@@ -58,6 +58,7 @@ inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 @inline _ispos_real(x) = x isa Real && zero(x) < x < Inf
 @inline _isnonneg_real(x) = x isa Real && zero(x) ≤ x < Inf
 @inline _isnonneg_int(x) = x isa Real && isfinite(x) && isinteger(x) && x ≥ 0
+@inline _is_int(x) = x isa Real && !(x isa Bool) && isfinite(x) && isinteger(x)
 
 @inline _pos(x::Real) = ifelse(x > zero(x) && isfinite(x), x, one(x))
 @inline _pos(x) = x
