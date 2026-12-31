@@ -12,7 +12,6 @@ When a value becomes known:
 - `STAGE_COMPILE`: when the plan is compiled
 - `STAGE_MODEL_ARGS`: with the arguments of the model, such as a design matrix or a size
 - `STAGE_CONDITION`: with the data that the model is conditioned on
-- `STAGE_BLOCK`: with the parameters that are held fixed, as in a Gibbs step
 - `STAGE_EVAL`: at each evaluation
 """
 struct Stage
@@ -22,16 +21,15 @@ end
 const STAGE_COMPILE    = Stage(0)
 const STAGE_MODEL_ARGS = Stage(1)
 const STAGE_CONDITION  = Stage(2)
-const STAGE_BLOCK      = Stage(3)
-const STAGE_EVAL       = Stage(4)
+const STAGE_EVAL       = Stage(3)
 
 Base.isless(a::Stage, b::Stage) = a.level < b.level
 
-const STAGE_NAMES = ("STAGE_COMPILE", "STAGE_MODEL_ARGS", "STAGE_CONDITION", "STAGE_BLOCK", "STAGE_EVAL")
+const STAGE_NAMES = ("STAGE_COMPILE", "STAGE_MODEL_ARGS", "STAGE_CONDITION", "STAGE_EVAL")
 Base.show(io::IO, s::Stage) = print(io, STAGE_NAMES[s.level + 1])
 
 """
-    StageEnv(; model_args, conditioned, block, eval_vars, compile_vars, default_stage, dims)
+    StageEnv(; model_args, conditioned, eval_vars, compile_vars, default_stage, dims)
     StageEnv(v => stage, ...; default_stage, dims)
 
 The [`Stage`](@ref) at which each variable gets its value. A variable that isn't listed has
@@ -53,11 +51,11 @@ StageEnv(
 ) = StageEnv(Dict{Variable,Stage}(pairs), default_stage, Dict{Variable,Any}(dims))
 
 function StageEnv(;
-    compile_vars = (), model_args = (), conditioned = (), block = (), eval_vars = (),
+    compile_vars = (), model_args = (), conditioned = (), eval_vars = (),
     default_stage::Stage = STAGE_EVAL,
     dims::AbstractDict{Variable,<:Any} = Dict{Variable,Any}(),
 )
-    by_stage = (compile_vars, model_args, conditioned, block, eval_vars)
+    by_stage = (compile_vars, model_args, conditioned, eval_vars)
     stages = Dict{Variable,Stage}(v => Stage(k - 1) for (k, vars) in enumerate(by_stage) for v in vars)
     return StageEnv(stages, default_stage, Dict{Variable,Any}(dims))
 end

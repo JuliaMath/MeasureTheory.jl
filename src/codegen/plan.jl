@@ -221,7 +221,7 @@ inline_lets(t::LetTerm) = inline_lets(substitute(t.body, _inlined(t)))
 ###############################################################################
 # Stages
 
-"What to compute at one stage. All `flags` must turn out true for the rest to be meaningful."
+"The values that `hoist!` finds to compute at a stage. All `flags` must turn out true for the rest to be meaningful."
 struct StageBindings
     stage::Stage
     bindings::Vector{Pair{Variable,Any}}
@@ -316,12 +316,32 @@ end
 mutable struct LazyFunction
     const arguments::Vector{Any}
     const body::Any
-    compiled::Any
+    @atomic compiled::Any
 end
 LazyFunction(arguments, body) = LazyFunction(arguments, body, nothing)
 function compiled(f::LazyFunction)
-    f.compiled === nothing && (f.compiled = compile_function(f.arguments, f.body))
-    return f.compiled
+    g = @atomic f.compiled
+    # If two tasks do this at the same time, they get functions that do the same
+    return g === nothing ? (@atomic f.compiled = compile_function(f.arguments, f.body)) : g
+end
+
+"""
+    StagePlan
+
+What to do at one stage, before the parameters are known.
+
+- `checks`: conditions that must hold for the rest to make sense
+- `bindings`: the values to compute, each with its variable
+- `flags`: those of the variables that are conditions, too. They need a loop over the data, so they
+  are computed in the same pass as the other values.
+- `compute`: the function that computes all values
+"""
+struct StagePlan
+    stage::Stage
+    checks::Vector{Any}
+    bindings::Vector{Pair{Variable,Any}}
+    flags::Vector{Variable}
+    compute::LazyFunction
 end
 
 "A loop that a plan runs: at which `stage`, which `kind`, and over which `domain`"
@@ -335,32 +355,33 @@ end
     StagedPlan
 
 What [`compile_staged`](@ref) returns: the values to compute at each stage, and the expression
-that is left to evaluate. Pass it to [`StagedRunner`](@ref) to run it.
+that is left to evaluate. Pass it to [`StagedRunner`](@ref) to run it. It doesn't change when it is
+used, so any number of runners can share it.
 
 - `definition`: the expression that the plan computes, as it was given
-- `model_args_bindings`, `condition_bindings`: summaries computed at `STAGE_MODEL_ARGS` and
-  `STAGE_CONDITION`
-- `eval_expr`: the value in terms of the summaries and the parameters
+- `preparation`: a [`StagePlan`](@ref) for each stage before the evaluation, in order. There is none
+  if the plan isn't optimized.
+- `eval_expr`: the value in terms of what the preparation computes, and of the parameters
 - `schedules`: the loops that run at each stage
-- `optimized`: whether there is anything but the definition
+- `evaluate`, `define`: the functions for `eval_expr` and for `definition`
 """
 struct StagedPlan
     definition::Any
     senv::StageEnv
-    optimized::Bool
-    model_args_checks::Vector{Any}
-    model_args_bindings::Vector{Pair{Variable,Any}}
-    model_args_flags::Vector{Variable}
-    condition_checks::Vector{Any}
-    condition_bindings::Vector{Pair{Variable,Any}}
-    condition_flags::Vector{Variable}
+    preparation::Vector{StagePlan}
     eval_expr::Any
     schedules::Vector{LoopSchedule}
-    functions::NamedTuple{(:model_args, :condition, :eval, :definition),NTuple{4,LazyFunction}}
+    evaluate::LazyFunction
+    define::LazyFunction
 end
 
+is_optimized(p::StagedPlan) = !isempty(p.preparation)
+
+"The values that a plan computes before the parameters are known, each with its variable"
+prepared_bindings(p::StagedPlan) = Pair{Variable,Any}[b for s in p.preparation for b in s.bindings]
+
 function Base.show(io::IO, p::StagedPlan)
-    p.optimized || return print(io, "StagedPlan(not optimized)")
+    is_optimized(p) || return print(io, "StagedPlan(not optimized)")
     n = count(s -> s.stage == STAGE_EVAL, p.schedules)
     print(io, "StagedPlan(", n == 0 ? "no loops" : n == 1 ? "1 loop" : "$n loops", " per evaluation")
     _has_fallback(p.eval_expr) && print(io, ", and parts that are not understood")
@@ -368,6 +389,9 @@ function Base.show(io::IO, p::StagedPlan)
 end
 _has_fallback(_) = false
 _has_fallback(t::SymTerm) = is_fallback(t) || TI.isexpr(t) && any(_has_fallback, TI.arguments(t))
+
+"The stages whose values are known before the evaluation"
+const PREPARATION_STAGES = (STAGE_MODEL_ARGS, STAGE_CONDITION)
 
 """
     compile_staged(expr, senv = StageEnv(); definition = expr, workload = Workload(),
@@ -388,58 +412,41 @@ function compile_staged(
     definition = expr, workload::Workload = Workload(), optimize::Bool = true, group_covariates::Bool = false,
 )
     definition = tosym(definition)
-    optimize || return _definition_plan(definition, senv)
+    define = LazyFunction(Any[_inputs(definition, senv), _parameters(definition, senv)], definition)
+    optimize ||
+        return StagedPlan(definition, senv, StagePlan[], definition, _schedules(STAGE_EVAL => definition), define, define)
     term, guards = split_guards(fold_scalar_constants(inline_lets(beta_reduce(tosym(expr)))))
     # The stages of the variables, and of the summaries as they get names
     known = StageEnv(copy(senv.stages), senv.default_stage, senv.dims)
-    is_at(stage) = t -> expr_stage(t, known) <= stage
+    is_known(stage) = t -> expr_stage(t, known) <= stage
+    prepared = is_known(last(PREPARATION_STAGES))
     core = totalize(optimize_scalar(term, senv; workload, group_covariates))
     domains = _loop_domains!(_loop_domains!(Any[], term), core)
-    append!(guards, SymCall(is_nonempty, Any[D]) for D in domains if is_at(STAGE_CONDITION)(D) && !_is_groups(D))
+    append!(guards, SymCall(is_nonempty, Any[D]) for D in domains if prepared(D) && !_is_groups(D))
 
-    model_args = StageBindings(STAGE_MODEL_ARGS)
-    model_args_guards, guards = _partition(is_at(STAGE_MODEL_ARGS), guards)
-    model_args_checks = _bind_guards!(model_args, known, model_args_guards)
-    core, guards = hoist!(model_args, known, core), Any[hoist!(model_args, known, g) for g in guards]
-
-    condition = StageBindings(STAGE_CONDITION)
-    condition_guards, guards = _partition(is_at(STAGE_CONDITION), guards)
-    condition_checks = _bind_guards!(condition, known, condition_guards)
-    core, guards = hoist!(condition, known, core), Any[hoist!(condition, known, g) for g in guards]
+    preparation = StagePlan[]
+    for stage in PREPARATION_STAGES
+        s = StageBindings(stage)
+        now, later = _partition(is_known(stage), guards)
+        checks = _bind_guards!(s, known, now)
+        core, guards = hoist!(s, known, core), Any[hoist!(s, known, g) for g in later]
+        bindings = fuse_loops(s)
+        push!(preparation, StagePlan(stage, checks, bindings, s.flags, _stage_function(bindings, is_known(stage))))
+    end
 
     guarded = foldr((g, t) -> IfTerm(g, t, NaN), guards; init = core)
-    eval_expr = scoped_cse_and_licm(_mark_nonempty(guarded, is_at(STAGE_CONDITION)))
-    ma_bindings, cond_bindings = fuse_loops(model_args), fuse_loops(condition)
-    schedules = _schedules(
-        STAGE_MODEL_ARGS => LetTerm(ma_bindings, 0), STAGE_CONDITION => LetTerm(cond_bindings, 0), STAGE_EVAL => eval_expr,
-    )
+    eval_expr = scoped_cse_and_licm(_mark_nonempty(guarded, prepared))
     parameters = _parameters(definition, senv)
     frozen = filter(v -> !(v in parameters), ordered_freevars(eval_expr))
-    functions = (
-        model_args = _stage_function(ma_bindings, is_at(STAGE_MODEL_ARGS)),
-        condition = _stage_function(cond_bindings, is_at(STAGE_CONDITION)),
-        eval = LazyFunction(Any[frozen, parameters], eval_expr), definition = _definition_function(definition, senv),
-    )
-    return StagedPlan(
-        definition, senv, true, model_args_checks, ma_bindings, model_args.flags,
-        condition_checks, cond_bindings, condition.flags, eval_expr, schedules, functions,
-    )
-end
-
-function _definition_plan(definition, senv)
-    none, no_flags = Pair{Variable,Any}[], Variable[]
-    f = _definition_function(definition, senv)
-    schedules = _schedules(STAGE_EVAL => definition)
-    return StagedPlan(
-        definition, senv, false, Any[], none, no_flags, Any[], none, no_flags, definition, schedules,
-        (model_args = f, condition = f, eval = f, definition = f),
-    )
+    schedules = _schedules((s.stage => LetTerm(s.bindings, 0) for s in preparation)..., STAGE_EVAL => eval_expr)
+    evaluate = LazyFunction(Any[frozen, parameters], eval_expr)
+    return StagedPlan(definition, senv, preparation, eval_expr, schedules, evaluate, define)
 end
 
 # Variables whose value is given at each evaluation, and those whose value is given before
-_parameters(t, senv) = filter(v -> stageof(senv, v) > STAGE_CONDITION, ordered_freevars(t))
-_inputs(t, senv) = filter(v -> stageof(senv, v) <= STAGE_CONDITION, ordered_freevars(t))
-_definition_function(t, senv) = LazyFunction(Any[_inputs(t, senv), _parameters(t, senv)], t)
+is_parameter(senv::StageEnv, v::Variable) = stageof(senv, v) > last(PREPARATION_STAGES)
+_parameters(t, senv) = filter(v -> is_parameter(senv, v), ordered_freevars(t))
+_inputs(t, senv) = filter(v -> !is_parameter(senv, v), ordered_freevars(t))
 
 function _stage_function(bindings, is_known)
     outputs = Variable[v for (v, _) in bindings]

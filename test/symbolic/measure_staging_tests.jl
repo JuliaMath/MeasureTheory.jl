@@ -92,8 +92,7 @@ using Random
         plan = compile_measure_logdensity(meas, y_v, senv)
         @test count(s -> s.stage == STAGE_EVAL, plan.schedules) == 0
         # `∑ t_i` doesn't depend on `y`, so it is computed a stage earlier
-        @test !isempty(plan.model_args_bindings)
-        @test !isempty(plan.condition_bindings)
+        @test all(s -> !isempty(s.bindings), plan.preparation)
 
         N = 300
         t_exp = 0.5 .+ 2.0 .* rand(rng, N)
@@ -142,8 +141,7 @@ using Random
 
         runner = StagedRunner(plan_qr)
         bound1 = bind_stages!(runner; n = N, X = X_mat, y = y_vec)
-        @test runner.ma_compute_count == 1
-        @test runner.cond_compute_count == 1
+        @test runner.computations == [1, 1]
 
         β_test = [0.9, -0.4, 0.3, 1.8]
         ref_m = MeasureTheory.For(i -> Normal(dot(@view(X_mat[i, :]), β_test), 0.55), 1:N)
@@ -152,15 +150,13 @@ using Random
         # A new `y` doesn't require a new factorization of `X`
         y_vec2 = copy(y_vec) .+ 1.0
         bound2 = bind_stages!(runner; n = N, X = X_mat, y = y_vec2)
-        @test runner.ma_compute_count == 1
-        @test runner.cond_compute_count == 2
+        @test runner.computations == [1, 2]
         @test isapprox(bound2(; β = β_test, σ = 0.55), logdensityof(ref_m, y_vec2); rtol = 1e-12)
 
         # Neither does changing `y_vec2` in place, which is noticed
         y_vec2[1] += 50.0
         bound3 = bind_stages!(runner; n = N, X = X_mat, y = y_vec2)
-        @test runner.ma_compute_count == 1
-        @test runner.cond_compute_count == 3
+        @test runner.computations == [1, 3]
         @test isapprox(bound3(; β = β_test, σ = 0.55), logdensityof(ref_m, y_vec2); rtol = 1e-12)
 
         # For a single evaluation, or with little memory, nothing is computed ahead
@@ -171,7 +167,7 @@ using Random
 
         # Reference `optimize = false` plan check
         plan_unopt = compile_measure_logdensity(meas, y_v, senv_tall; optimize = false)
-        @test !plan_unopt.optimized
+        @test isempty(plan_unopt.preparation)
         b_unopt = bind_stages!(StagedRunner(plan_unopt); n = N, X = X_mat, y = y_vec)
         @test isapprox(b_unopt(; β = β_test, σ = 0.55), logdensityof(ref_m, y_vec); rtol = 1e-12)
     end
@@ -191,7 +187,7 @@ using Random
 
         # A loop over the data remains
         plan_partial = compile_measure_logdensity(meas, y_v, senv)
-        @test !isempty(plan_partial.condition_bindings)
+        @test !isempty(last(plan_partial.preparation).bindings)
         @test count(s -> s.stage == STAGE_EVAL, plan_partial.schedules) == 1
 
         b_part = bind_stages!(StagedRunner(plan_partial); n = 600, X = X_rep, y = y_bin)
@@ -206,7 +202,7 @@ using Random
         @test ev_scheds[1].kind === :grouped_unique
         r_grp = StagedRunner(plan_grp)
         b_grp = bind_stages!(r_grp; n = 600, X = X_rep, y = y_bin)
-        tbls = [v for v in values(r_grp.model_args.env) if v isa GroupedTable]
+        tbls = [v for v in values(last(r_grp.stages).env) if v isa GroupedTable]
         @test length(tbls) == 1 && length(tbls[1].unique_keys) == 5
         @test isapprox(b_grp(; β = β_q), logdensityof(ref_lr, y_bin); rtol = 1e-12)
     end
@@ -220,10 +216,7 @@ using Random
         plan = compile_measure_logdensity(meas, y_v, senv)
 
         # so nothing computed ahead may depend on it
-        for (_, rhs) in plan.model_args_bindings
-            @test !(x_lat in freevars(rhs))
-        end
-        for (_, rhs) in plan.condition_bindings
+        for s in plan.preparation, (_, rhs) in s.bindings
             @test !(x_lat in freevars(rhs))
         end
         @test count(s -> s.stage == STAGE_EVAL, plan.schedules) >= 1

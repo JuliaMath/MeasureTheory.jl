@@ -8,7 +8,7 @@ using MeasureTheory.SymbolicCodegen:
     symeq, symgt, symge, symle, freevars, substitute, beta_reduce, alphacanonicalize, alphaequiv,
     Sum, Prod, Maximum, Minimum, LogSumExp, AllTrue, SumLog, WelfordSummary,
     Reduction, GuardedReduction, Tabulate,
-    Stage, STAGE_COMPILE, STAGE_MODEL_ARGS, STAGE_CONDITION, STAGE_BLOCK, STAGE_EVAL,
+    Stage, STAGE_COMPILE, STAGE_MODEL_ARGS, STAGE_CONDITION, STAGE_EVAL,
     StageEnv, stageof, Workload,
     analyze_egraph_stages, eclass_available_at, extract_stage_witness,
     is_finite_domain, simplify_reductions, interchange_nested_sum,

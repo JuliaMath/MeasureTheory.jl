@@ -26,8 +26,9 @@ include("../properties/common.jl")
 # Much of the time goes into compiling the code of each random expression
 const FEW = max(1, EXAMPLES ÷ 2)
 
-"The value of `f()`, or the type of the exception that it throws"
-function outcome(f)
+"The value of `f()`, or the type of the exception that it throws. Anything else is an outcome already."
+outcome(x) = x
+function outcome(f::Function)
     try
         return f()
     catch e
@@ -74,9 +75,11 @@ precise(x::Union{AbstractArray,Tuple,NamedTuple}) = map(precise, x)
 function interpret(plan, env)
     env = copy(env)
     fast() = begin
-        all(c -> eval_scalar(c, env), [plan.model_args_checks; plan.condition_checks]) || return NaN
-        foreach(((v, t),) -> env[v] = eval_scalar(t, env), [plan.model_args_bindings; plan.condition_bindings])
-        all(v -> env[v], [plan.model_args_flags; plan.condition_flags]) || return NaN
+        for s in plan.preparation
+            all(c -> eval_scalar(c, env), s.checks) || return NaN
+            foreach(((v, t),) -> env[v] = eval_scalar(t, env), s.bindings)
+            all(v -> env[v], s.flags) || return NaN
+        end
         return eval_scalar(plan.eval_expr, env)
     end
     x = outcome(fast)
