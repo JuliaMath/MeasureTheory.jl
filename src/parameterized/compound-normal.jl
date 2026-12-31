@@ -141,9 +141,6 @@ end
 function _cn_draw!(out::AbstractVector{T}, rng::AbstractRNG, μ, τ, σ) where {T<:AbstractFloat}
     n = length(out)
     n == 0 && return out
-    if rng isa ConstantRNG
-        return fill!(out, convert(T, μ))
-    end
     θ = convert(T, μ) + convert(T, τ) * randn(rng, T)
     s = convert(T, σ)
     @inbounds for i in eachindex(out)

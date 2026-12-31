@@ -71,80 +71,127 @@ function _rand_lkj_cholesky(rng::AbstractRNG, ::Type{T}, k::Integer, η::Real) w
     return Cholesky(UpperTriangular(U), 'U', 0)
 end
 
-# Poisson sampler: Knuth exponential-sum for λ < 30; Hörmann (1993) PTRS transformed rejection for λ ≥ 30
-function _rand_poisson(rng::AbstractRNG, λ_in::Real)::Int
-    _isnonneg_real(λ_in) ||
-        throw(DomainError(λ_in, "Poisson rate λ must be non-negative and finite"))
-    λ = Float64(λ_in)
-    iszero(λ) && return 0
-    rng isa ConstantRNG && return trunc(Int, floor(λ))
-    if λ < 30.0
-        s = 0.0
-        k = 0
-        while true
-            s += randexp(rng, Float64)
-            s > λ && return k
-            k += 1
-        end
+# The number of exponential waiting times that fit into `λ`
+function _rand_small_poisson(rng, λ)
+    k = -1
+    while λ ≥ 0
+        λ -= randexp(rng)
+        k += 1
     end
-    sλ = sqrt(λ)
-    b = 0.931 + 2.53 * sλ
-    a = -0.059 + 0.02483 * b
-    invα = 1.1239 + 1.1328 / (b - 3.4)
-    vr = 0.9277 - 3.6224 / (b - 2.0)
-    logλ = log(λ)
+    return k
+end
+
+function _rand_poisson(rng::AbstractRNG, λ::Real)
+    _isnonneg_real(λ) || throw(DomainError(λ, "Poisson rate λ must be non-negative and finite"))
+    return _rand_valid_poisson(rng, Float64(λ))
+end
+
+_rand_valid_poisson(::ConstantRNG, λ::Float64) = _to_int(λ)
+function _rand_valid_poisson(rng::AbstractRNG, λ::Float64)
+    λ < 10 && return _rand_small_poisson(rng, λ)
+    return _rand_large_poisson(rng, λ)
+end
+
+# Ahrens and Dieter (1982), "Computer generation of Poisson deviates from modified normal distributions", for `λ ≥ 10`. Most
+# of the time, rounding down a normal variate is all there is to do.
+function _rand_large_poisson(rng, λ)
+    s = sqrt(λ)
+    g = λ + s * randn(rng, Float64)
+    k = floor(g)
+    k ≥ floor(λ - 1.1484) && return _to_int(k)
+    if k ≥ 0
+        u = rand(rng, Float64)
+        6 * λ^2 * u ≥ (λ - k)^3 && return _to_int(k)
+        logp, logq, q = _poisson_and_normal(λ, s, k)
+        q * (1 - u) ≤ exp(logp - logq) && return _to_int(k)
+    end
+    # The probabilities that are higher than those of the rounded normal variate, from a double exponential distribution
+    while true
+        e = randexp(rng, Float64)
+        u = 2 * rand(rng, Float64) - 1
+        t = 1.8 + copysign(e, u)
+        t > -0.6744 || continue
+        k = floor(λ + s * t)
+        logp, logq, q = _poisson_and_normal(λ, s, k)
+        0.1069 / λ * abs(u) ≤ exp(logp + e) - q * exp(logq + e) && return _to_int(k)
+    end
+end
+
+# The log of the probability of `k`, and `logq` and `q` with the probability `q * exp(logq)` of the rounded normal variate
+@inline function _poisson_and_normal(λ, s, k)
+    z = k + 1
+    logp = k * log(λ / z) - (log(z) + log2π) / 2 + (z - λ) - _stirling_error(z)
+    x2 = ((k - λ + 0.5) / s)^2
+    b1 = 1 / (24 * λ)
+    b2 = 0.3 * b1^2
+    c3 = b1 * b2 / 7
+    c2 = b2 - 15 * c3
+    c1 = b1 - 6 * b2 + 45 * c3
+    c0 = 1 - b1 + 3 * b2 - 15 * c3
+    return (logp, -x2 / 2, evalpoly(x2, (c0, c1, c2, c3)) / (sqrt(2π) * s))
+end
+
+const _SMALL_STIRLING_ERRORS =
+    ntuple(z -> Float64(loggamma(big(z)) - ((z - 0.5) * log(big(z)) - z + log(2 * big(π)) / 2)), 9)
+
+# `loggamma(z)` minus Stirling's formula, for a positive integer
+@inline function _stirling_error(z::Float64)
+    z < 10 && return @inbounds _SMALL_STIRLING_ERRORS[unsafe_trunc(Int, z)]
+    r = inv(z)
+    return r * evalpoly(r^2, (1 / 12, -1 / 360, 1 / 1260, -1 / 1680))
+end
+
+# The number of failures before a success has a geometric distribution
+function _rand_small_binomial(rng, n, p)
+    γ = -log1p(-p)
+    successes = 0
+    while true
+        failures = _rand_geometric(rng, γ)
+        failures ≥ n && return successes
+        n -= failures + 1
+        successes += 1
+    end
+end
+
+function _rand_binomial(rng::AbstractRNG, n::Real, p::Real)
+    (_isnonneg_int(n) && n ≤ typemax(Int) && _isfinite_real(p) && 0 ≤ p ≤ 1) ||
+        throw(DomainError((n, p), "Binomial requires integer 0 ≤ n ≤ typemax(Int) and p ∈ [0, 1]"))
+    return _rand_valid_binomial(rng, Int(n), Float64(p))
+end
+
+_rand_valid_binomial(::ConstantRNG, n::Int, p::Float64) = round(Int, n * p)
+function _rand_valid_binomial(rng::AbstractRNG, n::Int, p::Float64)
+    p > 0.5 && return n - _rand_valid_binomial(rng, n, 1 - p)
+    (iszero(n) || iszero(p)) && return 0
+    n * p < 10 && return _rand_small_binomial(rng, n, p)
+    return _rand_large_binomial(rng, n, p)
+end
+
+# Hörmann (1993), "The generation of binomial random variates", for `n * p ≥ 10` and `p ≤ 1/2`. A uniform variate is
+# transformed to one that's close to normal. For most of them, no probability has to be computed.
+function _rand_large_binomial(rng, n, p)
+    σ = sqrt(n * p * (1 - p))
+    b = 1.15 + 2.53 * σ
+    a = -0.0873 + 0.0248 * b + 0.01 * p
+    v_sure = 0.92 - 4.2 / b
     while true
         u = rand(rng, Float64) - 0.5
         v = rand(rng, Float64)
-        us = 0.5 - abs(u)
-        k_f = floor((2.0 * a / us + b) * u + λ + 0.43)
-        if us >= 0.07 && v <= vr && k_f >= 0.0
-            return trunc(Int, k_f)
-        end
-        k_f < 0.0 && continue
-        (us < 0.013 && v > us) && continue
-        k = trunc(Int, k_f)
-        if log(v * invα / (a / (us * us) + b)) <= k * logλ - λ - loggamma(k + 1.0)
-            return k
-        end
+        distance = 0.5 - abs(u)
+        k = floor((2 * a / distance + b) * u + n * p + 0.5)
+        0 ≤ k ≤ n || continue
+        distance ≥ 0.07 && v ≤ v_sure && return _to_int(k)
+        density = (2.83 + 5.1 / b) * σ / (a / distance^2 + b)
+        log(v * density) ≤ _binomial_logratio(n, p, k, floor((n + 1) * p)) && return _to_int(k)
     end
 end
 
-# Relles (1972) / Knuth recursive Beta-median binomial helper (0 ≤ p ≤ 1, n ≥ 0)
-function _binom_inner(rng::AbstractRNG, n::Int, p::Float64)::Int
-    p > 0.5 && return n - _binom_inner(rng, n, 1.0 - p)
-    (n <= 0 || p <= 0.0) && return 0
-    if n * p < 25.0
-        neg_log1mp = -log1p(-p)
-        k = 0
-        pos = 0
-        cap = Float64(n + 1)
-        while true
-            step = trunc(Int, floor(min(cap, randexp(rng, Float64) / neg_log1mp))) + 1
-            pos += step
-            pos > n && return k
-            k += 1
-        end
-    end
-    m = (n + 1) >> 1
-    b = _rand_beta(rng, Float64, m, n - m + 1)
-    if b >= p
-        return iszero(b) ? 0 : _binom_inner(rng, m - 1, min(1.0, p / b))
-    else
-        denom = 1.0 - b
-        return denom <= 0.0 ? n : (m + _binom_inner(rng, n - m, clamp((p - b) / denom, 0.0, 1.0)))
-    end
-end
-
-function _rand_binomial(rng::AbstractRNG, n_in::Real, p_in::Real)::Int
-    (_isnonneg_int(n_in) && n_in <= typemax(Int) && _isfinite_real(p_in) && 0 <= p_in <= 1) ||
-        throw(DomainError((n_in, p_in), "Binomial requires integer 0 ≤ n ≤ typemax(Int) and p ∈ [0, 1]"))
-    n = trunc(Int, n_in)
-    p = Float64(p_in)
-    (n == 0 || iszero(p)) && return 0
-    isone(p) && return n
-    rng isa ConstantRNG && return round(Int, n * p)
-    return _binom_inner(rng, n, p)
+# The log of the probability of `k`, relative to the one of `m`
+@inline function _binomial_logratio(n, p, k, m)
+    odds = p / (1 - p)
+    zk, zm, yk, ym = k + 1, m + 1, n - k + 1, n - m + 1
+    return (m + 0.5) * log(zm / (odds * ym)) + (n + 1) * log(ym / yk) + (k + 0.5) * log(odds * yk / zk) +
+           (_stirling_error(zm) + _stirling_error(ym) - _stirling_error(zk) - _stirling_error(yk))
 end
 
 # Given the counts of the categories before it, each count is binomial. Category `i` has the probability
