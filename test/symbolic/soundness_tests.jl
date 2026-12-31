@@ -6,6 +6,7 @@ module StagedSoundness
 using Test
 using ForwardDiff
 using LinearAlgebra
+using MeasureBase: MeasureBase, ▷, ⋄
 using MeasureTheory
 using MeasureTheory.Symbolic
 
@@ -44,6 +45,17 @@ iid_agrees(family, params, x; rtol = 1e-10) = agree(
     outcome(() -> logdensityof(family(params...)^length(x), x));
     rtol,
 )
+
+@testset "Combining plain and symbolic measures and kernels" begin
+    k, f, m = (@λ x -> Normal(x, 1.0)), (@λ x -> 2x), Normal(variable(:a), 1.0)
+    for μ in (Normal(), tosym(m))
+        @test isequal(MeasureBase.mbind(k, μ), SymBind(μ, k))
+        @test isequal(μ ▷ k, SymBind(μ, k))
+        @test isequal(pushfwd(f, μ), SymPushforward(f, μ))
+        @test isequal(f ⋄ μ, SymPushforward(f, μ))
+    end
+    @test isempty(Test.detect_ambiguities(MeasureTheory.Symbolic, MeasureTheory.SymbolicCodegen))
+end
 
 # Functions can also refer to variables as globals
 const LEVELS, SPREAD = variable(:levels), variable(:spread)
