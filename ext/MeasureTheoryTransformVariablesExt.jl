@@ -51,6 +51,7 @@ using MeasureTheory:
     AffinePushfwd,
     Arcsine,
     Autoregressive,
+    MarkovChain,
     Bernoulli,
     Beta,
     BetaBinomial,
@@ -330,6 +331,77 @@ _in_tv_domain(::TV.AbstractTransform, x) = true
 
 @inline _in_tv_image(f::TVTransform, y) = _in_tv_codomain(f.t, y)
 @inline _in_tv_image(f::TVInverse, x) = _in_tv_domain(f.t, x)
+
+###############################################################################
+# TrajectoryTransform: each step has its own transform, because its support can depend on the earlier steps
+
+struct TrajectoryTransform{D<:Union{MarkovChain,Autoregressive}} <: TV.VectorTransform
+    trajectory::D
+    dim1::Int  # of the first step
+    dim2::Int  # of each later step
+end
+
+TrajectoryTransform(d, t1::TV.AbstractTransform, t2::TV.AbstractTransform) =
+    TrajectoryTransform(d, TV.dimension(t1), TV.dimension(t2))
+
+Base.:(==)(a::TrajectoryTransform, b::TrajectoryTransform) =
+    a.trajectory == b.trajectory && a.dim1 == b.dim1 && a.dim2 == b.dim2
+Base.isequal(a::TrajectoryTransform, b::TrajectoryTransform) =
+    isequal(a.trajectory, b.trajectory) && a.dim1 == b.dim1 && a.dim2 == b.dim2
+Base.hash(t::TrajectoryTransform, h::UInt) =
+    hash(t.dim2, hash(t.dim1, hash(t.trajectory, hash(:TrajectoryTransform, h))))
+
+TV.dimension(t::TrajectoryTransform) = t.dim1 + (t.trajectory.n - 1) * t.dim2
+
+_prefix(::MarkovChain) = Union{}[]
+_prefix(ar::Autoregressive) = collect(ar.prefix)
+
+function _step_transform(t::TrajectoryTransform, xs, i::Int)
+    ti = as(MeasureTheory._step(t.trajectory, xs, i))
+    TV.dimension(ti) == (i == 1 ? t.dim1 : t.dim2) || throw(
+        ArgumentError("The number of parameters of step $i depends on the earlier steps, so this trajectory has no transform"),
+    )
+    return ti
+end
+
+function TV.transform_with(flag::TV.LogJacFlag, t::TrajectoryTransform, x::AbstractVector, index)
+    xs, n = _prefix(t.trajectory), t.trajectory.n
+    k = length(xs)
+    y, ℓ, index = TV.transform_with(flag, _step_transform(t, xs, 1), x, index)
+    xs = copyto!(Vector{promote_type(eltype(xs), typeof(y))}(undef, k + n), xs)
+    xs[k + 1] = y
+    for i in 2:n
+        y, Δℓ, index = TV.transform_with(flag, _step_transform(t, xs, i), x, index)
+        xs = MeasureTheory._widen_push_at!(xs, k + i, y, k + n)
+        ℓ = addlogjac(ℓ, Δℓ)
+    end
+    return (k == 0 ? xs : xs[(k + 1):end], ℓ, index)
+end
+
+# Pairs of a step's transform and its value
+function _steps(t::TrajectoryTransform, y::AbstractVector)
+    length(y) == t.trajectory.n ||
+        throw(DimensionMismatch("expected length $(t.trajectory.n), got $(length(y))"))
+    xs = vcat(_prefix(t.trajectory), y)
+    return ((_step_transform(t, xs, i), yi) for (i, yi) in enumerate(y))
+end
+
+TV.inverse_eltype(::TrajectoryTransform, ::Type{T}) where {T<:AbstractVector} = _float_eltype(T)
+TV.inverse_eltype(::TrajectoryTransform, y::AbstractVector) = _float_eltype(typeof(y))
+_float_eltype(::Type{T}) where {T} = Float64
+_float_eltype(::Type{T}) where {T<:Real} = isconcretetype(T) ? float(T) : Float64
+_float_eltype(::Type{T}) where {T<:AbstractArray} = _float_eltype(eltype(T))
+
+function TV.inverse_at!(x::AbstractVector, index, t::TrajectoryTransform, y::AbstractVector)
+    for (ti, yi) in _steps(t, y)
+        index = TV.inverse_at!(x, index, ti, yi)
+    end
+    return index
+end
+
+_in_tv_codomain(t::TrajectoryTransform, y) =
+    y isa AbstractVector && length(y) == t.trajectory.n &&
+    all(((ti, yi),) -> _in_tv_codomain(ti, yi), _steps(t, y))
 
 ###############################################################################
 # 4. CorrCholeskyTransform (`CorrCholesky(n)`)
@@ -682,6 +754,10 @@ _tv_default_varsize(f::TVTransform{<:TV.ArrayTransformation{<:TV.ScalarTransform
 _tv_default_varsize(f::TVTransform{<:TV.UnitSimplex}) = (f.t.n,)
 _tv_default_varsize(f::TVTransform{<:OrderedTransform}) = (f.t.dim,)
 _tv_default_varsize(f::TVTransform{PSDMatrixTransform}) = (f.t.dim_mat, f.t.dim_mat)
+function _tv_default_varsize(f::TVTransform{<:TrajectoryTransform})
+    sz = MeasureBase.mspace_flatsize(f.t.trajectory)
+    return sz isa Tuple ? sz : nothing
+end
 _tv_default_varsize(::TVTransform) = nothing
 
 _tv_default_varsize(::TVInverse{<:TV.ScalarTransform}) = ()
@@ -1048,27 +1124,23 @@ function MeasureTheory.as(d::For)
     return TV.as(Array, t1, sz...)
 end
 
+# The transform of every step, or `nothing` if the types don't show that it's always the same
+@inline _step_as(k, x) = as(k(x))
+@inline _steps_as(::Type{K}, ::Type{X}) where {K,X} =
+    MeasureTheory._instance(Core.Compiler.return_type(_step_as, Tuple{K,X}))
+
 function MeasureTheory.as(mc::MarkovChain)
-    t0 = as(mc.initial)
-    if mc.n > 1
-        t1 = as(mc.transition(testvalue(mc.initial)))
-        t0 == t1 ||
-            throw(ArgumentError("as(::MarkovChain) requires initial and transition transforms to match, got $t0 and $t1"))
-    end
-    return TV.as(Array, t0, mc.n)
+    t1 = as(mc.initial)
+    (mc.n == 1 || _steps_as(MeasureTheory._steptypes(mc)...) === t1) && return TV.as(Array, t1, mc.n)
+    return TrajectoryTransform(mc, t1, as(mc.transition(testvalue(mc.initial))))
 end
 
 function MeasureTheory.as(ar::Autoregressive)
     ctx = collect(ar.prefix)
     d1 = ar.kernel(ctx)
-    t0 = as(d1)
-    if ar.n > 1
-        ctx2 = vcat(ctx, [testvalue(d1)])
-        t1 = as(ar.kernel(ctx2))
-        t0 == t1 ||
-            throw(ArgumentError("as(::Autoregressive) requires state-independent transition support transforms, got $t0 and $t1"))
-    end
-    return TV.as(Array, t0, ar.n)
+    t1 = as(d1)
+    (ar.n <= 1 || _steps_as(MeasureTheory._steptypes(ar)...) === t1) && return TV.as(Array, t1, ar.n)
+    return TrajectoryTransform(ar, t1, as(ar.kernel(vcat(ctx, [testvalue(d1)]))))
 end
 
 MeasureTheory.as(::Arcsine{()}) = as𝕀

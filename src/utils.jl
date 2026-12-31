@@ -89,6 +89,10 @@ inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 end
 @inline _clamp_count(y, n) = y
 
+# Discrete measures also have integers stored as floating-point numbers in their support
+_as_integers(x::AbstractVector{<:Integer}) = x
+_as_integers(x::AbstractVector) = Int.(x)
+
 @inline function _mul_logp(k::Number, lp::Number)
     iszero(k) && isinf(lp) ? zero(promote_type(typeof(k), typeof(lp))) : k * lp
 end

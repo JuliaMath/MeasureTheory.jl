@@ -101,6 +101,14 @@ const interval = map((a, w) -> (a, a + w), between(-3.0, 2.0), positive(0.05, 5.
         c = censor(Poisson(λ), lo, lo + w)
         approx(sum(k -> densityof(c, k), lo:(lo + w)), 1.0)
     end
+    check("censored draws are in the support, in any precision", Data.Just(Normal()), interval, seed, Data.SampledFrom((Float16, Float32, Float64))) do d, (lo, hi), s, T
+        T(lo) < T(hi) || return true
+        c, tol = censor(d, lo, hi), max(1e-7, 100 * eps(T))
+        xs = [rand(Xoshiro(s + i), T, c) for i in 1:10]
+        eltype(xs) == T && all(x -> insupportof(c, x) && isfinite(logdensityof(c, x)), xs) &&
+            approx(densityof(c, T(lo)), refcdf(d, lo); rtol = tol, atol = tol) &&
+            approx(densityof(c, T(hi)), 1 - refcdf(d, hi); rtol = tol, atol = tol)
+    end
     check("censored draws and support", normals, interval, seed, any_real) do d, (lo, hi), s, x
         c = censor(d, lo, hi)
         y = rand(Xoshiro(s), c)
@@ -117,6 +125,17 @@ covers!(:For, :IID)
         r = sum(i -> logdensityof(ds[i], x[i]), 1:n; init = 0.0)
         approx(logdensityof(For(i -> ds[i], 1:n), x), r) && approx(logdensityof(For(identity, ds), x), r) &&
             approx(logdensityof(For(d -> d, (d for d in ds)), x), r)
+    end
+    check("For and iid check the length", vectors(normals, 0, 6), vectors(reals, 0, 8)) do ds, x
+        # A filtered generator doesn't know its length
+        all((For(identity, ds), For(identity, (d for d in ds)), For(identity, (d for d in ds if true)))) do d
+            length(x) == length(ds) && return approx(logdensityof(d, x), sum(logdensityof.(ds, x); init = 0.0))
+            try
+                logdensityof(d, x) == -Inf
+            catch e
+                e isa ArgumentError
+            end
+        end
     end
     check("two-dimensional For", params(m = Data.Integers(1, 4), n = Data.Integers(1, 4)), coords) do p, z
         X = reshape(z[1:(p.m * p.n)], p.m, p.n)
@@ -208,6 +227,17 @@ end
         atoms = exp(MB.logdensity_rel(o, Dirac(lo), lo)) + exp(MB.logdensity_rel(o, Dirac(hi), hi))
         approx(atoms + integrate(x -> exp(MB.logdensity_rel(o, MB.LebesgueBase(), x)), lo, hi), 1.0; atol = 1e-3)
     end
+    large_ranks = map((n, t) -> (n, 1 + floor(Int, t * n)), Data.Integers(1, 2000), between(0.0, 0.999))
+    check("discrete: derivatives, for large samples too", large_ranks, between(0.05, 0.95), Data.Integers(0, 1)) do (n, r), p, k
+        f(p) = logdensityof(OrderStatistic(Bernoulli(p), n, r), k)
+        # P(X₍ᵣ₎ = 1) = P(at least n - r + 1 ones), whose derivative is the density of Beta(n - r + 1, r)
+        ones = Beta(n - r + 1, r)
+        P = k == 1 ? smf(ones, p) : MB.csmf(ones, p)
+        P > 1e-280 || return true
+        g = (k == 1 ? 1 : -1) * exp(logdensityof(ones, p) - log(P))
+        y = f(ForwardDiff.Dual(p, 1.0))
+        approx(f(p), log(P); rtol = 1e-6) && approx(ForwardDiff.value(y), f(p)) && approx(only(ForwardDiff.partials(y)), g; rtol = 1e-6)
+    end
     parents = (Normal(0.5, 1.5), Gamma(2.0, 1.0), Beta(2.0, 3.0), Cauchy(), HalfNormal(1.0), Categorical([0.2, 0.5, 0.3]),
         Poisson(3.0), NegativeBinomial(2.0, 0.3), Geometric(0.4), BetaBinomial(5, 1.0, 2.0), DiscreteLaplace(1, 2.0))
     check("total on arbitrary reals; draws in support", ranks, Data.SampledFrom(parents), any_real, seed) do (n, r), d, x, s
@@ -235,6 +265,48 @@ signed_scale = map((s, σ) -> s ? σ : -σ, Data.Booleans(), scale)
         y = f(g(x))
         approx(inverse(f)(f(x)), x; atol = 1e-9) &&
             approx(logdensityof(affine(f, affine(g, Normal())), y), logdensityof(affine((μ = a + b * c, σ = b * e), Normal()), y); rtol = 1e-6, atol = 1e-6)
+    end
+    # Atoms at arbitrary points, because `σ * z + μ` and its inverse both round
+    with_atoms = map((d, (lo, hi), w) -> (d, lo, hi, w), normals, interval, probability)
+    check("affine: atoms and CDF of a censored measure", with_atoms, location, signed_scale, reals) do (d, lo, hi, _), μ, σ, x
+        a, F = affine((; μ, σ), censor(d, lo, hi)), z -> refcdf(d, z)
+        at_lo, at_hi, y = σ * lo + μ, σ * hi + μ, σ * x + μ
+        min(abs(at_lo - at_hi), abs(y - at_lo), abs(y - at_hi)) > 1e-6 || return true
+        P(z) = z < lo ? 0.0 : z ≥ hi ? 1.0 : F(z)
+        approx(densityof(a, at_lo), F(lo)) && approx(densityof(a, at_hi), 1 - F(hi)) &&
+            approx(smf(a, y), σ > 0 ? P(x) : 1 - P(x)) &&
+            approx(smf(a, at_lo), σ > 0 ? F(lo) : 1.0) && approx(smf(a, at_hi), σ > 0 ? 1.0 : 1 - F(hi))
+    end
+    check("affine: CDF of a counting measure sums the density", positive(0.1, 20.0), location, signed_scale, Data.Integers(0, 30)) do λ, μ, σ, k
+        a = affine((; μ, σ), Poisson(λ))
+        y = σ * k + μ
+        F = sum(j -> densityof(Poisson(λ), j), σ > 0 ? (0:k) : (k:200))
+        approx(smf(a, y), F) && approx(densityof(a, y), densityof(Poisson(λ), k)) &&
+            approx(smf(a, y) - smf(a, prevfloat(y)), densityof(a, y))
+    end
+    check("affine: a dual number gives the plain value, and a finite derivative", with_atoms, location, signed_scale, reals, Data.Integers(0, 10)) do (d, lo, hi, _), μ, σ, x, k
+        plain(m, y) = (a = affine((; μ, σ), m); (smf(a, y), logdensityof(a, y)))
+        ε = ForwardDiff.Dual(0.0, 1.0)
+        c = censor(d, lo, hi)
+        all(((c, lo), (c, hi), (c, x), (Poisson(3.0), k), (Poisson(3.0), x))) do (m, z)
+            y = σ * z + μ
+            duals = ((affine((; μ, σ), m), y + ε), (affine((μ = μ + ε, σ = σ), m), y), (affine((μ = μ, σ = σ + ε), m), y))
+            all(duals) do (a, y′)
+                v = (smf(a, y′), logdensityof(a, y′))
+                all(approx.(ForwardDiff.value.(v), plain(m, y))) && all(u -> all(!isnan, ForwardDiff.partials(u)), v)
+            end
+        end
+    end
+    check("affine: draws are in the support", with_atoms, location, signed_scale, seed, Data.SampledFrom((Float32, Float64))) do (d, lo, hi, w), μ, σ, s, T
+        all((censor(d, lo, hi), mixture((w, 1 - w), (Dirac(lo), d)), Poisson(hi - lo))) do m
+            a = affine((; μ, σ), m)
+            x = rand(Xoshiro(s), T, a)
+            insupportof(a, x) && isfinite(logdensityof(a, x))
+        end
+    end
+    check("the image of a prior isn't the predictive", concentrations, seed) do α, s
+        μ = pushfwd(Categorical, Dirichlet(α))
+        rand(Xoshiro(s), μ) isa Categorical && rand(Xoshiro(s), Dirichlet(α) ▷ Categorical) isa Integer
     end
     check("affine: change of variables, vector", factor, coords, coords) do L, m, z
         k = size(L, 1)
@@ -304,6 +376,35 @@ covers!(:MarkovChain, :Autoregressive, :InfiniteIID, :InfiniteGaussianProcess)
         d = markov_chain(Bernoulli(p[1]), y -> Bernoulli(y == 1 ? p[2] : p[3]), n)
         approx(sum(c -> densityof(d, [(c >> i) & 1 for i in 0:(n - 1)]), 0:(2^n - 1)), 1.0)
     end
+    # Kernels that return different measures, masses and supports for different states
+    kinds = (x -> Bernoulli(0.3), x -> Dirac(x), x -> 2 * Bernoulli(0.6), x -> Dirac(1 - x))
+    switching = map((a, b) -> (kinds[a], kinds[b]), Data.Integers(1, 4), Data.Integers(1, 4))
+    check("a known mass is the sum of the density", switching, probability, Data.Integers(1, 5)) do (k0, k1), p, n
+        k(x) = x == 0 ? k0(x) : k1(x)
+        all((markov_chain(Bernoulli(p), k, n), autoregressive(xs -> k(last(xs)), [1], n))) do d
+            m = massof(d)
+            m isa MB.AbstractUnknownMass || approx(MB.asnonstatic(m), sum(c -> densityof(d, [(c >> i) & 1 for i in 0:(n - 1)]), 0:(2^n - 1)))
+        end
+    end
+    check("relative densities of steps with different reference measures", reals, vectors(reals, 1, 5), Data.Booleans()) do c, x, stay
+        sticky(y) = y ≥ c ? Normal(y, 1.0) : Dirac(y)
+        xs = accumulate((y, z) -> stay && y < c ? y : z, x)
+        stuck = any(t -> xs[t] < c, 1:(length(xs) - 1))
+        path = all(t -> xs[t] ≥ c || xs[t + 1] == xs[t], 1:(length(xs) - 1))
+        # A step with an atom has no density relative to Lebesgue measure
+        all((markov_chain(Normal(), sticky, length(xs)), autoregressive(h -> length(h) == 1 ? Normal() : sticky(last(h)), [0.0], length(xs)))) do d
+            ℓ = MB.logdensity_rel(d, Lebesgue()^length(xs), xs)
+            path ? (stuck ? ℓ == Inf : approx(ℓ, logdensityof(d, xs))) : ℓ == -Inf
+        end
+    end
+    windows = params(a = between(-2.0, 2.0), w = positive(0.1, 5.0))
+    check("transforms of trajectories follow the support", windows, Data.Integers(1, 5), vectors(between(-3.0, 3.0), 5)) do p, n, z
+        near(y) = affine((μ = p.a * y, σ = p.w), Uniform())
+        above(y) = affine((μ = y,), Exponential(p.w))
+        all((markov_chain(Normal(), near, n), markov_chain(Uniform(), above, n), autoregressive(h -> near(sum(h)), [0.5], n))) do d
+            bijection_laws(as(d), z[1:n]; d)
+        end
+    end
     kernel(p) = c -> Normal(isempty(c) ? 0.0 : p.a * last(c) + 0.1 * sum(c), p.s)
     check("Autoregressive is the chain rule given its prefix", ar1, vectors(reals, 0, 3), vectors(reals, 0, 6)) do p, pre, x
         h = vcat(pre, x)
@@ -343,6 +444,12 @@ covers!(:MarkovChain, :Autoregressive, :InfiniteIID, :InfiniteGaussianProcess)
         σ = reverse(1:n)
         approx(logdensityof(d, y), logdensityof(project_finite(gp, ts[σ]).measure, y[σ]); rtol = 1e-5, atol = 1e-5) &&
             isapprox(cov(d)[1:(n - 1), 1:(n - 1)], cov(project_finite(gp, ts[1:(n - 1)]).measure); atol = 1e-8)
+    end
+    check("GP realizations have the variance of their projections", positive(0.1, 3.0), positive(1e-3, 3.0), seed) do s, jitter, r
+        # The same random numbers give the same draw, up to its standard deviation
+        z(gp) = rand(Xoshiro(r), gp)[0.0] / sqrt(only(cov(project_finite(gp, [0.0]).measure)))
+        gp(s, jitter) = InfiniteGaussianProcess(zero, (x, y) -> s^2 * (x == y); jitter)
+        approx(z(gp(s, jitter)), z(gp(1.0, 0.0)))
     end
     check("GP realizations are functions", gps, vectors(between(-5.0, 5.0), 1, 6), seed) do p, t, s
         f = rand(Xoshiro(s), InfiniteGaussianProcess(zero, rbf(p.ℓ, p.s)))

@@ -603,8 +603,8 @@ is_compatible_suffstat(::CountingBase, ::StickBreakingDiscreteSuffStat) = true
 
 iid_suffstat(::StickBreakingDiscrete) = StickBreakingDiscreteSuffStat(CountVector())
 
-function iid_suffstat(::StickBreakingDiscrete, x::AbstractVector{<:Integer})
-    return StickBreakingDiscreteSuffStat(getcounts(x))
+function iid_suffstat(::StickBreakingDiscrete, x::AbstractVector{<:Real})
+    return StickBreakingDiscreteSuffStat(getcounts(_as_integers(x)))
 end
 
 function MeasureBase.logdensity_def(
@@ -689,13 +689,12 @@ struct StickBreakingPredictive{T<:Real} <: AbstractMeasure
     sb::StickBreaking{T}
 end
 
+# A variate of `pushfwd(StickBreakingDiscrete, prior)`
+@inline MeasureBase.convert_realtype(::Type{T}, d::StickBreakingDiscrete) where {T<:Real} = d
+
 MeasureBase.mbind(::Type{StickBreakingDiscrete}, sb::StickBreaking) =
     StickBreakingPredictive(sb)
 MeasureBase.mbind(::Type{Categorical}, sb::StickBreaking) =
-    StickBreakingPredictive(sb)
-MeasureBase.pushfwd(::Type{StickBreakingDiscrete}, sb::StickBreaking) =
-    StickBreakingPredictive(sb)
-MeasureBase.pushfwd(::Type{Categorical}, sb::StickBreaking) =
     StickBreakingPredictive(sb)
 
 MeasureBase.mspace_flatsize(::Type{<:StickBreakingPredictive}) = ()
@@ -885,13 +884,13 @@ function iid_suffstat(p::StickBreakingPredictive)
     return StickBreakingPredictiveSuffStat()
 end
 
-function iid_suffstat(p::StickBreakingPredictive, xs::AbstractVector{<:Integer})
+function iid_suffstat(p::StickBreakingPredictive, xs::AbstractVector{<:Real})
     _is_unconditioned_gem(p.sb) || throw(
         ArgumentError(
             "StickBreakingPredictiveSuffStat requires an unconditioned zero-discount StickBreaking(α) prior",
         ),
     )
-    return StickBreakingPredictiveSuffStat(xs)
+    return StickBreakingPredictiveSuffStat(_as_integers(xs))
 end
 
 function MeasureBase.logdensity_def(

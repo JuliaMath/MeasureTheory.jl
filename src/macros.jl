@@ -23,6 +23,9 @@ function _parameterized_macro(__module__, expr)
             _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
         end
 
+        # Measures can be variates too, for example of `pushfwd(Normal, prior)`
+        @inline MeasureBase.convert_realtype(::Type{T}, d::$μ) where {T<:Real} = d
+
         function MeasureBase.Adapt.adapt_structure(to, d::$μ)
             return _adapt_parameterized(to, d)
         end

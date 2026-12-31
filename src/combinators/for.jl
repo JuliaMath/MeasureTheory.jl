@@ -65,15 +65,19 @@ function MeasureBase.Adapt.adapt_structure(to, d::For)
 end
 
 @inline function _check_gen_for_length(mar, x)
-    if Base.IteratorSize(typeof(mar)) isa Union{Base.HasLength,Base.HasShape}
-        length(mar) == length(x) || throw(
-            ArgumentError(
-                "Variate doesn't match the structure of the marginals of a product measure",
-            ),
-        )
-    end
+    _count_iter(mar) == length(x) || throw(
+        ArgumentError(
+            "Variate doesn't match the structure of the marginals of a product measure",
+        ),
+    )
     return nothing
 end
+
+# Filtered generators don't know their length
+_count_iter(g::Base.Generator) = _count_iter(g.iter)
+_count_iter(itr) =
+    Base.IteratorSize(typeof(itr)) isa Union{Base.HasLength,Base.HasShape} ? length(itr) :
+    count(Returns(true), itr)
 
 @inline _for_apply_f_offset(f::F, inds::Tuple{A}, oinds::Tuple{Int}, k::Int) where {F,A} =
     f(@inbounds inds[1][oinds[1] + k])
@@ -246,18 +250,27 @@ end
     return MeasureBase.mspace_flatsize(MeasureBase.ProductMeasure(marginals(d)))
 end
 
+function _first_array_ndims(::Type{I}) where {I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+    I === Union{} && return nothing
+    A = fieldtype(I, 1)
+    return applicable(ndims, A) ? ndims(A) : nothing
+end
+_first_array_ndims(::Type) = nothing
+
 @inline function MeasureBase.mspace_ndims(
     ::Type{<:For{T,F,I}},
-) where {T,F,N,I<:Tuple{AbstractArray{<:Any,N},Vararg{AbstractArray}}}
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
     nd = MeasureBase.mspace_ndims(T)
-    nd isa Integer ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
+    N = _first_array_ndims(I)
+    (nd isa Integer && N isa Integer) ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
 end
 
 @inline function MeasureBase.stream_ndims(
     ::Type{<:For{T,F,I}},
-) where {T,F,N,I<:Tuple{AbstractArray{<:Any,N},Vararg{AbstractArray}}}
+) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
     nd = MeasureBase.stream_ndims(T)
-    nd isa Integer ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
+    N = _first_array_ndims(I)
+    (nd isa Integer && N isa Integer) ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
 end
 
 @inline function MeasureBase.logdensityof_impl(
