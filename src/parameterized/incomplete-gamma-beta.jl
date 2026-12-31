@@ -58,8 +58,14 @@ function _log_beta_term(α, β, x, y)
     n = α + β
     λ = _below_mean(α, β, x, y)
     excess = α * _log_excess(n * x / α, -λ / α) + β * _log_excess(n * y / β, λ / β)
+    return _log_beta_peak(α, β) - excess
+end
+
+# The same term at x = α / (α + β), for α and β both at least 10.
+@inline function _log_beta_peak(α, β)
+    n = α + β
     corrections = _stirling_series(n) - _stirling_series(α) - _stirling_series(β)
-    return -excess + (log(α) + log(β / n) - log2π) / 2 + corrections
+    return (log(α) + log(β / n) - log2π) / 2 + corrections
 end
 
 # `u - log(r)` for `u = r - 1`

@@ -2,8 +2,9 @@
 module NumericTails
 
 using Test
+using Random: Xoshiro
 using MeasureTheory
-using MeasureBase: smf, csmf, invsmf, invcsmf, logdensityof, densityof
+using MeasureBase: smf, csmf, invsmf, invcsmf, logdensityof, densityof, insupportof, logdensities
 using ForwardDiff
 using MeasureTheory.SpecialFunctions: loggamma
 
@@ -46,11 +47,35 @@ using MeasureTheory.SpecialFunctions: loggamma
         end
     end
 
+    @testset "F densities near one" begin
+        for (a, b) in ((1e10, 1e10), (1e12, 1e12), (1e10, 1e12)), x in (1.0, 1 + 0.3 / sqrt(a), 0.1, 10.0)
+            α, β = big(a) / 2, big(b) / 2
+            r = x * α / β
+            ℓ = α * log(r) - (α + β) * log1p(r) - log(big(x)) + loggamma(α + β) - loggamma(α) - loggamma(β)
+            @test logdensityof(SnedecorF(a, b), x) ≈ ℓ rtol = 1e-12 atol = 1e-12
+        end
+    end
+
     @testset "Scaled inverse chi-squared" begin
+        small = ScaledInvChiSq(0.3, 0.05000000000000001)
+        x = floatmax(Float64)
+        @test insupportof(small, x)
+        @test isfinite(logdensityof(small, x))
+        @test only(logdensities(small, [x])) ≈ logdensityof(small, x)
         d, s = ScaledInvChiSq(10.0, 1e308), InverseGamma(5.0, 5.0)
         @test logdensityof(d, 1e308) ≈ logdensityof(s, 1.0) - log(1e308)
         @test smf(d, 1e308) ≈ smf(s, 1.0)
         @test invsmf(d, 0.5) / 1e308 ≈ invsmf(s, 0.5)
+    end
+
+    @testset "Draws at the machine integer limit" begin
+        n = typemax(Int)
+        xs = rand(Xoshiro(42), Binomial(n, 0.5)^20)
+        @test all(x -> abs(x - n / 2) < 10sqrt(n), xs)
+        @test !allequal(xs)
+        for d in (Hypergeometric(n, 1, 2), Hypergeometric(1, n, 2), Hypergeometric(n, 1, n))
+            @test all(x -> insupportof(d, x), rand(Xoshiro(42), d^20))
+        end
     end
 
     @testset "Probabilities with large counts" begin

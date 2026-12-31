@@ -160,7 +160,7 @@ function _rand_binomial(rng::AbstractRNG, n::Real, p::Real)
     return _rand_valid_binomial(rng, Int(n), Float64(p))
 end
 
-_rand_valid_binomial(::ConstantRNG, n::Int, p::Float64) = round(Int, n * p)
+_rand_valid_binomial(::ConstantRNG, n::Int, p::Float64) = _to_int(round(n * p))
 function _rand_valid_binomial(rng::AbstractRNG, n::Int, p::Float64)
     p > 0.5 && return n - _rand_valid_binomial(rng, n, 1 - p)
     (iszero(n) || iszero(p)) && return 0
@@ -183,15 +183,19 @@ function _rand_large_binomial(rng, n, p)
         0 ≤ k ≤ n || continue
         distance ≥ 0.07 && v ≤ v_sure && return _to_int(k)
         density = (2.83 + 5.1 / b) * σ / (a / distance^2 + b)
-        log(v * density) ≤ _binomial_logratio(n, p, k, floor((n + 1) * p)) && return _to_int(k)
+        log(v * density) ≤ _binomial_logratio(n, p, k, floor((Float64(n) + 1) * p)) && return _to_int(k)
     end
 end
 
 # The log of the probability of `k`, relative to the one of `m`
 @inline function _binomial_logratio(n, p, k, m)
+    # For a huge n the terms below cancel even for a typical draw.
+    if n > 2.0^40
+        return _log_binomial_term(float(n), k, p, 1 - p) - _log_binomial_term(float(n), m, p, 1 - p)
+    end
     odds = p / (1 - p)
     zk, zm, yk, ym = k + 1, m + 1, n - k + 1, n - m + 1
-    return (m + 0.5) * log(zm / (odds * ym)) + (n + 1) * log(ym / yk) + (k + 0.5) * log(odds * yk / zk) +
+    return (m + 0.5) * log(zm / (odds * ym)) + (Float64(n) + 1) * log(ym / yk) + (k + 0.5) * log(odds * yk / zk) +
            (_stirling_error(zm) + _stirling_error(ym) - _stirling_error(zk) - _stirling_error(yk))
 end
 
@@ -247,12 +251,14 @@ end
 
 # Hypergeometric sampler without replacement (ns successes, nf failures, n draws)
 function _rand_hypergeometric(rng::AbstractRNG, ns::Int, nf::Int, n::Int)::Int
-    tot = ns + nf
+    # Two nonnegative Int counts always fit in UInt together. When sampling
+    # the complement it has fewer than n members, so it fits back in Int.
+    tot = unsigned(ns) + unsigned(nf)
     (n == 0 || ns == 0) && return 0
     nf == 0 && return n
     n == tot && return ns
     if n > (tot >> 1)
-        return ns - _rand_hypergeometric(rng, ns, nf, tot - n)
+        return ns - _rand_hypergeometric(rng, ns, nf, Int(tot - unsigned(n)))
     end
     if n <= 64
         rem_s = ns
@@ -264,7 +270,7 @@ function _rand_hypergeometric(rng::AbstractRNG, ns::Int, nf::Int, n::Int)::Int
                 rem_s -= 1
                 rem_s == 0 && break
             end
-            rem_tot -= 1
+            rem_tot -= one(rem_tot)
         end
         return hits
     end
