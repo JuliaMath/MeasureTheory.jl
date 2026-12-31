@@ -136,10 +136,11 @@ const _SMALL_STIRLING_ERRORS =
 
 # `loggamma(z)` minus Stirling's formula, for a positive integer
 @inline function _stirling_error(z::Float64)
-    z < 10 && return @inbounds _SMALL_STIRLING_ERRORS[unsafe_trunc(Int, z)]
-    r = inv(z)
-    return r * evalpoly(r^2, (1 / 12, -1 / 360, 1 / 1260, -1 / 1680))
+    return z < 10 ? (@inbounds _SMALL_STIRLING_ERRORS[unsafe_trunc(Int, z)]) : _stirling_series(z)
 end
+
+# The same for any `z ≥ 10`, with an error of less than 1e-12
+@inline _stirling_series(z) = (r = inv(z); r * evalpoly(r^2, (1 / 12, -1 / 360, 1 / 1260, -1 / 1680)))
 
 # The number of failures before a success has a geometric distribution
 function _rand_small_binomial(rng, n, p)

@@ -4,49 +4,69 @@
 
 @inline _widened(xs...) = promote(xs..., 0.0)
 
-# The sums below take about `sqrt(k)` terms for a large parameter `k`. This only ends them for a `NaN`.
+# The fractions below take fewer terms the farther out `x` is. This only ends them for a `NaN`.
 const _MAX_TERMS = 10^7
 
-"`log P(X ≤ x)` for `X ~ Gamma(k)`, from the power series. It takes few terms if `x` isn't much larger than `k`."
-function _log_gamma_lower(k_, x_)
-    k, x, _ = _widened(k_, x_)
-    total = term = one(x)
+# `b₀ + a₁ / (b₁ + a₂ / (b₂ + …))` by Lentz's method, where `terms(n) == (aₙ, bₙ)`
+@inline function _continued_fraction(terms::F, b₀) where {F}
+    h = c = b₀
+    d = zero(b₀)
     for n in 1:_MAX_TERMS
-        term *= x / (k + n)
-        total += term
-        _primal_val(term) < eps(typeof(_primal_val(term))) * _primal_val(total) && break
-    end
-    return _poisson_logprob(k, x, log(x)) + log(total)
-end
-
-"`log P(X > x)` for `X ~ Gamma(k)`, from the continued fraction. It takes few terms if `x` is much larger than `k`."
-function _log_gamma_upper(k_, x_)
-    k, x, _ = _widened(k_, x_)
-    isinf(x) && return -x
-    # Lentz's method
-    b = x + 1 - k
-    h = d = inv(b)
-    c = b
-    for n in 1:_MAX_TERMS
-        a = -n * (n - k)
-        b += 2
-        d = inv(a * d + b)
-        c = n == 1 ? b : b + a / c
+        a, b = terms(n)
+        d = inv(b + a * d)
+        c = b + a / c
         step = c * d
         h *= step
         abs(_primal_val(step) - 1) < 2eps(typeof(_primal_val(step))) && break
     end
-    return _poisson_logprob(k, x, log(x)) + log(k * h)
+    return h
+end
+
+"`log P(X ≤ x)` for `X ~ Gamma(k)`. It takes few terms if `x` is far below the mean."
+function _log_gamma_lower(k_, x_)
+    k, x, _ = _widened(k_, x_)
+    return _log_gamma_term(k, x) + log(k * _gamma_fraction(k, x))
+end
+
+"`log P(X > x)` for `X ~ Gamma(k)`. It takes few terms if `x` is far above the mean."
+function _log_gamma_upper(k_, x_)
+    k, x, _ = _widened(k_, x_)
+    isinf(x) && return -x
+    b₀ = x - k + 1
+    return _log_gamma_term(k, x) + log(k / _continued_fraction(n -> (n * (k - n), b₀ + 2n), b₀))
 end
 
 "`log P(X ≤ x)` for `X ~ Beta(α, β)` and `y = 1 - x`. It takes few terms if `x` isn't close to the mean."
 function _log_beta_lower(α_, β_, x_, y_)
     α, β, x, y, _ = _widened(α_, β_, x_, y_)
-    return α * _log_of_part(x, y) + β * _log_of_part(y, x) - logbeta(α, β) + log(_beta_fraction(α, β, x, y))
+    return _log_beta_term(α, β, x, y) + log(_beta_fraction(α, β, x, y))
 end
 
 "`log P(X > x)`, in the same way"
 _log_beta_upper(α, β, x, y) = _log_beta_lower(β, α, y, x)
+
+# `log(x^k * exp(-x) / Γ(k + 1))`. For a large `k`, Stirling's formula is taken out, because its terms are much larger than
+# the result, and would cancel.
+function _log_gamma_term(k, x)
+    k < 10 && return _poisson_logprob(k, x, log(x))
+    return -k * _log_excess(x / k, (x - k) / k) - (log(k) + log2π) / 2 - _stirling_series(k)
+end
+
+# `log(x^α * y^β / B(α, β))`, in the same way
+function _log_beta_term(α, β, x, y)
+    min(α, β) < 10 && return α * _log_of_part(x, y) + β * _log_of_part(y, x) - logbeta(α, β)
+    n = α + β
+    λ = _below_mean(α, β, x, y)
+    excess = α * _log_excess(n * x / α, -λ / α) + β * _log_excess(n * y / β, λ / β)
+    corrections = _stirling_series(n) - _stirling_series(α) - _stirling_series(β)
+    return -excess + (log(α) + log(β / n) - log2π) / 2 + corrections
+end
+
+# `u - log(r)` for `u = r - 1`
+@inline _log_excess(r, u) = u - (2 * u < -one(u) ? log(r) : log1p(u))
+
+# `α - (α + β) * x`, without cancellation for a huge `α` or `β`
+@inline _below_mean(α, β, x, y) = α > β ? (α + β) * y - β : α - (α + β) * x
 
 # `log(x)`, with the precision of the smaller one of `x` and `y = 1 - x`
 @inline _log_of_part(x, y) = x < y ? log(x) : log1p(-y)
@@ -54,20 +74,24 @@ _log_beta_upper(α, β, x, y) = _log_beta_lower(β, α, y, x)
 # The continued fraction of the incomplete beta function, in the form of Didonato and Morris (1992, algorithm 708). None of
 # its denominators cancels, even if `α` is huge and `x` is close to 1.
 function _beta_fraction(α, β, x, y)
-    λ = α > β ? (α + β) * y - β : α - (α + β) * x
-    # Lentz's method
-    c = h = (1 + λ) / (1 + inv(α))
-    d = zero(h)
-    for n in 1:_MAX_TERMS
+    λ = _below_mean(α, β, x, y)
+    h = _continued_fraction((1 + λ) / (1 + inv(α))) do n
         s = α + 2n - 1
         w = n * (β - n) * x
         a = (1 + (n - 1) / α) * ((1 + (n - 1) / α + β / α) * x) * (α / s)^2 * w
-        b = n + w / s + (1 + n / α) / (1 + (2n + 1) / α) * (1 + λ + n * (1 + y))
-        d = inv(b + a * d)
-        c = b + a / c
-        step = c * d
-        h *= step
-        abs(_primal_val(step) - 1) < 2eps(typeof(_primal_val(step))) && break
+        return (a, n + w / s + (1 + n / α) / (1 + (2n + 1) / α) * (1 + λ + n * (1 + y)))
+    end
+    return inv(h)
+end
+
+# The limit of the fraction above for `x / β` instead of `x`, if `β` goes to infinity
+function _gamma_fraction(k, x)
+    λ = k - x
+    h = _continued_fraction((1 + λ) / (1 + inv(k))) do n
+        s = k + 2n - 1
+        w = n * x
+        a = (1 + (n - 1) / k) * (x / k) * (k / s)^2 * w
+        return (a, n + w / s + (1 + n / k) / (1 + (2n + 1) / k) * (1 + λ + 2n))
     end
     return inv(h)
 end

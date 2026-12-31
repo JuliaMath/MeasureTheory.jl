@@ -197,6 +197,35 @@ using Random: Xoshiro
     end
 end
 
+@testset "Far tails with huge parameters" begin
+    # From continued fractions with 512 bits. `x` has a rounding error, which costs about `atol` here.
+    for (k, x, l) in (
+        (1e6, 1.037e6, -672.6013652173214), (1e9, 1.0010119288512539e9, -516.0405064942379),
+        (1e12, 1.00005e12, -1254.7896960551589), (1e15, 1.0000012649110641e15, -804.6077674689136),
+    )
+        @test logcsmf(Gamma(k), x) ≈ l atol = 1e-14 * sqrt(k)
+        l > -700 && @test csmf(Gamma(k), x) ≈ exp(l) rtol = 1e-12 + 1e-14 * sqrt(k)
+    end
+    for (k, x, l) in (
+        (1e6, 963000.0, -706.3977427221753), (1e9, 9.989880711487461e8, -516.7313150457057),
+        (1e12, 9.9995e11, -1254.873029348681), (1e15, 9.999987350889359e14, -804.6091167058049),
+    )
+        @test logsmf(Gamma(k), x) ≈ l atol = 1e-14 * sqrt(k)
+    end
+    for (α, β, x, l) in (
+        (1e6, 1e6, 0.48868629432944133, -516.5165086280824), (1e9, 3e9, 0.24976037138112145, -617.236248530125),
+        (1e12, 2e12, 0.3333224467122543, -804.6171516191843),
+    )
+        @test logsmf(Beta(α, β), x) ≈ l atol = 1e-13 * sqrt(α)
+        @test logcsmf(Beta(β, α), 1 - x) ≈ l atol = 1e-13 * sqrt(α)
+    end
+    # The t distribution with many degrees of freedom is close to a normal one
+    for ν in (1e12, 6.740756647674904e15, 1e18), x in (20.0, 30.228538513183594, 37.0, 100.0)
+        @test logcsmf(StudentT(ν), x) ≈ logcsmf(Normal(), x) atol = 1e-9 + x^4 / ν
+    end
+    @test csmf(StudentT(6.740756647674904e15), 30.228538513183594) ≈ 4.995397454164784e-201 rtol = 1e-9
+end
+
 @testset "Derivatives and numbers of Float32 far out" begin
     # The probability here is a normal number, but its derivative would underflow
     for d in (StudentT(2.03), StudentT(2.03, -10.0, 0.05)), l in (-500.0, -600.0, -700.0, -709.09)
