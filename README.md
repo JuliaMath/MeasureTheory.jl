@@ -76,7 +76,7 @@ The [rain gauge page](https://juliamath.github.io/MeasureTheory.jl/stable/rain-g
 
 ## Closed forms when they exist
 
-Conditioning a conjugate prior on data gives the exact posterior, and `▷` gives the predictive distribution:
+With a [conjugate prior](https://juliamath.github.io/MeasureTheory.jl/stable/conjugate/), `|` gives the exact posterior, and `▷` gives the predictive distribution:
 
 ```julia-repl
 julia> prior = NormalInvChiSq(μ = 0.0, σ² = 1.0, κ = 1.0, ν = 2.0);
