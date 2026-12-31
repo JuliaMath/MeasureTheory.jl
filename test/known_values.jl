@@ -167,6 +167,20 @@ using Random: Xoshiro
         end
     end
 
+    @testset "Printing" begin
+        sb = StickBreaking(2.0)
+        atoms = rand(Xoshiro(1), DirichletProcess(2.0, Normal()))
+        for (d, str) in (
+            (sb ▷ StickBreakingDiscrete, "StickBreakingPredictive(sb = StickBreaking(2.0),)"),
+            (sb ▷ (iid ∘ StickBreakingDiscrete), "StickBreakingIIDPredictive(StickBreaking(2.0))"),
+            (MixtureProcess(Exponential, Normal(), DirichletProcess(1.0)),
+                "MixtureProcess(Exponential, Normal(), DirichletProcess(α = 1.0,))"),
+            (atoms, "AtomicMeasure($(atoms.sticks), $(atoms.atoms))"),
+        )
+            @test sprint(show, d; context = :displaysize => (24, 200)) == str
+        end
+    end
+
     @testset "A stick sequence is redrawn in place" begin
         seq = rand(Xoshiro(1), StickBreaking(2.0))
         for sb in (StickBreaking(50.0), StickBreaking(2.0, 0.3), StickBreaking(3.0) | getcounts([1, 3, 1]))
