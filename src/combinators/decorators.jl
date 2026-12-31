@@ -140,6 +140,13 @@ struct MissingAtRandom{M<:AbstractMeasure,T<:Real} <: AbstractMeasure
     end
 end
 
+# A value survives nested dropout only if it survives both stages
+function MissingAtRandom(m::MissingAtRandom, p::Real)
+    (zero(p) <= p <= one(p)) ||
+        throw(DomainError(p, "missing_at_random probability p must be in [0, 1]"))
+    return MissingAtRandom(m.base, p + (one(p) - p) * m.p)
+end
+
 Base.:(==)(a::MissingAtRandom, b::MissingAtRandom) = a.base == b.base && a.p == b.p
 Base.isequal(a::MissingAtRandom, b::MissingAtRandom) = isequal(a.base, b.base) && isequal(a.p, b.p)
 Base.hash(m::MissingAtRandom, h::UInt) = hash(m.p, hash(m.base, hash(:MissingAtRandom, h)))

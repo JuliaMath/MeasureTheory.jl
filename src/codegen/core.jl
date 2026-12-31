@@ -12,6 +12,7 @@ import SpecialFunctions
 using LinearAlgebra: dot, qr
 using LogExpFunctions: logistic, log1pexp, logaddexp, xlogy, xlog1py
 using SpecialFunctions: logbeta, loggamma
+using Base.ScopedValues: ScopedValue, with
 
 abstract type SymTerm end
 
@@ -87,7 +88,6 @@ end
 @inline var_id(v::Variable)::UInt64 = getfield(v, :id)
 @inline var_name(v::Variable)::Symbol = getfield(v, :name)
 
-Base.:(==)(a::Variable, b::Variable) = var_id(a) == var_id(b)
 Base.isequal(a::Variable, b::Variable) = var_id(a) == var_id(b)
 Base.hash(v::Variable, h::UInt) = hash(var_id(v), xor(h, 0x53796d566172 % UInt))
 
@@ -196,7 +196,6 @@ OpaqueMap(f) = OpaqueMap(f, f isa Function ? nameof(f) : :opaque)
 
 sortof(::OpaqueMap) = SORT_MAP
 
-Base.:(==)(a::OpaqueMap, b::OpaqueMap) = a.f === b.f && a.name === b.name
 Base.isequal(a::OpaqueMap, b::OpaqueMap) = a.f === b.f && a.name === b.name
 Base.hash(m::OpaqueMap, h::UInt) = hash(objectid(m.f), hash(m.name, xor(h, 0x4f706171 % UInt)))
 Base.show(io::IO, m::OpaqueMap) = print(io, "OpaqueMap(", m.name, ")")
@@ -337,7 +336,7 @@ Base.show(io::IO, t::IfTerm) = print(io, "IfTerm(", t.cond, ", ", t.then_branch,
 # Structural `==`, `isequal`, and `hash` helper macro
 
 _eq(a, b) = typeof(a) === typeof(b) && isequal(a, b)
-_eq(a::SymTerm, b::SymTerm) = a == b
+_eq(a::SymTerm, b::SymTerm) = isequal(a, b)
 function _eq(a::AbstractVector, b::AbstractVector)
     length(a) == length(b) || return false
     @inbounds for i in eachindex(a, b)
@@ -370,9 +369,48 @@ end
     return foldl((acc, f) -> :(_h(getfield(x, $(QuoteNode(f))), $acc)), fnames; init = :(xor(h, $tag)))
 end
 
-Base.:(==)(a::T, b::T) where {T<:SymTerm} = _struct_symterm_eq(a, b)
-Base.:(==)(::SymTerm, ::SymTerm) = false
-Base.isequal(a::SymTerm, b::SymTerm) = a == b
+Base.isequal(a::T, b::T) where {T<:SymTerm} = _struct_symterm_eq(a, b)
+Base.isequal(::SymTerm, ::SymTerm) = false
+Base.isequal(::SymTerm, ::Number) = false
+Base.isequal(::Number, ::SymTerm) = false
+
+const _TRACING = ScopedValue(false)
+
+"""
+    SymbolicComparisonError(a, b)
+
+Thrown when a function called through [`trace_call`](@ref) uses `==` on symbolic values
+whose equality depends on the values they will take.
+"""
+struct SymbolicComparisonError <: Exception
+    a::Any
+    b::Any
+end
+Base.showerror(io::IO, e::SymbolicComparisonError) =
+    print(io, "SymbolicComparisonError: `", e.a, " == ", e.b, "` depends on a symbolic value")
+
+"""
+    trace_call(f, args...)
+
+Call the user's function `f` on symbolic arguments. Elsewhere `==` compares terms as
+expressions, so a branch such as `i == 1 ? a : b` would always take `b`. While `f` runs,
+`==` throws a [`SymbolicComparisonError`](@ref) unless both sides are the same expression.
+"""
+trace_call(f, args...) = with(() -> f(args...), _TRACING => true)
+
+"""
+    untraced(f)
+
+Run library code `f()` with the usual structural `==`, even inside a [`trace_call`](@ref).
+"""
+untraced(f) = is_tracing() ? with(f, _TRACING => false) : f()
+is_tracing() = _TRACING[]
+
+_structural_eq(same::Bool, a, b) =
+    same || !is_tracing() ? same : throw(SymbolicComparisonError(a, b))
+Base.:(==)(a::SymTerm, b::SymTerm) = _structural_eq(isequal(a, b), a, b)
+Base.:(==)(a::SymTerm, b::Number) = _structural_eq(false, a, b)
+Base.:(==)(a::Number, b::SymTerm) = _structural_eq(false, a, b)
 Base.hash(x::SymTerm, h::UInt) = _struct_symterm_hash(x, h)
 
 ###############################################################################

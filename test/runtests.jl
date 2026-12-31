@@ -2467,6 +2467,18 @@ end
     mar0 = missing_at_random(Normal(), 0.0)
     @test !insupportof(mar0, missing) && logdensityof(mar0, missing) == -Inf
     @test logdensityof(mar0, 0.5) ≈ logdensityof(Normal(), 0.5)
+    # Nested dropout: missing if either stage drops the value
+    mar_nested = missing_at_random(missing_at_random(Normal(), 0.1), 0.2)
+    @test logdensityof(mar_nested, missing) ≈ log(0.28)
+    @test exp(logdensityof(mar_nested, missing)) + exp(logdensityof(mar_nested, 0.3) - logdensityof(Normal(), 0.3)) ≈ 1
+    @test insupportof(missing_at_random(missing_at_random(Normal(), 0.1), 0.0), missing)
+
+    # One transform covers a mixture if all its components share a domain
+    @test as(mixture([0.4, 0.6], [Normal(-1.0, 0.5), Normal(2.0, 0.8)])) == TV.asℝ
+    @test as(contaminate(Exponential(1.0), Gamma(2.0, 1.0), 0.1)) == TV.asℝ₊
+    @test_throws ArgumentError as(mixture((0.5, 0.5), (Normal(), Exponential(1.0))))
+    @test_throws ArgumentError as(zero_inflate(Normal(), 0.2))
+
     mar1 = missing_at_random(Normal(), 1.0)
     @test insupportof(mar1, missing) && !insupportof(mar1, 0.5)
     @test logdensityof(mar1, missing) == 0.0 && logdensityof(mar1, 0.5) == -Inf

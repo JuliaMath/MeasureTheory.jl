@@ -890,6 +890,13 @@ MeasureTheory.as(::Lebesgue) = asℝ
 MeasureTheory.as(d::Lebesgue{<:MeasureBase.IntervalSets.AbstractInterval}) =
     _intersect_scalar_bounds(asℝ, minimum(d.domain), maximum(d.domain))
 MeasureTheory.as(μ::AbstractWeightedMeasure) = as(μ.base)
+
+function MeasureTheory.as(μ::MeasureBase.SuperpositionMeasure)
+    ts = map(as, μ.components)
+    all(==(first(ts)), ts) ||
+        throw(ArgumentError("The components of a mixture must share a domain, got transforms $ts"))
+    return first(ts)
+end
 MeasureTheory.as(m::MeasureBase.AsMeasure) = as(m.obj)
 MeasureTheory.as(s::Sorted) = Ordered(as(s.μ), s.n)
 MeasureTheory.as(d::OrderStatistic) = as(d.μ)
