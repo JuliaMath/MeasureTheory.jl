@@ -57,7 +57,7 @@ julia> logdensityof(reading^7, [0.0, 4.2, missing, 10.0, 0.0, 1.3, 0.0])
 julia> simulated = rand(reading^7);
 ```
 
-To fit the model, make it a function of its parameters. Together with the data, that gives a likelihood, and automatic differentiation goes straight through it:
+To fit the model, make it a function of its parameters. Together with the data, that gives a likelihood. Install ForwardDiff to differentiate its log-density.
 
 ```julia-repl
 julia> model((p, σ)) = (zero_inflate(Gamma(k = 2, σ = σ), p) |> censor(0, 10))^7;
@@ -102,13 +102,13 @@ Real models are full of things that a single normalized density can't describe: 
 
 ## Installation
 
-In the Julia REPL, press `]` and run
+MeasureTheory 0.20 requires Julia 1.10 or later. In the Julia REPL, press `]` and run
 
 ```
 pkg> add MeasureTheory
 ```
 
-Then see the [documentation](https://juliamath.github.io/MeasureTheory.jl/stable/).
+The gradient example also needs `add ForwardDiff`. See [the manual](https://juliamath.github.io/MeasureTheory.jl/stable/) for the other optional packages and [the upgrade guide](https://juliamath.github.io/MeasureTheory.jl/stable/#Upgrading-from-0.19) for changes since 0.19.
 
 ## Getting help
 

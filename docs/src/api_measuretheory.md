@@ -130,15 +130,61 @@ Pages = ["macros.jl"]
 @delegate
 cdfrule
 fromsource
+tosource
 foldedtails
+fromfolded
 tails
 fromtails
+Level
+quantile_guess
+skew_step
+pmf_ratio
 tologit
 solve_logit
 support_ends
 valid_params
+is_variate
+describe_variate
+locationof
 scaleof
+with_scale
+with_prob
 standard_moments
 standard_folded_mean
 sampler
+```
+
+## Implementation notes
+
+These internal helpers explain how the families share computations. Their signatures may change between releases.
+
+### Array parameters and draws
+
+```@autodocs
+Modules = [MeasureTheory]
+Pages = [
+    "parameterized/summarized.jl",
+    "parameterized/scatter.jl",
+    "parameterized/weights.jl",
+    "samplers.jl",
+]
+```
+
+### Numerical routines
+
+```@autodocs
+Modules = [MeasureTheory]
+Pages = [
+    "parameterized/incomplete-gamma-beta.jl",
+    "parameterized/pairwise/convolutions.jl",
+    "utils.jl",
+]
+```
+
+```@docs
+_numtype
+_fits_space
+_loggamma_curvature
+_first_integer
+_exact_quantile
 ```

@@ -105,10 +105,10 @@ julia> round.((sum(w .* ps), sum(w .* σs')); digits = 4)
 (0.625, 3.2687)
 ```
 
-These are the posterior means of `p` and `σ`. The first can be checked by hand: only the number of dry days says anything about `p`, so its posterior is `Beta(2 + 18, 2 + 10)`, with mean 20/32 = 0.625.
+These approximate the posterior means of `p` and `σ`. A finer grid over a wider range lets you check the numerical error. You can also check the first mean by hand. Only the number of dry days says anything about `p`, so its posterior is `Beta(2 + 18, 2 + 10)`, with mean 20/32 = 0.625.
 
 !!! note "If you've used version 0.19"
-    There, a posterior was written `prior ⊙ ℓ`. Now `⊙` means something else, so use `mintegrate(ℓ, prior)`.
+    Use `mintegrate(ℓ, prior)` for the posterior. The operator `⊙` now denotes a pullback. See [Upgrading from 0.19](@ref).
 
 ## A gauge that fails
 

@@ -141,8 +141,21 @@ StudentT(ν = 6.0, μ = 11.12, σ = 1.45794)
 | `iid(Categorical(k))` | `Dirichlet` | `Categorical` |
 | `iid(Normal())` | `NormalInvChiSq` | `StudentT` |
 | `iid(Beta(α = 1.0))`, `iid(Beta(β = 1.0))` | `Gamma` | |
-| `iid(StickBreakingDiscrete)` | `StickBreaking` | `StickBreakingPredictive` |
+| `iid(StickBreakingDiscrete(fractions))` | `StickBreaking` | `StickBreakingPredictive` |
+| `iid(StickBreaking(α) ▷ StickBreakingDiscrete)` | `BetaPrime` | |
 
-The last pair is for an unlimited number of categories. It's explained in [Bayesian Nonparametrics](@ref).
+In the last two rows, an observation is the index of a category. There can be infinitely many categories. The difference is what the observations share.
+
+- If all observations use the same unknown fractions, update their distribution with `StickBreaking(α) | getcounts(xs)`. See [How common is each species?](@ref) for an example.
+- If each observation uses fresh fractions from the same zero-discount `StickBreaking(α)`, the shared parameter is `α`. Its conjugate prior is `BetaPrime`. Each index `k` contributes `k - 1` passes and one stop.
+
+```jldoctest conjugate
+julia> s = suffstat(iid(StickBreaking(1.0) ▷ StickBreakingDiscrete), [1, 1, 2, 1, 3]);
+
+julia> (BetaPrime(2.0, 4.0) | s) == BetaPrime(2.0 + 3, 4.0 + 5)
+true
+```
+
+The value `1.0` selects the family for the summary. The counts in `s` depend only on the observed indices.
 
 For any other model, write down the likelihood with [`likelihoodof`](@ref), as in [the rain gauge example](@ref "Example: A Rain Gauge").

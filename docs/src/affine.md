@@ -24,9 +24,23 @@ julia> densityof(Gamma(k = 2.0), (4.0 - 1.0) / 2.0) / 2.0 ≈ densityof(d, 4.0)
 true
 ```
 
-The second line shows what happens inside. The value is moved back to the original measure, and the density is divided by 2, because the same probability is now spread over twice the length.
+To evaluate this density, first move the value back to the original measure. Then divide the density by 2, because the same probability is now spread over twice the length.
 
-Cumulative probabilities, quantiles, draws and moments follow along:
+A point with positive probability keeps its mass. For example, add a 30% chance of getting zero and apply the same map. The point moves from 0 to 1. Elsewhere the continuous density still picks up the factor of one half.
+
+```jldoctest affine
+julia> original = zero_inflate(Gamma(k = 2.0), 0.3);
+
+julia> shifted = affine((μ = 1.0, σ = 2.0), original);
+
+julia> densityof(shifted, 1.0) ≈ 0.3
+true
+
+julia> densityof(shifted, 4.0) ≈ densityof(original, 1.5) / 2
+true
+```
+
+For the original continuous example `d`, you can also compute cumulative probabilities and quantiles.
 
 ```jldoctest affine
 julia> smf(d, 4.0), invsmf(d, 0.5)
@@ -126,7 +140,7 @@ julia> cov(walk)
  1.0  2.0  3.0  4.0  5.0
 ```
 
-The type of the matrix is used everywhere. The time for a density grows with the length of the walk here, and not with its square, as it would for an ordinary matrix.
+The bidiagonal matrix stores just two diagonals. Multiplying by it takes time proportional to the length of the walk.
 
 ## More outputs than inputs
 

@@ -31,7 +31,7 @@ julia> f([1.0, -1.0])
 (p = 0.7478680396182573, σ = 0.8637688951172493)
 ```
 
-Zero is the median of a standard normal, so the first result has the medians of both parameters. In general, a value at some quantile of `μ` goes to the same quantile of `ν`.
+Zero is the median of a standard normal. In this example each coordinate uses an increasing transport, so the first result has the medians of both parameters. A transport preserves the distribution of draws. It can also reverse their order, as happens when a positive draw is mapped to its reciprocal.
 
 The function has an inverse, and knows its log-Jacobian:
 
@@ -71,7 +71,7 @@ julia> ForwardDiff.gradient(logposterior, [0.0, 0.0])
 
 Now every `z` is valid, and all directions have the same scale. Nested sampling needs the same thing with `StdUniform()^2` in place of `StdNormal()^2`. `StdLogistic` and `StdExponential` are there too.
 
-Targets can be scalar measures, products, powers, and [`For`](@ref), and also [`MvNormal`](@ref), [`CompoundNormal`](@ref), [`Dirichlet`](@ref), [`LKJCholesky`](@ref), [`NormalInvChiSq`](@ref) and [`Sorted`](@ref). They need to be continuous. To transform many points at once, use `transports(f, Z)` with a matrix `Z` that has one point in each column.
+Targets can be scalar measures, products, powers, and [`For`](@ref), and also [`MvNormal`](@ref), [`MvStudentT`](@ref), [`CompoundNormal`](@ref), [`Dirichlet`](@ref), [`LKJCholesky`](@ref), [`NormalInvChiSq`](@ref) and [`Sorted`](@ref). They need to be continuous. To transform many points at once, use `transports(f, Z)` with a matrix `Z` that has one point in each column.
 
 ## From real numbers to possible values
 
@@ -111,13 +111,15 @@ Which transform you get depends on the measure:
 | `Gamma`, `Exponential`, `HalfNormal`, … | `asℝ₊` | 1 |
 | `Beta`, `Uniform()` | `as𝕀` | 1 |
 | `Uniform(a, b)`, `truncated(μ, a, b)` | `as(Real, a, b)` | 1 |
-| `MvNormal` with length `n` | array of `asℝ` | ``n`` |
+| Full-rank `MvNormal` or `MvStudentT` on all of ℝⁿ | array of `asℝ` | ``n`` |
 | `Dirichlet` with length `k` | `UnitSimplex(k)` | ``k - 1`` |
 | `Sorted(μ, n)` | [`Ordered`](@ref)`(as(μ), n)` | ``n`` |
 | `LKJCholesky(k, η)` | [`CorrCholesky`](@ref)`(k)` | ``k (k - 1) / 2`` |
 | `Wishart`, `InverseWishart` with size `p` | [`PSDMatrix`](@ref)`(p)` | ``p (p + 1) / 2`` |
 | `Dirac(x)` | [`asConst`](@ref)`(x)` | 0 |
 | `μ^n`, `For`, `productmeasure`, `markov_chain` | one transform for each value | the sum |
+
+A tall factor in `MvNormal` or `MvStudentT` restricts the draws to a lower-dimensional affine subspace. For this case, apply the affine map to the coordinates of the standard variate as in [More outputs than inputs](@ref). For affine measures, `as(d)` requires an invertible map.
 
 ## Transforms for parameters
 
