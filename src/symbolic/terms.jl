@@ -274,7 +274,7 @@ end
 a value. Other functions stay as they are: calling them on variables could fail, or decide a
 branch the wrong way.
 """
-lift_function(f::SymTerm, names...) = f
+lift_function(f::SymTerm, names::Symbol...) = f
 function lift_function(f, names::Symbol...)
     vars = Variable[variable(name) for name in names]
     hidden_variable(f) === nothing && !_shows_variable(f, vars) && return OpaqueMap(f)
@@ -341,7 +341,8 @@ function _lift_step(transition, x)
 end
 
 MeasureBase.pushfwd(f::SymTerm, μ::Union{AbstractMeasure,SymTerm}; varsize = nothing) = SymPushforward(f, μ)
-MeasureBase.mbind(k::SymTerm, α::Union{AbstractMeasure,SymTerm}) = SymBind(α, k)
+MeasureBase.mbind(k::SymTerm, α::AbstractMeasure) = SymBind(α, k)
+MeasureBase.mbind(k::SymTerm, α::SymTerm) = SymBind(α, k)
 MeasureBase.MeasureOperators.:⋄(f::SymTerm, μ::AbstractMeasure) = SymPushforward(f, μ)
 MeasureBase.MeasureOperators.:⋄(f::SymTerm, μ::SymTerm) = SymPushforward(f, μ)
 MeasureBase.MeasureOperators.:▷(μ::SymTerm, k::SymTerm) = SymBind(μ, k)
