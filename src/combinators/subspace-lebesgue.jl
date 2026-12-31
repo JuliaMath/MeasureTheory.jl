@@ -7,7 +7,8 @@ Length on a line, or area on a plane, inside of a space with more dimensions, an
 two. The points are `σ * z + μ` for a matrix `σ` with more rows than columns.
 
 This is the root measure of [`MvNormal`](@ref), [`MvStudentT`](@ref) and [`AffinePushfwd`](@ref) with such a `σ`. Two
-of these are equal if they have the same points, even if `μ` and `σ` are different.
+of these with a different `μ` or `σ` aren't equal, but if they have the same points, they're the same measure for
+[`logdensity_rel`](@ref).
 """
 struct SubspaceLebesgue{N,T} <: AbstractMeasure
     par::NamedTuple{N,T}
@@ -28,11 +29,6 @@ end
 
 function MeasureBase.Adapt.adapt_structure(to, d::SubspaceLebesgue)
     SubspaceLebesgue(MeasureBase.Adapt.adapt(to, paramsof(d)))
-end
-
-Base.:(==)(a::SubspaceLebesgue, b::SubspaceLebesgue) = getfield(a, :par) == getfield(b, :par)
-function Base.isequal(a::SubspaceLebesgue, b::SubspaceLebesgue)
-    isequal(getfield(a, :par), getfield(b, :par))
 end
 
 MeasureBase.paramsof(d::SubspaceLebesgue) = getfield(d, :par)
@@ -61,33 +57,18 @@ _affine_shift_norm(::AffineTransform) = 0.0
 _affine_shift_norm(f::_WithShift) = norm(f.μ)
 
 function _in_affine_image(f::AffineTransform, z, x::AbstractArray)
-    all(isfinite, x) || return false
     y = f(z)
-    T = float(promote_type(eltype(x), eltype(y), _affine_par_eltype(f)))
-    R = float(MeasureBase._logd_realtype(T))
-    scale = max(one(R), R(norm(x)), R(_affine_shift_norm(f)))
-    rtol = sqrt(eps(R))
-    return isapprox(y, x; rtol = rtol, atol = rtol * scale)
+    return _is_rounding_error(norm(y .- x), norm(x), norm(y), _affine_shift_norm(f))
 end
-
-@inline _batched_in_affine_image(f::AffineTransform, z::AbstractVector, x::AbstractVector) =
-    _in_affine_image(f, z, x)
-function _batched_in_affine_image(f::AffineTransform, Z::AbstractArray, Y::AbstractArray)
-    Z2 = _mv_as_columns(Z)
-    Y2 = _mv_as_columns(Y)
-    Y_hat = f(Z2)
-    T = float(promote_type(eltype(Y2), eltype(Y_hat), _affine_par_eltype(f)))
-    R = float(MeasureBase._logd_realtype(T))
-    rtol = sqrt(eps(R))
-    shift_norm = R(_affine_shift_norm(f))
-    y_norms = sqrt.(sum(abs2, Y2; dims = 1))
-    yhat_norms = sqrt.(sum(abs2, Y_hat; dims = 1))
-    err_norms = sqrt.(sum(abs2, Y_hat .- Y2; dims = 1))
-    atol = rtol .* max.(one(R), y_norms, shift_norm)
-    tol = max.(atol, rtol .* max.(yhat_norms, y_norms))
-    ins2 = all(isfinite, Y2; dims = 1) .& (err_norms .<= tol)
-    return reshape(ins2, Base.tail(size(Y)))
+# The same for each column. This keeps the first dimension, except for a single vector.
+_columns_in_affine_image(f::AffineTransform, z::AbstractVector, x::AbstractVector) = _in_affine_image(f, z, x)
+function _columns_in_affine_image(f::AffineTransform, Z::AbstractArray, X::AbstractArray)
+    Y = f(Z)
+    norms(A) = sqrt.(sum(abs2, A; dims = 1))
+    return _is_rounding_error.(norms(Y .- X), norms(X), norms(Y), _affine_shift_norm(f))
 end
+# The distance `Δ` isn't finite if `x` isn't
+@inline _is_rounding_error(Δ, x, y, shift) = isfinite(Δ) && Δ ≤ sqrt(eps(typeof(Δ))) * max(oneunit(Δ), x, y, shift)
 
 # The size of the image, or `nothing` if it's up to the parent
 @inline function _affine_outsize(f::AffineTransform)
@@ -98,7 +79,7 @@ end
 
 @inline _has_size(x, sz::Dims) = x isa AbstractArray && size(x) == sz
 @inline _has_size(x, ::Tuple{}) = x isa Number
-@inline _has_size(x, sz) = x isa Union{Number,AbstractArray}
+@inline _has_size(x, sz) = x isa Union{Number,AbstractArray,Tuple,Missing}
 
 function MeasureBase.insupportof(d::SubspaceLebesgue, x)
     f = AffineTransform(paramsof(d))
@@ -124,7 +105,7 @@ function MeasureBase.batched_logdensityof_impl(d::SubspaceLebesgue, X::AbstractA
     ndims(X) >= 1 && size(X, 1) == m || MeasureBase._throw_size_mismatch()
     f = AffineTransform(paramsof(d))
     Z = _affine_pullback(f, X)
-    ins = _batched_in_affine_image(f, Z, X)
+    ins = _drop_first_dim(_columns_in_affine_image(f, Z, X))
     T = MeasureBase._logd_numtype(X)
     return ifelse.(ins, zero(T), T(-Inf))
 end
@@ -157,32 +138,10 @@ function MeasureBase.logdensity_rel_def(a::SubspaceLebesgue, b::SubspaceLebesgue
     )
 end
 
-function MeasureBase.logdensity_rel_def(
-    a::SubspaceLebesgue,
-    b::MeasureBase.PowerMeasure{L},
-    x,
-) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
-    if size(testvalue(a)) == size(b) && getdof(a) == length(b)
-        return static(0.0)
-    end
-    throw(
-        ArgumentError(
-            "SubspaceLebesgue subspace of dimension $(getdof(a)) is mutually singular with $(length(b))-dimensional Lebesgue measure",
-        ),
-    )
+# With a square matrix, the subspace is the whole space
+function MeasureBase.logdensity_rel_def(a::SubspaceLebesgue, b::MeasureBase.PowerMeasure{LebesgueBase}, x)
+    size(testvalue(a)) == size(b) && getdof(a) == length(b) && return static(0.0)
+    throw(ArgumentError("a `SubspaceLebesgue` with $(getdof(a)) dimensions and Lebesgue measure with $(length(b)) dimensions are mutually singular"))
 end
-
-function MeasureBase.logdensity_rel_def(
-    a::MeasureBase.PowerMeasure{L},
-    b::SubspaceLebesgue,
-    x,
-) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
-    if size(a) == size(testvalue(b)) && length(a) == getdof(b)
-        return static(0.0)
-    end
-    throw(
-        ArgumentError(
-            "$(length(a))-dimensional Lebesgue measure is mutually singular with SubspaceLebesgue subspace of dimension $(getdof(b))",
-        ),
-    )
-end
+MeasureBase.logdensity_rel_def(a::MeasureBase.PowerMeasure{LebesgueBase}, b::SubspaceLebesgue, x) =
+    -MeasureBase.logdensity_rel_def(b, a, x)

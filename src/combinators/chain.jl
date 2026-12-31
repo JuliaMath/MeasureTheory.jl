@@ -48,15 +48,8 @@ markov_chain(initial::AbstractMeasure, transition, n::Integer) =
     MarkovChain(initial, transition, n)
 markov_chain(transition, initial::AbstractMeasure, n::Integer) =
     MarkovChain(initial, transition, n)
-markov_chain(initial::AbstractMeasure, transition::AbstractMeasure, n::Integer) =
-    MarkovChain(initial, transition, n)
-
-Base.:(==)(a::MarkovChain, b::MarkovChain) =
-    a.initial == b.initial && a.transition == b.transition && a.n == b.n
-Base.isequal(a::MarkovChain, b::MarkovChain) =
-    isequal(a.initial, b.initial) && isequal(a.transition, b.transition) && a.n == b.n
-Base.hash(mc::MarkovChain, h::UInt) =
-    hash(mc.n, hash(mc.transition, hash(mc.initial, hash(:MarkovChain, h))))
+markov_chain(::AbstractMeasure, ::AbstractMeasure, ::Integer) =
+    throw(ArgumentError("The transition of a Markov chain has to be a function that returns a measure, like `x -> Normal(x, 1.0)`"))
 
 MeasureBase.Adapt.adapt_structure(to, mc::MarkovChain) =
     MarkovChain(
@@ -281,13 +274,6 @@ julia> logdensityof(d, [3.2, 4.1, 5.3])
 autoregressive(kernel, prefix::AbstractVector, n::Integer) =
     Autoregressive(kernel, prefix, n)
 
-Base.:(==)(a::Autoregressive, b::Autoregressive) =
-    a.kernel == b.kernel && a.prefix == b.prefix && a.n == b.n
-Base.isequal(a::Autoregressive, b::Autoregressive) =
-    isequal(a.kernel, b.kernel) && isequal(a.prefix, b.prefix) && a.n == b.n
-Base.hash(ar::Autoregressive, h::UInt) =
-    hash(ar.n, hash(ar.prefix, hash(ar.kernel, hash(:Autoregressive, h))))
-
 MeasureBase.Adapt.adapt_structure(to, ar::Autoregressive) =
     Autoregressive(
         MeasureBase.Adapt.adapt(to, ar.kernel),
@@ -504,10 +490,6 @@ struct InfiniteIID{M<:AbstractMeasure} <: AbstractMeasure
     base::M
 end
 
-Base.:(==)(a::InfiniteIID, b::InfiniteIID) = a.base == b.base
-Base.isequal(a::InfiniteIID, b::InfiniteIID) = isequal(a.base, b.base)
-Base.hash(d::InfiniteIID, h::UInt) = hash(d.base, hash(:InfiniteIID, h))
-
 MeasureBase.Adapt.adapt_structure(to, d::InfiniteIID) =
     InfiniteIID(MeasureBase.Adapt.adapt(to, d.base))
 
@@ -581,15 +563,6 @@ struct InfiniteGaussianProcess{MF,KF,TJ<:Real} <: AbstractMeasure
         return new{MF,KF,TJ}(mean_fn, kernel_fn, jitter)
     end
 end
-
-Base.:(==)(a::InfiniteGaussianProcess, b::InfiniteGaussianProcess) =
-    a.mean_fn == b.mean_fn && a.kernel_fn == b.kernel_fn && a.jitter == b.jitter
-Base.isequal(a::InfiniteGaussianProcess, b::InfiniteGaussianProcess) =
-    isequal(a.mean_fn, b.mean_fn) &&
-    isequal(a.kernel_fn, b.kernel_fn) &&
-    isequal(a.jitter, b.jitter)
-Base.hash(gp::InfiniteGaussianProcess, h::UInt) =
-    hash(gp.jitter, hash(gp.kernel_fn, hash(gp.mean_fn, hash(:InfiniteGaussianProcess, h))))
 
 MeasureBase.Adapt.adapt_structure(to, gp::InfiniteGaussianProcess) =
     InfiniteGaussianProcess(

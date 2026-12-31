@@ -215,6 +215,7 @@ include("parameterized/discrete-laplace.jl")
 include("samplers.jl")
 
 include("combinators/ifelse.jl")
+include("combinators/tails.jl")
 include("combinators/decorators.jl")
 include("combinators/sorted.jl")
 include("combinators/orderstatistic.jl")

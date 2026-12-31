@@ -45,6 +45,12 @@ end
 in𝕀(x) = x isa Real && static(0.0) ≤ x ≤ static(1.0)
 inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 
+@inline _nan_unless(ok, x) = ifelse(ok, x, oftype(x, NaN))
+
+# A result for each column of an array, from an array whose first dimension has length 1. For a vector, it's a number.
+@inline _drop_first_dim(x::Number) = x
+_drop_first_dim(X::AbstractArray) = reshape(X, Base.tail(size(X)))
+
 # The type of draws for `rand(rng, T, d)`
 @inline _float_type(::Type{T}) where {T<:AbstractFloat} = T
 @inline _float_type(::Type) = Float64
@@ -203,7 +209,12 @@ end
 @inline _atom_logmass(μ::AbstractMeasure, x) =
     _has_atoms(μ) ? MeasureBase.logdensity_rel(μ, Dirac(x), x) : oftype(float(x), -Inf)
 
-@inline _has_atoms(m) = !(MeasureBase._atom_free(_root(m)) == true)
+# Whether a root measure has atoms, or may have some
+@inline _has_atoms(m) = _root_has_atoms(_root(m))
+@inline _root_has_atoms(r) = !(MeasureBase._atom_free(r) == true)
+@inline _root_has_atoms(r::MeasureBase.PowerMeasure) = _root_has_atoms(r.parent)
+@inline _root_has_atoms(r::MeasureBase.AbstractProductMeasure) = any(_root_has_atoms, marginals(r))
+_root_has_atoms(::MeasureBase.OpaqueRoot) = true
 
 # Marsaglia–Tsang draw from Gamma(a, 1) for a ≥ 1
 function _gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
@@ -254,3 +265,27 @@ end
     )
 end
 @inline _open_unit(x) = x
+
+@inline function _check_scalar_measure(name, μ)
+    (MeasureBase.mspace_ndims(typeof(μ)) == 0 || MeasureBase.mspace_elsize(μ) === ()) ||
+        throw(ArgumentError("$name needs a measure on numbers, got $(nameof(typeof(μ)))"))
+    return nothing
+end
+
+# Nodes and weights of the Gauss-Legendre rule with 16 points on [0, 1]
+const _GL16_U = (
+    0.0052995325041750336, 0.027712488463383712, 0.06718439880608413, 0.12229779582249849,
+    0.19106187779867812, 0.2709916111713863, 0.35919822461037054, 0.45249374508118127,
+    0.5475062549188187, 0.6408017753896295, 0.7290083888286137, 0.8089381222013219,
+    0.8777022041775015, 0.9328156011939159, 0.9722875115366163, 0.994700467495825,
+)
+const _GL16_W = (
+    0.013576229705877047, 0.031126761969323946, 0.04757925584124639, 0.062314485627766936,
+    0.07479799440828837, 0.08457825969750127, 0.09130170752246179, 0.09472530522753425,
+    0.09472530522753425, 0.09130170752246179, 0.08457825969750127, 0.07479799440828837,
+    0.062314485627766936, 0.04757925584124639, 0.031126761969323946, 0.013576229705877047,
+)
+
+# ∫₀¹ f(u) du. This is exact for polynomials up to degree 31. Without a loop, the compiler can work out everything in `f`
+# that only depends on `u`.
+@inline _integral_0_1(f::F, ::Type{T}) where {F,T} = sum(map((u, w) -> T(w) * f(T(u)), _GL16_U, _GL16_W))

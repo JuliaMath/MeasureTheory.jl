@@ -44,14 +44,6 @@ end
     return MeasureBase.fast_dof(parent(d))
 end
 
-function Base.:(==)(a::AffinePushfwd, b::AffinePushfwd)
-    getfield(a, :f) == getfield(b, :f) && getfield(a, :parent) == getfield(b, :parent)
-end
-function Base.isequal(a::AffinePushfwd, b::AffinePushfwd)
-    isequal(getfield(a, :f), getfield(b, :f)) &&
-        isequal(getfield(a, :parent), getfield(b, :parent))
-end
-
 function Pretty.tile(d::AffinePushfwd)
     pars = Pretty.literal(sprint(show, paramsof(d.f); context = :compact => true))
 
@@ -61,55 +53,24 @@ end
 @inline function MeasureBase.preferred_stdmeasure(::Type{<:AffinePushfwd{N,M}}) where {N,M}
     MeasureBase.preferred_stdmeasure(M)
 end
-@inline function MeasureBase.transport_to_std(
-    ::Type{S},
-    d::AffinePushfwd,
-    y,
-) where {S<:MeasureBase.StdMeasure}
-    f = getfield(d, :f)
-    z = MeasureBase.transport_to_std(S, parent(d), _affine_pullback(f, y))
-    if y isa AbstractArray && !insupportof(d, y)
-        return map(_ -> convert(float(eltype(z)), NaN), z)
-    end
-    return z
+@inline function MeasureBase.transport_to_std(::Type{S}, d::AffinePushfwd, y) where {S<:MeasureBase.StdMeasure}
+    z = _affine_pullback(d.f, y)
+    u = MeasureBase.transport_to_std(S, parent(d), z)
+    _needs_subspace_check(d.f) || return u
+    return _nan_unless.(_in_affine_image(d.f, z, y), u)
 end
-@inline function MeasureBase.transport_from_std(
-    ::Type{S},
-    d::AffinePushfwd,
-    z,
-) where {S<:MeasureBase.StdMeasure}
-    getfield(d, :f)(MeasureBase.transport_from_std(S, parent(d), z))
-end
+@inline MeasureBase.transport_from_std(::Type{S}, d::AffinePushfwd, u) where {S<:MeasureBase.StdMeasure} =
+    d.f(MeasureBase.transport_from_std(S, parent(d), u))
 
-function MeasureBase.batched_transport_to_std(
-    ::Type{S},
-    d::AffinePushfwd,
-    Y,
-) where {S<:MeasureBase.StdMeasure}
-    f = getfield(d, :f)
-    Z = _affine_pullback(f, Y)
+# In each column of a batch, there's one variate
+function MeasureBase.batched_transport_to_std(::Type{S}, d::AffinePushfwd, Y) where {S<:MeasureBase.StdMeasure}
+    Z = _affine_pullback(d.f, Y)
     U = MeasureBase.batched_transport_to_std(S, parent(d), Z)
-    if Y isa AbstractArray && _needs_subspace_check(f)
-        if Y isa AbstractVector
-            _in_affine_image(f, Z, Y) ||
-                return map(_ -> convert(float(eltype(U)), NaN), U)
-        else
-            ins = reshape(_batched_in_affine_image(f, Z, Y), (1, Base.tail(size(Y))...))
-            T_nan = float(eltype(U))
-            return ifelse.(ins, T_nan.(U), T_nan(NaN))
-        end
-    end
-    return U
+    _needs_subspace_check(d.f) || return U
+    return _nan_unless.(_columns_in_affine_image(d.f, Z, Y), U)
 end
-
-function MeasureBase.batched_transport_from_std(
-    ::Type{S},
-    d::AffinePushfwd,
-    U::AbstractArray,
-) where {S<:MeasureBase.StdMeasure}
-    Z = MeasureBase.batched_transport_from_std(S, parent(d), U)
-    return getfield(d, :f)(Z)
-end
+MeasureBase.batched_transport_from_std(::Type{S}, d::AffinePushfwd, U::AbstractArray) where {S<:MeasureBase.StdMeasure} =
+    d.f(MeasureBase.batched_transport_from_std(S, parent(d), U))
 
 @inline MeasureBase.mspace_ndims(::Type{<:_ScalarAffine{N,M}}) where {N,M} = MeasureBase.mspace_ndims(M)
 @inline MeasureBase.stream_ndims(::Type{<:_ScalarAffine{N,M}}) where {N,M} = MeasureBase.stream_ndims(M)
@@ -140,15 +101,9 @@ AffinePushfwd(nt::NamedTuple) = affine(nt)
 
 Base.parent(d::AffinePushfwd) = getfield(d, :parent)
 
-function MeasureBase.paramsof(μ::AffinePushfwd)
-    nt1 = getfield(getfield(μ, :f), :par)
-    nt2 = paramsof(parent(μ))
-    return merge(nt1, nt2)
-end
-
-function MeasureBase.paramnames(::Type{A}) where {N,M,A<:AffinePushfwd{N,M}}
-    tuple(union(N, paramnames(M))...)
-end
+# The parent can have parameters of the same name, but `d.σ` is the one of `d.f`
+MeasureBase.paramsof(d::AffinePushfwd) = merge(paramsof(parent(d)), paramsof(d.f))
+MeasureBase.paramnames(::Type{A}) where {N,M,A<:AffinePushfwd{N,M}} = Tuple(union(paramnames(M), N))
 
 Base.propertynames(d::AffinePushfwd{N}) where {N} = N ∪ (:parent, :f)
 
@@ -181,7 +136,10 @@ true
 
 The result is usually an [`AffinePushfwd`](@ref).
 """
-affine(f::AffineTransform, μ::AbstractMeasure) = AffinePushfwd(f, μ)
+function affine(f::AffineTransform, μ::AbstractMeasure)
+    _check_parent_size(f, MeasureBase.mspace_elsize(μ))
+    return AffinePushfwd(f, μ)
+end
 
 affine(nt::NamedTuple, μ::AbstractMeasure) = affine(AffineTransform(nt), μ)
 
@@ -191,39 +149,7 @@ function affine(f::AffineTransform, parent::WeightedMeasure)
     WeightedMeasure(parent.logweight, affine(f, parent.base))
 end
 
-using MeasureBase: RealValues
-
-function affine(
-    f::AffineTransform{(:μ, :σ),T},
-    parent::Lebesgue{RealValues},
-) where {T<:Tuple{Number,Number}}
-    affine(AffineTransform((σ = f.σ,)), parent)
-end
-
-function affine(
-    f::AffineTransform{(:μ, :λ),T},
-    parent::Lebesgue{RealValues},
-) where {T<:Tuple{Number,Number}}
-    affine(AffineTransform((λ = f.λ,)), parent)
-end
-
-function affine(
-    f::AffineTransform{N,T},
-    μ::LebesgueBase,
-) where {N,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    weightedmeasure(-logjac(f), μ)
-end
-
-function affine(
-    f::AffineTransform{N,T},
-    μ::MeasureBase.PowerMeasure{L},
-) where {
-    N,
-    L<:Union{LebesgueBase,Lebesgue{RealValues}},
-    T,
-}
-    _affine_power_lebesgue_base(f, μ)
-end
+logjac(d::AffinePushfwd) = logjac(getfield(d, :f))
 
 function Random.rand!(rng::Random.AbstractRNG, d::AffinePushfwd, x::AbstractArray{T}) where {T}
     f = getfield(d, :f)

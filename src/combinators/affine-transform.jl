@@ -52,11 +52,6 @@ end
 
 Base.show(io::IO, f::AffineTransform) = Pretty.pprint(io, f)
 
-Base.:(==)(a::AffineTransform, b::AffineTransform) = getfield(a, :par) == getfield(b, :par)
-function Base.isequal(a::AffineTransform, b::AffineTransform)
-    isequal(getfield(a, :par), getfield(b, :par))
-end
-
 MeasureBase.paramsof(f::AffineTransform) = getfield(f, :par)
 
 @inline Base.getproperty(d::AffineTransform, s::Symbol) = getfield(getfield(d, :par), s)
@@ -167,6 +162,7 @@ end
 
 @inline _is_obviously_noninjective(f::AffineTransform) = _compare_dims(<, f)
 @inline _needs_subspace_check(f::AffineTransform) = _compare_dims(!=, f)
+@inline _is_square_by_type(f::AffineTransform) = !_compare_dims((m, n) -> true, f)
 
 # Compares the numbers of rows and columns, at compile time if the type shows that they're equal
 @inline _compare_dims(op, ::AffineTransform{(:μ,)}) = false
@@ -180,6 +176,7 @@ LinearAlgebra.rank(f::_WithScale) = _linear_rank(f.σ, f)
 LinearAlgebra.rank(f::_WithInverseScale) = _linear_rank(f.λ, f)
 _linear_rank(a::Number, f) = iszero(a) ? 0 : size(f) === () ? 1 : size(f, 1)
 _linear_rank(A::AbstractMatrix, f) = rank(A)
+_linear_rank(A::Union{Diagonal,LinearAlgebra.AbstractTriangular}, f) = all(!iszero, diag(A)) ? size(A, 1) : rank(Matrix(A))
 _linear_rank(A::Factorization, f) = rank(Matrix(A))
 
 rowsize(::Number) = ()

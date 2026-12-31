@@ -110,57 +110,11 @@ end
     return m + s * stdconvert(StdNormal, StdLogistic, l)
 end
 
-# Pure-Julia 16-point Gauss–Legendre nodes & weights on [0, 1]
-const _OWEN_GL16_U = (
-    0.0052995325041750336,
-    0.027712488463383712,
-    0.06718439880608413,
-    0.12229779582249849,
-    0.19106187779867812,
-    0.2709916111713863,
-    0.35919822461037054,
-    0.45249374508118127,
-    0.5475062549188187,
-    0.6408017753896295,
-    0.7290083888286137,
-    0.8089381222013219,
-    0.8777022041775015,
-    0.9328156011939159,
-    0.9722875115366163,
-    0.994700467495825,
-)
-
-const _OWEN_GL16_W = (
-    0.013576229705877047,
-    0.031126761969323946,
-    0.04757925584124639,
-    0.062314485627766936,
-    0.07479799440828837,
-    0.08457825969750127,
-    0.09130170752246179,
-    0.09472530522753425,
-    0.09472530522753425,
-    0.09130170752246179,
-    0.08457825969750127,
-    0.07479799440828837,
-    0.062314485627766936,
-    0.04757925584124639,
-    0.031126761969323946,
-    0.013576229705877047,
-)
-
-function _owens_t_unit(h, a)
-    T = float(promote_type(typeof(h), typeof(a)))
-    iszero(a) && return zero(T)
-    isinf(h) && return zero(T)
-    h2 = T(h)^2 / 2
-    acc = zero(T)
-    @inbounds for i in 1:16
-        t = T(a) * T(_OWEN_GL16_U[i])
-        op = one(T) + t^2
-        acc += T(_OWEN_GL16_W[i]) * exp(-h2 * op) / op
-    end
-    return acc * T(a) / T(2 * π)
+_owens_t_unit(h, a) = _owens_t_unit(float.(promote(h, a))...)
+function _owens_t_unit(h::T, a::T) where {T}
+    (iszero(a) || isinf(h)) && return zero(T)
+    f(u) = (op = 1 + (a * u)^2; exp(-h^2 / 2 * op) / op)
+    return _integral_0_1(f, T) * a / T(2 * π)
 end
 
 function _owens_t(h, a)
@@ -188,19 +142,14 @@ function _skewnormal_logcdf_neg_pos(z::T, a::T) where {T}
     h_rt = hypot(one(T), a)
     ch2 = (h_rt * h)^2
     W = T(42.0)
-    acc = zero(T)
     inv_rt2_h = a / (sqrt(T(2)) * h_rt)
-    # 2-panel 16-point Gauss-Legendre on [0, 0.35] and [0.35, 1.0] resolves exp(-W*u^2) to < 1e-15!
-    for (u0, du) in ((zero(T), T(0.35)), (T(0.35), T(0.65)))
-        @inbounds for i in 1:16
-            u = muladd(du, T(_OWEN_GL16_U[i]), u0)
-            two_w = 2 * W * u^2
-            rad = sqrt(ch2 + two_w)
-            arg = inv_rt2_h * rad
-            integrand = exp(-W * u^2) * SpecialFunctions.erfcx(arg) * (2 * W * u) / (h_rt * rad)
-            acc += du * T(_OWEN_GL16_W[i]) * integrand
-        end
+    function integrand(u)
+        rad = sqrt(ch2 + 2 * W * u^2)
+        return exp(-W * u^2) * SpecialFunctions.erfcx(inv_rt2_h * rad) * (2 * W * u) / (h_rt * rad)
     end
+    # With two intervals, the error is below 1e-15
+    m = T(0.35)
+    acc = m * _integral_0_1(u -> integrand(m * u), T) + (1 - m) * _integral_0_1(u -> integrand(m + (1 - m) * u), T)
     return -ch2 / 2 - T(log2π) / 2 + log(acc)
 end
 

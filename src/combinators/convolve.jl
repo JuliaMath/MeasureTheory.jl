@@ -34,9 +34,6 @@ probability; `NegativeBinomial` and `Geometric` with the same probability.
 """
 convolve(μ, ν) = Convolution(μ, ν)
 
-Base.:(==)(a::Convolution, b::Convolution) = a.μ == b.μ && a.ν == b.ν
-Base.isequal(a::Convolution, b::Convolution) = isequal(a.μ, b.μ) && isequal(a.ν, b.ν)
-
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::Convolution)
     T = MeasureBase.get_precision(ctx)
     _convert_realtype(T, rand(ctx, d.μ) + rand(ctx, d.ν))
@@ -45,9 +42,10 @@ end
 MeasureBase.logdensity_def(d::Convolution, x) = _throw_no_convolution_density(d)
 MeasureBase.logdensityof_impl(d::Convolution, x) = _throw_no_convolution_density(d)
 MeasureBase.basemeasure(d::Convolution) = _throw_no_convolution_density(d)
+MeasureBase.insupportof(d::Convolution, x) = _throw_no_convolution_density(d)
 @noinline _throw_no_convolution_density(d) = throw(
     ArgumentError(
-        "a `Convolution` has no density here. `convolve` finds one if it knows a closed form, " *
+        "a `Convolution` has no density or support here. `convolve` finds one if it knows a closed form, " *
         "but not for $(nameof(typeof(d.μ))) and $(nameof(typeof(d.ν)))",
     ),
 )

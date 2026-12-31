@@ -19,25 +19,30 @@ end
 
 # The end of `{z : f(z) ≤ x}`, for a parent with atoms, without derivatives
 function _affine_1d_bound(d::AffinePushfwd, x)
-    f, p_d, v = _primal_val ∘ getfield(d, :f), parent(d), _primal_val(x)
-    z = _primal_val(_affine_1d_preimage(d, x))
+    f, v = _primal_val ∘ d.f, _primal_val(x)
+    z = _primal_val(_affine_preimage(d, x))
     isfinite(z) && isfinite(v) || return z
-    up = _is_increasing(getfield(d, :f))
-    if _is_counting_int_1d(p_d)
-        abs(z) < Float64(typemax(Int) ÷ 2) || return z
-        k, s = up ? (floor(Int, z), 1) : (ceil(Int, z), -1)
-        # Neighbors have the same image if `f` rounds that much
-        f(k + s) == f(k) && return oftype(z, k)
-        while f(k + s) ≤ v
-            k += s
-        end
-        while f(k) > v
-            k -= s
-        end
-        return oftype(z, k)
+    up = _is_increasing(d.f)
+    if _is_counting_int_1d(parent(d))
+        return (isinteger(z) && _maps_to(d.f, z, v)) || abs(z) > typemax(Int) ÷ 2 ? z :
+            oftype(z, _last_count(f, z, v, up))
     end
-    (f(z) ≤ v || _maps_to(f, z, v)) && return z
+    (f(z) ≤ v || _maps_to(d.f, z, v)) && return z
     return up ? prevfloat(z) : nextfloat(z)
+end
+
+# The integer `k` next to the end of `{k : f(k) ≤ v}`, near `z`
+function _last_count(f, z, v, up)
+    k, s = up ? (floor(Int, z), 1) : (ceil(Int, z), -1)
+    # Neighbors have the same image if `f` rounds that much
+    f(k + s) == f(k) && return k
+    while f(k + s) ≤ v
+        k += s
+    end
+    while f(k) > v
+        k -= s
+    end
+    return k
 end
 
 # The `c` with `{z : f(z) ≤ x} = {z ≤ c}`, or `{z > c}` if `f` is decreasing
@@ -55,14 +60,14 @@ end
 end
 
 # A tail of `m`. The upper one may need the lower one and the mass, if there's no method for it.
-@inline _tail(F::Fn, m, z) where {Fn} = F(m, z)
-@inline _tail(::typeof(csmf), m, z) = _or_else(() -> _flip_smf(m, smf(m, z)), csmf(m, z))
-@inline _tail(::typeof(logcsmf), m, z) = _or_else(() -> MeasureBase._log_smf(_tail(csmf, m, z)), logcsmf(m, z))
-@inline _tail(::typeof(invcsmf), m, q) = _or_else(() -> _invsmf(m, _flip_smf(m, q)), invcsmf(m, q))
-@inline _tail(::typeof(invlogcsmf), m, lq) = _or_else(() -> _tail(invcsmf, m, exp(lq)), invlogcsmf(m, lq))
+@inline _image_tail(F::Fn, m, z) where {Fn} = F(m, z)
+@inline _image_tail(::typeof(csmf), m, z) = _or_else(() -> _flip_smf(m, smf(m, z)), csmf(m, z))
+@inline _image_tail(::typeof(logcsmf), m, z) = _or_else(() -> MeasureBase._log_smf(_image_tail(csmf, m, z)), logcsmf(m, z))
+@inline _image_tail(::typeof(invcsmf), m, q) = _or_else(() -> _invsmf(m, _flip_smf(m, q)), invcsmf(m, q))
+@inline _image_tail(::typeof(invlogcsmf), m, lq) = _or_else(() -> _image_tail(invcsmf, m, exp(lq)), invlogcsmf(m, lq))
 # There's no lower one if `smf` counts from somewhere else than -Inf, as it does for `Lebesgue()`
-@inline _tail(F::Union{typeof(smf),typeof(logsmf)}, m, z) = _counts_from_the_left(m) ? F(m, z) : MeasureBase.NoSMF()
-@inline _tail(F::Union{typeof(invsmf),typeof(invlogsmf)}, m, q) =
+@inline _image_tail(F::Union{typeof(smf),typeof(logsmf)}, m, z) = _counts_from_the_left(m) ? F(m, z) : MeasureBase.NoSMF()
+@inline _image_tail(F::Union{typeof(invsmf),typeof(invlogsmf)}, m, q) =
     _counts_from_the_left(m) ? F(m, q) : MeasureBase.NoSMFInverse()
 @inline _counts_from_the_left(m) = _counts_from_the_left(m, massof(m))
 @inline _counts_from_the_left(m, mass) = isfinite(MeasureBase.asnonstatic(mass)) || iszero(smf(m, -Inf))
@@ -76,7 +81,7 @@ end
 for (F, G) in ((:smf, :csmf), (:csmf, :smf), (:logsmf, :logcsmf), (:logcsmf, :logsmf))
     @eval @inline function MeasureBase.$F(d::_ScalarAffine, x)
         c = _affine_cut(d, x)
-        return _is_increasing(getfield(d, :f)) ? $F(parent(d), c) : _tail($G, parent(d), c)
+        return _is_increasing(getfield(d, :f)) ? $F(parent(d), c) : _image_tail($G, parent(d), c)
     end
 end
 
@@ -94,7 +99,7 @@ for (F, G, tail, compare) in (
     @eval @inline function MeasureBase.$F(d::_ScalarAffine, p)
         m = parent(d)
         _is_increasing(getfield(d, :f)) && return _apply_or_noinv(getfield(d, :f), $F(m, p))
-        return _decreasing_quantile(c -> _tail($tail, m, c), $compare, d, _tail($G, m, p), p)
+        return _decreasing_quantile(c -> _image_tail($tail, m, c), $compare, d, _image_tail($G, m, p), p)
     end
 end
 

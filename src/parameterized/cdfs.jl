@@ -438,11 +438,13 @@ function fromtails end
 @inline function _between_ends(f::F, r, d, x, below, above) where {F}
     T = _numtype(d, x)
     lo, hi = support_ends(d)
-    isnan(x) && return T(NaN)
-    _is_below(r, x, lo) && return T(below)
-    _primal_val(x) ≥ hi && return T(above)
-    return convert(T, f(_tails_point(r, x)))
+    isnan(x) && return _to_type(T, map(Returns(NaN), below))
+    _is_below(r, x, lo) && return _to_type(T, below)
+    _primal_val(x) ≥ hi && return _to_type(T, above)
+    return _to_type(T, f(_tails_point(r, x)))
 end
+@inline _to_type(::Type{T}, y::Number) where {T} = convert(T, y)
+@inline _to_type(::Type{T}, (p, q)::Tuple{Any,Any}) where {T} = (convert(T, p), convert(T, q))
 
 @inline _is_below(::FromTails, x, lo) = x ≤ lo
 @inline _is_below(::IntegerTails, x, lo) = _primal_val(x) < lo

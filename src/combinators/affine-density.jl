@@ -1,154 +1,291 @@
 # The density, base measure and support of an affine measure
+#
+# If `f` maps `z` to `x`, the density of `affine(f, m)` at `x` is the one of `m` at `z`, divided by the factor by which `f`
+# stretches a volume. What a volume is depends on the root measure of `m`. For Lebesgue measure on the numbers it's a
+# length, and a scale `σ` stretches it by `|σ|`. An atom has no length, so its mass stays the same.
+#
+# A root measure can have both, like the one of a censored measure or of a vector where some coordinates are zero. So this
+# depends on the point, and we count the dimensions of the root measure around `z`.
 
-@inline MeasureBase.logdensity_def(d::AffinePushfwd, x::AbstractArray) =
-    MeasureBase.logdensity_def(d.parent, _affine_pullback(d.f, x))
-
-@inline function MeasureBase.logdensity_def(d::AffinePushfwd, x)
-    size(d.f) === () || MeasureBase._throw_size_mismatch()
-    if x isa Real && isfinite(x) && _is_counting_int_1d(d.parent)
-        z = _affine_pullback(d.f, x)
-        v = _primal_val(z)
-        if isfinite(v) && abs(v) < Float64(typemax(Int) ÷ 2)
-            k = round(Int, v)
-            _primal_val(d.f(k)) == _primal_val(x) &&
-                return logdensity_def(d.parent, _is_ad_dual(z) ? oftype(z, k) : k)
-        end
-    end
-    z = x isa Real ? _affine_1d_preimage(d, x) : _affine_pullback(d.f, x)
-    logdensity_def(d.parent, z)
-end
-
-const _LebesgueRoot = Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}
+# These are the same everywhere
+const _VolumeRoot = Union{LebesgueBase,MeasureBase.PowerMeasure{LebesgueBase},SubspaceLebesgue}
 
 @inline MeasureBase.logdensityof_impl(d::AffinePushfwd, x) = _checked_logdensityof(d, x)
 @inline is_variate(d::AffinePushfwd, x) = _fits_space(d, x)
 describe_variate(d::AffinePushfwd) = _describe_space(d)
 
-@inline _logdensityof_variate(d::_ScalarAffine, x::Real) = _scalar_affine_logd(d, x, _root(d.parent))
-@inline _scalar_affine_logd(d, x, root) = invoke(_logdensityof_variate, Tuple{Any,Any}, d, x)
-@inline _scalar_affine_logd(d, x, ::_LebesgueRoot) = logdensityof(d.parent, _affine_1d_preimage(d, x)) - logjac(d)
-
-# The image of a Lebesgue measure on ℝⁿ
-function _affine_power_lebesgue_base(f::AffineTransform, parent::MeasureBase.PowerMeasure{<:_LebesgueRoot})
-    size(f) === () || size(parent) == supportdim(paramsof(f)) ||
-        throw(DimensionMismatch("an affine transform of input size $(supportdim(paramsof(f))) doesn't match a parent of size $(size(parent))"))
-    return _affine_lebesgue_image(f, parent)
+@inline _logdensityof_variate(d::AffinePushfwd, x) = _affine_logd(d, x, _root(parent(d)))
+@inline _affine_logd(d::_ScalarAffine, x::Real, ::LebesgueBase) = first(_affine_logd_and_preimage(d, x, LebesgueBase()))
+@inline function _affine_logd(d, x, r)
+    ℓ, z = _affine_logd_and_preimage(d, x, r)
+    _needs_subspace_check(d.f) || return ℓ
+    return _primal_val(ℓ) == -Inf || _in_affine_image(d.f, z, x) ? ℓ : oftype(ℓ, -Inf)
 end
 
-_affine_lebesgue_image(f::AffineTransform{(:μ,)}, parent) = weightedmeasure(-logjac(f), parent)
-_affine_lebesgue_image(f::AffineTransform{N,<:Union{_ScalarPars,Tuple{AbstractArray,Number}}}, parent) where {N} =
-    weightedmeasure(-length(parent) * logjac(f), parent)
-_affine_lebesgue_image(f::AffineTransform{N,<:Union{Tuple{S},Tuple{Any,S}}}, parent) where {N,S<:_StaticallySquareMat} =
-    weightedmeasure(-_finite_logjac(f), parent)
-function _affine_lebesgue_image(f::AffineTransform, parent)
-    (m, n) = size(f)
-    m < n &&
-        throw(ArgumentError("AffinePushfwd basemeasure requires an injective transform (got input dimension $n > output dimension $m)"))
-    lj = _finite_logjac(f)
-    if m > n && !_is_ad_dual_type(_affine_par_eltype(f))
-        r = rank(f)
-        r == n || throw(ArgumentError("AffinePushfwd basemeasure requires full rank $n (got rank $r)"))
-    end
-    return weightedmeasure(-lj, SubspaceLebesgue(paramsof(f)))
+# This doesn't check whether `x` is in the image of `f`
+@inline function _affine_logd_and_preimage(d, x, r::_VolumeRoot)
+    stretch = _log_stretch(d.f, r)
+    z = _affine_pullback(d.f, x)
+    return (_minus_log_stretch(logdensityof(parent(d), z), stretch), z)
 end
-
-function _finite_logjac(f::AffineTransform)
-    lj = logjac(f)
-    isfinite(lj) || throw(ArgumentError("AffinePushfwd basemeasure requires full rank (got logjac = $lj)"))
-    return lj
-end
-
-@inline _affine_root_logweight(
-    f::AffineTransform{N,<:_ScalarPars},
-    ::_LebesgueRoot,
-) where {N} = -Static.dynamic(logjac(f))
-
-@inline function _affine_root_logweight(
-    f::AffineTransform,
-    r::MeasureBase.PowerMeasure{L},
-) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
-    w = _affine_power_lebesgue_base(f, r)
-    return Static.dynamic(w.logweight)
-end
-
-@inline _affine_root_logweight(::AffineTransform, ::Any) = 0
-
-function _affine_batched_lattice_preimage(f::AffineTransform, parent, Y::AbstractArray, Z::AbstractArray)
-    if MeasureBase._integer_lattice(parent) && eltype(Z) <: AbstractFloat
-        K = round.(Z)
-        Y_img = f(K)
-        if Y isa AbstractVector
-            return all(Y_img .== Y) ? K : oftype.(Z, NaN)
-        else
-            k_nd = MeasureBase._stream_ndims(parent)
-            if k_nd isa Static.StaticInteger{1}
-                valid = all(Y_img .== Y; dims = 1)
-                return ifelse.(valid, K, oftype.(Z, NaN))
-            end
-        end
-    end
-    return Z
-end
-
-function MeasureBase.batched_logdensity_def(d::AffinePushfwd, Y::AbstractArray)
-    k = MeasureBase._stream_ndims(d)
-    if k isa Static.StaticInteger{0} && _has_atoms(d.parent)
-        return MeasureBase._default_batched_kernel(logdensity_def, d, Y, k)
-    end
-    if k isa Static.StaticInteger
-        f = getfield(d, :f)
-        Z = _affine_pullback(f, Y)
-        return MeasureBase._batched_logdensity_def(d.parent, Z)
-    end
-    return MeasureBase._default_batched_kernel(logdensity_def, d, Y, k)
+@inline function _affine_logd_and_preimage(d, x, r)
+    z = _affine_preimage(d, x, r)
+    ℓ = logdensityof(parent(d), z)
+    # Outside of the support, there's no volume to look at
+    _primal_val(ℓ) > -Inf || return (ℓ, z)
+    return (_minus_log_stretch(ℓ, _log_stretch(d.f, _root_at(r, parent(d), z), z)), z)
 end
 
 function MeasureBase.batched_logdensityof_impl(d::AffinePushfwd, Y::AbstractArray)
-    k = MeasureBase._stream_ndims(d)
-    if !(k isa Static.StaticInteger) ||
-       !MeasureBase._has_basemeasure(typeof(d.parent)) ||
-       (k isa Static.StaticInteger{0} && _has_atoms(d.parent))
-        return MeasureBase._default_batched_kernel(MeasureBase.logdensityof_impl, d, Y, k)
-    end
-    f = getfield(d, :f)
-    r = _root(d.parent)
-    ladj = _affine_root_logweight(f, r)
-    Z_raw = _affine_pullback(f, Y)
-    Z = _affine_batched_lattice_preimage(f, d.parent, Y, Z_raw)
-    ℓ_parent = MeasureBase.batched_logdensityof_impl(d.parent, Z)
-    ℓ = iszero(ladj) && ladj isa Integer ? ℓ_parent : MeasureBase._lazy_combine_ladj(ℓ_parent, ladj)
-    if _needs_subspace_check(f)
-        ins = _batched_in_affine_image(f, Z_raw, Y)
-        return ifelse.(ins, ℓ, oftype.(ℓ, -Inf))
-    end
-    return ℓ
+    r = _root(parent(d))
+    _has_flat_batches(d, r) || return MeasureBase._default_batched_kernel(MeasureBase.logdensityof_impl, d, Y, MeasureBase._stream_ndims(d))
+    ℓ, Z = _batched_affine_logd_and_preimage(d, Y, r)
+    _needs_subspace_check(d.f) || return ℓ
+    return ifelse.(_drop_first_dim(_columns_in_affine_image(d.f, Z, Y)), ℓ, oftype.(ℓ, -Inf))
 end
-
-@inline MeasureBase.basemeasure(d::AffinePushfwd) = affine(getfield(d, :f), basemeasure(d.parent))
-
-# We can't do this until we know we're working with Lebesgue measure, since for
-# example it wouldn't make sense to apply a log-Jacobian to a point measure
-@inline MeasureBase.basemeasure(d::_ScalarAffine{N,<:_LebesgueRoot}) where {N} = weightedmeasure(-logjac(d), d.parent)
-@inline MeasureBase.basemeasure(d::AffinePushfwd{N,<:MeasureBase.PowerMeasure{<:_LebesgueRoot}}) where {N} =
-    _affine_power_lebesgue_base(getfield(d, :f), d.parent)
-
-logjac(d::AffinePushfwd) = logjac(getfield(d, :f))
+@inline _has_flat_batches(d, r) =
+    r isa _VolumeRoot && all(m -> MeasureBase._stream_ndims(m) isa Static.StaticInteger, (d, parent(d)))
+@inline function _batched_affine_logd_and_preimage(d, Y, r)
+    stretch = _log_stretch(d.f, r)
+    Z = _affine_pullback(d.f, Y)
+    return (_minus_log_stretch(MeasureBase.batched_logdensityof_impl(parent(d), Z), stretch), Z)
+end
+@inline _minus_log_stretch(ℓ, ::StaticFloat64{0.0}) = ℓ
+@inline _minus_log_stretch(ℓ, s) = MeasureBase._lazy_combine_ladj(ℓ, -s)
+@inline _minus_log_stretch(ℓ::Number, ::StaticFloat64{0.0}) = ℓ
+# `-Inf` stays `-Inf`, and a scale without an inverse gives that everywhere
+@inline _minus_log_stretch(ℓ::Number, s) =
+    ifelse(_primal_val(ℓ) == -Inf || _primal_val(s) == Inf, oftype(ℓ - s, -Inf), ℓ - s)
 
 @inline function MeasureBase.insupportof(d::AffinePushfwd, x)
     _has_size(x, MeasureBase.mspace_elsize(d)) || return false
-    if x isa Real && isfinite(x) && _is_counting_int_1d(d.parent)
-        z1 = _primal_val(_affine_pullback(d.f, x))
-        isfinite(z1) && abs(z1) < Float64(typemax(Int) ÷ 2) || return false
-        k = round(Int, z1)
-        return _primal_val(d.f(k)) == _primal_val(x) && insupportof(d.parent, k)
-    end
-    x isa Real && return insupportof(d.parent, _affine_1d_preimage(d, x))
-    z = _affine_pullback(d.f, x)
-    insupportof(d.parent, z) || return false
-    _needs_subspace_check(d.f) && return _in_affine_image(d.f, z, x)
-    return true
+    z = _affine_preimage(d, x)
+    insupportof(parent(d), z) || return false
+    return !_needs_subspace_check(d.f) || _in_affine_image(d.f, z, x)
 end
 
+@inline _atom_logmass(d::AffinePushfwd, x) = _atom_logmass(parent(d), _affine_preimage(d, x))
+
+###############################################################################
+# Base measures
+
+# On the line, this follows the base measures of the parent. In general, it goes to the root measure in one step, because `f`
+# can stretch a part of a base measure more than another one.
+@inline function MeasureBase.basemeasure(d::AffinePushfwd)
+    r = _root(parent(d))
+    return r isa LebesgueBase ? affine(d.f, basemeasure(parent(d))) : _image_root(d.f, r)
+end
+@inline MeasureBase.logdensity_def(d::AffinePushfwd, x) = _affine_logd_def(d, x, _root(parent(d)))
+@inline _affine_logd_def(d, x, ::LebesgueBase) = logdensity_def(parent(d), _affine_pullback(d.f, x))
+@inline _affine_logd_def(d, x, r) = first(_affine_logd_and_preimage(d, x, r))
+function MeasureBase.batched_logdensity_def(d::AffinePushfwd, Y::AbstractArray)
+    r = _root(parent(d))
+    r isa LebesgueBase && return MeasureBase.batched_logdensity_def(parent(d), _affine_pullback(d.f, Y))
+    _has_flat_batches(d, r) || return MeasureBase._default_batched_kernel(MeasureBase.logdensity_def, d, Y, MeasureBase._stream_ndims(d))
+    return MeasureBase._materialize(first(_batched_affine_logd_and_preimage(d, Y, r)))
+end
+@inline MeasureBase.basemeasure_depth(d::AffinePushfwd) = _affine_depth(d, _root(parent(d)))
+@inline _affine_depth(d, ::LebesgueBase) = invoke(MeasureBase.basemeasure_depth, Tuple{Any}, d)
+# Counting measures on lattices are their own base measures
+@inline _affine_depth(d, r) = _image_root(d.f, r) isa typeof(d) ? static(0) : static(1)
+
+affine(f::AffineTransform, r::_VolumeRoot) = weightedmeasure(-_log_stretch(f, r), _image_root(f, r))
+affine(f::AffineTransform, d::Dirac) = _image_root(f, d)
+
+# The root measure of `affine(f, m)`, if `r` is the one of `m`
+_image_root(f::AffineTransform, r::LebesgueBase) = r
+function _image_root(f::AffineTransform, r::MeasureBase.PowerMeasure{LebesgueBase})
+    _check_parent_size(f, size(r))
+    # The type of the root shouldn't depend on the size of a matrix
+    _is_square_by_type(f) && return r
+    _needs_subspace_check(f) && _check_injective(f)
+    return SubspaceLebesgue(paramsof(f))
+end
+function _image_root(f::AffineTransform, r::SubspaceLebesgue)
+    g = AffineTransform(paramsof(r))
+    σ = _scale(f, _columns(g))
+    return SubspaceLebesgue((μ = f(_shift(g, zeros(eltype(σ), size(σ, 1)))), σ = σ))
+end
+_image_root(f::AffineTransform, J::MeasureBase.MeasureJoin) =
+    MeasureBase._measure_join(map(r -> _image_root(f, r), J.roots))
+function _image_root(f::AffineTransform, r::MeasureBase.AbstractProductMeasure)
+    kind = MeasureBase._root_kind(r)
+    kind isa MeasureBase._AtomicRoot && return AffinePushfwd(f, r)
+    kind isa MeasureBase._ContinuousRoot && return _image_root(f, LebesgueBase()^_length(marginals(r)))
+    _is_coordinatewise(f) || _throw_no_volume(f, r)
+    return productmeasure(map(_image_root, _coordinate_maps(f, marginals(r)), marginals(r)))
+end
+_image_root(f::AffineTransform, r::MeasureBase.OpaqueRoot) =
+    MeasureBase.OpaqueRoot((:AffinePushfwd, f, r.space), something(_affine_outsize(f), r.size), r.dof)
+_image_root(f::AffineTransform, d::Dirac) = Dirac(f(d.x))
+_image_root(f::AffineTransform, r) = AffinePushfwd(f, r)
+
+# An affine measure that is a root measure has nothing but atoms, like `affine((σ = 0.1,), CountingBase())`
+MeasureBase._root_kind(d::AffinePushfwd) = MeasureBase._root_kind(parent(d))
+MeasureBase._atom_free(d::AffinePushfwd) = MeasureBase._atom_free(parent(d))
+
+# The reference measure of a chain can be different at each point
+@inline _root_at(r, m, z) = r
+@inline _root_at(::MeasureBase.OpaqueRoot, m, z) = _root(MeasureBase.localmeasure(m, z))
+function MeasureBase.localmeasure(d::AffinePushfwd, x)
+    _root(parent(d)) isa MeasureBase.OpaqueRoot || return d
+    return affine(d.f, MeasureBase.localmeasure(parent(d), _affine_preimage(d, x)))
+end
+
+###############################################################################
+# Volumes
+
+const _ScalarLinear = Union{
+    AffineTransform{(:σ,),<:Tuple{Number}},
+    AffineTransform{(:λ,),<:Tuple{Number}},
+    _ScalarScale{(:μ, :σ)},
+    _ScalarScale{(:μ, :λ)},
+}
+
+# The log of the factor by which `f` stretches the volume `r`
+@inline _log_stretch(f::AffineTransform, ::LebesgueBase) = _log_stretch(f, 1)
+@inline function _log_stretch(f::AffineTransform, r::MeasureBase.PowerMeasure{LebesgueBase})
+    _check_parent_size(f, size(r))
+    return _log_stretch(f, length(r))
+end
+@inline _check_parent_size(f, sz) = nothing
+@inline _check_parent_size(f, sz::Dims) =
+    size(f) === () || sz == supportdim(paramsof(f)) || _throw_parent_size(f, sz)
+@noinline _throw_parent_size(f, sz) =
+    throw(DimensionMismatch("an affine transform of input size $(supportdim(paramsof(f))) doesn't match a parent of size $sz"))
+@inline _log_stretch(f::_ScalarLinear, r::SubspaceLebesgue) = _log_stretch(f, only(supportdim(paramsof(r))))
+_log_stretch(::AffineTransform{(:μ,)}, ::SubspaceLebesgue) = static(0.0)
+function _log_stretch(f::AffineTransform, r::SubspaceLebesgue)
+    g = AffineTransform(paramsof(r))
+    _needs_subspace_check(g) || return _log_stretch(f, size(g, 1))
+    σ = _columns(g)
+    return _finite_logjac(_scale(f, σ)) - logjac(σ)
+end
+
+@inline _log_stretch(::AffineTransform{(:μ,)}, dims::Integer) = static(0.0)
+# A number as the scale can underflow while a model is fitted. Then there should be no density, but also no error.
+@inline function _log_stretch(f::_ScalarLinear, dims::Integer)
+    lj = dims * logjac(f)
+    return ifelse(isfinite(lj), lj, oftype(lj, Inf))
+end
+@inline function _log_stretch(f::AffineTransform, dims::Integer)
+    _needs_subspace_check(f) && _check_injective(f)
+    return _finite_logjac(f)
+end
+
+# The same around `z`, for any root measure `r`
+@inline _log_stretch(::AffineTransform{(:μ,)}, r, z) = static(0.0)
+@inline function _log_stretch(f::AffineTransform, r, z)
+    r isa _VolumeRoot && return _log_stretch(f, r)
+    k = _dims(r, z)
+    # Zero times a logarithm that isn't finite is `NaN`
+    k == 0 && return f isa _ScalarLinear ? float(_log_stretch(f, 0)) : 0.0
+    f isa _ScalarLinear || k == _length(z) || return _log_stretch_partly(f, r, z)
+    return float(_log_stretch(f, k))
+end
+_log_stretch_partly(f, r, z) = _is_coordinatewise(f) && r isa MeasureBase.AbstractProductMeasure ?
+    sum(map(_log_stretch, _coordinate_maps(f, z), marginals(r), z)) : _throw_no_volume(f, r)
+@noinline _throw_no_volume(f, r) = throw(
+    ArgumentError(
+        "There's no density for `affine($f, m)`, because `m` has the root measure `$r`, and it isn't known how that changes",
+    ),
+)
+
+# The number of dimensions that a root measure has around `z`. Atoms have none.
+@inline function _dims(r, z)
+    kind = MeasureBase._root_kind(r)
+    kind isa MeasureBase._AtomicRoot && return 0
+    kind isa MeasureBase._ContinuousRoot && !(r isa MeasureBase.AbstractPushforward) && return _length(z)
+    return _count_dims(r, z)
+end
+_count_dims(r::SubspaceLebesgue, z) = only(supportdim(paramsof(r)))
+_count_dims(r::MeasureBase.AbstractProductMeasure, z) =
+    _length(marginals(r)) == _length(z) ? sum(map(_dims, marginals(r), z)) : _throw_no_dims(r)
+# The parts with the fewest dimensions are the ones that have a density there
+_count_dims(J::MeasureBase.MeasureJoin, z) = mapreduce(r -> insupportof(r, z) ? _dims(r, z) : typemax(Int), min, J.roots)
+_count_dims(r, z) = _throw_no_dims(r)
+@noinline _throw_no_dims(r) =
+    throw(ArgumentError("There's no density for an affine transform of a measure with the root measure `$r`"))
+
+@inline _length(z) = 1
+@inline _length(z::AbstractArray) = length(z)
+@inline _length(z::Tuple) = sum(map(_length, z))
+
+function _finite_logjac(f)
+    lj = logjac(f)
+    isfinite(lj) || throw(ArgumentError("There's no density for an affine transform without an inverse (got the log-Jacobian $lj)"))
+    return lj
+end
+
+@noinline function _check_injective(f::AffineTransform)
+    (m, n) = size(f)
+    m < n && throw(ArgumentError("There's no density for an affine transform from $n to $m dimensions"))
+    _is_ad_dual_type(_affine_par_eltype(f)) && return nothing
+    r = rank(f)
+    r == n || throw(ArgumentError("There's no density for an affine transform of rank $r from $n to $m dimensions"))
+    return nothing
+end
+
+# The matrix of a linear map
+_columns(f::AffineTransform) = _scale(f, Matrix{_affine_par_eltype(f)}(I, supportdim(paramsof(f))..., supportdim(paramsof(f))...))
+
+# Maps that act on each coordinate of an array or a tuple
+_is_coordinatewise(::AffineTransform) = false
+_is_coordinatewise(::Union{AffineTransform{(:μ,)},_ScalarLinear}) = true
+_is_coordinatewise(::AffineTransform{N,<:Union{Tuple{Diagonal},Tuple{Any,Diagonal}}}) where {N} = true
+
+_coordinate_maps(f::AffineTransform, z) = map((_, par...) -> AffineTransform(NamedTuple{keys(paramsof(f))}(par)), z, map(p -> _coordinates(p, z), values(paramsof(f)))...)
+_coordinates(a::Number, z) = map(Returns(a), z)
+_coordinates(a::AbstractArray, z) = a
+_coordinates(a::Diagonal, z) = diag(a)
+
+###############################################################################
+# Atoms
+
+# `f \ x`, or the atom that `f` maps to `x`. `f` rounds, so `f \ f(c)` can miss `c`. `r` is the root measure of the parent.
+@inline function _affine_preimage(d::AffinePushfwd, x, r = _root(parent(d)))
+    z = _affine_pullback(d.f, x)
+    return _root_has_atoms(r) ? _snap(d.f, _root_at(r, parent(d), z), z, x) : z
+end
+
+# `r` is a root measure, so there's nothing to look through except for joins, products, and affine transforms
+@inline _snap(f, r, z, x) = z
+@inline _snap(f, r, z::Real, x) = _snap_to_atom(r, c -> _maps_to(f, c, x), z)
+_snap(f, r::Dirac, z::AbstractArray, x) = _in_affine_image(f, r.x, x) ? r.x : z
+_snap(f, J::MeasureBase.MeasureJoin, z::AbstractArray, x) = foldl((z, r) -> _snap(f, r, z, x), J.roots; init = z)
+function _snap(f, r::MeasureBase.AbstractProductMeasure, z::Union{Tuple,AbstractArray}, x)
+    _length(marginals(r)) == _length(z) || return z
+    _is_coordinatewise(f) && return map(_snap, _coordinate_maps(f, z), marginals(r), z, x)
+    c = map((r, z) -> _snap_to_atom(r, c -> abs(c - z) < 1e-6 * (1 + abs(z)), z), marginals(r), z)
+    return _in_affine_image(f, c, x) ? c : z
+end
+
+# The atom of `r` for which `hits` is true, or `z` if there's none
+@inline _snap_to_atom(r, hits::F, z) where {F} = z
+@inline _snap_to_atom(r::Dirac{<:Real}, hits::F, z) where {F} = _snap_to(r.x, hits, z)
+@inline _snap_to_atom(r::Union{Counting,CountingBase}, hits::F, z) where {F} = _snap_to(_nearest_count(r, _primal_val(z)), hits, z)
+@inline _snap_to_atom(J::MeasureBase.MeasureJoin, hits::F, z) where {F} = _snap_to_atoms(J.roots, hits, z)
+@inline _snap_to_atoms(rs, hits::F, z) where {F} = foldl((z, r) -> _snap_to_atom(r, hits, z), rs; init = z)
+@inline _snap_to_atoms((r, rs...)::Tuple{Any,Vararg}, hits::F, z) where {F} = _snap_to_atoms(rs, hits, _snap_to_atom(r, hits, z))
+@inline _snap_to_atoms(::Tuple{}, hits::F, z) where {F} = z
+@inline function _snap_to_atom(r::AffinePushfwd, hits::F, z) where {F}
+    f = r.f
+    return _snap_to(f(_snap_to_atom(parent(r), hits ∘ f, _affine_pullback(f, z))), hits, z)
+end
+@inline _snap_to(c, hits::F, z) where {F} = hits(c) ? first(promote(c, z)) : last(promote(c, z))
+@inline _nearest_count(::CountingBase, z) = round(z)
+@inline _nearest_count(r, z) = MeasureBase._nearest_atom(r, z)
+
+# Whether `f(c)` is `x`, up to rounding. Both can be rounded, and `0.1 * 3` isn't the same number as `0.3`.
+@inline function _maps_to(f::AffineTransform, c, x)
+    y, v = _primal_val(f(c)), _primal_val(x)
+    y == v && return true
+    ε = max(_eps(typeof(x)), maximum(p -> _eps(typeof(p)), values(paramsof(f))))
+    return abs(y - v) ≤ 4ε * (abs(_primal_val(_scale(f, c))) + _primal_val(_affine_shift_norm(f)))
+end
+@inline _eps(::Type{T}) where {T} = eps(float(MeasureBase._logd_realtype(T)))
+
+# Whether the atoms are the integers, or numbers that an affine transform maps to integers without rounding
 @inline _is_counting_int_root(::Union{CountingBase,Counting}) = true
 @inline _is_counting_int_root(d::Union{
     AffinePushfwd{(:μ,),<:Any,<:Tuple{Integer}},
@@ -157,41 +294,3 @@ end
 }) = _is_counting_int_root(parent(d))
 @inline _is_counting_int_root(::Any) = false
 @inline _is_counting_int_1d(m) = _is_counting_int_root(_root(m))
-
-###############################################################################
-# Atoms
-#
-# `f` rounds, so `f \ f(c)` can miss `c`. That matters if `c` is an atom.
-
-# An affine map moves atoms, but doesn't remove them
-MeasureBase._atom_free(d::AffinePushfwd) = MeasureBase._atom_free(parent(d))
-
-# The atom of `m` for which `hits` is true, or `z` if there's none
-@inline _snap_to_atom(m, hits::F, z) where {F} = z
-@inline _snap_to(c, hits::F, z) where {F} = c isa Real && hits(c) ? first(promote(c, z)) : last(promote(c, z))
-@inline _snap_to_atom(m::Dirac{<:Real}, hits::F, z) where {F} = _snap_to(m.x, hits, z)
-@inline _snap_to_atom(m::MeasureBase.AbstractWeightedMeasure, hits::F, z) where {F} =
-    _snap_to_atom(MeasureBase.basemeasure(m), hits, z)
-@inline _snap_to_atom(m::MeasureBase.RestrictedMeasure, hits::F, z) where {F} = _snap_to_atom(m.base, hits, z)
-@inline _snap_to_atom(m::MeasureBase.SuperpositionMeasure, hits::F, z) where {F} =
-    foldl((z, c) -> _snap_to_atom(c, hits, z), m.components; init = z)
-@inline function _snap_to_atom(m::AffinePushfwd, hits::F, z) where {F}
-    f = getfield(m, :f)
-    c = _snap_to_atom(parent(m), hits ∘ f, _affine_pullback(f, z))
-    return _snap_to(f(c), hits, z)
-end
-
-# Whether `f` maps `c` to `x`, in the precision of `x`
-@inline function _maps_to(f::F, c, x::T) where {F,T}
-    fc, v = _primal_val(f(c)), _primal_val(x)
-    fc == v && return true
-    T <: AbstractFloat && !_is_ad_dual(c) || return false
-    return convert(T, fc) == v || convert(T, _primal_val(f(convert(T, c)))) == v
-end
-
-# `f \ x`, or the atom that `f` maps to `x`
-@inline function _affine_1d_preimage(d::AffinePushfwd, x)
-    f = getfield(d, :f)
-    z = _affine_pullback(f, x)
-    return _has_atoms(parent(d)) ? _snap_to_atom(parent(d), c -> _maps_to(f, c, x), z) : z
-end

@@ -246,10 +246,8 @@ function MeasureBase.logdensity_def(
     ℓ = zero(T)
     rem = one(T)
     m = length(sb.dα_dβ)
-    n = length(x)
-    @inbounds for k in 1:n
-        xk = T(x[k])
-        next_rem = rem - xk
+    for (k, xk) in enumerate(x)
+        next_rem = rem - T(xk)
         safe_rem = _pos(rem)
         bk = _unit(next_rem / safe_rem)
         if k ≤ m

@@ -222,4 +222,3 @@ MvStudentT(par::MatrixScatter) = _from_params(MvStudentT, factorized(par))
 ]
 
 @inline _affine_parent(d::MvStudentT, k) = _StdMvStudentT(d.ν, only(k))
-MeasureBase.basemeasure_depth(::MvStudentT) = static(3)
