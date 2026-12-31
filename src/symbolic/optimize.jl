@@ -68,6 +68,9 @@ end
     simplify(term; theories = DEFAULT_THEORY_NAMES)
 
 The simplest form of a measure, a function, or a question such as [`Mass`](@ref). See [`optimize`](@ref).
+Variables are assumed to be valid parameters and observations. In particular, simplifying a
+normalized conditional measure assumes the evidence is finite and positive. Check this before
+using a symbolic posterior for a new observation.
 """
 simplify(term; theories = DEFAULT_THEORY_NAMES) = optimize(term; theories, objective = SimplicityObjective())
 

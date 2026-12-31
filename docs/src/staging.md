@@ -36,7 +36,7 @@ julia> logdensityof(growth(data.n, data.week, 2.0, 2.0, 1.5), data.height)
 
 ## The same model, with variables
 
-To see what can be done ahead of time, call the same function on variables instead of numbers:
+This model uses arithmetic and indexing, so we can call the same function on symbolic variables. The result records how the distributions depend on their parameters.
 
 ```jldoctest staging
 julia> using MeasureTheory.Symbolic
@@ -69,7 +69,7 @@ julia> ℓ(a = 2.0, b = 2.0, σ = 1.5)
 -40.756798502619205
 ```
 
-This is an ordinary function that doesn't allocate, and ForwardDiff can differentiate it. Newton's method needs about ten microseconds to find the maximum, and would need no more for thousands of plants:
+ForwardDiff can differentiate the bound function. For this model the data enter only through a fixed-size summary, so computing each gradient and Hessian takes the same amount of work for any number of observations. Here we use ten steps of Newton's method to find the maximum.
 
 ```jldoctest staging
 julia> using ForwardDiff
@@ -113,7 +113,7 @@ This time the plan goes through the data once per evaluation, and does as little
 
 ## How much faster?
 
-These are times for one evaluation, first with `logdensityof` and then with a plan. The regressions have a matrix `X` with four covariates, as in `For(i -> Normal(dot(X[i, :], β), σ), 1:n)`. The gradient is that of the logistic regression, from ForwardDiff. In the last row, `logdensityof` is already fast, so a plan only helps if there's a lot of data.
+These example timings compare one call to `logdensityof` with one evaluation of a bound plan. They exclude compilation and binding. The actual times depend on the machine, Julia version and model. The regressions have a matrix `X` with four covariates, as in `For(i -> Normal(dot(X[i, :], β), σ), 1:n)`. The gradient is that of the logistic regression, from ForwardDiff. In the last row, `logdensityof` is already fast, so a plan only helps if there's a lot of data.
 
 | Model                     | 10 data       | 100 data        | 1000 data          |
 |:--------------------------|:--------------|:----------------|:-------------------|
@@ -122,12 +122,12 @@ These are times for one evaluation, first with `logdensityof` and then with a pl
 | Its gradient              | 310 → 160 ns  | 3300 → 1400 ns  | 36 000 → 14 000 ns |
 | `Normal(μ, σ)^n`          | 8 → 14 ns     | 15 → 14 ns      | 110 → 14 ns        |
 
-Making a plan and compiling its code takes a fraction of a second. So it's worthwhile if there are many evaluations, as in sampling.
+For a single evaluation, making the plan and compiling the generated code can cost much more than evaluating the model directly. Measure the time to bind the data as well as the time per evaluation when comparing alternatives.
 
-## What to rely on
+## Binding and evaluating a plan
 
-- **The result is that of `logdensityof`, up to rounding.** That includes parameters and data that are infinite, `NaN` or out of bounds. If the fast code can't give a finite number, the plan calls `logdensityof` itself.
-- **Data of the wrong size or type is an error**, usually when you bind it:
+The plan aims to reproduce `logdensityof` up to rounding. For example, if an observation is outside the support, the generated formula may be invalid. The plan falls back to the original definition when a support check fails or the computed value or any of its derivatives is nonfinite. To compare with the definition directly, use `optimize = false` when compiling the plan.
+If the observations have the wrong size or type, you usually get an error when binding the data.
 
 ```jldoctest staging
 julia> bind_stages!(StagedRunner(plan); data..., height = data.height[1:20])
@@ -135,10 +135,44 @@ ERROR: ArgumentError: The size of the data, or the type of its elements, doesn't
 [...]
 ```
 
-- **A plan works for data of any size.** To use other data, bind the same plan again. A bound plan uses the arrays you gave it without a copy, so bind it again after changing one.
-- **Anything can be part of a model.** Products, powers, `For`, joint distributions, weights, and Markov chains are taken apart. So are the common parameterizations of `Normal`, `Cauchy`, `Uniform`, `Gamma`, `Exponential`, `Beta`, `Bernoulli`, `Binomial` and `Poisson`. For other measures the plan calls `logdensityof`, so they are as fast as without a plan.
-- **A model function runs with variables in place of numbers.** So it can't branch on them, as in `i == 1 ? Normal() : Normal(x[i - 1], σ)`.
-- **Binding again is cheap if little has changed.** If only the response changes from one time to the next, give the other data to `StageEnv` as `model_args`, and keep the `StagedRunner`. It then reuses what it computed from them.
+A runner remembers summaries from the last call to `bind_stages!`. When the predictors change less often than the response, put the predictors in `model_args` and the response in `conditioned`. The runner can reuse what it knows about the predictors on the second call.
+
+```jldoctest staging
+julia> stages = StageEnv(model_args = [n, week], conditioned = [height], eval_vars = [a, b, σ]);
+
+julia> runner = StagedRunner(compile_measure_logdensity(model, height, stages));
+
+julia> predictors = (n = data.n, week = data.week);
+
+julia> original = bind_stages!(runner; predictors..., height = data.height);
+
+julia> revised = bind_stages!(runner; predictors..., height = data.height .+ 1);
+
+julia> revised(a = 3.0, b = 2.0, σ = 1.5) ≈ original(a = 2.0, b = 2.0, σ = 1.5)
+true
+```
+
+Each bound function keeps a reference to its input arrays. After mutating an array, bind again and use the new bound function. Tasks can evaluate the same bound function concurrently while the data remain unchanged. A runner serializes calls to `bind_stages!`, so give each task its own runner if they bind different data frequently. They can use the same plan.
+
+## Writing a model with variables
+
+The compiler understands products, powers, `For`, joint distributions, weights and Markov chains. It has formulas for common parameterizations of `Normal`, `Cauchy`, `Uniform`, `Gamma`, `Exponential`, `Beta`, `Bernoulli`, `Binomial` and `Poisson`. A family without a formula can still use `logdensityof` when the symbolic code can represent its parameters. The speedup depends on how much work can be done at binding time.
+
+- Use `For(f, 1:n)` to index a vector by position. With two arrays, `For(f, xs, ys)` pairs their elements. With two integer dimensions, `For(f, n, m)` describes a rectangular array. A model with symbolic dimensions can use the original definition when the shape depends on the data.
+- Use `symfield(row, :height)` for a field of a symbolic record. Ordinary indexing, arithmetic and functions such as `exp`, `log`, `abs` and `sin` work directly. For an unsupported function on values, write `SymCall(f, [x])` and check its behavior against your numeric model.
+- Avoid Julia branches and lookups that inspect a symbolic value. Some comparisons throw, but `isequal(i, 1)`, `i === 1`, `i isa Integer`, `i in Set([1, 2])` and `get(table, i, default)` can silently use the identity or type of the symbolic variable while the model is built. Use `IfTerm` with a symbolic comparison such as `symeq` when a parameter depends on a condition.
+
+For example, a seedling's first week can have a different mean from the rest.
+
+```jldoctest staging
+julia> mean_height = IfTerm(symeq(week[1], 1), a, a + b);
+
+julia> materialize(mean_height; week = [1, 2], a = 3.0, b = 0.5)
+3.0
+
+julia> materialize(mean_height; week = [2, 3], a = 3.0, b = 0.5)
+3.5
+```
 
 ## Exact answers
 
@@ -163,6 +197,8 @@ julia> materialize(posterior; n = 24, k = 15)
 Beta(α = 17.0, β = 11.0)
 ```
 
+Check that the data are possible before using a simplified symbolic posterior. Here `k` must be an integer in `0:n`. Observing six successes in five trials has probability zero, so there is no normalized posterior. If the evidence is known to be zero, simplification leaves the normalization unevaluated. When the observation is symbolic, the simplifier assumes finite, positive evidence.
+
 ## Adding a family
 
 To let plans see into another family of measures, add a method of [`density_formula`](@ref Symbolic.density_formula). It gives conditions for a point to be in the support, and the log-density if they hold. The arguments are variables, so write the formula with ordinary functions:
@@ -179,6 +215,6 @@ julia> compile_measure_logdensity(laplace(n, a, σ), height, stages)
 StagedPlan(1 loop per evaluation)
 ```
 
-The formula has to agree with `logdensityof` wherever it's finite, so test the two against each other.
+The conditions are checked with the original input types. In the formula, the symbols for the parameters and data represent floating-point numbers. The formula must agree with `logdensityof` wherever it gives a finite value. Check that on ordinary data, at support boundaries, and with the element types you expect to use.
 
 All the functions are listed in the [API of `Symbolic`](api_symbolic.md).

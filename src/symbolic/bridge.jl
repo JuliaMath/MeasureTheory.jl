@@ -40,14 +40,17 @@ function expand_logdensity(d::Dist, x)
     formula = _formula(d)
     formula === nothing && return LogDensity(d, x)
     given, point, conditions, value = formula
-    subs = Dict{Variable,Any}(point => x, (v => parameters(d)[k] for (k, v) in pairs(given))...)
-    return _guarded(Any[substitute(c, subs) for c in conditions], substitute(value, subs), d, x)
+    raw = Dict{Variable,Any}(point => x, (v => parameters(d)[k] for (k, v) in pairs(given))...)
+    floating = Dict{Variable,Any}(v => wide_term(t) for (v, t) in raw)
+    return _guarded(Any[substitute(c, raw) for c in conditions], substitute(value, floating), d, x)
 end
 function _formula(d::Dist)
     isempty(d.args) || return nothing
     given, x = map(variable, NamedTuple{keys(parameters(d))}(keys(parameters(d)))), variable(:x)
     formula = density_formula(d.ctor, given, x)
-    return formula === nothing ? nothing : (given, x, formula...)
+    formula === nothing && return nothing
+    conditions, value = formula
+    return (given, x, conditions, fold_float_arithmetic(value))
 end
 
 expand_logdensity(m::HalfTerm, x) = _is_real_valued(m.base) ?
@@ -63,10 +66,10 @@ expand_logdensity(m::LogWeight, x) = _weighted_density(_at(m.logpotential, x), m
 _weighted_density(ℓ, weight, m, x) = _guarded(_is_scalar(weight), _expand(ℓ) + expand_logdensity(m.base, x), m, x)
 expand_logdensity(m::RestrictTerm, x) = _guarded(Any[_at(m.predicate, x)], expand_logdensity(m.base, x), m, x)
 
-_at(weight, x) = is_function(weight) ? beta_reduce(Apply(weight, x)) : weight
+_at(weight, x) = is_function(weight) ? beta_reduce(weight(x)) : weight
 # A variable is taken to be a number, on condition that it is one
 _is_scalar(weight) = Any[]
-_is_scalar(weight::Union{Variable,GetIndex,GetField}) = Any[SymCall(isa, Any[weight, Number])]
+_is_scalar(weight::Union{Variable,GetIndex,GetField}) = Any[SymCall(isa, Any[weight, Real])]
 
 ###############################################################################
 # Tuples
@@ -82,7 +85,7 @@ end
 expand_logdensity(m::Joint, x) = m.kernel isa Lambda ? _expand_joint(Val(m.combinator), m, x) : LogDensity(m, x)
 function _expand_joint(::Val{:tuple}, m, x)
     first_point, second_point = _element(x, 1), _element(x, 2)
-    second = beta_reduce(Apply(m.kernel, first_point))
+    second = beta_reduce(m.kernel(first_point))
     return _guarded(
         _is_tuple(x, 2), expand_logdensity(m.base, first_point) + expand_logdensity(second, second_point), m, x,
     )
@@ -92,14 +95,14 @@ function _expand_joint(::Val{:merge}, m, x)
     names === nothing && return LogDensity(m, x)
     part(ns) = NamedTupleTerm(ns, Any[_field(x, n) for n in ns])
     first_point = part(_names(m.base))
-    second = fold_scalar_constants(beta_reduce(Apply(m.kernel, first_point)))
+    second = fold_scalar_constants(beta_reduce(m.kernel(first_point)))
     second_point = part(_names(m.kernel.body))
     return _guarded(
         _has_names(x, names), expand_logdensity(m.base, first_point) + expand_logdensity(second, second_point), m, x,
     )
 end
 
-_total(parts) = foldl(+, parts; init = 0.0)
+_total(parts) = isempty(parts) ? 0.0 : foldl(+, parts)
 _element(x, k) = GetIndex(x, Any[k])
 _element(x::Union{Tuple,TupleTerm}, k) = k <= length(_elements(x)) ? _elements(x)[k] : GetIndex(x, Any[k])
 _field(x, name) = GetField(x, name)
@@ -132,10 +135,25 @@ function expand_logdensity(m::Power, x)
     i, dims = variable(:i), _dims(m.dims)
     domain = length(dims) == 1 ? (1:tosym(only(dims))) : eachindex(tosym(x))
     conditions = Any[SymCall(has_size, Any[x, _is_real_valued(m.base), dims...])]
-    return _guarded(conditions, Sum(i, domain, expand_logdensity(m.base, GetIndex(x, Any[i]))), m, x)
+    # A power can use the family's batch method if no summary is available.
+    if m.base isa Dist && m.base.ctor === Cauchy
+        return _guarded(conditions, LogDensity(m, x), m, x)
+    end
+    density = expand_logdensity(m.base, GetIndex(x, Any[i]))
+    density isa LogDensity && return LogDensity(m, x)
+    return _guarded(conditions, Sum(i, domain, density), m, x)
 end
 function expand_logdensity(m::IndexedProduct, x)
-    sets = m.index_set isa Union{Tuple,TupleTerm} ? collect(Any, _elements(m.index_set)) : Any[m.index_set]
+    power = _as_power(m.index_set, m.kernel)
+    power === nothing || return expand_logdensity(power, x)
+    sets = _index_sets(m)
+    # For(f, n) accepts a count or an array. Several symbolic inputs can
+    # instead be dimensions of a rectangular grid, which For handles itself.
+    if length(sets) == 1 && first(sets) isa Variable
+        sets = (SymCall(_index_set, Any[first(sets)]),)
+    elseif length(sets) > 1 && any(d -> d isa Variable, sets)
+        return LogDensity(m, x)
+    end
     k = variable(:i)
     marginal = _marginal(m.kernel, sets, k)
     (marginal === nothing || any(D -> is_finite_domain(D) === false, sets)) && return LogDensity(m, x)
@@ -143,6 +161,8 @@ function expand_logdensity(m::IndexedProduct, x)
     density = expand_logdensity(marginal, GetIndex(x, Any[k]))
     return _guarded(conditions, Sum(k, _positions(first(sets)), density), m, x)
 end
+_index_set(n::Integer) = Base.OneTo(n)
+_index_set(d) = d
 _marginal(_, _, _) = nothing
 _marginal(f::Lambda, sets, k) = length(f.vars) == length(sets) ? beta_reduce(Apply(f, Any[_index(D, k) for D in sets])) : nothing
 

@@ -192,7 +192,6 @@ function _triangle!(buffer, domain, columns)
         _fill_row!(view(buffer, row, :), 1, i, columns)
         row += 1
     end
-    fill!(view(buffer, row:size(buffer, 1), :), 0)
     return _retriangulate!(buffer)
 end
 

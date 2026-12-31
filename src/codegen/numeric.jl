@@ -9,6 +9,11 @@
 #
 # In particular a rule may not discard a subexpression (`x * 0 → 0` hides `x = Inf`), and
 # code that regroups products has to notice when a product underflows.
+#
+# Integers are the hard case, since their arithmetic depends on the type: `-x`, `x - y` and `x * y`
+# can wrap around. The model's own arithmetic is always computed as it is written. All arithmetic that
+# a rewrite or a formula adds is done with floating point numbers: `wide` and `inexact` convert what
+# it starts from.
 
 @inline _nan(x) = oftype(float(x), NaN)
 
@@ -36,6 +41,7 @@ end
 
 # NaN must survive every operation that `total` code is built from
 @inline _pow(x::Real, y::Integer) = isnan(x) ? _nan(x) : float(x)^y
+@inline _pow(x::Integer, y::Integer) = y >= 0 || abs(x) == 1 ? x^y : _nan(x)
 @inline _pow(x::Real, y::Real) =
     (x >= 0 || isinteger(y)) && !isnan(x + y) ? float(x)^y : _nan(x + y)
 
@@ -54,11 +60,30 @@ for f in (
     @eval never_throws(::typeof($f)) = true
 end
 
-# Accumulate and regroup in at least double precision: it costs nothing next to the memory
-# access, sums of integers cannot wrap around, and for single precision input nothing
-# overflows or loses digits. The final result is converted back (see `result_type`).
+"""
+    wide(x)
+
+`x` as a floating point number, in at least double precision. That costs nothing next to the memory
+access, and for single precision input nothing overflows or loses digits. The final result is
+converted back (see `result_type`). An integer that isn't exactly a `Float64` gives NaN.
+"""
+@inline wide(x) = x
+@inline wide(x::Real) = float(x)
 @inline wide(x::Union{Base.BitInteger,Bool,Float16,Float32}) = Float64(x)
-@inline wide(x) = float(x)
+@inline function wide(x::Union{Int64,UInt64,Int128,UInt128})
+    y = Float64(x)
+    return ifelse(abs(y) < maxintfloat(Float64), y, NaN)
+end
+
+"""
+    inexact(x)
+
+`x`, but NaN for an integer. Rewriting an expression that depends on parameters assumes that these
+are floating point numbers. With integers, the original may wrap around where the result of the
+rewrite doesn't.
+"""
+@inline inexact(x) = x
+@inline inexact(::Integer) = NaN
 
 "Whether the value of `x` is zero. `iszero` also looks at the derivatives of a dual number."
 @inline has_zero_value(x) = iszero(x)
@@ -86,7 +111,7 @@ end
     x = wide(a)
     return _checked(_pow(x, k), !has_zero_value(x) & !isinf(x))
 end
-never_throws(::Union{typeof(checked_mul),typeof(checked_div),typeof(checked_pow)}) = true
+never_throws(::Union{typeof(wide),typeof(inexact),typeof(checked_mul),typeof(checked_div),typeof(checked_pow)}) = true
 
 """
     matched(v, axis)
@@ -131,3 +156,7 @@ end
 
 "Whether a fast result can be trusted: a number whose value and derivatives are all finite."
 @inline usable(x) = isfinite(x)
+
+"Whether double precision is enough for a result of type `T`. The constants in rewritten code have no more."
+@inline fits_double(::Type) = true
+@inline fits_double(::Type{T}) where {T<:AbstractFloat} = eps(T) >= eps(Float64)

@@ -3,23 +3,6 @@
 
 using Metatheory: @theory, EGraphs, RewriteRule, SaturationParams, saturate!
 
-"Identities that hold for all numbers, including infinities and NaN"
-const SCALAR_ALGEBRA_THEORY = @theory x begin
-    x + 0 --> x
-    0 + x --> x
-    x + 0.0 --> x
-    0.0 + x --> x
-    x - 0 --> x
-    x - 0.0 --> x
-    x * 1 --> x
-    1 * x --> x
-    x * 1.0 --> x
-    1.0 * x --> x
-    x / 1 --> x
-    x / 1.0 --> x
-    -(-x) --> x
-end
-
 "`dot` and elements of `X * β` as sums. See [`desugar`](@ref)."
 const LINEAR_OP_THEORY = @theory u v a i begin
     dot(u, v) => _canonical(desugar(dot(representative(_egraph, u), representative(_egraph, v))))
@@ -86,7 +69,7 @@ end
 
 "All rules used by [`compile_staged`](@ref)"
 assemble_codegen_theory(senv::StageEnv; kwargs...) =
-    RewriteRule[SCALAR_ALGEBRA_THEORY; LINEAR_OP_THEORY; make_reduction_theory(senv; kwargs...)]
+    RewriteRule[LINEAR_OP_THEORY; make_reduction_theory(senv; kwargs...)]
 
 """
     optimize_scalar(term, senv::StageEnv; workload, group_covariates)

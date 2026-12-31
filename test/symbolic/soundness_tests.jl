@@ -16,6 +16,7 @@ const SC = MeasureTheory.SymbolicCodegen
 outcome(f) = try
     f()
 catch e
+    e isa Union{InterruptException,OutOfMemoryError,StackOverflowError} && rethrow()
     typeof(e)
 end
 
@@ -268,6 +269,92 @@ end
         @test same_value(Sum(1:n, @λ i -> 0 * x[i]), s; n = 2, x = [NaN, 1.0])
     end
 
+    @testset "numbers of any type have the density of the same Float64" begin
+        for T in (UInt8, UInt16, UInt32, UInt64, Int8, Int16, Int32, Int64, Float32)
+            for (family, params, xs) in [
+                (Exponential, (0.5,), [6, 3]), (Gamma, (2.0, 0.5), [6, 1]), (Normal, (1.0, 2.0), [0, 3]), (Cauchy, (1.0, 2.0), [0, 3]),
+                (Poisson, (3.0,), [0, 100]), (Beta, (2.0, 1.0), [1, 1]), (Bernoulli, (0.3,), [0, 1]),
+            ]
+                @test staged_iid(family, params, T.(xs)) ≈ logdensityof(family(params...)^2, Float64.(xs))
+            end
+        end
+        @test iid_agrees(Beta, (2.0, 1.5), UInt8[1])
+        k, l, a, b = map(variable, (:k, :l, :a, :b))
+        senv = StageEnv(model_args = [n, k, l], conditioned = [y], eval_vars = [a, b])
+        # The same model with variables and with numbers. Its own arithmetic keeps the types that it has.
+        both(f; data...) = isapprox(
+            staged_logdensity(IndexedProduct(1:n, @λ i -> f(k[i], l[i], a, b)), y, senv; n = 2, data...),
+            logdensityof(For(i -> f(data[:k][i], data[:l][i], data[:a], data[:b]), 1:2), data[:y]),
+        )
+        for T in (UInt8, Int8, Int32, Int64)
+            values = (k = T[100, 20], l = T[90, 3], y = [7.0, 1.0], a = 0.1, b = 0.01)
+            @test both((k, l, a, b) -> Normal(a - k * b, 1.0); values...)
+            @test both((k, l, a, b) -> Normal((k * 1.0) * l * b, 1e2); values...)
+            @test both((k, l, a, b) -> Normal((k + 0.0) * l * b, 1e2); values...)
+            @test both((k, l, a, b) -> Normal(-(k * 1.0) * b, 1.0); values...)
+            @test both((k, l, a, b) -> Normal((k / 1) * l + b, 1e2); values...)
+            @test both((k, l, a, b) -> Normal(k * l + b, 1e2); values...)
+            @test both((k, l, a, b) -> Exponential(logλ = a - l * b); values...)
+            @test both((k, l, a, b) -> Gamma(k = l + a, λ = exp(b * k)); values...)
+            # Negative only where it is the parameter
+            flipped(k, x, y) = k isa Integer ? (k > 50 ? x : y) : IfTerm(symgt(k, 50), x, y)
+            @test both((k, l, a, b) -> Normal(-flipped(k, a, l), 1e2); values...)
+        end
+        large = (k = [2^40, 2^41], l = [2^30, 2^30], y = [0.5, 0.7], a = 0.1, b = 0.2)
+        @test both((k, l, a, b) -> Normal((k / 1) * l + b, 1e20); large...)
+        @test both((k, l, a, b) -> Normal(k * l + b, 1e20); large...)
+        # Integers as parameters: `y - a` is exact, and `a * k` can wrap around
+        @test both((k, l, a, b) -> Normal(a, 1.0); large..., y = [2^60 + 5, 2^60 - 3], a = 2^60)
+        @test both((k, l, a, b) -> Normal(a * k + b, 1e19); large..., a = 2^23)
+        @test both((k, l, a, b) -> Normal(a * k + b, 1.0); large..., k = UInt8[100, 200], a = 0x03)
+    end
+
+    @testset "an index is computed as it is written" begin
+        θ, g = variable(:θ), variable(:g)
+        senv = StageEnv(model_args = [n, g], conditioned = [y], eval_vars = [θ, σ])
+        θs, ys = collect(0.1:0.1:1.0), [0.3, 0.1, 0.4]
+        @test staged_logdensity(IndexedProduct(1:n, @λ i -> Normal(θ[g[i]^2 + 0], σ)), y, senv; n = 3, g = [2, 1, 3], y = ys, θ = θs, σ = 0.7) ≈
+              logdensityof(For(i -> Normal(θs[(2, 1, 3)[i]^2], 0.7), 1:3), ys)
+    end
+
+    @testset "a probability is between zero and one" begin
+        a, b = variable(:a), variable(:b)
+        senv = StageEnv(model_args = [n, t], conditioned = [y], eval_vars = [a, b])
+        ts = [0.1, 0.5]
+        for (as, ys) in ((0.9, [1, 1]), (0.9, [0, 1]), (-0.2, [0, 0]), (-0.2, [1, 0]), (0.2, [0, 1]))
+            @test staged_logdensity(IndexedProduct(1:n, @λ i -> Bernoulli(a + b * t[i])), y, senv; n = 2, t = ts, y = ys, a = as, b = 0.6) ≈
+                  logdensityof(For(i -> Bernoulli(as + 0.6 * ts[i]), 1:2), ys)
+        end
+        for p in (-1.0, -0.1, 0.0, 0.3, 1.0, 1.5), x in (0, 1)
+            @test iid_agrees(Bernoulli, (p,), [x, x])
+        end
+    end
+
+    @testset "a sum over the columns stays in the loop if a factor depends on the row" begin
+        a, b, g = map(variable, (:a, :b, :g))
+        senv = StageEnv(model_args = [n, t, g, X], conditioned = [y], eval_vars = [a, b, β])
+        rows, bs, as, ts = [1.0 2.0; 0.5 -1.0; 2.0 0.1], [0.4, -0.3], [0.7, 1.2], [0.5, 1.0, 1.5]
+        for (f, ys) in [
+            ((a, b, g, t, η) -> Poisson(logλ = a[g] * η)) => [1, 0, 2],
+            ((a, b, g, t, η) -> Poisson(logλ = η * exp(-b * t))) => [1, 0, 2],
+            ((a, b, g, t, η) -> Normal(μ = 0.0, logσ = a[g] * η)) => [0.3, 0.1, 0.4],
+            ((a, b, g, t, η) -> Gamma(k = exp(η), logλ = abs(b + η))) => [0.3, 0.1, 0.4],
+        ], workload in (Workload(), Workload(expected_evaluations = 1), Workload(prefer_qr = false))
+            model = IndexedProduct(1:n, @λ i -> f(a, b, g[i], t[i], dot(symview(X, i, :), β)))
+            plan = compile_measure_logdensity(model, y, senv; workload)
+            @test StagedRunner(plan)(; n = 3, g = [1, 2, 1], X = rows, t = ts, y = ys, a = as, b = 0.2, β = bs) ≈
+                  logdensityof(For(i -> f(as, 0.2, (1, 2, 1)[i], ts[i], dot(rows[i, :], bs)), 1:3), ys)
+        end
+        # A rewrite that forgets a loop is an error when the plan is made
+        i = variable(:i)
+        @test_throws ArgumentError compile_staged(a * i, StageEnv(eval_vars = [a, i]); definition = a * Sum(i, 1:3, i))
+        @test_throws ArgumentError SC.Part(1, 1, a, i => 1:3)
+    end
+
+    @testset "results need the precision of the constants in the plan" begin
+        @test iid_agrees(Normal, (big"0.1", big"1.1"), [0.3, 0.4]; rtol = 1e-60)
+    end
+
     @testset "what isn't understood stays as it is" begin
         p = variable(:p)
         for m in (For(i -> Normal(i, 1.0), 3), For((i, j) -> Normal(i, j), 2, 2), For(i -> Normal(i, 1.0), Base.OneTo(3)))
@@ -300,6 +387,91 @@ end
     @test is_probability(Product(Scale(2.0, Normal()), Scale(0.5, Normal()))) !== false
     @test is_probability(Product(Scale(2.0, Normal()), Normal())) === false
     @test logdensityof(materialize(ZeroMeasure()), 0.3) == -Inf
+end
+
+@testset "Products retain their dimensions and their arguments" begin
+    n, m, a, b, y = map(variable, (:n, :m, :a, :b, :y))
+    data = [0.3, 0.2, 0.7]
+    paired = For((i, j) -> Normal(a, 1.0), 1:3, 2:4)
+    @test simplify(paired) == Power(Normal(a, 1.0), 3)
+    @test materialize(simplify(Mass(IndexedProduct((1:3, 2:4), @λ (i, j) -> Scale(2.0, Normal()))))) == 8
+    pairs = IndexedProduct((1:3, 2:4), @λ (i, j) -> Normal(i + j, 1.0))
+    @test logdensityof(materialize(pairs), data) ≈ sum(i -> logdensityof(Normal(2i + 1, 1.0), data[i]), 1:3)
+    @test materialize(simplify(marginal(pairs, 2))) == Normal(5, 1.0)
+    for I in (CartesianIndices((2, 3)), reshape(1:6, 2, 3))
+        iid = IndexedProduct(I, @λ i -> Normal(a, 1.0))
+        @test simplify(iid) == Power(Normal(a, 1.0), (2, 3))
+        @test size(materialize(simplify(iid); a = 0.0)) == size(I)
+    end
+    @test size(materialize(Normal()^(n, m); n = 2, m = 3)) == (2, 3)
+    @test size(materialize(Normal()^(2, m); m = 3)) == (2, 3)
+
+    # For(f, n) for a count or an array, and For(f, n, m) for a grid
+    senv = StageEnv(conditioned = [n, y], eval_vars = [a])
+    plan = compile_measure_logdensity(For(i -> Normal(a * i, 1.0), n), y, senv)
+    for inds in (3, [0.1, 0.3, 0.5])
+        @test StagedRunner(plan)(; n = inds, y = data, a = 0.2) ≈
+              logdensityof(For(i -> Normal(0.2 * i, 1.0), inds), data)
+    end
+    grid = For((i, j) -> Normal(a + i + j, 1.0), n, m)
+    @test staged_logdensity(grid, y, StageEnv(conditioned = [n, m, y], eval_vars = [a]); n = 2, m = 3, a = 0.2, y = zeros(2, 3)) ≈
+          logdensityof(For((i, j) -> Normal(0.2 + i + j, 1.0), 2, 3), zeros(2, 3))
+
+    # Literal vectors are single arguments, including when their length is one.
+    for xs in ([5.0], [1.0, 2.0, 3.0])
+        @test materialize(simplify(pushfwd(@λ(x -> 2 * x), Dirac(xs)))) == Dirac(2 * xs)
+        joint = Joint(Normal(), @λ x -> Normal(x, 1.0)^length(xs))
+        posterior = materialize(simplify(condition_measure(joint, 2, xs)))
+        @test logdensityof(posterior, 0.7) ≈ logdensityof(Normal(), 0.7) + logdensityof(Normal(0.7, 1.0)^length(xs), xs)
+    end
+    nested = IndexedProduct([[1, 2], [3, 4]], @λ v -> Scale(v[1], Normal()))
+    @test materialize(simplify(Mass(nested))) == 3
+    @test_throws ArgumentError materialize(Normal(a, 1.0); a = 0.1, zz = 2)
+
+    # The reduction of a repeated constant needn't read the data at evaluation.
+    uniform = compile_measure_logdensity(Uniform(a, b)^n, y, StageEnv(conditioned = [n, y], eval_vars = [a, b]))
+    @test !any(s -> s.stage == STAGE_EVAL, uniform.schedules)
+    @test StagedRunner(uniform)(n = 3, y = data, a = 0.0, b = 2.0) ≈ -3 * log(2)
+    @test expand_logdensity(Power(StudentT(3.0, a, b), n), y) == LogDensity(Power(StudentT(3.0, a, b), n), y)
+end
+
+@testset "A simplified measure can be made with its parameters" begin
+    a = variable(:a)
+    for (model, x) in (
+        (s -> Normal(σ = exp(s)), 0.2),
+        (s -> HalfNormal(σ = exp(s)), 0.2),
+        (s -> Normal(s, exp(s)), 0.2),
+        (s -> Normal(s, inv(sqrt(s))), 0.2),
+        (s -> Normal(s, 1 / sqrt(s)), 0.2),
+        (s -> Bernoulli(1 / (1 + exp(-s))), 1),
+        (s -> Binomial(5, 1 / (1 + exp(-s))), 1),
+        (s -> Poisson(exp(s)), 1),
+        (s -> Exponential(λ = exp(s)), 0.2),
+        (s -> Exponential(β = exp(s)), 0.2),
+    )
+        @test logdensityof(materialize(simplify(model(a)); a = 0.7), x) ≈ logdensityof(model(0.7), x)
+    end
+    for expr in (a * 1.0, a + 0.0, a / 1)
+        @test materialize(simplify(-expr); a = UInt8(3)) == -3.0
+    end
+    @test materialize(clamp(sin(a[end]), 0.0, 1.0); a = [1.0]) == sin(1.0)
+    @test materialize(mod1(a, 2); a = 3) == 1
+    @test materialize(zero(a) + tanh(a); a = 0.5) == tanh(0.5)
+    @test logdensityof(materialize(weightedmeasure(a, Normal()); a = 0.5), 0.4) ≈ 0.5 + logdensityof(Normal(), 0.4)
+    @test logdensityof(materialize(a * Normal(); a = 0.5), 0.4) ≈ log(0.5) + logdensityof(Normal(), 0.4)
+end
+
+@testset "Conditioning and dependent steps" begin
+    joint = Joint(Beta(2.0, 2.0), @λ p -> Binomial(5, p))
+    symbolic_prior = Joint(Beta(variable(:α), 2.0), @λ p -> Binomial(5, p))
+    for k in (6, -1, 2.5)
+        @test simplify(normalize_measure(condition_measure(joint, 2, k))) isa Normalize
+        @test simplify(normalize_measure(condition_measure(symbolic_prior, 2, k))) isa Normalize
+    end
+    @test materialize(simplify(normalize_measure(condition_measure(joint, 2, 2)))) == Beta(4.0, 5.0)
+    @test simplify(marginal(Joint(Normal(), @λ x -> Normal(x, 1 + x^2)), 2)) isa SymBind
+    chain = Scan(Exponential(1.0), @λ((t, x) -> Exponential(sqrt(x) * t)), 2:3)
+    @test logdensityof(materialize(chain), [-1.0, 1.0, 1.0]) == -Inf
 end
 
 end # module

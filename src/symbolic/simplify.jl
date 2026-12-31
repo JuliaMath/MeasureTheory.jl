@@ -34,8 +34,23 @@ _logweight(ℓ::Real, base::LogWeight) = is_function(base.logpotential) ? LogWei
 simplify_node(m::Normalize, theories) = _normalized(m.measure, m)
 _normalized(m, t) = is_probability(m) === true ? m : t
 _normalized(m::Normalize, _) = m
-_normalized(m::LogWeight, t) = is_function(m.logpotential) || _is(m.logpotential, -Inf) || _is(m.logpotential, Inf) ? t :
-    _normalized(m.base, Normalize(m.base))
+_normalized(m::LogWeight, t) = _can_normalize(m.logpotential) ? _normalized(m.base, Normalize(m.base)) : t
+_can_normalize(ℓ) = !is_function(ℓ)
+_can_normalize(ℓ::Real) = isfinite(ℓ)
+# If evidence is known, discarding a zero likelihood would turn an impossible
+# observation into a proper posterior. A symbolic observation is assumed valid.
+function _can_normalize(ℓ::LogDensity)
+    d = ℓ.measure
+    d isa Dist && ℓ.point isa Real && isempty(d.args) || return true
+    p = parameters(d)
+    if d.ctor === BetaBinomial
+        # The prior parameters can be unknown even when the data are impossible.
+        isinteger(ℓ.point) && ℓ.point >= 0 || return false
+        n = get(p, :n, nothing)
+        n isa Real && ℓ.point > n && return false
+    end
+    return !all(x -> x isa Real, p) || isfinite(materialize(ℓ))
+end
 _normalized(m::Union{Scale,Weight}, t) = _normalized_scale(m isa Scale ? m.factor : m.potential, m.base, t)
 _normalized_scale(c, base, t) = is_function(c) || c isa Real && !(0 < c < Inf) ? t : _normalized(base, Normalize(base))
 _normalized(m::Product, t) = _is_normalizable(m) ? Product(Any[_normalized(f, Normalize(f)) for f in m.factors]) : t
@@ -57,7 +72,7 @@ simplify_node(m::LogMass, theories) = _if(:mass_marginal, theories, () -> total_
 simplify_node(m::SymPushforward, theories) = _if(:pushforward_product, theories, () -> _push(m.map, m.base, theories), m)
 
 _push(_, _, _) = nothing
-_push(f, base::DiracTerm, _) = DiracTerm(beta_reduce(Apply(f, base.atom)))
+_push(f, base::DiracTerm, _) = DiracTerm(beta_reduce(Apply(f, Any[base.atom])))
 function _push(f::Lambda, base, theories)
     length(f.vars) == 1 || return nothing
     x = only(f.vars)
@@ -66,7 +81,7 @@ function _push(f::Lambda, base, theories)
     coordinate === nothing || return _projected(base, coordinate, theories)
     return _push_body(x, f.body, base, theories)
 end
-_push(f::Lambda, base::DiracTerm, _) = DiracTerm(beta_reduce(Apply(f, base.atom)))
+_push(f::Lambda, base::DiracTerm, _) = DiracTerm(beta_reduce(Apply(f, Any[base.atom])))
 
 # `i` for `x[i]`, `:name` for `x.name`
 _projection(_, _) = nothing
@@ -77,7 +92,7 @@ _projected(m::Union{Product,NamedProduct,Joint}, coordinate, theories) = simplif
 
 _push_body(_, _, _, _) = nothing
 _push_body(x, body, base::SymPushforward, _) =
-    base.map isa Lambda ? SymPushforward(Lambda(base.map.vars, beta_reduce(Apply(Lambda(x, body), base.map.body))), base.base) : nothing
+    base.map isa Lambda ? SymPushforward(Lambda(base.map.vars, beta_reduce(Lambda(x, body)(base.map.body))), base.base) : nothing
 function _push_body(x, body, base::NamedProduct, theories)
     fields = _fields(body, x)
     fields === base.names && body isa NamedTupleTerm && body.names === base.names && return base
@@ -149,25 +164,30 @@ function _marginal_of(m::NamedProduct, names::Tuple{Vararg{Symbol}}, theories)
 end
 
 function _marginal_of(m::IndexedProduct, coords, theories)
-    m.kernel isa Lambda && length(m.kernel.vars) == 1 && allunique(coords) || return nothing
+    m.kernel isa Lambda && length(m.kernel.vars) == length(_index_sets(m)) && allunique(coords) || return nothing
     mass = _mass_without(m, coords)
     mass === nothing && return nothing
     return simplify_node(Scale(mass, _selected(m, coords)), theories)
 end
-_factor(m::IndexedProduct, k) = beta_reduce(Apply(m.kernel, _element_at(m.index_set, k)))
-_element_at(D::AbstractArray, k) = D[k]
-_element_at(D, k) = _index(D, k)
 _selected(m, k::Integer) = _factor(m, k)
 _selected(m, ks::Tuple) = Product(Any[_factor(m, k) for k in ks])
-_selected(m, ks::AbstractVector) = IndexedProduct(Any[_element_at(m.index_set, k) for k in ks], m.kernel)
+function _selected(m, ks::AbstractVector)
+    selected = map(d -> Any[_element_at(d, k) for k in ks], _index_sets(m))
+    return IndexedProduct(length(selected) == 1 ? only(selected) : selected, m.kernel)
+end
 
 # The mass of the factors at other positions, or `nothing` if it isn't known
 function _mass_without(m::IndexedProduct, coords)
-    D = m.index_set
-    D isa AbstractArray && return _total_mass(Linear(), Any[_factor(m, k) for k in eachindex(D) if !(k in coords)])
+    sets = _index_sets(m)
+    dims = _product_dims(m.index_set)
+    dims === nothing && return nothing
+    if all(d -> d isa AbstractArray, sets)
+        return _total_mass(Linear(), Any[_factor(m, k) for k in 1:length(first(sets)) if !(k in coords)])
+    end
     mass = total_mass(Linear(), m.kernel.body)
     _is(mass, 1) && return 1
-    return isdisjoint(m.kernel.vars, freevars(mass)) ? mass^(domain_length_expr(D) - length(coords)) : nothing
+    n = foldl(*, _dims(dims); init = 1)
+    return isdisjoint(m.kernel.vars, freevars(mass)) ? mass^(n - length(coords)) : nothing
 end
 
 function _marginal_of(m::Joint, coordinate, theories)
@@ -208,7 +228,7 @@ simplify_node(m::Disintegrate, theories) =
     _if(:mass_marginal, theories, () -> _disintegrate(m.measure, m.target, m.reference), m)
 function simplify_node(m::Conditioned, theories)
     kernel = :mass_marginal in theories ? _disintegrate(m.measure, m.target, m.reference) : nothing
-    return kernel === nothing ? m : beta_reduce(Apply(kernel, m.obs))
+    return kernel === nothing ? m : beta_reduce(kernel(m.obs))
 end
 
 # The function that takes the value of `target` to the measure of the rest, whose mass is the
@@ -289,7 +309,8 @@ function _simplify_relative(μ, ν, x, theories)
         weight = _logweight_at(m, x)
         weight === nothing && continue
         rest = sign === (+) ? LogDensityRel(m.base, ν, x) : LogDensityRel(μ, m.base, x)
-        return fold_scalar_constants(sign === (+) ? weight + simplify_node(rest, theories) : simplify_node(rest, theories) - weight)
+        value = simplify_node(rest, theories)
+        return sign === (+) ? _sum(weight, value) : _call(-, value, weight)
     end
     terms = _relative_factors(μ, ν, x)
     terms === nothing && return nothing
@@ -308,6 +329,6 @@ _relative_factors(μ::NamedProduct, ν::NamedProduct, x) = μ.names === ν.names
 function _relative_factors(μ::Joint, ν::Joint, x)
     μ.combinator === ν.combinator && μ.kernel isa Lambda && ν.kernel isa Lambda || return nothing
     a, b = μ.combinator === :tuple ? (_element(x, 1), _element(x, 2)) : (x, x)
-    second(k) = beta_reduce(Apply(k, a))
+    second(k) = beta_reduce(k(a))
     return Any[LogDensityRel(μ.base, ν.base, a), LogDensityRel(second(μ.kernel), second(ν.kernel), b)]
 end

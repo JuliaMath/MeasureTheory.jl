@@ -11,8 +11,9 @@ _is_number(x) = x isa Number
 """
     fold_scalar_constants(term)
 
-Compute the calls in `term` whose arguments are all numbers, and drop additions of zero and
-multiplications by one. A subexpression is never dropped, since `x * 0` is NaN for `x = Inf`.
+Compute the calls in `term` whose arguments are all literals, and take the branch of a condition that
+is known. Nothing else is simplified: `x + 0` can have another type than `x`, and `x * 0` is NaN for
+`x = Inf`.
 """
 fold_scalar_constants(t) = _fold(rebuild(fold_scalar_constants, t))
 
@@ -25,31 +26,72 @@ function _fold_field(obj::NamedTupleTerm, t)
     return k === nothing ? t : obj.vals[k]
 end
 function _fold(t::SymCall)
-    if never_throws(t.op) && all(_is_number, t.args)
-        x = total(t.op)(t.args...)
-        return isfinite(x) ? x : t
-    end
-    return length(t.args) == 2 ? _fold_neutral(t.op, t.args..., t) : _fold_call(t.op, t.args, t)
+    never_throws(t.op) && all(_is_number, t.args) || return _fold_call(t.op, t.args, t)
+    x = total(t.op)(t.args...)
+    return isfinite(x) ? x : t
+end
+_fold_call(_, _, t) = t
+function _fold_call(::typeof(&), args, t)
+    false in args && return false
+    rest = filter(a -> a !== true, args)
+    return length(rest) == length(args) ? t : isempty(rest) ? true : length(rest) == 1 ? only(rest) : SymCall(&, rest)
 end
 
-_fold_call(_, _, t) = t
-_fold_call(::typeof(-), (x,), t) = _negated(x)
+_is(x, n) = x isa Number && x == n
+
+"""
+    fold_float_arithmetic(term)
+
+[`fold_scalar_constants`](@ref) for a term whose variables all stand for floating point numbers. There,
+adding zero and multiplying by one doesn't change the type, so these can be dropped.
+"""
+fold_float_arithmetic(t) = _drop_neutral(rebuild(fold_float_arithmetic, t))
+_drop_neutral(t) = _fold(t)
+function _drop_neutral(t::SymCall)
+    folded = _fold(t)
+    return folded === t ? _without_neutral(t, t.op, t.args...) : folded
+end
+_without_neutral(t, _, _...) = t
+_without_neutral(t, ::typeof(+), a, b) = _is(a, 0) ? b : _is(b, 0) ? a : t
+_without_neutral(_, ::typeof(-), a) = _negated(a)
+_without_neutral(t, ::typeof(-), a, b) = _is(a, 0) ? _negated(b) : _is(b, 0) ? a : t
+_without_neutral(t, ::Union{typeof(*),typeof(checked_mul)}, a, b) =
+    _is(a, 1) ? b : _is(b, 1) ? a : _is(a, -1) ? _negated(b) : _is(b, -1) ? _negated(a) : t
+_without_neutral(t, ::Union{typeof(/),typeof(checked_div)}, a, b) = _is(b, 1) ? a : t
 _negated(x) = -x
 _negated(x::SymCall) = x.op === (-) && length(x.args) == 1 ? x.args[1] : SymCall(-, Any[x])
 
-_is(x, n) = x isa Number && x == n
-_fold_neutral(_, _, _, t) = t
-_fold_neutral(::typeof(+), a, b, t) = _is(a, 0) ? b : _is(b, 0) ? a : t
-_fold_neutral(::typeof(-), a, b, t) = _is(a, 0) ? _negated(b) : _is(b, 0) ? a : t
-_fold_neutral(::Union{typeof(*),typeof(checked_mul)}, a, b, t) =
-    _is(a, 1) ? b : _is(b, 1) ? a : _is(a, -1) ? _negated(b) : _is(b, -1) ? _negated(a) : t
-_fold_neutral(::Union{typeof(/),typeof(checked_div)}, a, b, t) = _is(b, 1) ? a : t
-function _fold_neutral(::typeof(&), a, b, t)
-    (a === false || b === false) && return false
-    return a === true ? b : b === true ? a : t
-end
+# The arithmetic of rewrites. The arguments are literals or floating point numbers.
+_call(op, args...) = _drop_neutral(SymCall(op, collect(Any, args)))
 
-_call(op, args...) = _fold(SymCall(op, collect(Any, args)))
+###############################################################################
+# Which terms are floating point numbers
+
+# These give an integer for integers, and all others that `never_throws` allows a floating point number
+const _KeepsIntegers = Union{
+    typeof(+),typeof(-),typeof(*),typeof(^),typeof(abs),typeof(abs2),typeof(min),typeof(max),
+}
+
+"Whether `t` is certainly not an integer"
+is_inexact(_) = false
+is_inexact(::AbstractFloat) = true
+is_inexact(t::SymCall) = never_throws(t.op) && (!(t.op isa _KeepsIntegers) || any(is_inexact, t.args))
+is_inexact(t::IfTerm) = is_inexact(t.then_branch) && is_inexact(t.else_branch)
+is_inexact(t::Reduction) = t.monoid isa SumMonoid && t.map isa Lambda && is_inexact(t.map.body)
+
+"Whether `t` is certainly a floating point number in at least double precision"
+is_wide(_) = false
+is_wide(::Float64) = true
+is_wide(t::SymCall) = never_throws(t.op) &&
+    (t.op isa Union{typeof(wide),typeof(checked_mul),typeof(checked_div),typeof(checked_pow)} ||
+     any(is_wide, t.args) && all(a -> is_wide(a) || _is_number(a), t.args))
+is_wide(t::IfTerm) = is_wide(t.then_branch) && is_wide(t.else_branch)
+is_wide(t::Reduction) = t.monoid isa SumMonoid && t.map isa Lambda && is_wide(t.map.body)
+
+"The term for [`wide`](@ref) or [`inexact`](@ref) of `t`, or `t` itself where it makes no difference"
+wide_term(t) = is_wide(t) ? t : _fold(SymCall(wide, Any[t]))
+inexact_term(t) = is_inexact(t) ? t : SymCall(inexact, Any[t])
+_length(D) = wide_term(SymCall(length, Any[D]))
 
 ###############################################################################
 # Linear algebra as sums
@@ -59,7 +101,8 @@ _call(op, args...) = _fold(SymCall(op, collect(Any, args)))
 
 `dot(u, v)`, `X[i, :]' * β`, or an element of `X * β` or of a broadcast over it, as a
 [`Sum`](@ref), so that the sum over `j` can be exchanged with a sum over the rows. Returns
-`nothing` for other terms.
+`nothing` for other terms. The sum is NaN if both arrays have integers, since then the
+original is an integer of the same type.
 """
 desugar(_) = nothing
 desugar(t::SymCall) = _desugar_call(t.op, t.args...)
@@ -83,7 +126,7 @@ _elements(::Nothing, u) = SymCall(eachindex, Any[u]), j -> GetIndex(u, Any[j])
 
 function _row_times(axis, element, v)
     j = variable(:j)
-    return Sum(j, axis, element(j) * GetIndex(SymCall(matched, Any[v, axis]), Any[j]))
+    return Sum(j, axis, inexact_term(element(j) * GetIndex(SymCall(matched, Any[v, axis]), Any[j])))
 end
 
 # Element `i` of an array expression, or `nothing` if it isn't one that is understood. A
@@ -111,16 +154,23 @@ end
 
 The product `coef * data(i) * atom(i)` in a sum over `i`: `coef` does not depend on `i`, `data`
 depends only on `i` and data, and `atom` is anything else, or `nothing`. If `axis` is a pair
-`j => J`, the part is the sum of this product over `j ∈ J`.
+`j => J`, the part is the sum of `coef(j) * data(i, j)` over `j ∈ J`. Such a part has no atom, because
+its loop over `j` would then have to stay within the loop over `i`.
+
+All three are 1 or terms for floating point numbers, whatever the types in the original term are.
 """
 struct Part
     coef::Any
     data::Any
     atom::Any
     axis::Union{Nothing,Pair{Variable,Any}}
+
+    function Part(coef, data, atom = nothing, axis = nothing)
+        atom === nothing || axis === nothing || throw(ArgumentError("A sum over $axis can't be moved out of a loop with `$atom`"))
+        return new(coef, data, atom, axis)
+    end
 end
-Part(coef, data) = Part(coef, data, nothing, nothing)
-_atom(t) = [Part(1, 1, t, nothing)]
+_atom(t) = [Part(1, 1, inexact_term(t), nothing)]
 
 is_separated(p::Part) = p.atom === nothing
 _is_monomial(parts) = length(parts) == 1 && is_separated(parts[1]) && parts[1].axis === nothing
@@ -146,9 +196,9 @@ is_known(t, scope) = all(v -> v == scope.i || v in scope.indices || scope.isdata
 `term` as a sum of [`Part`](@ref)s.
 """
 function separate(t, scope::LoopScope)
-    scope.i in ordered_freevars(t) || return [Part(t, 1)]
-    is_known(t, scope) && return [Part(1, t)]
-    return _separate(t, scope)
+    known = is_known(t, scope)
+    scope.i in ordered_freevars(t) || return [Part(known ? wide_term(t) : inexact_term(t), 1)]
+    return known ? [Part(1, wide_term(t))] : _separate(t, scope)
 end
 
 _separate(t, _) = _atom(t)
@@ -166,10 +216,13 @@ function _separate(t::IfTerm, scope)
     # Coefficients are computed whether or not the condition ever holds
     isempty(symdiff(_may_throw(t.then_branch, scope), _may_throw(t.else_branch, scope))) || return _atom(t)
     parts = Part[]
-    for (branch, keep) in ((t.then_branch, d -> IfTerm(t.cond, d, 0)), (t.else_branch, d -> IfTerm(t.cond, 0, d)))
-        for p in separate(branch, scope)
+    for (branch, keep) in ((t.then_branch, d -> IfTerm(t.cond, d, 0.0)), (t.else_branch, d -> IfTerm(t.cond, 0.0, d)))
+        # The other branch can be a floating point number where this one is an integer, which matters
+        # for what is done with the result
+        maybe_integer = is_known(branch, scope) && !_is_number(branch)
+        for p in separate(maybe_integer ? inexact_term(branch) : branch, scope)
             is_separated(p) && p.axis === nothing || return _atom(t)
-            _is(p.coef, 0) || _is(p.data, 0) || push!(parts, Part(p.coef, keep(p.data)))
+            _is(p.coef, 0) || push!(parts, Part(p.coef, keep(wide_term(p.data))))
         end
     end
     return parts
@@ -195,10 +248,15 @@ function _sum_over_axis(p::Part, j, J)
     j_in_coef && j_in_data && return Part(p.coef, p.data, nothing, j => J)
     j_in_coef && return Part(Sum(j, J, p.coef), p.data)
     j_in_data && return Part(p.coef, Sum(j, J, p.data))
-    return Part(_call(checked_mul, SymCall(length, Any[J]), p.coef), p.data)
+    return Part(_call(checked_mul, _length(J), p.coef), p.data)
 end
 
 _separate_call(_, _, t, _) = _atom(t)
+# The parts are floating point numbers anyway
+function _separate_call(::Union{typeof(wide),typeof(inexact)}, (a,), t, scope)
+    parts = separate(a, scope)
+    return length(parts) == 1 && isequal(parts[1].atom, inexact_term(a)) ? _atom(t) : parts
+end
 _separate_call(::typeof(dot), _, t, scope) = _separate_desugared(t, scope)
 _separate_call(::typeof(+), args, _, scope) = mapreduce(a -> separate(a, scope), vcat, args)
 function _separate_call(::typeof(-), args, _, scope)
@@ -223,6 +281,7 @@ function _times(a::Part, b::Part)
     a.axis === nothing || b.axis === nothing || return nothing
     atom = a.atom === nothing ? b.atom : b.atom === nothing ? a.atom : a.atom * b.atom
     axis = something(a.axis, b.axis, Some(nothing))
+    atom === nothing || axis === nothing || return nothing
     return Part(_call(checked_mul, a.coef, b.coef), _call(checked_mul, a.data, b.data), atom, axis)
 end
 
@@ -265,7 +324,8 @@ end
 _data_xlog(d) = d
 _data_xlog(d::SymCall) = d.op === checked_mul ? _data_xlog(d.args..., d) : d
 _data_xlog(_, _, d) = d
-_data_xlog(a, b::SymCall, d) = b.op === log ? xlogy(a, b.args[1]) : b.op === log1p ? xlog1py(a, b.args[1]) : d
+_data_xlog(a, b::SymCall, d) = b.op === wide ? _data_xlog(a, only(b.args), d) :
+    b.op === log ? xlogy(a, b.args[1]) : b.op === log1p ? xlog1py(a, b.args[1]) : d
 
 ###############################################################################
 # Sums of parts
@@ -283,9 +343,12 @@ function sum_part(p::Part, domain, i::Variable)
 end
 
 function _sum_data(domain, i, d)
-    i in freevars(d) || return _call(checked_mul, SymCall(length, Any[domain]), d)
-    return d isa SymCall && d.op === log ? SumLog(i, domain, d.args[1]) : Sum(i, domain, d)
+    i in freevars(d) || return _call(checked_mul, _length(domain), d)
+    x = _log_argument(d)
+    return x === nothing ? Sum(i, domain, d) : SumLog(i, domain, x)
 end
+_log_argument(_) = nothing
+_log_argument(d::SymCall) = d.op === wide ? _log_argument(only(d.args)) : d.op === log ? wide_term(only(d.args)) : nothing
 
 """
     separate_sum(domain, i, body, isdata)
@@ -337,9 +400,9 @@ function least_squares(domain, i::Variable, body, isdata)
     known(p) = p.axis === nothing && all(isdata, ordered_freevars(p.coef))
     root = _call(sqrt, weight)
     scaled(p) = _call(checked_mul, root, p.data)
-    response = foldl(+, Any[_call(checked_mul, p.coef, scaled(p)) for p in parts if known(p)]; init = 0)
+    response = _sum_of(_call(checked_mul, p.coef, scaled(p)) for p in parts if known(p))
     columns = [Part(p.coef, scaled(p), nothing, p.axis) for p in parts if !known(p)]
-    return LinearResidual(fold_scalar_constants(response), scale, columns)
+    return LinearResidual(response, scale, columns)
 end
 
 # `(w, u)` such that the term is `w * u²`
@@ -348,16 +411,17 @@ _as_square(t::SymCall) = _as_square(t.op, t.args...)
 _as_square(_, _...) = nothing
 _as_square(::typeof(^), u, k) = _is(k, 2) ? (1, u) : nothing
 _as_square(::typeof(abs2), u) = (1, u)
+_as_square(::Union{typeof(wide),typeof(inexact)}, t) = _as_square(t)
 _as_square(::typeof(checked_mul), a, b) = _as_square(*, a, b)
 function _as_square(::typeof(*), a, b)
-    a == b && return (1, a)
+    isequal(a, b) && return (1, a)
     left, right = _as_square(a), _as_square(b)
-    right !== nothing && return (_call(checked_mul, a, right[1]), right[2])
-    return left === nothing ? nothing : (_call(checked_mul, left[1], b), left[2])
+    right !== nothing && return (_call(checked_mul, wide_term(a), right[1]), right[2])
+    return left === nothing ? nothing : (_call(checked_mul, left[1], wide_term(b)), left[2])
 end
 function _as_square(::typeof(/), a, b)
     square = _as_square(a)
-    return square === nothing ? nothing : (_call(checked_div, square[1], b), square[2])
+    return square === nothing ? nothing : (_call(checked_div, square[1], wide_term(b)), square[2])
 end
 
 # `(v, s)` such that `u == v / s` and `s` does not depend on `i`. Dividing the residual, not
@@ -376,8 +440,9 @@ end
 "The mean `μ` for which the residual is `(response(i) - μ) / scale`, or `nothing`"
 function _location(r::LinearResidual)
     all(p -> _is(p.data, 1) && p.axis === nothing, r.columns) || return nothing
-    return _call(-, foldl(+, Any[p.coef for p in r.columns]; init = 0))
+    return _call(-, _sum_of(p.coef for p in r.columns))
 end
+_sum_of(terms) = foldl((a, b) -> _call(+, a, b), terms; init = 0.0)
 
 function _location_sum(domain, i, r::LinearResidual)
     μ = _location(r)
@@ -430,7 +495,7 @@ function grouped_sum(domain, i::Variable, body, isdata; any_key::Bool)
     parts = separate(keyed, scope)
     tbl = SymCall(group_by, Any[domain, Lambda(i, TupleTerm(keys))])
     k = variable(:k)
-    total = 0
+    total = 0.0
     for p in parts
         s = _group_total(p, tbl, domain, i, k, isdata)
         s === nothing && return nothing
@@ -445,7 +510,7 @@ function _group_total(p::Part, tbl, domain, i, k, isdata)
     p.axis === nothing || return nothing
     reduced(m, d) = GetIndex(SymCall(reduce_grouped, Any[m, tbl, domain, Lambda(i, d)]), Any[k])
     if is_separated(p)
-        counts = GetIndex(GetField(tbl, :counts), Any[k])
+        counts = wide_term(GetIndex(GetField(tbl, :counts), Any[k]))
         known = is_known(p.data, LoopScope(i, isdata))
         known || return nothing
         return _call(checked_mul, p.coef, i in freevars(p.data) ? reduced(SumMonoid(), p.data) : _call(checked_mul, counts, p.data))
@@ -474,12 +539,13 @@ _with_role(t::GetIndex) = Any[(t.arr, false); [(a, true) for a in t.indices]]
 
 _separates(_) = false
 _separates(::IfTerm) = true
-_separates(t::SymCall) = t.op in (+, -, *, /, inv, ^, abs2, log, xlogy, xlog1py, checked_mul, checked_div, checked_pow)
+_separates(t::SymCall) =
+    t.op in (+, -, *, /, inv, ^, abs2, log, xlogy, xlog1py, wide, inexact, checked_mul, checked_div, checked_pow)
 
 _replace(t, map::Dict) = get(() -> rebuild(a -> _replace(a, map), t), map, t)
 
 ###############################################################################
-# Simplification of reductions without regard to stages
+# The size of a domain
 
 """
     is_finite_domain(domain) -> Union{Bool,Nothing}
@@ -503,79 +569,3 @@ domain_length_expr(D::SymCall) = _domain_length(D.op, D.args, D)
 _domain_length(_, _, D) = length(D)
 _domain_length(::Colon, args, D) = length(args) == 2 && _is(args[1], 1) ? args[2] : length(D)
 _domain_length(::typeof(eachindex), args, _) = length(tosym(args[1]))
-
-"""
-    simplify_reductions(term)
-
-Simplify the sums and other reductions in `term` by the rules of real arithmetic: sums over
-no or one element, constant factors, products of independent sums, indicators, and telescoping
-sums. This may change the result for infinite or NaN values. Plans don't use it.
-"""
-simplify_reductions(t) = _simplify_all(fold_scalar_constants(beta_reduce(tosym(t))))
-_simplify_all(t) = _simplify(rebuild(_simplify_all, t))
-
-_simplify(t) = t
-_simplify(t::Reduction) = t.map isa Lambda ? _simplify(t.monoid, t.domain, only(t.map.vars), t.map.body, t) : t
-
-function _simplify(m::AbstractMonoid, domain, i, body, t)
-    domain isa Union{AbstractArray,Tuple} || return _simplify_loop(m, domain, i, body, t)
-    isempty(domain) && return neutral(m)
-    length(domain) == 1 && return _single(m, substitute(body, i => only(domain)))
-    return _simplify_loop(m, domain, i, body, t)
-end
-_single(::AbstractMonoid, x) = x
-_single(::SumLogMonoid, x) = log(x)
-
-_simplify_loop(_, _, _, _, t) = t
-function _simplify_loop(::SumMonoid, domain, i, body, t)
-    special = something(_indicator_sum(domain, i, body), _telescoping_sum(domain, i, body), Some(nothing))
-    special === nothing || return special
-    terms = Any[]
-    parts = separate(body, LoopScope(i, _ -> false))
-    for (n, p) in enumerate(parts)
-        f = _call(checked_mul, p.data, something(p.atom, 1))
-        p.axis === nothing || return t
-        push!(terms, _call(checked_mul, _sum_data(domain, i, f), p.coef))
-    end
-    return length(parts) == 1 && _is(parts[1].coef, 1) ? t : _unchecked(foldl(+, terms))
-end
-
-const _UNCHECKED = Dict{Any,Any}(checked_mul => *, checked_div => /, checked_pow => ^)
-_unchecked(t) = rebuild(_unchecked, t)
-_unchecked(t::SymCall) = SymCall(get(_UNCHECKED, t.op, t.op), Any[_unchecked(a) for a in t.args])
-
-_is_range(d) = d isa AbstractRange || d isa SymCall && d.op isa Colon
-
-# `Σ_i (i == k ? f(i) : 0)`, where each `i` occurs once
-function _indicator_sum(domain, i, body)
-    body isa IfTerm && _is(body.else_branch, 0) && _is_range(domain) || return nothing
-    c = body.cond
-    c isa SymCall && c.op === (==) && i in c.args || return nothing
-    k = c.args[1] == i ? c.args[2] : c.args[1]
-    i in freevars(k) && return nothing
-    return IfTerm(symin(k, domain), substitute(body.then_branch, i => k), 0)
-end
-
-# `Σ_i (f(i + 1) - f(i))`
-function _telescoping_sum(domain, i, body)
-    domain isa SymCall && domain.op isa Colon && length(domain.args) == 2 || return nothing
-    body isa SymCall && body.op === (-) && length(body.args) == 2 || return nothing
-    next, current = body.args
-    fold_scalar_constants(substitute(current, i => i + 1)) == next || return nothing
-    lo, hi = domain.args
-    return IfTerm(symge(hi, lo), substitute(next, i => hi) - substitute(current, i => lo), 0)
-end
-
-"""
-    interchange_nested_sum(term)
-
-`Σ_i Σ_j f` as `Σ_j Σ_i f`, if the domain of `j` does not depend on `i`. Otherwise `term`.
-"""
-interchange_nested_sum(t) = t
-function interchange_nested_sum(t::Reduction)
-    t.monoid isa SumMonoid && t.map isa Lambda || return t
-    i, inner = only(t.map.vars), t.map.body
-    inner isa Reduction && inner.monoid isa SumMonoid && inner.map isa Lambda || return t
-    i in freevars(inner.domain) && return t
-    return Sum(only(inner.map.vars), inner.domain, Sum(i, t.domain, inner.map.body))
-end

@@ -79,12 +79,16 @@ total_mass(scale, m::LogWeight) = is_function(m.logpotential) ? _unknown(scale, 
 total_mass(scale, m::Union{Product,NamedProduct}) = _total_mass(scale, m.factors)
 total_mass(scale, m::Power) = _repeated(scale, total_mass(scale, m.base), foldl(*, _dims(m.dims)))
 function total_mass(scale, m::IndexedProduct)
-    D = m.index_set
-    k = m.kernel
-    k isa Lambda && length(k.vars) == 1 || return _unknown(scale, m)
-    D isa AbstractArray && return _total_mass(scale, Any[beta_reduce(Apply(k, i)) for i in D])
+    sets, k = _index_sets(m), m.kernel
+    k isa Lambda && length(k.vars) == length(sets) || return _unknown(scale, m)
+    dims = _product_dims(m.index_set)
+    dims === nothing && return _unknown(scale, m)
     mass = total_mass(scale, k.body)
-    return only(k.vars) in freevars(mass) ? _unknown(scale, m) : _repeated(scale, mass, domain_length_expr(D))
+    if isdisjoint(k.vars, freevars(mass))
+        return _repeated(scale, mass, foldl(*, _dims(dims); init = 1))
+    end
+    all(d -> d isa AbstractArray, sets) || return _unknown(scale, m)
+    return _total_mass(scale, Any[_factor(m, i) for i in 1:length(first(sets))])
 end
 function total_mass(scale, m::Union{Joint,SymBind})
     m.kernel isa Lambda || return _unknown(scale, m)
@@ -111,9 +115,9 @@ _repeat(::Logarithmic, mass, n) = n * mass
 _times(::Linear, a, b) = _is(a, 0) || _is(b, 0) ? 0 : _product(a, b)
 _times(::Logarithmic, a, b) = _is(a, -Inf) || _is(b, -Inf) ? -Inf : _sum(a, b)
 _product(a::Real, b::Real) = a * b
-_product(a, b) = fold_scalar_constants(SymCall(*, Any[a, b]))
+_product(a, b) = _call(*, a, b)
 _sum(a::Real, b::Real) = a + b
-_sum(a, b) = fold_scalar_constants(SymCall(+, Any[a, b]))
+_sum(a, b) = _call(+, a, b)
 
 """
     is_probability(μ) -> Union{Bool,Nothing}
@@ -143,8 +147,12 @@ root_measure(m::Product) = _root(Product, m.factors)
 root_measure(m::NamedProduct) = _root(fs -> NamedProduct(m.names, fs), m.factors)
 # Densities of infinite products don't refer to a product of the root measures
 root_measure(m::Power) = _has_finite_size(m) ? _root(((r,),) -> Power(r, m.dims), Any[m.base]) : nothing
-root_measure(m::IndexedProduct) = m.kernel isa Lambda && is_finite_domain(m.index_set) !== false ?
-    _root(((r,),) -> Power(r, domain_length_expr(m.index_set)), Any[m.kernel.body]) : nothing
+function root_measure(m::IndexedProduct)
+    m.kernel isa Lambda || return nothing
+    dims = _product_dims(m.index_set)
+    dims === nothing && return nothing
+    return _root(((r,),) -> Power(r, dims), Any[m.kernel.body])
+end
 function _root(combine, parts)
     roots = Any[root_measure(p) for p in parts]
     return nothing in roots ? nothing : combine(roots)

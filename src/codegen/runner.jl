@@ -45,7 +45,7 @@ end
 
 @inline function _evaluate(b::BoundStagedCallable{T}, parameters::Tuple) where {T}
     R = result_type(T, parameters...)
-    if b.fast !== nothing
+    if b.fast !== nothing && fits_double(R)
         x = _as(R, b.fast(values(b.frozen_env), parameters))
         usable(x) && return x
     end
@@ -103,7 +103,9 @@ end
 Base.show(io::IO, r::StagedRunner) = print(io, "StagedRunner(", r.plan, ")")
 
 literal_precision(x) = precision(x)
-literal_precision(::Union{Variable,OpaqueMap}) = Union{}
+literal_precision(::Variable) = Union{}
+# The precision of a captured value in an opaque function isn't known.
+literal_precision(::OpaqueMap) = Any
 literal_precision(t::SymTerm) = literal_precision(Tuple(TI.arguments(t)))
 literal_precision(xs::Tuple) = mapreduce(literal_precision, promote_type, xs; init = Union{})
 
@@ -200,7 +202,7 @@ function _run_stage!(env, s::StagePlan)
         foreach(((v, _), x) -> env[v] = x, s.bindings, compiled(s.compute)(input...))
         return all(v -> env[v], s.flags)
     catch e
-        e isa Union{InterruptException,OutOfMemoryError} && rethrow()
+        e isa Union{InterruptException,OutOfMemoryError,StackOverflowError} && rethrow()
         return false
     end
 end

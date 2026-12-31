@@ -12,13 +12,21 @@ using .MeasureTheory: Normal, Cauchy, Uniform, Gamma, Bernoulli, Poisson, Expone
     density_formula(family, parameters::NamedTuple, x) -> Union{Nothing,Tuple}
 
 The log-density of `family(; parameters...)` at `x` as `(conditions, value)`, or `nothing` if there
-is no formula. The parameters, sorted by name, and `x` are given as variables.
+is no formula. The parameters, sorted by name, and `x` are given as variables. In the value, these
+stand for floating point numbers, so `-x` and `x - 1` are safe even if the data has unsigned integers.
+In the conditions they stand for the original values, so that comparisons are exact.
 
 If all `conditions` hold, then `x` is a real number in the support. They need not hold on the
 whole support, and they say nothing about the parameters: for parameters that make no sense the
 value is not finite. In both cases `logdensityof` has the last word.
 """
 density_formula(_, _, _) = nothing
+
+# Unlike in the package, there's no clamping: for a `p` that isn't a probability the definition is used
+_log_probability(p) = 0 <= p <= 1 ? log(p) : oftype(float(p), NaN)
+_log1m_probability(p) = 0 <= p <= 1 ? log1p(-p) : oftype(float(p), NaN)
+SymbolicCodegen.never_throws(::Union{typeof(_log_probability),typeof(_log1m_probability)}) = true
+SymbolicCodegen.op_cost(::Union{typeof(_log_probability),typeof(_log1m_probability)}) = SymbolicCodegen.op_cost(log)
 
 _is_finite(x) = Any[SymCall(MeasureTheory._isfinite_real, Any[x])]
 _is_positive(x) = Any[SymCall(MeasureTheory._ispos_real, Any[x])]
@@ -82,7 +90,7 @@ density_formula(::Type{Beta}, (; α, β)::NamedTuple{(:α, :β)}, x) =
 # probability of zero would give `0 * -Inf`
 density_formula(::Type{Bernoulli}, ::@NamedTuple{}, x) = (_is_binary(x), -float(MeasureTheory.logtwo))
 density_formula(::Type{Bernoulli}, (; p)::NamedTuple{(:p,)}, x) =
-    (_is_binary(x), IfTerm(symeq(x, 1), log(p), log1p(-p)))
+    (_is_binary(x), IfTerm(symeq(x, 1), SymCall(_log_probability, [p]), SymCall(_log1m_probability, [p])))
 density_formula(::Type{Bernoulli}, (; logitp)::NamedTuple{(:logitp,)}, x) =
     (_is_binary(x), IfTerm(symeq(x, 1), -log1pexp(-logitp), -log1pexp(logitp)))
 

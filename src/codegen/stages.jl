@@ -167,6 +167,7 @@ end
 for f in (:/, :inv, :sqrt, :checked_div)
     @eval op_cost(::typeof($f)) = 3.0
 end
+op_cost(::Union{typeof(wide),typeof(inexact)}) = 0.0    # no more than a conversion
 
 """
     work(term, len) -> Float64
@@ -175,7 +176,9 @@ The cost of the operation at the root of `term`, without its arguments and the f
 calls in a loop. `len(domain)` estimates the length of a domain.
 """
 work(_, _) = 0.0
-work(::Union{GetIndex,IfTerm,Reduction,Tabulate}, _) = 1.0
+work(::Union{GetIndex,IfTerm,Tabulate}, _) = 1.0
+# Even a loop-invariant body requires one reduction per element.
+work(t::Reduction, len) = len(t.domain)
 work(t::SymCall, len) = call_work(t.op, t.args, len)
 call_work(op, _, _) = op_cost(op)
 call_work(::Union{typeof(dot),typeof(sum)}, args, len) = len(args[1])
@@ -317,20 +320,6 @@ function _insert!(ana, frontier, c::Candidate)
     dropped = splice!(frontier, earliest == length(frontier) ? length(frontier) - 1 : length(frontier))
     return dropped !== c
 end
-
-"""
-    extract_stage_witness(ana::EGraphStageAnalysis, id, stage)
-
-The cheapest term of e-class `id` that can be computed at `stage`, or `nothing`.
-"""
-function extract_stage_witness(ana::EGraphStageAnalysis, id::Id, target::Stage)
-    k = findfirst(c -> isempty(c.open) && c.stage <= target, candidates(ana, id))
-    return k === nothing ? nothing : candidates(ana, id)[k].term
-end
-
-"Whether some term of e-class `id` can be computed at `stage`"
-eclass_available_at(ana::EGraphStageAnalysis, id::Id, target::Stage) =
-    any(c -> isempty(c.open) && c.stage <= target, candidates(ana, id))
 
 """
     extract_workload_optimal(ana::EGraphStageAnalysis, id = ana.graph.root)

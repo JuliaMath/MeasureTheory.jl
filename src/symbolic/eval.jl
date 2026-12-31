@@ -7,10 +7,32 @@
 The value of a term, such as a measure or a log-density, for values of its variables. They are
 given by variable in `env`, or by name as keyword arguments.
 """
-materialize(term, env::AbstractDict{Variable,<:Any} = Dict{Variable,Any}(); kwargs...) =
-    eval_scalar(term, env; kwargs...)
+function materialize(term, env::AbstractDict{Variable,<:Any} = Dict{Variable,Any}(); kwargs...)
+    t = tosym(term)
+    if !isempty(kwargs)
+        names = map(var_name, SymbolicCodegen.ordered_freevars(t))
+        for name in keys(kwargs)
+            name in names || throw(ArgumentError("Unknown variable `$name`"))
+        end
+    end
+    return eval_scalar(t, env; kwargs...)
+end
 
-SymbolicCodegen.runtime(d::Dist) = (_member, Any[d.ctor, NamedTupleTerm(keys(parameters(d)), collect(Any, parameters(d))), d.args...])
+function SymbolicCodegen.runtime(d::Dist)
+    pars = _constructor_parameters(d.ctor, parameters(d))
+    return (_member, Any[d.ctor, NamedTupleTerm(keys(pars), collect(Any, pars)), d.args...])
+end
+
+# Dist sorts its fields so equal terms compare equal. Restore the declared
+# order when generating code, so a draw or density never sorts at run time.
+_constructor_parameters(_, pars) = pars
+function _constructor_parameters(F::Type{<:MeasureTheory.MeasureFamily}, pars)
+    length(pars) < 2 && return pars
+    for names in MeasureTheory.accepted_params(F)
+        length(names) == length(pars) && keys(pars) ⊆ names && return NamedTuple{names}(pars)
+    end
+    return pars  # Aliases and custom constructors
+end
 SymbolicCodegen.runtime(::ZeroMeasure) = (_zero_measure, Any[])
 SymbolicCodegen.runtime(t::LebesgueTerm) = (MeasureBase.Lebesgue, Any[t.domain])
 SymbolicCodegen.runtime(t::CountingTerm) = (MeasureBase.Counting, Any[t.domain])
@@ -24,7 +46,10 @@ SymbolicCodegen.runtime(t::Superpose) = (MeasureBase.superpose, t.components)
 SymbolicCodegen.runtime(t::Product) = (MeasureBase.productmeasure, Any[TupleTerm(t.factors)])
 SymbolicCodegen.runtime(t::NamedProduct) = (MeasureBase.productmeasure, Any[NamedTupleTerm(t.names, t.factors)])
 SymbolicCodegen.runtime(t::Power) = (MeasureBase.powermeasure, Any[t.base, t.dims])
-SymbolicCodegen.runtime(t::IndexedProduct) = (MeasureTheory.For, Any[t.kernel, t.index_set])
+SymbolicCodegen.runtime(t::IndexedProduct) = (_indexed_product, Any[t.kernel, t.index_set])
+# The index sets may have been computed together in an earlier stage.
+_indexed_product(f, sets::Tuple) = MeasureTheory.For(f, sets...)
+_indexed_product(f, set) = MeasureTheory.For(f, set)
 SymbolicCodegen.runtime(t::SymPushforward) = (_pushforward, Any[t.map, t.base])
 SymbolicCodegen.runtime(t::SymBind) = (MeasureBase.mbind, Any[t.kernel, t.base])
 SymbolicCodegen.runtime(t::Joint) = (MeasureBase.mbind, Any[t.kernel, t.base, t.combinator === :merge ? merge : tuple])
