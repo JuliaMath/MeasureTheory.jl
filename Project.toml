@@ -1,7 +1,7 @@
 name = "MeasureTheory"
 uuid = "eadaa1a4-d27c-401d-8699-e962e1bbc33b"
 authors = ["Chad Scherrer <chad.scherrer@gmail.com> and contributors"]
-version = "0.20.0"
+version = "0.20.1"
 
 [deps]
 ChangesOfVariables = "9e997f8a-9a97-42d5-a9f1-ce6bfc15e2c0"
@@ -54,7 +54,7 @@ KeywordCalls = "0.2"
 LinearAlgebra = "1"
 LogExpFunctions = "0.3.3"
 MappedArrays = "0.4"
-MeasureBase = "0.15"
+MeasureBase = "0.15.1"
 PrettyPrinting = "0.3, 0.4"
 Random = "1"
 Reexport = "1"
