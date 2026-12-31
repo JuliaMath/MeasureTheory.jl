@@ -242,4 +242,49 @@ end
         plan = compile_measure_logdensity(m, y, senv)
         @test count(s -> s.stage == STAGE_EVAL, plan.schedules) == 0
     end
+
+    # Packages that build on a plan, such as Tilde, use these instead of the fields.
+    @testset "accessors for plans, runners and bound functions" begin
+        n, x, y = variable(:n), variable(:x), variable(:y)
+        α, β, σ = variable(:α), variable(:β), variable(:σ)
+        senv = StageEnv(model_args = [n, x], conditioned = [y], eval_vars = [β, σ, α])
+        m = IndexedProduct(1:n, @λ i -> Normal(α + β * x[i], σ))
+        plan = compile_measure_logdensity(m, y, senv)
+        @test is_optimized(plan)
+        @test !isempty(prepared_bindings(plan))
+        names = parameter_names(plan)
+        @test sort(collect(names)) == [:α, :β, :σ]
+
+        xs, ys = [0.0, 1.0, 2.0, 3.0], [1.0, 3.0, 4.0, 7.0]
+        runner = StagedRunner(plan)
+        @test preparation_counts(runner) == [0, 0]
+        ℓ = bind_stages!(runner; n = 4, x = xs, y = ys)
+        @test preparation_counts(runner) == [1, 1]
+        @test has_summaries(ℓ)
+        @test !isempty(prepared_values(ℓ))
+        @test all(p -> first(p) isa Variable, prepared_values(ℓ))
+        θ = (α = 1.0, β = 2.0, σ = 1.0)
+        direct = logdensityof(For(i -> Normal(θ.α + θ.β * xs[i], θ.σ), 1:4), ys)
+        @test ℓ(; NamedTuple{names}(map(k -> θ[k], names))...) ≈ direct
+        # Taking the parameters in the plan's order doesn't allocate
+        ordered = NamedTuple{names}(map(k -> θ[k], names))
+        evaluate(ℓ, p) = ℓ(; p...)
+        evaluate(ℓ, ordered)
+        @test @allocated(evaluate(ℓ, ordered)) == 0
+
+        # New responses reuse the summaries of the predictors
+        bind_stages!(runner; n = 4, x = xs, y = ys .+ 1)
+        @test preparation_counts(runner) == [1, 2]
+
+        # Data outside the support: the definition is evaluated, and there are no summaries
+        ℓ_out = bind_stages!(runner; n = 4, x = xs, y = [1.0, Inf, 4.0, 7.0])
+        @test !has_summaries(ℓ_out)
+        @test isempty(prepared_values(ℓ_out))
+        @test ℓ_out(; θ...) == -Inf
+
+        unoptimized = compile_measure_logdensity(m, y, senv; optimize = false)
+        @test !is_optimized(unoptimized)
+        @test !has_summaries(bind_stages!(StagedRunner(unoptimized); n = 4, x = xs, y = ys))
+        @test sort(collect(parameter_names(unoptimized))) == [:α, :β, :σ]
+    end
 end

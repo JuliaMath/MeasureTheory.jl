@@ -21,6 +21,26 @@ end
 Base.show(io::IO, ::BoundStagedCallable{T,Names}) where {T,Names} =
     print(io, "BoundStagedCallable(; ", join(Names, ", "), ")")
 
+"""
+    has_summaries(b::BoundStagedCallable) -> Bool
+
+Whether `b` evaluates from the summaries of its data. If not, it evaluates the definition as
+written: the plan isn't optimized, or a check on the data failed, for example because a value
+is outside the support.
+"""
+has_summaries(b::BoundStagedCallable) = b.fast !== nothing
+
+"""
+    prepared_values(b::BoundStagedCallable) -> Vector{Pair{Variable,Any}}
+
+The values that `b` computed from its data and evaluates from, each with its variable. Empty if
+[`has_summaries`](@ref)`(b)` is false. A value may be an input itself, if the evaluation still
+needs it.
+"""
+prepared_values(b::BoundStagedCallable) =
+    has_summaries(b) ? Pair{Variable,Any}[v => x for (v, x) in zip(b.plan.evaluate.arguments[1], b.frozen_env)] :
+    Pair{Variable,Any}[]
+
 function (b::BoundStagedCallable{T,Names,Accepted})(; parameters...) where {T,Names,Accepted}
     given = values(parameters)
     return _evaluate(b, _select(given, Val(Names), Val(Accepted)))
@@ -130,6 +150,15 @@ function _captures!(out, x)
 end
 
 Base.show(io::IO, r::StagedRunner) = print(io, "StagedRunner(", r.plan, ")")
+
+"""
+    preparation_counts(runner::StagedRunner) -> Vector{Int}
+
+How often each stage of the plan's preparation has been computed, in order. A stage is
+computed again only when its input or an earlier stage has changed, so this shows which
+summaries [`bind_stages!`](@ref) reused.
+"""
+preparation_counts(r::StagedRunner) = @lock r.lock copy(r.computations)
 
 literal_precision(x) = precision(x)
 literal_precision(::Variable) = Union{}
