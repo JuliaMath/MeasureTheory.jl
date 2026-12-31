@@ -30,6 +30,7 @@ EGraphs.join(a::SmallestTerm, b::SmallestTerm) = b.size < a.size ? b : a
 
 "An e-graph for rules that use [`representative`](@ref)"
 term_graph(t::SymTerm) = EGraph{SymTerm,SmallestTerm}(alphacanonicalize(t))
+"Return a smallest term of the equivalence class, as tracked by [`SmallestTerm`](@ref)."
 representative(g::EGraph{SymTerm,SmallestTerm}, class) = g[class.id].data.term
 
 # Equal up to the names of bound variables must mean equal in the e-graph
