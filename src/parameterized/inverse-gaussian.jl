@@ -77,8 +77,8 @@ end
 MeasureBase.preferred_stdmeasure(::Type{<:InverseGaussian}) = StdLogistic
 support_ends(::InverseGaussian) = (0, Inf)
 cdfrule(::InverseGaussian) = FromTails()
-@inline tails(d::InverseGaussian, x) = map(exp, logtails(d, x))
-@inline logtails(d::InverseGaussian, x) = _invgauss_logsmf_pair(_invgauss_mu_lambda(d)..., x)
+@inline tails(d::InverseGaussian, x) = _invgauss_tails(_invgauss_pair, _invgauss_mu_lambda(d)..., x)
+@inline logtails(d::InverseGaussian, x) = _invgauss_tails(_invgauss_logpair, _invgauss_mu_lambda(d)..., x)
 @inline fromtails(d::InverseGaussian, p, q) = fromlogit(d, log(p) - log(q))
 @inline fromlogit(d::InverseGaussian, l) = solve_logit(d, l, _invgauss_guess(d, Float64(_primal_val(l))), asinh)
 
@@ -95,12 +95,14 @@ function _invgauss_guess(d, l)
     x = λ / (_is_tiny(p) ? invlogsmf(StdNormal(), -_log1pexp(-l) - logtwo) : Φinv(p))^2
     x < μ && return x
     # There, `P(X > x)` is about `φ exp(φ - t) / (√(π t) (1 + 2t))` with `t = λ x / 2μ²`
-    logt = φ + log(φ * sqrt(invπ)) + _log1pexp(l)
-    t = logt > 1 ? max(logt - 1.5 * log(logt), 1.0) : exp(2 * logt)
-    return 2 * μ * t / φ
+    h = φ + _log1pexp(l)
+    logt = h + log(φ * sqrt(invπ))
+    # For small t, simplify 2μ exp(2logt) / φ before φ can round to zero.
+    logt ≤ 1 && return exp(log(λ) + logtwo - logπ + 2h)
+    return μ * (2 * max(logt - 1.5 * log(logt), 1.0) / φ)
 end
 
-# erfcx(a) - erfcx(b) for 0 ≤ a < b = a + δ, without cancellation
+# erfcx(a) - erfcx(b) for -1/2 ≤ a < b = a + δ, without cancellation
 function _erfcx_difference(a, b, δ)
     T = typeof(δ)
     m = (a + b) / 2
@@ -124,21 +126,33 @@ function _erfcx_difference(a, b, δ)
     return SpecialFunctions.erfcx(a) - SpecialFunctions.erfcx(b)
 end
 
+# Avoid exp(log(p)) for ordinary tails. The derivative of log(p) with
+# respect to λ can overflow even when the derivative of p is finite.
+@inline function _invgauss_pair(logscale, factor)
+    p = exp(logscale) * factor
+    return (p, one(p) - p)
+end
+@inline function _invgauss_logpair(logscale, factor)
+    l = logscale + log(factor)
+    return (l, _log1mexp_neg(l))
+end
+
 # With u = √(λ / x) (x / μ - 1) and v = √(λ / x) (x / μ + 1), the CDF is Φ(u) + exp(2λ/μ) Φ(-v), and the second term is
 # exp(-u² / 2) erfcx(v / √2) / 2, which doesn't overflow
-function _invgauss_logsmf_pair(μ_, λ_, x_)
-    μ, λ, x = promote(float(μ_), float(λ_), float(x_))
+function _invgauss_tails(pair::F, μ_, λ_, x_) where {F}
+    μ, λ, x, _ = _widened(μ_, λ_, x_)
     T = typeof(x)
-    s, r = sqrt(λ / (2 * x)), x / μ
-    isinf(r) && return (zero(T), T(-Inf))
-    a, b = abs(s * (r - 1)), s * (r + 1)
+    # λ / x can underflow while its square root is representable.
+    s, r = sqrt(λ) * T(invsqrt2) / sqrt(x), x / μ
+    isinf(r) && return reverse(pair(T(-Inf), one(T)))
+    a, b = s * (r - 1), s * (r + 1)
     logexp = -a^2 - T(logtwo)
-    if r ≤ 1
-        lF = logexp + log(SpecialFunctions.erfcx(a) + SpecialFunctions.erfcx(b))
-        return (lF, _log1mexp_neg(lF))
+    # For small s the upper tail can be tiny even to the left of the mean.
+    # There a ≥ -1/2, so the scaled difference is safe on both sides.
+    if _primal_val(r) ≤ 1 && _primal_val(s) > 0.5
+        return pair(logexp, SpecialFunctions.erfcx(-a) + SpecialFunctions.erfcx(b))
     else
-        lS = logexp + log(_erfcx_difference(a, b, 2 * s))
-        return (_log1mexp_neg(lS), lS)
+        return reverse(pair(logexp, _erfcx_difference(a, b, 2 * s)))
     end
 end
 

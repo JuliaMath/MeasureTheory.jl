@@ -659,6 +659,23 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
             @test smf(d, x) ≈ Dists.cdf(Dists.Beta(2, 3), F(x))
             @test csmf(d, x) ≈ Dists.ccdf(Dists.Beta(2, 3), F(x))
         end
+        # Changing a mixture weight cannot put mass outside the common support.
+        for parts in ((Exponential(), Gamma(2.0)), [Gamma(2.0), Gamma(3.0)])
+            below(p) = smf(OrderStatistic(mixture((p, 1 - p), parts), 2, 1), -1.0)
+            @test ForwardDiff.derivative(below, 0.3) == 0
+        end
+        for parts in ((Bernoulli(0.25), Bernoulli(0.8)), [Bernoulli(0.25), Bernoulli(0.8)])
+            above(p) = csmf(OrderStatistic(mixture((p, 1 - p), parts), 2, 2), 3.0)
+            @test ForwardDiff.derivative(above, 0.3) == 0
+        end
+        # Only the last component contributes to the CDF at zero. The maximum
+        # of two draws has CDF p² there.
+        function both_zero(p)
+            μ = mixture((0.2, 0.8 - p, p), (Exponential(), Gamma(2.0), Dirac(0.0)))
+            return smf(OrderStatistic(μ, 2, 2), 0.0)
+        end
+        @test ForwardDiff.derivative(both_zero, 0.3) ≈ 0.6
+        @test ForwardDiff.derivative(p -> ForwardDiff.derivative(both_zero, p), 0.3) ≈ 2
         # A dry day has probability 0.4. The minimum of three days is dry unless all of them are wet.
         rain = zero_inflate(Gamma(2.0), 0.4)
         @test densityof(OrderStatistic(rain, 3, 1), 0.0) ≈ 1 - 0.6^3

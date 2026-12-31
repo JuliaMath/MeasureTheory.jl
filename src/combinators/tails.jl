@@ -62,8 +62,10 @@ for (f, holds) in ((:_log_left_tail, :<=), (:_atom_logmass, :(==)), (:_log_right
         end
         @inline $f(w::WeightedMeasure, x::Real) = MeasureBase._add_logweight(w.logweight, $f(w.base, x))
         @inline $f(s::_Mixture{<:Tuple}, x::Real) =
-            reduce(LogExpFunctions.logaddexp, map(c -> $f(c, x), s.components))
-        $f(s::_Mixture, x::Real) = LogExpFunctions.logsumexp($f(c, x) for c in s.components)
+            reduce(_logadd_mass, map(c -> $f(c, x), s.components))
+        # logsumexp compares inputs. Two empty tails must compare equal even
+        # when their weights have different partials.
+        $f(s::_Mixture, x::Real) = LogExpFunctions.logsumexp(_without_nan_partials($f(c, x)) for c in s.components)
     end
 end
 
@@ -83,7 +85,11 @@ end
 end
 
 # The derivative of `log(p)` for `p = 0` is infinite or `NaN`
-@inline _without_nan_partials(ℓ) = _primal_val(ℓ) == -Inf ? oftype(ℓ, -Inf) : ℓ
+@inline _without_nan_partials(ℓ) = _is_ad_dual(ℓ) && _primal_val(ℓ) == -Inf ? oftype(ℓ, -Inf) : ℓ
+
+# The partials of logaddexp(-Inf, -Inf) are undefined. An empty tail or
+# absent atom contributes nothing, even if a later component has mass.
+@inline _logadd_mass(a, b) = _without_nan_partials(LogExpFunctions.logaddexp(a, b))
 
 function _log_right_tail(μ::AbstractMeasure, x::Real)
     ℓ = MeasureBase.logcsmf(μ, x)

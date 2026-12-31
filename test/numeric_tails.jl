@@ -7,7 +7,7 @@ using MeasureTheory
 using MeasureBase: smf, csmf, logsmf, logcsmf, invsmf, invcsmf
 using MeasureBase: logdensityof, densityof, insupportof, logdensities, logdensity_rel
 using ForwardDiff
-using MeasureTheory.SpecialFunctions: loggamma
+using MeasureTheory.SpecialFunctions: erfc, loggamma
 
 @testset "Numerical tails" begin
     @testset "Integer locations and observations" begin
@@ -49,6 +49,34 @@ using MeasureTheory.SpecialFunctions: loggamma
             @test isnan(invsmf(d, 0.3))
             @test isnan(invcsmf(d, 0.3))
         end
+    end
+
+    @testset "Inverse Gaussian upper tail around the mean" begin
+        # Evaluate the difference of the two normal tails in high precision.
+        # Even for x ≤ μ = 1, their difference can be much smaller than eps().
+        for λ in (1e-34, 1e-14, 0.5, 1.0), x in (0.5, 1.0, 2.0)
+            d = InverseGaussian(1.0, λ)
+            s = sqrt(BigFloat(λ) / (2x))
+            correction = exp(2 * BigFloat(λ)) * erfc(s * (x + 1)) / 2
+            q = erfc(s * (x - 1)) / 2 - correction
+            @test csmf(d, x) ≈ q rtol = 2e-13
+            @test logcsmf(d, x) ≈ log(q) rtol = 2e-13
+            @test logsmf(d, x) ≈ log1p(-q) rtol = 2e-13
+            @test invcsmf(d, Float64(q)) ≈ x rtol = 2e-12
+            @test ForwardDiff.derivative(z -> csmf(d, z), x) ≈ -densityof(d, x) rtol = 2e-12
+            dμ = ForwardDiff.derivative(μ -> csmf(InverseGaussian(μ, λ), x), 1.0)
+            @test dμ ≈ 2λ * correction rtol = 2e-12
+        end
+        # λ / μ underflows, but the leading term √(2λ / πμ) is representable.
+        d = InverseGaussian(1e100, 1e-240)
+        q = sqrt(2 / π) * 1e-170
+        @test csmf(d, 1e100) ≈ q rtol = 2e-13
+        @test invcsmf(d, q) ≈ 1e100 rtol = 2e-12
+        λmin = nextfloat(0.0)
+        dλ = ForwardDiff.derivative(λ -> csmf(InverseGaussian(1.0, λ), 1.0), λmin)
+        @test dλ ≈ inv(sqrt(2π) * sqrt(λmin)) rtol = 2e-13
+        d32 = InverseGaussian(1f0, 5f-7)
+        @test csmf(d32, 0.5f0) ≈ csmf(InverseGaussian(1.0, 5e-7), 0.5) rtol = eps(Float32)
     end
 
     @testset "Imbalanced beta shapes" begin
