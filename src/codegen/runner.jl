@@ -95,7 +95,8 @@ end
 
 literal_precision(x) = precision(x)
 literal_precision(::Union{Variable,OpaqueMap}) = Union{}
-literal_precision(t::SymTerm) = mapreduce(literal_precision, promote_type, TI.arguments(t); init = Union{})
+literal_precision(t::SymTerm) = literal_precision(Tuple(TI.arguments(t)))
+literal_precision(xs::Tuple) = mapreduce(literal_precision, promote_type, xs; init = Union{})
 
 """
     bind_stages!(runner::StagedRunner, env = Dict{Variable,Any}(); kwargs...) -> BoundStagedCallable

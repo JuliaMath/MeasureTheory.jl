@@ -138,7 +138,7 @@ function expand_logdensity(m::IndexedProduct, x)
     sets = m.index_set isa Union{Tuple,TupleTerm} ? collect(Any, _elements(m.index_set)) : Any[m.index_set]
     k = variable(:i)
     marginal = _marginal(m.kernel, sets, k)
-    marginal === nothing || any(D -> is_finite_domain(D) === false, sets) && return LogDensity(m, x)
+    (marginal === nothing || any(D -> is_finite_domain(D) === false, sets)) && return LogDensity(m, x)
     conditions = Any[SymCall(has_size_of, Any[x, _is_real_valued(marginal), sets...])]
     density = expand_logdensity(marginal, GetIndex(x, Any[k]))
     return _guarded(conditions, Sum(k, _positions(first(sets)), density), m, x)

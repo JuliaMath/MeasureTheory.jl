@@ -134,30 +134,58 @@ neutral(m::ProductMonoid) = map(neutral, m.monoids)
 @inline _promoted(x::Number, ::Type{T}) where {T<:Number} = convert(T, x)
 
 """
-    reduce_over(monoid, domain, f)
+    NonEmpty(domain)
 
-Reduce `f(i)` over `i ∈ domain`. An index that occurs twice counts twice.
+A domain known to have an element. The neutral element of a reduction may not have the type of
+the other values, so knowing that it isn't needed helps inference.
 """
-@inline function reduce_over(m::AbstractMonoid, domain, f::F) where {F}
-    next = iterate(domain)
-    next === nothing && return neutral(m)
-    x = f(next[1])
-    acc = first_acc(m, x)
-    next = iterate(domain, next[2])
-    while next !== nothing
-        y = f(next[1])
-        acc = step(m, acc, y)
-        x = _common(x, y)
-        next = iterate(domain, next[2])
+struct NonEmpty{D}
+    domain::D
+end
+Base.iterate(d::NonEmpty, state...) = iterate(d.domain, state...)
+Base.IteratorSize(::Type{NonEmpty{D}}) where {D} = Base.IteratorSize(D)
+Base.length(d::NonEmpty) = length(d.domain)
+value_if_empty(m, _) = neutral(m)
+@noinline value_if_empty(_, d::NonEmpty) = throw(ArgumentError("Expected a domain with an element, got $(d.domain)"))
+
+"""
+    loop_code(M::Type{<:AbstractMonoid}, monoid, domain, i::Symbol, body) -> Expr
+
+Code that reduces `body` over `i ∈ domain`. An index that occurs twice counts twice.
+
+This is the only definition of the loop. [`reduce_over`](@ref) runs it for a function, and
+generated code contains it, since calls of generated functions nested in each other are not
+inferred. It refers to functions by value and to its own variables by names with a `#`, so it
+means the same wherever it is used.
+"""
+loop_code(::Type{<:AbstractMonoid}, m, domain, i::Symbol, body) = quote
+    let var"#domain" = $domain, var"#acc" = nothing, var"#x" = nothing
+        for $i in var"#domain"
+            local var"#y" = $body
+            var"#acc" = var"#acc" === nothing ? $first_acc($m, var"#y") : $step($m, var"#acc", var"#y")
+            var"#x" = var"#x" === nothing ? var"#y" : $_common(var"#x", var"#y")
+        end
+        var"#acc" === nothing ? $value_if_empty($m, var"#domain") : $result($m, var"#acc", var"#x")
     end
-    return result(m, acc, x)
+end
+loop_code(::Type{AllTrueMonoid}, _, domain, i::Symbol, body) = quote
+    let var"#ok" = true
+        for $i in $domain
+            var"#ok" = Bool($body)
+            var"#ok" || break
+        end
+        var"#ok"
+    end
 end
 
-function reduce_over(::AllTrueMonoid, domain, f::F) where {F}
-    for i in domain
-        Bool(f(i)) || return false
-    end
-    return true
+"""
+    reduce_over(monoid, domain, f)
+
+Reduce `f(i)` over `i ∈ domain`.
+"""
+function reduce_over end
+for M in (AbstractMonoid, AllTrueMonoid)
+    @eval @inline reduce_over(m::$M, domain, f::F) where {F} = $(loop_code(M, :m, :domain, :i, :(f(i))))
 end
 
 """

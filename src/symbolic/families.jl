@@ -3,7 +3,7 @@
 # These repeat what `logdensity_def` and `basemeasure` compute for numbers. Calling those on
 # symbolic parameters isn't an option: they branch on values and types, and where they don't
 # fail they can lose a term. So each family has one method here, which is tested against
-# `logdensityof` in `test/symbolic/staging_properties.jl`. A family without a method works
+# `logdensityof` in `test/symbolic/properties/staging.jl`. A family without a method works
 # too, but nothing is computed ahead of time for it.
 
 import .MeasureTheory: Normal, Cauchy, Uniform, Gamma, Bernoulli, Poisson, Exponential, Beta, Binomial

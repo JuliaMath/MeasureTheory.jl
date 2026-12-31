@@ -8,7 +8,7 @@ import .MeasureTheory:
     NegativeBinomial, NormalInvChiSq, ScaledInvChiSq, SnedecorF, StudentT
 
 ###############################################################################
-# Families, by type. `test/symbolic/relations_tests.jl` compares these with the package's own
+# Families, by type. `test/symbolic/properties/simplify.jl` compares these with the package's own
 # `massof` and `rootmeasure`, which need parameters that are numbers.
 
 const PositiveOnReals = Union{Type{Normal},Type{Cauchy},Type{StudentT},Type{Laplace},Type{Gumbel}}
@@ -208,6 +208,28 @@ is_curve(_) = false
 is_curve(m::SymPushforward) = m.map isa Lambda && length(m.map.vars) == 1 && m.map.body isa TupleTerm &&
     (is_atomic(m.base) || root_measure(m.base) isa LebesgueTerm)
 
-is_dominated_by(μ, ν) = _answer(reference_relation(μ, ν), (REL_EQUIVALENT, REL_DOMINATED), (REL_SINGULAR,))
-is_mutually_singular(μ, ν) = _answer(reference_relation(μ, ν), (REL_SINGULAR,), (REL_EQUIVALENT, REL_DOMINATED))
-_answer(relation, yes, no) = relation in yes ? true : relation in no ? false : nothing
+"""
+    is_dominated_by(μ, ν) -> Union{Bool,Nothing}
+
+Whether `μ` has a density with respect to `ν`, or `nothing` if that isn't known.
+"""
+function is_dominated_by(μ, ν)
+    relation = reference_relation(μ, ν)
+    relation === REL_UNKNOWN && return nothing
+    # Every measure dominates the zero measure
+    return relation !== REL_SINGULAR || (_is_nonzero(μ) ? false : nothing)
+end
+
+"""
+    is_mutually_singular(μ, ν) -> Union{Bool,Nothing}
+
+Whether there is a set that has all of `μ` and nothing of `ν`, or `nothing` if that isn't known.
+"""
+function is_mutually_singular(μ, ν)
+    relations = reference_relation(μ, ν), reference_relation(ν, μ)
+    (REL_SINGULAR in relations || _is_zero(μ) || _is_zero(ν)) && return true
+    shares_null_sets((relation, m)) = relation !== REL_UNKNOWN && _is_nonzero(m)
+    return any(shares_null_sets, zip(relations, (μ, ν))) ? false : nothing
+end
+_is_zero(μ) = _is(total_mass(Linear(), tosym(μ)), 0)
+_is_nonzero(μ) = (mass = total_mass(Linear(), tosym(μ)); mass isa Real && mass > 0)

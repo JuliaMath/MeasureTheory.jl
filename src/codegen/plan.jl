@@ -65,6 +65,15 @@ function _extreme(op, left, right, domain, i, a, b)
 end
 
 is_nonempty(domain) = !isempty(domain)
+# There is a group if the domain that was grouped isn't empty, which is checked by itself
+_is_groups(D) = D isa SymCall && D.op === groups
+
+"`t` with each domain that `is_known`, and so has been checked, as a [`NonEmpty`](@ref) one"
+_mark_nonempty(t, is_known) = rebuild(a -> _mark_nonempty(a, is_known), t)
+function _mark_nonempty(t::Reduction, is_known)
+    domain = is_known(t.domain) ? SymCall(NonEmpty, Any[t.domain]) : t.domain
+    return Reduction(t.monoid, domain, _mark_nonempty(t.map, is_known))
+end
 
 # The domains of all loops in `t` that don't depend on another loop
 function _loop_domains!(domains, t::SymTerm)
@@ -99,6 +108,16 @@ totalize(t::SymCall) = propagates_nan(t.op) ? SymCall(total(t.op), Any[totalize(
 ###############################################################################
 # Common subexpressions and loop invariants
 
+"""
+    is_value(term)
+
+Whether it makes sense to compute `term` and store the result. It doesn't for a function, since
+nothing has been computed, or for a part of a term that has no value of its own.
+"""
+is_value(_) = true
+is_value(::Lambda) = false
+is_value(t::TupleTerm) = all(is_value, t.elems)
+
 "The values computed so far in a block of code, in order, and the term that each stands for"
 struct Scope
     bindings::Vector{Pair{Variable,Any}}
@@ -108,16 +127,17 @@ Scope() = Scope(Pair{Variable,Any}[], Dict{Any,Variable}())
 inner_scope(s::Scope) = Scope(Pair{Variable,Any}[], copy(s.names))
 
 """
-    scoped_cse_and_licm(term, runs = domain -> true)
+    scoped_cse_and_licm(term)
 
 `term` with each common subexpression computed once, and computations that don't change in a
-loop moved out of it if `runs(domain)`, that is, if the loop is known to run at least once.
-Nothing is moved out of a conditional branch.
+loop moved out of it if the domain is [`NonEmpty`](@ref). Nothing is moved out of a conditional
+branch.
 """
-scoped_cse_and_licm(t, runs = _ -> true) = _as_block(Scope(), alphacanonicalize(tosym(t)), runs)
+scoped_cse_and_licm(t) = _as_block(Scope(), alphacanonicalize(tosym(t)))
+_runs(domain) = domain isa SymCall && domain.op === NonEmpty
 
-function _as_block(scope::Scope, t, runs)
-    result = _name!(scope, t, runs)
+function _as_block(scope::Scope, t)
+    result = _name!(scope, t)
     return _block(scope.bindings, result)
 end
 function _block(bindings, result)
@@ -128,35 +148,52 @@ function _block(bindings, result)
 end
 
 # The name of the value of `t`, after adding what is needed to compute it to `scope`
-_name!(_, t, _) = t
-_name!(scope, l::Lambda, runs) = Lambda(l.vars, _as_block(inner_scope(scope), l.body, runs))
-function _name!(scope, t::SymTerm, runs)
+_name!(_, t) = t
+_name!(scope, l::Lambda) = Lambda(l.vars, _as_block(inner_scope(scope), l.body))
+function _name!(scope, t::SymTerm)
     TI.isexpr(t) || return t
+    is_value(t) || return rebuild(a -> _name!(scope, a), t)
     return get!(scope.names, t) do
-        value = _name_arguments!(scope, t, runs)
+        value = _name_arguments!(scope, t)
         v = variable(:v)
         push!(scope.bindings, v => value)
         v
     end
 end
 
-_name_arguments!(scope, t, runs) = rebuild(a -> _name!(scope, a, runs), t)
-_name_arguments!(scope, t::IfTerm, runs) = IfTerm(
-    _name!(scope, t.cond, runs), _as_block(inner_scope(scope), t.then_branch, runs),
-    _as_block(inner_scope(scope), t.else_branch, runs),
-)
-_name_arguments!(scope, t::LetTerm, runs) =
-    _name!(scope, substitute(t.body, _inlined(t)), runs)
-_name_arguments!(scope, t::Reduction, runs) =
-    Reduction(t.monoid, _name!(scope, t.domain, runs), _name_loop!(scope, t.map, runs(t.domain), runs))
-_name_arguments!(scope, t::SymCall, runs) = t.op === l2_qr_eval_ssq ?
-    rebuild(a -> _name_loop!(scope, a, true, runs), t) : rebuild(a -> _name!(scope, a, runs), t)
+_name_arguments!(scope, t) = rebuild(a -> _name!(scope, a), t)
+function _name_arguments!(scope, t::IfTerm)
+    cond = _name!(scope, t.cond)
+    # What both branches need isn't conditional
+    foreach(s -> _name!(scope, s), _always_used(t.then_branch) ∩ _always_used(t.else_branch))
+    branch(b) = _as_block(inner_scope(scope), b)
+    return IfTerm(cond, branch(t.then_branch), branch(t.else_branch))
+end
 
-_name_loop!(scope, t, _, runs) = _name!(scope, t, runs)
-function _name_loop!(scope, l::Lambda, runs_once::Bool, runs)
-    runs_once || return _name!(scope, l, runs)
+# The subterms that are computed whenever `t` is
+_always_used(t) = _always_used!(Any[], t)
+_always_used!(out, _) = out
+_always_used!(out, ::Lambda) = out
+function _always_used!(out, t::SymTerm)
+    TI.isexpr(t) || return out
+    push!(out, t)
+    foreach(a -> _always_used!(out, a), _unconditional(t))
+    return out
+end
+_unconditional(t) = TI.arguments(t)
+_unconditional(t::IfTerm) = Any[t.cond]
+
+_name_arguments!(scope, t::LetTerm) = _name!(scope, substitute(t.body, _inlined(t)))
+_name_arguments!(scope, t::Reduction) =
+    Reduction(t.monoid, _name!(scope, t.domain), _name_loop!(scope, t.map, _runs(t.domain)))
+_name_arguments!(scope, t::SymCall) = t.op === l2_qr_eval_ssq ?
+    rebuild(a -> _name_loop!(scope, a, true), t) : rebuild(a -> _name!(scope, a), t)
+
+_name_loop!(scope, t, _) = _name!(scope, t)
+function _name_loop!(scope, l::Lambda, runs_once::Bool)
+    runs_once || return _name!(scope, l)
     inner = inner_scope(scope)
-    result = _name!(inner, l.body, runs)
+    result = _name!(inner, l.body)
     varying = Set(l.vars)
     inside = Pair{Variable,Any}[]
     moved = Set{Variable}()
@@ -202,17 +239,12 @@ hoist!(_, _, t, _ = Variable[]) = t
 function hoist!(s::StageBindings, senv::StageEnv, t::SymTerm, bound::Vector{Variable} = Variable[])
     TI.isexpr(t) || return t
     haskey(s.names, t) && return s.names[t]
-    if _is_value(t) && all(v -> !(v in bound) && stageof(senv, v) <= s.stage, ordered_freevars(t))
+    if is_value(t) && all(v -> !(v in bound) && stageof(senv, v) <= s.stage, ordered_freevars(t))
         return bind!(s, senv, t)
     end
     inner = t isa Lambda ? vcat(bound, t.vars) : bound
     return rebuild(a -> hoist!(s, senv, a, inner), t)
 end
-
-# A function is not worth storing: nothing has been computed
-_is_value(_) = true
-_is_value(::Lambda) = false
-_is_value(t::TupleTerm) = all(_is_value, t.elems)
 
 function bind!(s::StageBindings, senv, t)
     return get!(s.names, t) do
@@ -357,8 +389,9 @@ function compile_staged(
     # The stages of the variables, and of the summaries as they get names
     known = StageEnv(copy(senv.stages), senv.default_stage, senv.dims)
     is_at(stage) = t -> expr_stage(t, known) <= stage
-    append!(guards, SymCall(is_nonempty, Any[D]) for D in filter(is_at(STAGE_CONDITION), _loop_domains!(Any[], term)))
     core = totalize(optimize_scalar(term, senv; workload, group_covariates))
+    domains = _loop_domains!(_loop_domains!(Any[], term), core)
+    append!(guards, SymCall(is_nonempty, Any[D]) for D in domains if is_at(STAGE_CONDITION)(D) && !_is_groups(D))
 
     model_args = StageBindings(STAGE_MODEL_ARGS)
     model_args_guards, guards = _partition(is_at(STAGE_MODEL_ARGS), guards)
@@ -371,8 +404,7 @@ function compile_staged(
     core, guards = hoist!(condition, known, core), Any[hoist!(condition, known, g) for g in guards]
 
     guarded = foldr((g, t) -> IfTerm(g, t, NaN), guards; init = core)
-    # The domains known before evaluation have been checked not to be empty
-    eval_expr = scoped_cse_and_licm(guarded, is_at(STAGE_CONDITION))
+    eval_expr = scoped_cse_and_licm(_mark_nonempty(guarded, is_at(STAGE_CONDITION)))
     ma_bindings, cond_bindings = fuse_loops(model_args), fuse_loops(condition)
     schedules = _schedules(
         STAGE_MODEL_ARGS => LetTerm(ma_bindings, 0), STAGE_CONDITION => LetTerm(cond_bindings, 0), STAGE_EVAL => eval_expr,
@@ -380,7 +412,8 @@ function compile_staged(
     parameters = _parameters(definition, senv)
     frozen = filter(v -> !(v in parameters), ordered_freevars(eval_expr))
     functions = (
-        model_args = _stage_function(ma_bindings), condition = _stage_function(cond_bindings),
+        model_args = _stage_function(ma_bindings, is_at(STAGE_MODEL_ARGS)),
+        condition = _stage_function(cond_bindings, is_at(STAGE_CONDITION)),
         eval = LazyFunction(Any[frozen, parameters], eval_expr), definition = _definition_function(definition, senv),
     )
     return StagedPlan(
@@ -404,9 +437,11 @@ _parameters(t, senv) = filter(v -> stageof(senv, v) > STAGE_CONDITION, ordered_f
 _inputs(t, senv) = filter(v -> stageof(senv, v) <= STAGE_CONDITION, ordered_freevars(t))
 _definition_function(t, senv) = LazyFunction(Any[_inputs(t, senv), _parameters(t, senv)], t)
 
-function _stage_function(bindings)
+function _stage_function(bindings, is_known)
     outputs = Variable[v for (v, _) in bindings]
-    values = LetTerm(outputs, Any[scoped_cse_and_licm(t) for (_, t) in bindings], TupleTerm(outputs))
+    values = LetTerm(
+        outputs, Any[scoped_cse_and_licm(_mark_nonempty(t, is_known)) for (_, t) in bindings], TupleTerm(outputs),
+    )
     return LazyFunction(ordered_freevars(values), values)
 end
 
@@ -436,11 +471,15 @@ function _add_schedules!(schedules, stage, t::LetTerm, definitions)
 end
 _add_schedules!(_, _, ::Lambda, _) = nothing
 function _add_schedules!(schedules, stage, t::SymTerm, definitions)
-    kind = loop_kind(t, D -> D isa Variable ? get(definitions, D, D) : D)
+    kind = loop_kind(t, D -> _resolve(definitions, D))
     kind === nothing || push!(schedules, LoopSchedule(stage, kind, _domain(t)))
     TI.isexpr(t) && foreach(a -> _add_schedules!(schedules, stage, a, definitions), TI.arguments(t))
     return nothing
 end
+
+_resolve(_, D) = D
+_resolve(definitions, v::Variable) = haskey(definitions, v) ? _resolve(definitions, definitions[v]) : v
+_resolve(definitions, D::SymCall) = _runs(D) ? _resolve(definitions, only(D.args)) : D
 
 "The kind of loop that `t` runs, or `nothing`. `resolve` looks up the term for a variable."
 loop_kind(_, _) = nothing
