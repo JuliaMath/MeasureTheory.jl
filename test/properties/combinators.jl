@@ -359,7 +359,7 @@ covers!(:ScaleFree)
 check("ScaleFree is scale invariant and total", scale, scale, any_real) do a, x, y
     # invariance of the measure dx/x: density(a x) * a == density(x)
     approx(logdensityof(ScaleFree(), a * x) + log(a), logdensityof(ScaleFree(), x)) && safe_density(ScaleFree(), y) &&
-        rejects_wrong_types(ScaleFree())
+        wrong_types_are_errors(ScaleFree())
 end
 
 ###############################################################################

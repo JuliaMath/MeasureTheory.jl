@@ -33,20 +33,6 @@ function asparams end
 ###############################################################################
 # What every `MeasureFamily` has in common
 
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::MeasureFamily)
-    T = MeasureBase.get_precision(ctx)
-    return _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
-end
-
-# By default, MeasureBase sends draws from a standard measure through the quantile function. That's needed on
-# devices, and it gives static arrays for static sizes. Otherwise, a family's own sampler is faster.
-@inline MeasureBase.batched_rand_impl(ctx::MeasureBase.GenContext, d::MeasureFamily, sz::MeasureBase.SizeLike) =
-    MeasureBase._on_host(ctx) ? _rand_on_host(ctx, d, sz) : MeasureBase._rand_default(ctx, d, sz)
-
-@inline _rand_on_host(ctx, d, sz) = MeasureBase._batched_rand_pointwise(ctx, d, sz)
-@inline _rand_on_host(ctx, d, sz::MeasureBase.StaticSizeLike) = MeasureBase._rand_default(ctx, d, sz)
-@inline _rand_on_host(ctx, d, ::Tuple{}) = MeasureBase.rand_impl(ctx, d)
-
 # Measures can be variates too, for example of `pushfwd(Normal, prior)`
 @inline MeasureBase.convert_realtype(::Type{T}, d::MeasureFamily) where {T<:Real} = d
 
@@ -57,6 +43,60 @@ end
 _adapt_param(to, x) = MeasureBase.Adapt.adapt(to, x)
 _adapt_param(to, C::Cholesky) =
     Cholesky(MeasureBase.Adapt.adapt(to, getfield(C, :factors)), getfield(C, :uplo), getfield(C, :info))
+
+# A variate of the wrong type is an error, and not just a point outside of the support. MeasureBase checks the size of arrays.
+@inline MeasureBase.logdensityof_impl(d::MeasureFamily, x) = _checked_logdensityof(d, x)
+@inline _checked_logdensityof(d, x) = is_variate(d, x) ? _logdensityof_variate(d, x) : _logdensityof_other(d, x)
+
+"Whether something of the type of `x` can be a variate of `d`. For measures that we know nothing about, it's `true`."
+@inline is_variate(d, x) = true
+@inline is_variate(d::MeasureFamily, x) = _has_ndims(x, MeasureBase.mspace_ndims(typeof(d)))
+@inline _has_ndims(x, n) = n == 0 ? x isa Number && !(x isa Complex) : x isa AbstractArray{<:Number} && ndims(x) == n
+@inline _has_ndims(x, ::MeasureBase.NoMSpaceElementSize) = true
+
+@inline _logdensityof_variate(d, x) = invoke(MeasureBase.logdensityof_impl, Tuple{AbstractMeasure,Any}, d, x)
+
+@noinline _logdensityof_other(d, x) = _throw_wrong_variate(d, x)
+# The compiler might not know the type of the elements, so look at them
+@noinline function _logdensityof_other(d, x::AbstractArray)
+    y = map(identity, x)
+    return is_variate(d, y) ? logdensityof(d, y) : _throw_wrong_variate(d, x)
+end
+
+_throw_wrong_variate(d, x) =
+    throw(ArgumentError("A variate of `$(nameof(typeof(d)))` is $(describe_variate(d)), but this is a `$(typeof(x))`"))
+
+describe_variate(d) = "a point of its space"
+describe_variate(d::MeasureFamily) = _describe_ndims(MeasureBase.mspace_ndims(typeof(d)))
+_describe_ndims(n) = n == 0 ? "a real number" : n == 1 ? "a vector of real numbers" : "a matrix of real numbers"
+
+###############################################################################
+# Families of measures on the numbers
+
+@inline MeasureBase.mspace_flatsize(::Type{<:ScalarFamily}) = ()
+@inline MeasureBase.mspace_elsize(::ScalarFamily) = ()
+
+"""
+    PreparedLogDensity(d)
+
+The log-density of `d` as a function. The base measure contains the normalizing constant, which often takes most of the
+time, so it's computed only once.
+"""
+struct PreparedLogDensity{D,B} <: Function
+    d::D
+    base::B
+end
+
+@inline PreparedLogDensity(d::ScalarFamily) = PreparedLogDensity(d, basemeasure(d))
+
+@inline function (f::PreparedLogDensity)(x)
+    ℓ = logdensity_def(f.d, x) + MeasureBase.logdensityof_impl(f.base, x)
+    return MeasureBase._checksupport(insupportof(f.d, x), convert(_numtype(f.d, x), ℓ))
+end
+
+@inline _logdensityof_variate(d::ScalarFamily, x) = PreparedLogDensity(d)(x)
+@inline MeasureBase.batched_logdensityof_impl(d::ScalarFamily, X::AbstractArray{<:Real}) =
+    Broadcast.instantiate(Broadcast.broadcasted(PreparedLogDensity(d), X))
 
 # Shared flat-batch column helpers for 1D array-variate measures `(k, batch_dims...)`
 @inline _mv_as_columns(x::AbstractVecOrMat) = x

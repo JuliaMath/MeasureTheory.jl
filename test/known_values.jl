@@ -1,0 +1,199 @@
+# Values that are known from a formula or from arithmetic with many digits, at points where rounding is a problem. Most of
+# these were wrong before version 0.20.
+
+using MeasureTheory, MeasureBase, Test, Random
+import ForwardDiff
+using MeasureBase: csmf, logsmf, logcsmf, invcsmf, invlogsmf, invlogcsmf, transport_to, StdNormal
+using Random: Xoshiro
+
+@testset "Known values" begin
+    @testset "Tails: $f($d, $x)" for (f, d, x, y) in (
+        (smf, Cauchy(), -1e17, 3.183098861837907e-18),
+        (smf, Cauchy(), -1e10, 3.183098861837907e-11),
+        (invsmf, Cauchy(), 1e-20, -3.183098861837907e19),
+        (invsmf, HalfCauchy(1.0), 1e-20, 1.5707963267948966e-20),
+        (csmf, Poisson(3.0), 2, 1 - 8.5 * exp(-3)),
+        (csmf, Uniform(), 0.3, 0.7),
+        (logcsmf, Gumbel(), 1.0, log(-expm1(-exp(-1)))),
+        (logcsmf, Exponential(), 1000.0, -1000),
+        (logcsmf, Laplace(), 1000.0, -1000 - log(2)),
+        (logsmf, Laplace(), -1000.0, -1000 - log(2)),
+        (logcsmf, Weibull(2.0), 40.0, -1600),
+        (logcsmf, Rayleigh(), 60.0, -1800),
+        (logsmf, Frechet(2.0), 0.01, -10_000),
+        (logcsmf, Pareto(3.0), 1e200, -600 * log(10)),
+        (logcsmf, Lomax(3.0), 1e200, -600 * log(10)),
+        (logcsmf, LogLogistic(5.0), 1e100, -500 * log(10)),
+        (logsmf, Gumbel(), -10.0, -exp(10)),
+        (invlogcsmf, Exponential(), -1000.0, 1000),
+        (invlogsmf, Logistic(), -800.0, -800),
+        # Close to zero, the CDF of `Beta(a, b)` is `x^a / (a B(a, b))`
+        (invsmf, Beta(0.01, 0.02), 1e-3, 3.9368066119440163e-283),
+        (invsmf, StudentT(1.0), 1e-100, -inv(π * 1e-100)),
+        (smf, DiscreteUniform(2^60, 2^60 + 10), 2^60 + 5, 6 / 11),
+        (invsmf, DiscreteUniform(typemax(Int) - 10, typemax(Int)), 0.99, typemax(Int)),
+        # `|x|` is nearly uniform on `[0, 1]`: the CDF is `(1 + x / Γ(1 + 1 / β)) / 2`
+        (smf, GeneralizedNormal(1000.0), 0.4, 0.7001153119489988),
+        (invsmf, GeneralizedNormal(1000.0), 0.7001153119489988, 0.4),
+    )
+        @test f(d, x) ≈ y rtol = 1e-12
+    end
+    @test transport_to(StdNormal(), StudentT(0.1))(transport_to(StudentT(0.1), StdNormal())(-6.0)) ≈ -6
+
+    @testset "Quantiles for tiny probabilities" begin
+        for d in (GeneralizedNormal(1.5), Gamma(1.1), StudentT(1.5), Beta(1.5, 0.7)), l in (-250, -280, -300)
+            @test smf(d, invsmf(d, exp10(l))) ≈ exp10(l) rtol = 1e-10
+        end
+        for d in (GeneralizedNormal(1.5), Gamma(2 / 3), Gamma(0.05))
+            @test csmf(d, invcsmf(d, 1e-250)) ≈ 1e-250 rtol = 1e-10
+            @test logcsmf(d, invlogcsmf(d, -3000.0)) ≈ -3000 rtol = 1e-10
+        end
+    end
+
+    @testset "Densities: $d at $x" for (d, x, ℓ) in (
+        (iid(Normal(0.0, 1e200)), [1e200], -0.5 - log(2π) / 2 - 200 * log(10)),
+        (iid(Normal(0.0, 1e-170)), [1e-170], -0.5 - log(2π) / 2 + 170 * log(10)),
+        (iid(Normal(0.0f0, 1.0f20)), [1.0f20], -0.5f0 - log(2.0f0π) / 2 - log(1.0f20)),
+        (iid(Beta(β = 1e18)), [1e-18], 18 * log(10) - 1),
+        (iid(Beta(β = 1e10)), fill(1e-10, 4), 40 * log(10) + 4 * (1e10 - 1) * log1p(-1e-10)),
+        (iid(Beta(α = 1e10)), fill(1 - 2.0^-33, 4), 40 * log(10) + 4 * (1e10 - 1) * log1p(-2.0^-33)),
+        (Multinomial(3, [1.0, 1.0, 2.0]), [1, 1, 1], log(6 / 32)),
+        (NegativeBinomial(r = 1e15, λ = 1.0), 1, -1.0),
+        (BetaBinomial(10, 1e12, 1e12), 5, -1.4020427180905297),
+        # `(α + d) (α + 2d) (1 - d) / ((α + 1) (α + 2) (α + 3))`
+        (DirichletProcess(1e15), [1, 2, 1, 3], -15 * log(10)),
+        (PitmanYorProcess(1e15, 0.5), [1, 2, 1, 3], -15 * log(10) - log(2)),
+        (PitmanYorProcess(0.01, 0.9), [1, 2, 1, 3], log(0.91 * 1.81 * 0.1 / (1.01 * 2.01 * 3.01))),
+        (StickBreaking(1e14) ▷ (iid ∘ Categorical), [1, 1], log(2) - 28 * log(10)),
+        (VonMises(0.0, 1e10), 0.0, log(1e10 / 2π) / 2 - 1 / 8e10),
+    )
+        @test logdensityof(d, x) ≈ ℓ rtol = max(1e-13, 4eps(typeof(ℓ)))
+    end
+
+    @testset "The density of $d falls like x^-$n" for (d, n) in (
+        (Cauchy(), 2), (Cauchy(1.0, 2.0), 2), (HalfCauchy(2.0), 2), (StudentT(3.0), 4), (StudentT(3.0, 1.0, 2.0), 4),
+        (Pareto(3.0), 4), (Lomax(3.0), 4), (LogLogistic(2.0), 3), (InverseGamma(2.0), 3), (BetaPrime(2.0, 3.0), 4),
+    )
+        for x in (1e100, 1e153, 1e200)
+            @test logdensityof(d, x) - logdensityof(d, 1e100x) ≈ 100 * n * log(10) rtol = 1e-12
+            @test ForwardDiff.derivative(t -> logdensityof(d, t), x) * x ≈ -n rtol = 1e-12
+        end
+    end
+
+    # The tails here are too small for a `Float64`
+    @testset "The derivative of $f($d, $x)" for (f, d, x) in (
+        (logcsmf, Gamma(2.0), 800.0), (logsmf, Gamma(3.0), 1e-120), (logsmf, Gamma(1e4), 3e3), (logcsmf, Gamma(1e4), 2e4),
+        (logcsmf, ChiSq(3.0), 1e5), (logsmf, InverseGamma(2.0, 1.5), 1e-5), (logsmf, Beta(50.0, 2.0), 1e-9),
+        (logcsmf, Beta(2.0, 500.0), 0.9), (logcsmf, SnedecorF(4.0, 300.0), 1e6), (logcsmf, StudentT(3.0), 1e120),
+        (logcsmf, Normal(), 50.0), (logsmf, SkewNormal(2.0), -30.0), (logcsmf, InverseGaussian(1.0, 2.0), 900.0),
+    )
+        tail = f(d, x)
+        y = ForwardDiff.Dual(x, 1.0)
+        @test -Inf < tail < -745
+        @test ForwardDiff.value(f(d, y)) == tail
+        @test abs(ForwardDiff.partials(f(d, y), 1)) ≈ exp(logdensityof(d, x) - tail) rtol = 1e-9
+    end
+
+    @testset "expected_distinct" begin
+        @test expected_distinct(PitmanYorProcess(1e10, 0.5), 10) ≈ 10 rtol = 1e-9
+        @test expected_distinct(DirichletProcess(1e15), 10) ≈ 10 rtol = 1e-13
+        for α in (0.0, 0.3, 50.0, 1e3, 1e12), d in (0.0, 1e-9, 0.5, 0.95), n in (1, 2, 99, 10^4)
+            proc = iszero(d) ? DirichletProcess(α) : PitmanYorProcess(α, d)
+            clusters = foldl((k, i) -> k + (α + d * k) / (α + i), big.(1:(n - 1)); init = big(1.0))
+            @test expected_distinct(proc, n) ≈ Float64(clusters) rtol = 1e-13
+        end
+    end
+
+    @testset "Moments" begin
+        # The variance approaches 1/2 as `1/2 - 1/(8ν)`
+        @test var(Chi(9000.0f0)) ≈ 0.5f0 - 1.0f0 / 72000 rtol = 1e-5
+        @test var(Chi(1000.0f0)) ≈ 0.499875f0 rtol = 1e-5
+        @test var(Weibull(1.0f5)) ≈ π^2 / 6 * 1e-10 rtol = 1e-4
+        @test mean(BetaPrime(2.0, 0.5)) == mean(SnedecorF(2.0, 1.5)) == Inf
+        for (d, d64) in (
+            (Kumaraswamy(1000.0f0, 1000.0f0), Kumaraswamy(1000.0, 1000.0)),
+            (LogLogistic(1000.0f0), LogLogistic(1000.0)),
+            (Frechet(1000.0f0), Frechet(1000.0)),
+        )
+            @test var(d) isa Float32
+            @test var(d) ≈ var(d64) rtol = 1e-4
+        end
+        @test var(LogLogistic(1000.0)) ≈ π^2 / 3 * 1e-6 rtol = 1e-5
+        @test var(Frechet(1e5)) ≈ π^2 / 6 * 1e-10 rtol = 1e-4
+    end
+
+    @testset "Draws don't pile up at an end of the support" begin
+        draws(d, T = Float64) = (rng = Xoshiro(1); [rand(rng, T, d) for _ in 1:10^4])
+        for x in (draws(GeneralizedNormal(1000.0)), rand(Xoshiro(1), GeneralizedNormal(1000.0)^10^4), draws(GeneralizedNormal(50.0f0), Float32))
+            @test !any(iszero, x)
+            @test count(<(0.5), abs.(x)) ≈ 5000 atol = 300
+        end
+        for d in (Gamma(0.01), Gamma(0.05f0), Beta(0.01, 0.01), InverseGamma(0.01)), T in (Float32, Float64)
+            @test all(x -> insupportof(d, x), draws(d, T))
+        end
+    end
+
+    @testset "Powers use the family's own sampler" begin
+        # They used to send standard draws through the quantile function, which can be 200 times slower
+        for d in (
+            Gamma(2.0, 3.0), InverseGamma(2.0), Beta(2.0, 3.0), BetaPrime(2.0, 3.0), StudentT(3.0), ChiSq(3.0), Chi(3.0),
+            SkewNormal(2.0), InverseGaussian(1.0, 2.0), Cauchy(1.0, 2.0), Laplace(), Poisson(3.0), Wishart(4.0, [2.0 0.5; 0.5 1.0]),
+        )
+            rng = Xoshiro(1)
+            @test vec(rand(Xoshiro(1), d^(2, 3))) == [rand(rng, d) for _ in 1:6]
+        end
+    end
+
+    @testset "Moments of $d" for (d, m, v) in (
+        (HalfNormal(2.0), 2 * sqrt(2 / π), 4 * (1 - 2 / π)),
+        (HalfLaplace(2.0), 2, 4),
+        (HalfLogistic(2.0), 4 * log(2), 4 * (π^2 / 3 - 4 * log(2)^2)),
+        (HalfStudentT(3.0, 2.0), 4 * sqrt(3) / π, 4 * (3 - 12 / π^2)),
+        (HalfStudentT(1.5, 2.0), 4.088819775464324, Inf),
+        (HalfStudentT(1.0, 2.0), Inf, Inf),
+        (HalfCauchy(2.0), Inf, Inf),
+        (HalfGeneralizedNormal(2.0, 3.0), 3 / sqrt(π), 9 * (1 / 2 - 1 / π)),
+        (Cauchy(1.0, 2.0), NaN, NaN),
+    )
+        @test isequal(mean(d), float(m)) || isapprox(mean(d), m; rtol = 1e-12)
+        @test isequal(var(d), float(v)) || isapprox(var(d), v; rtol = 1e-12)
+        @test isequal(std(d), sqrt(v)) || isapprox(std(d), sqrt(v); rtol = 1e-12)
+    end
+
+    @testset "Moments that aren't known" begin
+        for f in (mean, var, std)
+            @test_throws "not known analytically" f(LKJCholesky(3, 2.0))
+            @test f(HalfNormal(2.0f0)) isa Float32
+        end
+    end
+
+    @testset "A stick sequence is redrawn in place" begin
+        seq = rand(Xoshiro(1), StickBreaking(2.0))
+        for sb in (StickBreaking(50.0), StickBreaking(2.0, 0.3), StickBreaking(3.0) | getcounts([1, 3, 1]))
+            @test Random.rand!(Xoshiro(2), seq, sb) === seq
+            @test seq[1:100] == rand(Xoshiro(2), sb)[1:100]
+        end
+    end
+
+    @testset "Equal measures and statistics have equal hashes" begin
+        cv, longer = CountVector([1, 0, 2]), CountVector([1, 0, 2, 0])
+        for (a, b) in (
+            (StickBreaking(1.0), StickBreaking(1)), (StickBreaking(1.0) | cv, StickBreaking(1.0) | CountVector([1, 0, 2])),
+            (DirichletProcess(1), DirichletProcess(1.0)), (DirichletProcess(1.0, Normal()), DirichletProcess(1.0, Normal())),
+            (PitmanYorProcess(1.0, 0.5), PitmanYorProcess(1.0f0, 0.5f0)), (cv, longer),
+            (Assignment([1, 2, 1]), Assignment([1, 2, 1])),
+            (iid(Categorical([0.5, 0.5])), iid(Categorical([0.5, 0.5]))),
+            (StickBreaking(1.0) ▷ Categorical, StickBreaking(1.0) ▷ Categorical),
+            (StickBreaking(1.0) ▷ (iid ∘ Categorical), StickBreaking(1.0) ▷ (iid ∘ Categorical)),
+            (MixtureProcess(Normal, Normal(), DirichletProcess(1.0)), MixtureProcess(Normal, Normal(), DirichletProcess(1.0))),
+            (suffstat(iid(Categorical(3)), [1, 2]), suffstat(iid(Categorical(3)), [2, 1])),
+            (suffstat(iid(Normal()), [1.0]), suffstat(iid(Normal()), [1.0f0])),
+            (suffstat(iid(Beta(α = 1.0)), [1.0]), suffstat(iid(Beta(α = 1.0)), [1.0f0])),
+            (Categorical([0.5, 0.5]), Categorical([0.5, 0.5])), (Normal(0, 1), Normal(0.0, 1.0)),
+        )
+            @test a == b && isequal(a, b) && hash(a) == hash(b) && length(Set([a, b])) == 1
+        end
+        @test suffstat(iid(Beta(α = 1.0)), [0.5]) != suffstat(iid(Beta(β = 1.0)), [0.5])
+        @test DirichletProcess(1.0) != DirichletProcess(2.0) && Normal(0.0, 1.0) != Normal(μ = 0.0, λ = 1.0)
+    end
+end

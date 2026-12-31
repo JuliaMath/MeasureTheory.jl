@@ -5,6 +5,7 @@
 #   properties/multivariate.jl  vector- and matrix-variate families
 #   properties/combinators.jl   decorators, products, pushforwards, sequential measures, convolutions
 #   properties/nonparametric.jl partitions, stick breaking, sufficient statistics, projective processes
+#   properties/constructors.jl  every form that the documentation names
 #   properties/coverage.jl      fails if an exported measure type has no properties
 #
 # To add a univariate family, add one `Family` entry in `univariate.jl`; it then gets every law.
@@ -34,6 +35,7 @@ include("supposition_compat.jl")
     include("properties/multivariate.jl")
     include("properties/combinators.jl")
     include("properties/nonparametric.jl")
+    include("properties/constructors.jl")
     include("properties/coverage.jl")
 end
 

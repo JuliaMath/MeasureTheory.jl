@@ -223,17 +223,6 @@ midpoint_integral(f, a, b, n) = sum(f, range(a + (b - a) / 2n; step = (b - a) / 
         @test logdensityof(iid(Categorical([0.2, 0.8])), [1.5, 2.0]) == -Inf
     end
 
-    @testset "Powers use the family's own sampler" begin
-        # They used to send standard draws through the quantile function, which can be 200 times slower
-        for d in (
-            Gamma(2.0, 3.0), InverseGamma(2.0), Beta(2.0, 3.0), BetaPrime(2.0, 3.0), StudentT(3.0), ChiSq(3.0), Chi(3.0),
-            SkewNormal(2.0), InverseGaussian(1.0, 2.0), Cauchy(1.0, 2.0), Laplace(), Poisson(3.0), Wishart(4.0, [2.0 0.5; 0.5 1.0]),
-        )
-            rng = Xoshiro(1)
-            @test vec(rand(Xoshiro(1), d^(2, 3))) == [rand(rng, d) for _ in 1:6]
-        end
-    end
-
     @testset "Unbound type parameters" begin
         @test isempty(Test.detect_unbound_args(MeasureTheory))
     end

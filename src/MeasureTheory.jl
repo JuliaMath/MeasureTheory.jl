@@ -12,7 +12,7 @@ using ConstructionBase
 using SpecialFunctions
 
 import LogExpFunctions
-using LogExpFunctions: logistic
+using LogExpFunctions: logistic, logit, log1mexp
 import ChangesOfVariables
 import InverseFunctions
 import MappedArrays
@@ -33,7 +33,13 @@ using MeasureBase:
     𝒹,
     ∫exp,
     smf,
+    csmf,
+    logsmf,
+    logcsmf,
     invsmf,
+    invcsmf,
+    invlogsmf,
+    invlogcsmf,
     massof,
     mspace_flatsize,
     mspace_elsize,
@@ -43,11 +49,19 @@ using MeasureBase:
     preferred_stdmeasure,
     transport_to_std,
     transport_from_std,
+    stdconvert,
+    batched_rand_impl,
+    get_rng,
+    get_precision,
+    StdMeasure,
+    StdUniform,
+    StdExponential,
+    StdLogistic,
+    StdNormal,
+    _nan_outside,
     BoundedInts,
     CountingBase,
     GenContext,
-    get_rng,
-    get_precision,
     weightedmeasure,
     restrict,
     likelihoodof,
@@ -128,6 +142,13 @@ include("smart-constructors.jl")
 
 include("scalefree.jl")
 
+include("parameterized/summarized.jl")
+include("parameterized/scatter.jl")
+include("parameterized/scales.jl")
+include("parameterized/probabilities.jl")
+include("parameterized/cdfs.jl")
+include("parameterized/integer-cdfs.jl")
+include("parameterized/incomplete-gamma-beta.jl")
 include("parameterized/normal.jl")
 include("parameterized/studentt.jl")
 include("parameterized/cauchy.jl")
@@ -139,12 +160,17 @@ include("parameterized/dirichlet.jl")
 include("parameterized/gumbel.jl")
 include("parameterized/exponential.jl")
 include("parameterized/mvnormal.jl")
+include("parameterized/mvstudentt.jl")
+include("parameterized/affine-multivariate.jl")
 include("parameterized/inverse-gamma.jl")
 include("parameterized/bernoulli.jl")
 include("parameterized/categorical.jl")
 include("parameterized/poisson.jl")
 include("parameterized/binomial.jl")
 include("parameterized/multinomial.jl")
+include("parameterized/dirichlet-multinomial.jl")
+include("parameterized/weights.jl")
+include("parameterized/count-vectors.jl")
 include("parameterized/lkj-cholesky.jl")
 include("parameterized/negativebinomial.jl")
 include("parameterized/betabinomial.jl")
@@ -186,9 +212,8 @@ include("transforms/corrcholesky.jl")
 include("transforms/ordered.jl")
 include("transforms/psdmatrix.jl")
 
-include("parameterized/mvstudentt.jl")
-include("parameterized/dirichlet-multinomial.jl")
 include("parameterized/wishart.jl")
+include("parameterized/extension-accessors.jl")
 
 include("parameterized.jl")
 include("parameterized/pairwise/normal_normal.jl")
@@ -200,5 +225,6 @@ include("nonparametrics/counts.jl")
 include("nonparametrics/suffstats.jl")
 include("nonparametrics/sticks.jl")
 include("nonparametrics/processes.jl")
+include("equality.jl")
 
 end # module

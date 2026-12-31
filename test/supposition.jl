@@ -49,7 +49,8 @@ include("supposition_compat.jl")
                     (insupportof(μ, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(μ, x))))
             end &&
                 logdensityof(Gamma(a, 1e-2), floatmax(Float64)) == -Inf &&
-                logdensityof(InverseGamma(a, 1e-2), floatmax(Float64)) == -Inf &&
+                logdensityof(InverseGamma(a, 1e-2), floatmax(Float64)) ≈
+                a * log(1e-2) - Dists.loggamma(a) - (a + 1) * log(floatmax(Float64)) &&
                 isfinite(logdensityof(SnedecorF(4.0, 1.0), floatmax(Float64)))
         end
 
@@ -505,19 +506,14 @@ include("supposition_compat.jl")
             proxy_measures = (
                 Normal(μ, s_signed),
                 Normal(μ = μ, λ = inv(s_signed)),
-                Normal(μ = μ, σ² = σ^2),
-                Normal(μ = μ, τ = inv(σ^2)),
                 Cauchy(μ, s_signed),
                 Laplace(μ, s_signed),
-                Uniform(μ, μ + σ),
                 Gumbel(μ = μ),
                 Gumbel(β = σ),
                 Gumbel(μ, σ),
                 StudentT(α + 1.0, μ, s_signed),
                 Gamma(),
-                Gamma(α, σ),
-                Gamma(k = α, λ = inv(σ)),
-                InverseGamma(α, σ),
+                ChiSq(α),
                 IfElse.ifelse(Bernoulli(p), Normal(), Normal(μ, σ)),
             )
             proxy_ok =
@@ -757,10 +753,10 @@ include("supposition_compat.jl")
             q3 = invsmf(b, a, Δp)
             valid_3arg = if iszero(Δp)
                 smf(b, q3) ≥ smf(b, a) - eps(Float64)
+            elseif !(-smf(b, a) ≤ Δp ≤ csmf(b, a))
+                isnan(q3)
             elseif target ≤ 0.0
                 q3 == 0
-            elseif target > 1.0
-                q3 == 1
             else
                 (q3 == 0 || q3 == 1) && smf(b, q3) ≥ target - eps(Float64)
             end

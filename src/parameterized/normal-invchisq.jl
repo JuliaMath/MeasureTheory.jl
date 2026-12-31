@@ -28,13 +28,7 @@ NormalInvChiSq
 
 MeasureBase.massof(::NormalInvChiSq) = static(1.0)
 
-function Base.rand(
-    ::ConstantRNG,
-    ::Type{T},
-    ::NormalInvChiSq{(:μ, :σ², :κ, :ν)},
-) where {T<:Real}
-    (; μ = zero(T), σ = one(T))
-end
+MeasureBase.testvalue(::Type{T}, ::NormalInvChiSq) where {T} = (; μ = zero(T), σ = one(T))
 
 function MeasureBase.insupportof(
     d::NormalInvChiSq,
@@ -80,18 +74,11 @@ function MeasureBase.basemeasure(::NormalInvChiSq)
 end
 
 # See Gelman et al BDA 2nd edition, section 3.3
-function Base.rand(
-    rng::AbstractRNG,
-    ::Type{T},
-    d::NormalInvChiSq{(:μ, :σ², :κ, :ν)},
-) where {T}
+function MeasureBase.rand_impl(ctx::GenContext, d::NormalInvChiSq{(:μ, :σ², :κ, :ν)})
     (μ₀, σ²₀, κ₀, ν₀) = paramsof(d)
-
-    σ² = rand(rng, T, ScaledInvChiSq(ν₀, σ²₀))
-    σ = sqrt(σ²)
-    # TODO: See about avoiding the sqrt here.
-    μ = rand(rng, T, Normal(μ₀, σ / sqrt(κ₀)))
-    return (; μ, σ)
+    σ² = rand_impl(ctx, ScaledInvChiSq(ν₀, σ²₀))
+    μ = rand_impl(ctx, Normal(μ = μ₀, σ² = σ² / κ₀))
+    return (; μ, σ = sqrt(σ²))
 end
 
 function MeasureBase.mbind(::Type{Normal}, dist::NormalInvChiSq{(:μ, :σ², :κ, :ν)})

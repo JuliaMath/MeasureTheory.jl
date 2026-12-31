@@ -53,6 +53,7 @@ const level = between(1e-4, 1 - 1e-4)        # quantile level
 # Clear of singular endpoints, and of the mode, where the densities of Laplace and GeneralizedNormal have a kink or cusp:
 # finite differences cannot resolve those
 const smooth_level = map(u -> u < 0.5 ? u - 1e-3 : u + 1e-3, between(0.02, 0.98))
+const loglevel = map(-, positive(1e-12, 1e4))    # log of a probability
 const zscore = between(-5.0, 5.0)
 const seed = Data.Integers(0, 2^30)
 
@@ -102,6 +103,15 @@ function safe_density(d, x)
     return insupportof(d, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(d, x)))
 end
 
+"The types of the floating-point parameters of `d`"
+numbertypes(d) = unique(filter(T -> T <: AbstractFloat, collect(Type, map(eltype, values(MeasureTheory.paramsof(d))))))
+numbertypes(d::MB.Half) = numbertypes(MB.unhalf(d))
+in_float32(p) = p isa AbstractFloat ? Float32(p) : p isa AbstractArray{<:AbstractFloat} ? Float32.(p) : p
+in_float64(p) = p isa Float32 ? Float64(p) : p isa AbstractArray{Float32} ? Float64.(p) : p
+in_float64(d::MeasureTheory.MeasureFamily) =
+    MeasureTheory.ConstructionBase.constructorof(typeof(d))(map(in_float64, MeasureTheory.paramsof(d)))
+in_float64(d::MB.Half) = MB.Half(in_float64(MB.unhalf(d)))
+
 "Is `F` a CDF at `x ≤ y`? Monotone up to rounding, with the right limits."
 function cdf_laws(F, x, y)
     (isnan(x) || isnan(y)) && return true
@@ -109,12 +119,39 @@ function cdf_laws(F, x, y)
     return 0 ≤ a ≤ b + 1e-14 && b ≤ 1 && F(-Inf) == 0 && F(Inf) == 1
 end
 
-rejects_wrong_types(d) = all(x -> insupportof(d, x) === false, WRONG_TYPES)
+"The CDF, its complement and their logs, at any real number"
+tails_are_total(d, x) =
+    isnan(x) || (0 ≤ MB.csmf(d, x) ≤ 1 && all(logF -> logF(d, x) ≤ 0, (MB.logsmf, MB.logcsmf)))
 
-"Does `x` solve `F(x) == q` up to relative error `rtol` or the Float64 resolution of `x`?"
-function solves(F, x, q; rtol = 1e-6, atol = 1e-13)
-    a, b = minmax(F(prevfloat(x, 4)), F(nextfloat(x, 4)))
-    return a ≤ q * (1 + rtol) + atol && b ≥ q * (1 - rtol) - atol
+rejects_wrong_types(d, xs = WRONG_TYPES) = all(x -> insupportof(d, x) === false, xs)
+
+"Is `f()` an error that says what's wrong with an argument?"
+throws_argument_error(f) =
+    try
+        f()
+        false
+    catch e
+        e isa ArgumentError || rethrow()
+    end
+wrong_types_are_errors(d, xs = WRONG_TYPES) =
+    rejects_wrong_types(d, xs) && all(x -> throws_argument_error(() -> logdensityof(d, x)), xs)
+
+"""
+Numbers just below and above `x`, at the relative distance `near`. Extreme numbers aren't told apart, because `x / σ` can
+overflow or underflow.
+"""
+function neighbors(x, near = 0.0)
+    abs(x) < 1e-290 && return (-1e-290, 1e-290)
+    abs(x) > 1e290 && return minmax(copysign(1e290, x), copysign(Inf, x))
+    δ = near * abs(x)
+    return (prevfloat(x - δ, 4), nextfloat(x + δ, 4))
+end
+
+"Does `x` solve `F(x) == q` up to relative error `rtol`, or up to the relative error `near` of `x`?"
+function solves(F, x, q; rtol = 1e-6, atol = 1e-13, near = 0.0)
+    a, b = minmax(map(F, neighbors(x, near))...)
+    tol = rtol * abs(q) + atol
+    return a ≤ q + tol && b ≥ q - tol
 end
 
 """

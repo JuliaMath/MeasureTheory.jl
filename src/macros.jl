@@ -6,12 +6,23 @@ export @parameterized, @half
 """
     MeasureFamily{N} <: ParameterizedMeasure{N}
 
-A measure declared by [`@parameterized`](@ref), with parameters named `N`. Its sampler is
-`Base.rand(rng::AbstractRNG, ::Type{T}, d)`, and it's also used for `rand(d^n)`.
+A measure declared by [`@parameterized`](@ref), with parameters named `N`. If there's a method
+`MeasureBase.rand_impl(ctx::GenContext, d)`, it draws `rand(d)`, and also `rand(d^n)`.
 """
 abstract type MeasureFamily{N} <: ParameterizedMeasure{N} end
 
+"""
+    ScalarFamily{N} <: MeasureFamily{N}
+
+A [`MeasureFamily`](@ref) whose variates are real numbers.
+"""
+abstract type ScalarFamily{N} <: MeasureFamily{N} end
+
 function _parameterized_macro(__module__, expr)
+    supertype = GlobalRef(@__MODULE__, :MeasureFamily)
+    if Meta.isexpr(expr, :<:, 2)
+        expr, supertype = expr.args[1], esc(expr.args[2])
+    end
     Meta.isexpr(expr, :call) || return nothing
     μ_sym = expr.args[1]
     μ_sym isa Symbol || return nothing
@@ -20,7 +31,7 @@ function _parameterized_macro(__module__, expr)
 
     μ = esc(μ_sym)
     q = quote
-        struct $μ{N,T} <: MeasureFamily{N}
+        struct $μ{N,T} <: $supertype{N}
             par::NamedTuple{N,T}
 
             $μ{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple} = new{N,T}(nt)
@@ -46,11 +57,12 @@ end
 
 Declare a family of measures and its positional constructor. For example,
 
-    @parameterized Normal(μ, σ)
+    @parameterized Normal(μ, σ) <: ScalarFamily
 
-defines `struct Normal{N,T} <: MeasureFamily{N}` and the constructor
+defines `struct Normal{N,T} <: ScalarFamily{N}` and the constructor
 `Normal(μ, σ) = Normal((μ = μ, σ = σ))`. Use `KeywordCalls.@kwstruct` to register each
-set of parameter names.
+set of parameter names. Without a supertype, it's [`MeasureFamily`](@ref), and then the type
+needs a method of `MeasureBase.mspace_ndims`.
 """
 macro parameterized(expr)
     q = _parameterized_macro(__module__, expr)
@@ -63,11 +75,15 @@ _show_names(names) = string("(", join(names, ", "), ")")
 # Something to add to the error for unknown parameter names
 _unknown_params_hint(::Type, names) = ""
 
-@noinline function _throw_unknown_params(::Type{M}, names) where {M}
+"The sets of parameter names that `@kwstruct` has declared for the family `M`"
+function accepted_params(::Type{M}) where {M}
     accepted = map(methods(KeywordCalls.build, Tuple{Type{M},NamedTuple})) do m
         Base.unwrap_unionall(m.sig).parameters[3].parameters[1]
     end
-    sort!(accepted; by = ns -> (length(ns), string.(ns)))
+    return sort!(accepted; by = ns -> (length(ns), string.(ns)))
+end
+
+@noinline function _throw_unknown_params(::Type{M}, names) where {M}
     throw(
         ArgumentError(
             string(
@@ -75,7 +91,7 @@ _unknown_params_hint(::Type, names) = ""
                 " doesn't accept the parameters ",
                 _show_names(names),
                 ". It accepts ",
-                join(_show_names.(accepted), ", ", " or "),
+                join(_show_names.(accepted_params(M)), ", ", " or "),
                 ".",
                 _unknown_params_hint(M, names),
             ),
