@@ -46,6 +46,14 @@ function _emit(t::SymTerm, names, counter)
     f, args = runtime(t)
     return Expr(:call, _literal(f), Any[_emit(a, names, counter) for a in args]...)
 end
+# Loops go directly in the code, rather than taking a function
+_emit(t::Reduction, names, counter) = _emit_loop(t, t.map, names, counter)
+_emit_loop(t, _, names, counter) = invoke(_emit, Tuple{SymTerm,Any,Any}, t, names, counter)
+function _emit_loop(t, l::Lambda, names, counter)
+    domain, i = _emit(t.domain, names, counter), _new_name(counter)
+    body = _emit(l.body, merge(names, Dict(only(l.vars) => i)), counter)
+    return loop_code(typeof(t.monoid), t.monoid, domain, i, body)
+end
 function _emit(l::Lambda, names, _)
     captured = ordered_freevars(l)
     f = compile_function([captured, l.vars...], l.body)

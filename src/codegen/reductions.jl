@@ -44,18 +44,18 @@ end
 
 """
     Tabulate(domain, map)
-    Tabulate(domains::Vector, map)
+    Tabulate(domains::Tuple, map)
 
 The array of `map(j...)` for `j` in the product of the domains.
 """
 struct Tabulate <: SymTerm
     domains::Vector{Any}
     map::Any
-    Tabulate(domains::AbstractVector, map) = new(Any[tosym(d) for d in domains], tosym(map))
+    Tabulate(domains::Tuple, map) = new(Any[tosym(d) for d in domains], tosym(map))
 end
-Tabulate(domain, map) = Tabulate(Any[domain], map)
+Tabulate(domain, map) = Tabulate((domain,), map)
 TI.arguments(t::Tabulate) = Any[t.domains..., t.map]
-construct_term(::Type{Tabulate}, args) = Tabulate(args[1:(end - 1)], args[end])
+construct_term(::Type{Tabulate}, args) = Tabulate(Tuple(args[1:(end - 1)]), args[end])
 
 ###############################################################################
 # The value of a term
@@ -65,7 +65,9 @@ construct_term(::Type{Tabulate}, args) = Tabulate(args[1:(end - 1)], args[end])
 # bind variables or evaluate only some of their arguments have methods of their own.
 
 runtime(t::SymTerm) = throw(ArgumentError("`$t` has no value that could be computed"))
-runtime(t::SymCall) = (t.op, t.args)
+runtime(t::SymCall) = _runtime_call(t.op, t.args)
+_runtime_call(op, args) = (op, args)
+_runtime_call(::typeof(l2_qr_eval_ssq), args) = (identity, Any[least_squares_term(args...)])
 runtime(t::GetIndex) = (getindex, Any[t.arr, t.indices...])
 runtime(t::GetField) = (getproperty, Any[t.obj, t.field])
 runtime(t::TupleTerm) = (tuple, t.elems)
@@ -74,6 +76,30 @@ runtime(t::Apply) = (_apply, Any[t.fn, t.args...])
 runtime(t::Reduction) = (reduce_over, TI.arguments(t))
 runtime(t::GuardedReduction) = (reduce_guarded, TI.arguments(t))
 runtime(t::Tabulate) = (tabulate, Any[t.map, t.domains...])
+
+"The value of [`l2_qr_eval_ssq`](@ref) as loops over the rows and columns of the triangular factor"
+function least_squares_term(S, s, θ...)
+    summary, scale, k = variable(:S), variable(:s), variable(:k)
+    row = GetIndex(GetField(summary, :projection), Any[k])
+    offset = 0      # columns before the current block
+    for (b, coef) in enumerate(θ)
+        element(c) = GetIndex(GetField(summary, :triangle), Any[offset + c, k])
+        if coef isa Lambda
+            J, c = GetIndex(GetField(summary, :axes), Any[b]), variable(:c)
+            # A row is zero before the diagonal
+            nonzero = SymCall(clamp, Any[k - offset, 1, length(J)]):length(J)
+            row += Sum(c, SymCall(NonEmpty, Any[nonzero]), element(c) * SymCall(wide, Any[beta_reduce(Apply(coef, GetIndex(J, Any[c])))]))
+            offset += length(J)
+        else
+            row += element(1) * SymCall(wide, Any[coef])
+            offset += 1
+        end
+    end
+    scaled_square(r) = SymCall(checked_pow, Any[SymCall(checked_div, Any[r, scale]), 2])
+    rows = SymCall(NonEmpty, Any[SymCall(eachindex, Any[GetField(summary, :projection)])])
+    total = scaled_square(GetField(summary, :rest)) + Sum(k, rows, scaled_square(row))
+    return LetTerm([summary => S, scale => s], total)
+end
 
 struct WithNames{names} end
 (::WithNames{names})(xs...) where {names} = NamedTuple{names}(xs)

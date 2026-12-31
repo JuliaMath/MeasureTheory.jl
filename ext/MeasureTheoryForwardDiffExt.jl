@@ -10,7 +10,7 @@ const _Dual = ForwardDiff.Dual
 @inline MeasureTheory._is_ad_dual_type(::Type{<:Dual}) = true
 # The derivatives of a staged log-density have to be right too
 @inline SymbolicCodegen.usable(x::Dual) =
-    SymbolicCodegen.usable(ForwardDiff.value(x)) && all(SymbolicCodegen.usable, Tuple(ForwardDiff.partials(x)))
+    SymbolicCodegen.usable(ForwardDiff.value(x)) && all(SymbolicCodegen.usable, ForwardDiff.partials(x).values)
 
 @inline MeasureTheory._primal_iszero(d::Dual) = MeasureTheory._primal_iszero(ForwardDiff.value(d))
 @inline MeasureTheory._primal_val(d::Dual) = MeasureTheory._primal_val(ForwardDiff.value(d))

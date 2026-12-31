@@ -119,10 +119,12 @@ _precision(::Type{NamedTuple{N,T}}) where {N,T} = _precision(T)
 
 The type of a log-density whose data and literals have precision `T`, for parameters `args`.
 """
-@inline result_type(::Type{T}, args...) where {T} =
-    _or_float64(promote_type(T, map(precision, args)...))
-_or_float64(::Type{Union{}}) = Float64
-_or_float64(::Type{T}) where {T} = T
+@inline result_type(::Type{T}, args...) where {T} = _result_type(T, map(typeof, args)...)
+# This depends only on types, but inference doesn't work it out for types such as dual numbers
+Base.@assume_effects :foldable function _result_type(::Type{T}, args::Type...) where {T}
+    R = promote_type(T, map(_precision, args)...)
+    return R === Union{} ? Float64 : R
+end
 
 "Whether a fast result can be trusted: a number whose value and derivatives are all finite."
 @inline usable(x) = isfinite(x)

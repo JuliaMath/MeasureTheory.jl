@@ -1,5 +1,5 @@
 # Hand-picked cases where a rewrite once changed a result. The laws they are instances of
-# are tested on random input in `staging_properties.jl`.
+# are tested on random input in `properties/`.
 
 module StagedSoundness
 
@@ -235,6 +235,18 @@ iid_agrees(family, params, x; rtol = 1e-10) = agree(
         duals = [ForwardDiff.Dual(Inf, 1.0), ForwardDiff.Dual(Inf, 2.0)]
         @test ForwardDiff.value(eval_scalar(LogSumExp(1:2, @λ i -> duals[i]))) == Inf
         @test same_value(Sum(1:n, @λ i -> 0 * x[i]), s; n = 2, x = [NaN, 1.0])
+    end
+
+    @testset "what isn't understood stays as it is" begin
+        p = variable(:p)
+        for m in (For(i -> Normal(i, 1.0), 3), For((i, j) -> Normal(i, j), 2, 2), For(i -> Normal(i, 1.0), Base.OneTo(3)))
+            @test expand_logdensity(tosym(m), p) == LogDensity(m, p)
+        end
+        # The mean is not `x` plus a constant, so this is not one of the known conjugate pairs
+        scaled = Joint(Normal(1.0, 2.0), @λ x -> Normal(2 * x, 1.5))
+        @test simplify(marginal(scaled, 2)) isa SymBind
+        @test logdensityof(materialize(simplify(condition_measure(scaled, 2, 0.2))), 0.8) ≈
+              logdensityof(Normal(1.0, 2.0), 0.8) + logdensityof(Normal(1.6, 1.5), 0.2)
     end
 
     @testset "two variables cannot share a name" begin

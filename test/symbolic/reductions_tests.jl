@@ -1,6 +1,4 @@
-# Standalone probability-free tests for `MeasureTheory.SymbolicCodegen`.
-# Exercises Priorities 1–11 using ONLY scalar, array, binder, and reduction expressions
-# without referencing any probability distribution or `MeasureBase` type.
+# Tests of `MeasureTheory.SymbolicCodegen` on expressions of numbers and arrays, without measures.
 
 using Test
 using MeasureTheory: SymbolicCodegen as SC
@@ -203,8 +201,10 @@ using Random
         # whereas naive raw moments `∑y² - ...` (`∑y² ≈ 1.6e17`, `ulp = 32.0`) lose all digits
         @test isapprox(val_staged, val_big; rtol = 1e-7)
 
-        # LICM + CSE check: `log(α + β)` is moved out of a loop that doesn't separate
-        licm_in = Sum(1:n_v, @λ i -> log1pexp(X_v[i] * log(α_v + β_v)) + log(α_v + β_v)^2)
+        # `log(α + β)` is moved out of a loop that doesn't separate, if the loop is known to run
+        licm_body = @λ i -> log1pexp(X_v[i] * log(α_v + β_v)) + log(α_v + β_v)^2
+        @test eval_scalar(scoped_cse_and_licm(Sum(1:n_v, licm_body)), Dict(n_v => 0, X_v => [], α_v => -1.0, β_v => 0.0)) == 0
+        licm_in = Sum(SymCall(SC.NonEmpty, Any[1:n_v]), licm_body)
         licm_out = scoped_cse_and_licm(licm_in)
         @test licm_out isa LetTerm || ((licm_out isa SymCall) && any(a -> a isa LetTerm, licm_out.args))
         @test eval_scalar(licm_out, Dict(n_v => 10, X_v => x_vec[1:10] .* 1e-7, α_v => 1.5, β_v => 2.5)) ≈

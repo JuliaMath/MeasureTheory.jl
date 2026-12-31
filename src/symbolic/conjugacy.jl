@@ -4,7 +4,8 @@
     conjugate(prior::Dist, x::Variable, likelihood::Dist) -> Union{Nothing,Tuple}
 
 For `x ~ prior; y ~ likelihood`, the distribution of `y`, and the function that takes `y` to the
-distribution of `x` given `y`. Returns `nothing` if these aren't known.
+distribution of `x` given `y`. Returns `nothing` if these aren't known. Given a `y` that can't
+occur, the parameters of that distribution need not be valid.
 """
 conjugate(_, _, _) = nothing
 conjugate(prior::Dist, x::Variable, likelihood::Dist) = are_valid(prior) && are_valid(likelihood) ?
@@ -20,7 +21,7 @@ end
 function conjugate(::Type{Normal}, ::Type{Normal}, prior::NamedTuple, likelihood::NamedTuple, x)
     m, v = get(prior, :μ, 0.0), _variance(prior)
     shift, w = _shift(get(likelihood, :μ, 0.0), x), _variance(likelihood)
-    shift === nothing || x in freevars(w) && return nothing
+    (shift === nothing || x in freevars(w)) && return nothing
     total = _call(+, v, w)
     marginal = _dist(Normal; μ = _call(+, m, shift), σ = sqrt(total))
     posterior(y) = _dist(

@@ -34,6 +34,7 @@ CountingTerm() = CountingTerm(MeasureBase.ℤ)
 @term KwArg(key, val)
 const kw = KwArg
 SymbolicCodegen.sortof(::KwArg) = SORT_POINT
+SymbolicCodegen.is_value(::KwArg) = false
 Base.show(io::IO, a::KwArg) = print(io, a.key, " = ", a.val)
 
 """

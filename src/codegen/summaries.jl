@@ -210,32 +210,10 @@ end
 """
     l2_qr_eval_ssq(S::LeastSquares, s, θ...)
 
-`Σᵢ ((zᵢ + Σ_c X[i, c] θ[c]) / s)²`, where `θ` gives the coefficients of each block.
+`Σᵢ ((zᵢ + Σ_c X[i, c] θ[c]) / s)²`, where `θ` gives the coefficients of each block. This only
+occurs in terms. Its value is defined by [`least_squares_term`](@ref).
 """
-@inline function l2_qr_eval_ssq(S::LeastSquares, s, θ...)
-    total = checked_pow(checked_div(S.rest, s), 2)
-    for k in eachindex(S.projection)
-        r = _add_row(S.projection[k], S.triangle, k, 0, S.axes, θ)
-        total += checked_pow(checked_div(r, s), 2)
-    end
-    return total
-end
-
-# Add `R[k, :]' * θ` to `r`, block by block; `offset` columns precede the first block
-@inline _add_row(r, _, _, _, ::Tuple{}, ::Tuple{}) = r
-@inline function _add_row(r, Rt, k, offset, axes::Tuple, θ::Tuple)
-    J, coef = first(axes), first(θ)
-    r += _dot_row(Rt, k, offset, J, coef)
-    return _add_row(r, Rt, k, offset + (J === nothing ? 1 : length(J)), Base.tail(axes), Base.tail(θ))
-end
-@inline _dot_row(Rt, k, offset, ::Nothing, coef) = Rt[offset + 1, k] * wide(coef)
-@inline function _dot_row(Rt, k, offset, J, coef::F) where {F}
-    total = zero(eltype(Rt)) * wide(coef(first(J)))
-    for (c, j) in enumerate(J)
-        offset + c >= k && (total += Rt[offset + c, k] * wide(coef(j)))
-    end
-    return total
-end
+function l2_qr_eval_ssq end
 
 ###############################################################################
 
