@@ -100,23 +100,6 @@ end
 @inline MeasureTheory._mul_nonneg_rate(x::Dual, r::Dual) =
     _mul_nonneg_dual(MeasureTheory._mt_dualtag(x, r), x, r)
 
-@inline _has_dual_tag(::Dual{TAG}, ::Type{TAG}) where {TAG} = true
-@inline _has_dual_tag(d::Dual{T2}, ::Type{TAG}) where {T2,TAG} =
-    _has_dual_tag(ForwardDiff.value(d), TAG)
-@inline _has_dual_tag(::Number, ::Type{TAG}) where {TAG} = false
-@inline _has_dual_tag(t::Tuple, ::Type{TAG}) where {TAG} =
-    any(v -> _has_dual_tag(v, TAG), t)
-@inline _has_dual_tag(nt::NamedTuple, ::Type{TAG}) where {TAG} =
-    any(v -> _has_dual_tag(v, TAG), values(nt))
-@inline _has_dual_tag(a::AbstractArray, ::Type{TAG}) where {TAG} =
-    any(v -> _has_dual_tag(v, TAG), a)
-@generated function _has_dual_tag(x::X, ::Type{TAG}) where {X,TAG}
-    fs = fieldnames(X)
-    isempty(fs) && return :(false)
-    checks = [:(_has_dual_tag(getfield(x, $(QuoteNode(f))), TAG)) for f in fs]
-    return Expr(:||, checks...)
-end
-
 for M in (Normal{()}, Normal{(:σ²,)}, Normal{(:τ,)}, Normal{(:μ, :logσ)})
     @eval function MeasureBase.smf(μ::$M, x::Dual{TAG}) where {TAG}
         val = ForwardDiff.value(x)
@@ -145,26 +128,15 @@ end
     return (pd, D(q, -ForwardDiff.partials(pd)))
 end
 
-@inline function MeasureTheory._mt_gamma_quantile_impl(::Type{D}, α::Real, p::Real) where {D<:Dual}
+@inline function MeasureTheory._mt_gamma_quantile_impl(::Type{D}, α::Real, p::Real, upper::Bool) where {D<:Dual}
     αv, pv = _value(D, α), _value(D, p)
-    xv = MeasureTheory._mt_gamma_quantile(αv, pv)
+    xv = MeasureTheory._mt_gamma_quantile(αv, pv, upper)
     if !(0 < MeasureTheory._primal_val(pv) < 1)
         return D(xv)
     end
-    ∂p = exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
-    ∂α = _isdual(D, α) ? -MeasureBase._gamma_cdf_dshape(αv, xv) * ∂p : zero(xv)
-    return _chain(D, xv, (∂α, ∂p), (α, p))
-end
-
-@inline function MeasureTheory._mt_gamma_cquantile_impl(::Type{D}, α::Real, q::Real) where {D<:Dual}
-    αv, qv = _value(D, α), _value(D, q)
-    xv = MeasureTheory._mt_gamma_cquantile(αv, qv)
-    if !(0 < MeasureTheory._primal_val(qv) < 1)
-        return D(xv)
-    end
-    ∂q = -exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
-    ∂α = _isdual(D, α) ? MeasureBase._gamma_cdf_dshape(αv, xv) * ∂q : zero(xv)
-    return _chain(D, xv, (∂α, ∂q), (α, q))
+    ∂F = exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
+    ∂α = _isdual(D, α) ? -MeasureBase._gamma_cdf_dshape(αv, xv) * ∂F : zero(xv)
+    return _chain(D, xv, (∂α, upper ? -∂F : ∂F), (α, p))
 end
 
 @inline function MeasureTheory._mt_beta_cdf_pair_impl(
@@ -205,36 +177,6 @@ end
     return (xd, D(y, -ForwardDiff.partials(xd)))
 end
 
-function MeasureTheory._orderstat_logF(
-    μ::MeasureTheory.AbstractMeasure,
-    x::Dual{TAG},
-) where {TAG}
-    if !_has_dual_tag(μ, TAG) &&
-       MeasureBase._atom_free(MeasureBase.rootmeasure(μ)) == true
-        val = ForwardDiff.value(x)
-        lF = MeasureTheory._orderstat_logF(μ, val)
-        ld = MeasureTheory.DensityInterface.logdensityof(μ, val)
-        deriv = isfinite(lF) && isfinite(ld) ? exp(ld - lF) : zero(lF)
-        return Dual{TAG}(lF, ForwardDiff.partials(x) * deriv)
-    end
-    return MeasureTheory._orderstat_logF_generic(μ, x)
-end
-
-function MeasureTheory._orderstat_logS(
-    μ::MeasureTheory.AbstractMeasure,
-    x::Dual{TAG},
-) where {TAG}
-    if !_has_dual_tag(μ, TAG) &&
-       MeasureBase._atom_free(MeasureBase.rootmeasure(μ)) == true
-        val = ForwardDiff.value(x)
-        lS = MeasureTheory._orderstat_logS(μ, val)
-        ld = MeasureTheory.DensityInterface.logdensityof(μ, val)
-        deriv = isfinite(lS) && isfinite(ld) ? -exp(ld - lS) : zero(lS)
-        return Dual{TAG}(lS, ForwardDiff.partials(x) * deriv)
-    end
-    return MeasureTheory._orderstat_logS_generic(μ, x)
-end
-
 function MeasureTheory._orderstat_cdf_logdiff(a::D, b::D, p::D, n::Int, r::Int) where {TAG,D<:Dual{TAG}}
     av, bv, pv = ForwardDiff.value(a), ForwardDiff.value(b), ForwardDiff.value(p)
     ℓ = MeasureTheory._orderstat_cdf_logdiff(av, bv, pv, n, r)
@@ -243,38 +185,6 @@ function MeasureTheory._orderstat_cdf_logdiff(a::D, b::D, p::D, n::Int, r::Int) 
     at_lo = exp(MeasureTheory._orderstat_beta_logpdf(av, bv + pv, n, r) - ℓ)
     ∂a, ∂p = ForwardDiff.partials(a), ForwardDiff.partials(p)
     return Dual{TAG}(ℓ, at_hi * (∂a + ∂p) - at_lo * ∂a)
-end
-
-function MeasureTheory._orderstat_beta_logit(a::Int, b::Int, lμ::Dual{TAG}) where {TAG}
-    a == 1 && b == 1 && return lμ
-    val = ForwardDiff.value(lμ)
-    l = MeasureTheory._orderstat_beta_logit(a, b, val)
-    deriv =
-        isnan(l) ? oftype(l, NaN) :
-        exp(
-            MeasureTheory.LogExpFunctions.log1pexp(-l) +
-            MeasureTheory.LogExpFunctions.log1pexp(l) -
-            a * MeasureTheory.LogExpFunctions.log1pexp(-val) -
-            b * MeasureTheory.LogExpFunctions.log1pexp(val) -
-            MeasureTheory.SpecialFunctions.logbeta(a, b),
-        )
-    return Dual{TAG}(l, ForwardDiff.partials(lμ) * deriv)
-end
-
-function MeasureTheory._orderstat_beta_inv_logit(a::Int, b::Int, fl::Dual{TAG}) where {TAG}
-    a == 1 && b == 1 && return fl
-    val = ForwardDiff.value(fl)
-    lμ = MeasureTheory._orderstat_beta_inv_logit(a, b, val)
-    deriv =
-        isnan(lμ) ? oftype(lμ, NaN) :
-        exp(
-            a * MeasureTheory.LogExpFunctions.log1pexp(-lμ) +
-            b * MeasureTheory.LogExpFunctions.log1pexp(lμ) +
-            MeasureTheory.SpecialFunctions.logbeta(a, b) -
-            MeasureTheory.LogExpFunctions.log1pexp(-val) -
-            MeasureTheory.LogExpFunctions.log1pexp(val),
-        )
-    return Dual{TAG}(lμ, ForwardDiff.partials(fl) * deriv)
 end
 
 @inline function _inv_mills_neg(z)

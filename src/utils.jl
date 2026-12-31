@@ -40,26 +40,22 @@ end
     _mydot(Base.tail(a), Base.tail(b), s + mydot(first(a), first(b)))
 end
 
-@generated function mydot(a::SVector{N,Ta}, b::SVector{N,Tb}) where {N,Ta,Tb}
-    z = zero(float(Base.promote_eltype(Ta, Tb)))
-    quote
-        $(Expr(:meta, :inline))
-        result = $z
-        @inbounds Base.Cartesian.@nexprs $N i -> begin
-            result += a[i] * b[i]
-        end
-        return result
-    end
-end
+@inline mydot(a::SVector{N}, b::SVector{N}) where {N} = dot(a, b)
 
 in𝕀(x) = x isa Real && static(0.0) ≤ x ≤ static(1.0)
 inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 
-@inline _isfinite_real(x) = x isa Real && isfinite(x)
-@inline _ispos_real(x) = x isa Real && zero(x) < x < Inf
-@inline _isnonneg_real(x) = x isa Real && zero(x) ≤ x < Inf
-@inline _isnonneg_int(x) = x isa Real && isfinite(x) && isinteger(x) && x ≥ 0
-@inline _is_int(x) = x isa Real && !(x isa Bool) && isfinite(x) && isinteger(x)
+# The type of draws for `rand(rng, T, d)`
+@inline _float_type(::Type{T}) where {T<:AbstractFloat} = T
+@inline _float_type(::Type) = Float64
+
+# These compare values without derivatives, because the comparisons of dual numbers can depend on their partials
+@inline _isfinite_real(x) = x isa Real && isfinite(_primal_val(x))
+@inline _ispos_real(x) = x isa Real && 0 < _primal_val(x) < Inf
+@inline _isnonneg_real(x) = x isa Real && 0 ≤ _primal_val(x) < Inf
+@inline _isopen_unit(x) = x isa Real && 0 < _primal_val(x) < 1
+@inline _isnonneg_int(x) = _isnonneg_real(x) && isinteger(_primal_val(x))
+@inline _is_int(x) = !(x isa Bool) && _isfinite_real(x) && isinteger(_primal_val(x))
 
 # `abs(x - y)`, exact and without wrapping for machine integers
 @inline _absdiff(x, y) = abs(x - y)
@@ -70,24 +66,42 @@ inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 @inline _succ(x) = x + 1
 @inline _succ(x::Base.BitInteger) = ifelse(x == typemax(x), x, x + one(x))
 
-@inline _pos(x::Real) = ifelse(x > zero(x) && isfinite(x), x, one(x))
+# These move a number outside of the support to a point where the formula for the density has a value. The result is a
+# floating-point number, because the formulas can overflow for a machine integer. `Inf` isn't moved, because the formulas
+# don't throw there, and comparing with it makes a logarithm that follows several times slower.
+@inline _pos(x::Real) = ifelse(0 < _primal_val(x), float(x), one(float(x)))
 @inline _pos(x) = x
 
-@inline _nonneg(x::Real) = ifelse(x ≥ zero(x) && isfinite(x), x, zero(x))
+@inline _nonneg(x::Real) = ifelse(0 ≤ _primal_val(x), x, zero(x))
 @inline _nonneg(x) = x
 
-@inline _unit(x::Real) = isfinite(x) ? clamp(x, zero(x), one(x)) : zero(x)
+@inline _unit(x::Real) = (v = _primal_val(x); ifelse(0 ≤ v ≤ 1, float(x), v > 1 ? one(float(x)) : zero(float(x))))
 @inline _unit(x) = x
 
-@inline _finite(x::Real) = isfinite(x) ? x : zero(x)
+@inline _finite(x::Real) = ifelse(_isfinite_real(x), float(x), zero(float(x)))
 @inline _finite(x) = x
 
 @inline function _clamp_count(y::Real, n::Real)
     nd = Static.dynamic(n)
     P = promote_type(typeof(y), typeof(nd))
-    isfinite(y) ? clamp(P(y), zero(P), max(zero(P), P(nd))) : zero(P)
+    isfinite(y) ? clamp(P(floor(y)), zero(P), max(zero(P), P(nd))) : zero(P)
 end
 @inline _clamp_count(y, n) = y
+
+@inline _finite_count(y::Real) = isfinite(y) ? y : zero(y)
+@inline _finite_count(y) = y
+
+# log(n! / (k! (n - k)!)), without the cancellation between factorials
+@inline _logchoose(n, k) = -log1p(n) - logbeta(n - k + 1, k + 1)
+
+# log(a (a + 1) ⋯ (a + k - 1)), without the cancellation in `loggamma(a + k) - loggamma(a)` for a large `a`
+@inline function _log_rising(a, loga, k)
+    ℓ = float(loga)
+    iszero(k) && return zero(ℓ)
+    isone(k) && return ℓ
+    a < 100 && return ℓ + loggamma(a + k) - loggamma(a + 1)
+    return ℓ + loggamma(k - 1) - logbeta(k - 1, a + 1)
+end
 
 # Discrete measures also have integers stored as floating-point numbers in their support
 _as_integers(x::AbstractVector{<:Integer}) = x
@@ -97,6 +111,18 @@ _as_integers(x::AbstractVector) = Int.(x)
     iszero(k) && isinf(lp) ? zero(promote_type(typeof(k), typeof(lp))) : k * lp
 end
 @inline _mul_logp(k, lp) = k * lp
+
+"`log(x / y)`, also if `x / y` underflows"
+@inline function _logratio(x, y)
+    r = x / y
+    return _is_tiny(r) ? log(x) - log(y) : log(r)
+end
+
+"`log(1 + x^2 / ν)`, also if `x^2` is too large for a floating-point number"
+@inline function _log1p_square(x, ν = true)
+    y = x * (x / ν)
+    return isinf(_primal_val(y)) ? 2 * log(abs(x)) - log(ν) : log1p(y)
+end
 
 @inline _is_ad_dual(::Any) = false
 @inline _is_ad_dual_type(::Type) = false
@@ -121,9 +147,7 @@ function _eltype(::Type{Base.Generator{I,F}}) where {I,F}
     Core.Compiler.return_type(_call_gen, Tuple{F,_eltype(I)})
 end
 
-function _eltype(::Type{Z}) where {Z<:Iterators.Zip}
-    map(_eltype, Z.types[1].types)
-end
+_eltype(::Type{Iterators.Zip{I}}) where {I<:Tuple} = Tuple{map(_eltype, fieldtypes(I))...}
 
 # Adapted from https://github.com/JuliaArrays/MappedArrays.jl/blob/46bf47f3388d011419fe43404214c1b7a44a49cc/src/MappedArrays.jl#L229
 function func_string(f, types)
@@ -164,21 +188,11 @@ function func_string(f, types)
     end
 end
 
-function getL(C::Cholesky)
-    Cfactors = getfield(C, :factors)
-    Cuplo    = getfield(C, :uplo)
-
-    LowerTriangular(Cuplo === 'L' ? Cfactors : copy(Cfactors'))
-end
-
-function getU(C::Cholesky)
-    Cfactors = getfield(C, :factors)
-    Cuplo    = getfield(C, :uplo)
-
-    UpperTriangular(Cuplo === 'U' ? Cfactors : copy(Cfactors'))
-end
-
-const Triangular = Union{L,U} where {L<:LowerTriangular,U<:UpperTriangular}
+# These are views of the factorization. Which half of the matrix it uses is only known at run time, so there are two
+# possible types.
+getL(C::Cholesky) = _uses_lower(C) ? LowerTriangular(getfield(C, :factors)) : LowerTriangular(getfield(C, :factors)')
+getU(C::Cholesky) = _uses_lower(C) ? UpperTriangular(getfield(C, :factors)') : UpperTriangular(getfield(C, :factors))
+@inline _uses_lower(C::Cholesky) = getfield(C, :uplo) === 'L'
 
 @inline _convert_realtype(::Type{T}, x) where {T<:AbstractFloat} = MeasureBase.convert_realtype(T, x)
 @inline _convert_realtype(::Type, x) = x
@@ -217,8 +231,21 @@ import StatsFuns
 @inline _probit_log1mp(z::Real) = StatsFuns.normlogccdf(z)
 @inline _probit_log1mp(z) = log(Φ(-z))
 
-# Pure-Julia log-space Marsaglia–Tsang draw of log(G) for G ~ Gamma(a, 1), a >= 1
-function _log_gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+# `rootmeasure(m)`, from its type if possible. The way to the root goes through the weights of
+# every base measure, and those can be expensive, like `loggamma(k)` for a `Gamma`.
+@inline function _root(m::M) where {M}
+    R = Base.promote_op(rootmeasure, M)
+    return Base.issingletontype(R) ? R.instance : rootmeasure(m)
+end
+
+# Log of the mass of the atom at `x`, or `-Inf` if there's none
+@inline _atom_logmass(μ::AbstractMeasure, x) =
+    _has_atoms(μ) ? MeasureBase.logdensity_rel(μ, Dirac(x), x) : oftype(float(x), -Inf)
+
+@inline _has_atoms(m) = !(MeasureBase._atom_free(_root(m)) == true)
+
+# Marsaglia–Tsang draw from Gamma(a, 1) for a ≥ 1
+function _gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
     d = a - one(T) / 3
     c = inv(sqrt(9 * d))
     while true
@@ -227,21 +254,34 @@ function _log_gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
         v > 0 || continue
         u = rand(rng, T)
         if u < 1 - z^4 * (T(331) / T(10000)) || log(u) < z^2 / 2 + d - d * v + d * log(v)
-            return log(d) + log(v)
+            return d * v
         end
     end
 end
 
-# Draw log(G) for any shape a > 0 (using Ahrens–Dieter boost for 0 < a < 1)
-@inline function _log_gamma_any(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
-    if a < one(T)
-        e = randexp(rng, T)
-        return _log_gamma_draw(rng, one(T) + a) - e / a
-    end
-    return _log_gamma_draw(rng, a)
+# A shape a < 1 is boosted: if G ~ Gamma(1 + a, 1) and E ~ Exponential(), then G * exp(-E / a) is a
+# draw from Gamma(a, 1)
+@inline function _gamma_any(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+    a < one(T) || return _gamma_draw(rng, a)
+    e = randexp(rng, T)
+    return _gamma_draw(rng, one(T) + a) * exp(-e / a)
 end
 
-@inline _isopen_unit(x) = x isa Real && zero(x) < x < one(x)
+@inline _gamma_any(::ConstantRNG, a::AbstractFloat) = a
+
+# `log` of such a draw. Draws with a small shape underflow, but their logs don't.
+@inline function _log_gamma_any(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+    a < one(T) || return log(_gamma_draw(rng, a))
+    e = randexp(rng, T)
+    return log(_gamma_draw(rng, one(T) + a)) - e / a
+end
+
+# G1 / G2 for G1 ~ Gamma(a, 1) and G2 ~ Gamma(b, 1), which may both underflow if a or b is small
+@inline function _gamma_ratio(rng::AbstractRNG, a::T, b::T) where {T<:AbstractFloat}
+    a < one(T) || b < one(T) || return _gamma_draw(rng, a) / _gamma_draw(rng, b)
+    return exp(_log_gamma_any(rng, a) - _log_gamma_any(rng, b))
+end
+@inline _gamma_ratio(::ConstantRNG, a::AbstractFloat, b::AbstractFloat) = a / b
 
 @inline function _open_unit(x::Real)
     fx = float(x)

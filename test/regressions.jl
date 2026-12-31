@@ -223,6 +223,230 @@ midpoint_integral(f, a, b, n) = sum(f, range(a + (b - a) / 2n; step = (b - a) / 
         @test logdensityof(iid(Categorical([0.2, 0.8])), [1.5, 2.0]) == -Inf
     end
 
+    @testset "Variates of the wrong shape or type are errors" begin
+        chain = markov_chain(Normal(), x -> Normal(x, 1.0), 3)
+        varying = markov_chain(Normal(), x -> x > 0 ? Normal(x, 1.0) : Exponential(), 3)
+        context = autoregressive(c -> isempty(c) ? Normal() : Exponential(), Float64[], 3)
+        for d in (chain, varying, context, Sorted(Normal(), 3)), x in ([1.0, 2.0], ones(4), "abc", 1.0, nothing)
+            @test_throws ArgumentError logdensityof(d, x)
+            @test !insupportof(d, x)
+        end
+        vectors = markov_chain(MvNormal((μ = [0.0, 0.0],)), x -> MvNormal((μ = x,)), 3)
+        @test isfinite(logdensityof(vectors, fill([1.0, 2.0], 3)))
+        @test_throws ArgumentError logdensityof(vectors, fill([1.0, 2.0], 2))
+
+        grid = For(i -> Normal(i, 1.0), (i * j for i in 1:2, j in 1:3))
+        x = rand(Xoshiro(1), grid)
+        @test size(x) == (2, 3)
+        @test logdensityof(grid, x) ≈ sum(logdensityof(Normal(i * j, 1.0), x[i, j]) for i in 1:2, j in 1:3)
+        for x in (zeros(3, 2), zeros(6), zeros(2, 3, 1), "abc")
+            @test_throws ArgumentError logdensityof(grid, x)
+        end
+    end
+
+    @testset "rand! checks the size of its destination" begin
+        for d in (For(i -> Normal(i, 1.0), 3), For(i -> Normal(i, 1.0), (i for i in 1:3)), AffinePushfwd((μ = zeros(3),), Normal()^3))
+            @test rand!(Xoshiro(1), d, zeros(3)) == rand(Xoshiro(1), d)
+            @test rand!(Xoshiro(1), d, zeros(Float32, 3)) isa Vector{Float32}
+            for n in (0, 2, 5)
+                @test_throws DimensionMismatch rand!(Xoshiro(1), d, zeros(n))
+            end
+        end
+        @test_throws DimensionMismatch rand!(Xoshiro(1), For((i, j) -> Normal(i, j), 2, 3), zeros(3, 2))
+    end
+
+    @testset "For over several iterators" begin
+        a, b = [1.0, 2.0, 3.0], [0.5, 1.0, 1.5]
+        reference = For(Normal, a, b)
+        x = [0.1, 0.2, 0.3]
+        for d in (
+            For(Normal, (a[i] for i in 1:3), (b[i] for i in 1:3)),
+            For(Normal, a, (b[i] for i in 1:3)),
+            For(Normal, (i / 1 for i in 1:3), (big(i) / 2 for i in 1:3)),
+            For(((μ, σ),) -> Normal(μ, σ), zip(a, b)),
+            For(((i, μ),) -> Normal(μ, b[i]), enumerate(a)),
+        )
+            @test logdensityof(d, x) ≈ logdensityof(reference, x)
+            @test insupportof(d, x)
+            @test rand(Xoshiro(1), d) ≈ rand(Xoshiro(1), reference)
+            @test massof(d) == 1
+            @test testvalue(d) == testvalue(reference)
+        end
+    end
+
+    @testset "Order statistics are differentiable" begin
+        for parent in (Normal(), Normal(1.0, 2.0), Gamma(2.0, 1.5), Uniform()), (n, r) in ((5, 2), (5, 5), (1, 1), (40, 3))
+            d = OrderStatistic(parent, n, r)
+            for p in (0.01, 0.4, 0.8)
+                x = invsmf(d, p)
+                f = densityof(d, x)
+                D(g) = ForwardDiff.derivative(g, x)
+                @test D(x -> smf(d, x)) ≈ f rtol = 1e-6
+                @test D(x -> csmf(d, x)) ≈ -f rtol = 1e-6
+                @test D(x -> logsmf(d, x)) ≈ f / smf(d, x) rtol = 1e-6
+                @test D(x -> logcsmf(d, x)) ≈ -f / csmf(d, x) rtol = 1e-6
+                @test ForwardDiff.derivative(p -> invsmf(d, p), p) ≈ 1 / f rtol = 1e-6
+                @test ForwardDiff.derivative(q -> invcsmf(d, q), 1 - p) ≈ -1 / f rtol = 1e-6
+                @test ForwardDiff.derivative(l -> invlogsmf(d, l), log(p)) ≈ p / f rtol = 1e-6
+                @test ForwardDiff.derivative(l -> invlogcsmf(d, l), log1p(-p)) ≈ -(1 - p) / f rtol = 1e-6
+            end
+        end
+        for wrap in (truncated, censor), x in (-1.0, 0.1)
+            wrap === truncated && x == -1.0 && continue
+            f(m) = logdensityof(wrap(OrderStatistic(Normal(m, 1.0), 5, 2), -1.0, 1.0), x)
+            @test ForwardDiff.derivative(f, 0.0) ≈ (f(1e-5) - f(-1e-5)) / 2e-5 rtol = 1e-6
+        end
+    end
+
+    @testset "Affine measures with one scalar parameter have a transform" begin
+        for par in ((σ = 2.0,), (λ = 2.0,), (μ = 1.0,), (μ = 1.0, σ = 2.0), (μ = 1.0, λ = 2.0)),
+            parent in (Gamma(2.0), Normal(), Exponential(), StdNormal(), StdUniform(), StdExponential(), StdLogistic())
+
+            d = AffinePushfwd(par, parent)
+            @test size(d) == ()
+            t = as(d)
+            @test insupportof(d, TV.transform(t, 0.3))
+            @test TV.inverse(t, TV.transform(t, 0.3)) ≈ 0.3
+        end
+    end
+
+    @testset "A scalar shift of a power measure" begin
+        x = [1.0, 2.0]
+        for (par, shifted) in (
+            ((μ = 1.0, σ = 2.0), Normal(1.0, 2.0)^2),
+            ((μ = 1.0, λ = 2.0), Normal(1.0, 0.5)^2),
+            ((μ = 1.0,), Normal(1.0, 1.0)^2),
+            ((σ = 2.0,), Normal(0.0, 2.0)^2),
+        )
+            d = AffinePushfwd(par, StdNormal()^2)
+            @test logdensityof(d, x) ≈ logdensityof(shifted, x)
+            @test insupportof(d, x)
+            @test_throws ArgumentError logdensityof(d, 1.0)
+            @test_throws ArgumentError logdensityof(d, ones(3))
+            @test rand(Xoshiro(1), d) ≈ rand(Xoshiro(1), shifted)
+            @test size(testvalue(d)) == (2,)
+            @test mean(d) ≈ mean(shifted)
+            @test transport_to(StdNormal()^2, d)(x) ≈ transport_to(StdNormal()^2, shifted)(x)
+            @test transport_to(d, StdNormal()^2)(x) ≈ transport_to(shifted, StdNormal()^2)(x)
+        end
+    end
+
+    @testset "Draws have the requested type" begin
+        half(f, x) = x < 0 ? Normal(x, 1.0) : f(x)
+        for d in (
+            AffinePushfwd((μ = 1.0, σ = 2.0), StdNormal()),
+            AffinePushfwd((μ = 1.0, σ = 2.0), Normal()),
+            IfElse.ifelse(Bernoulli(0.3), Normal(), Normal(3.0, 2.0)),
+            truncated(Normal(1.0, 2.0), 0.0, 1.0),
+            censor(Normal(1.0, 2.0), 0.0, 1.0),
+            OrderStatistic(Normal(1.0, 2.0), 3, 2),
+        )
+            @test @inferred(rand(Xoshiro(1), Float32, d)) isa Float32
+            @test @inferred(rand(Xoshiro(1), d)) isa Float64
+        end
+        for d in (
+            For(i -> Normal(i, 1.0), 3),
+            For(i -> Normal(i, 1.0), (i / 2 for i in 1:3)),
+            markov_chain(Normal(), x -> Normal(x, 1.0), 3),
+            autoregressive(c -> Normal(isempty(c) ? 0.0 : last(c), 1.0), Float32[], 3),
+        )
+            @test rand(Xoshiro(1), Float32, d) isa Vector{Float32}
+            @test rand(Xoshiro(1), d) isa Vector{Float64}
+        end
+    end
+
+    @testset "Autoregressive calls its kernel once per step" begin
+        calls = Ref(0)
+        kernel(c) = (calls[] += 1; Normal(isempty(c) ? 0.0f0 : last(c), 1.0f0))
+        d = autoregressive(kernel, Float32[], 5)
+        ℓ = logdensityof(d, ones(Float32, 5))
+        @test calls[] == 5
+        @test ℓ isa Float32
+        @test logdensityof(autoregressive(kernel, Float32[], 0), Float32[]) === 0.0f0
+    end
+
+    @testset "A lazy Gaussian process doesn't start over at each point" begin
+        calls = Ref(0)
+        kernel(x, y) = (calls[] += 1; exp(-abs2(x - y) / 2))
+        f = rand(Xoshiro(1), InfiniteGaussianProcess(sin, kernel))
+        xs = range(0, 10; length = 60)
+        ys = f[xs]
+        @test calls[] <= 60 * 61 ÷ 2
+        @test f[xs] == ys
+        @test calls[] <= 60 * 61 ÷ 2
+        single = InfiniteGaussianProcess(x -> zero(x), (x, y) -> exp(-abs2(x - y)))
+        @test logdensityof(project_finite(single, Float32[1, 2]).measure, Float32[0, 1]) isa Float32
+    end
+
+    @testset "Transforms start in the bulk" begin
+        for μ in (Normal(), Normal(3.0, 2.0), Gamma(2.0), Beta(2.0, 3.0), Uniform(-1.0, 1.0))
+            d = Sorted(μ, 4)
+            x = TV.transform(as(d), zeros(4))
+            @test insupportof(d, x)
+            @test logdensityof(d, x) > maximum(logdensityof(d, rand(Xoshiro(i), d)) for i in 1:50) - 40
+        end
+    end
+
+    @testset "Quantile above an atom of a scaled counting measure" begin
+        # The preimage of this point is 0.9999999999999953
+        μ, σ = -10.0, 0.050000571393850515
+        d = AffinePushfwd((; μ, σ), Poisson(3.0))
+        @test invsmf(d, σ + μ, 1e-4) ≈ 2σ + μ
+        @test invsmf(d, σ + μ, 0.0) ≈ σ + μ
+    end
+
+    @testset "Quantiles far in the tails of Beta and StudentT" begin
+        for d in (Beta(0.05, 2.0), BetaPrime(0.05, 2.0), StudentT(0.1), StudentT(1.0)), p in (1e-9, 1e-30, 1e-90)
+            x = invsmf(d, p)
+            # Smaller quantiles underflow, and larger ones overflow
+            1e-300 < abs(x) < 1e300 && @test smf(d, x) ≈ p rtol = 1e-9
+        end
+        @test invsmf(StudentT(1.0), 1e-90) ≈ -1 / (π * 1e-90) rtol = 1e-12
+        @test invsmf(Beta(2.0, 3.0), 1e-200) ≈ sqrt(1e-200 / 6) rtol = 1e-12
+    end
+
+    @testset "Small and empty combinations" begin
+        @test massof(For(i -> Normal(i, 1.0), 0)) == 1
+        @test massof(For(i -> Normal(i, 1.0), (i for i in 1:0))) == 1
+        @test @inferred(massof(Sorted(Lebesgue(ℝ), 0))) == 1
+        @test_throws ArgumentError Sorted(MvNormal((μ = [0.0, 0.0],)), 2)
+        @test_throws "density" logdensityof(convolve(Uniform(), Exponential()), 0.5)
+        singular = AffinePushfwd((σ = [1.0 1.0; 1.0 1.0],), Normal()^2)
+        @test_throws ArgumentError logdensityof(singular, [1.0, 2.0])
+        @test_throws LinearAlgebra.SingularException insupportof(singular, [1.0, 2.0])
+    end
+
+    @testset "Order statistics of discrete measures, far in the tail" begin
+        # The parent's probabilities are about 1e-305 here, and their squares underflow
+        for (d, ks) in ((Poisson(3.0), 205:216), (DiscreteLaplace(0, 1.0), 690:720), (DiscreteLaplace(0, 1.0), -720:-690)), k in ks
+            pmf(j) = exp(big(logdensityof(d, j)))
+            above, below = sum(pmf, (k + 1):(k + 500)), sum(pmf, (k - 500):(k - 1))
+            tail = min(above, below)
+            for n in (2, 5)
+                r = above < below ? 1 : n
+                # All of them are in the tail that starts at `k`, but not all of them after `k`
+                @test logdensityof(OrderStatistic(d, n, r), k) ≈ log((tail + pmf(k))^n - tail^n) rtol = 1e-10
+            end
+        end
+    end
+
+    @testset "Transforms for parameters" begin
+        # Measures keep parameters that are integers, types need a value for them
+        @test TV.transform(asparams(Binomial(10, 0.4)), [0.0]) == (n = 10, p = 0.5)
+        @test TV.transform(asparams(Hypergeometric(5, 6, 4)), Float64[]) == (ns = 5, nf = 6, n = 4)
+        @test TV.transform(asparams(LKJCholesky(3, 2.0)), [0.0]) == (k = 3, η = 1.0)
+        @test TV.transform(asparams(DiscreteLaplace(-4, 2.0)), [0.0]) == (μ = -4, σ = 1.0)
+        @test_throws "a value" asparams(Binomial{(:n, :p)})
+        @test_throws "a value" asparams(LKJCholesky{(:k, :η)})
+        @test_throws "a value" asparams(Uniform(0.0, 1.0))
+        @test TV.transform(asparams(HalfStudentT(3.0, 2.0)), [0.0, 0.0]) == (ν = 1.0, σ = 1.0)
+        S = [2.0 0.5; 0.5 1.0]
+        t = asparams(MvNormal(μ = [1.0, 2.0], Σ = cholesky(S)))
+        @test TV.dimension(t) == 5
+        @test TV.transform(t, TV.inverse(t, (μ = [1.0, 2.0], Σ = S))).Σ ≈ S
+        @test asparams(Normal{(:μ, :logσ)}, :logσ) == TV.asℝ
+    end
+
     @testset "Unbound type parameters" begin
         @test isempty(Test.detect_unbound_args(MeasureTheory))
     end

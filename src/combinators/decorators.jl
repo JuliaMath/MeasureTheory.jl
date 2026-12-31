@@ -24,69 +24,49 @@ end
 """
     mixture(weights, components)
 
-Construct the convex mixture `∑_k weights[k] * components[k]` as a
-`MeasureBase.SuperpositionMeasure` (`MeasureJoin` reference measure), supporting
-`ForwardDiff.Dual` weights, batched density evaluation and sampling, and mixed
-continuous + atomic components.
+A draw from one of the measures in `components`, where `weights` has the probability of each one. The weights must add
+up to 1. For other sums of measures, use `2μ + 3ν`.
+
+```jldoctest
+julia> d = mixture((0.3, 0.7), (Normal(-2.0, 1.0), Normal(2.0, 1.0)));
+
+julia> densityof(d, 1.0)
+0.17070906168698172
+```
+
+The components can also be discrete, or single points like `Dirac(0.0)`.
 """
-function mixture(weights::Tuple, components::Tuple)
+function mixture(weights, components)
     length(weights) == length(components) ||
         throw(DimensionMismatch("mixture weights and components must have the same length"))
     _validate_mixture_weights(weights)
-    weighted_cs = map((w, c) -> weightedmeasure(_safe_logweight(w), MeasureBase.asmeasure(c)), weights, components)
-    return MeasureBase.superpose(weighted_cs)
+    return MeasureBase.superpose(_weighted_components(weights, components))
 end
-
-function mixture(weights::AbstractVector, components::Tuple)
-    length(weights) == length(components) ||
-        throw(DimensionMismatch("mixture weights and components must have the same length"))
-    _validate_mixture_weights(weights)
-    i0 = firstindex(weights)
-    weighted_cs = ntuple(
-        k -> weightedmeasure(_safe_logweight(weights[i0 + k - 1]), MeasureBase.asmeasure(components[k])),
-        length(components),
-    )
-    return MeasureBase.superpose(weighted_cs)
-end
-
-function mixture(weights::Tuple, components::AbstractVector)
-    length(weights) == length(components) ||
-        throw(DimensionMismatch("mixture weights and components must have the same length"))
-    _validate_mixture_weights(weights)
-    weighted_cs = [
-        weightedmeasure(_safe_logweight(w), MeasureBase.asmeasure(c))
-        for (w, c) in zip(weights, components)
-    ]
-    return MeasureBase.superpose(weighted_cs)
-end
-
-function mixture(weights::AbstractVector, components::AbstractVector)
-    length(weights) == length(components) ||
-        throw(DimensionMismatch("mixture weights and components must have the same length"))
-    _validate_mixture_weights(weights)
-    weighted_cs = [
-        weightedmeasure(_safe_logweight(w), MeasureBase.asmeasure(c))
-        for (w, c) in zip(weights, components)
-    ]
-    return MeasureBase.superpose(weighted_cs)
-end
+@inline _weighted_component(logw, μ) = weightedmeasure(logw, MeasureBase.asmeasure(μ))
+_weighted_components(ws, μs) = [_weighted_component(_safe_logweight(w), μ) for (w, μ) in zip(ws, μs)]
+_weighted_components(ws, μs::NTuple{N,Any}) where {N} =
+    ntuple(k -> _weighted_component(_safe_logweight(ws[begin + k - 1]), μs[k]), Val(N))
 
 """
     contaminate(μ::AbstractMeasure, ν::AbstractMeasure, ε::Real)
     contaminate(ν::AbstractMeasure, ε::Real)
 
-Mix measure `μ` with an `ε`-probability contamination / outlier measure `ν`:
-`(1 - ε) * μ + ε * ν`. The 2-argument form returns a curried decorator
-`μ -> contaminate(μ, ν, ε)` suitable for `|>` pipelines.
+A draw from `μ` that's replaced by one from `ν` with probability `ε`. If `ν` is wide, a few outliers in the data don't
+change much. The second form returns a function, for `μ |> contaminate(ν, ε)`.
+
+```jldoctest
+julia> d = Normal(0.0, 1.0) |> contaminate(Normal(0.0, 20.0), 0.05);
+
+julia> logdensityof(d, 10.0) > logdensityof(Normal(0.0, 1.0), 10.0)
+true
+```
 """
 function contaminate(μ::AbstractMeasure, ν::AbstractMeasure, ε::Real)
     (zero(ε) <= ε <= one(ε)) ||
         throw(DomainError(ε, "contaminate probability ε must be in [0, 1]"))
-    w1 = _safe_log1mweight(ε)
-    w2 = _safe_logweight(ε)
     return MeasureBase.superpose((
-        weightedmeasure(w1, μ),
-        weightedmeasure(w2, ν),
+        _weighted_component(_safe_log1mweight(ε), μ),
+        _weighted_component(_safe_logweight(ε), ν),
     ))
 end
 
@@ -96,8 +76,20 @@ contaminate(ν::AbstractMeasure, ε::Real) = μ -> contaminate(μ, ν, ε)
     zero_inflate(μ::AbstractMeasure, p::Real)
     zero_inflate(p::Real)
 
-Inflate measure `μ` with a point mass at zero (`Dirac(zero(testvalue(μ)))`) of
-probability `p`, preserving exact `MeasureBase.MeasureJoin` mixed-root densities.
+A draw from `μ` that's replaced by zero with probability `p`. The second form returns a function, for
+`μ |> zero_inflate(p)`.
+
+If `μ` is continuous, the density at zero is `p`, the probability of exactly zero.
+
+```jldoctest
+julia> d = Exponential(2.0) |> zero_inflate(0.25);
+
+julia> densityof(d, 0.0)
+0.25
+
+julia> densityof(d, 1.5) ≈ 0.75 * densityof(Exponential(2.0), 1.5)
+true
+```
 """
 function zero_inflate(μ::AbstractMeasure, p::Real)
     z = zero(testvalue(μ))
@@ -125,9 +117,7 @@ Pretty.tile(::MissingPointMeasure) = Pretty.literal("Dirac(missing)")
 """
     MissingAtRandom(base::AbstractMeasure, p::Real)
 
-Mixed measure on `Union{Missing, T}` yielding `missing` with probability `p` and
-drawing from `base` with probability `1 - p`, relative to
-`MeasureJoin((MissingPointMeasure(), rootmeasure(base)))`.
+A draw from `base` that's replaced by `missing` with probability `p`. See [`missing_at_random`](@ref).
 """
 struct MissingAtRandom{M<:AbstractMeasure,T<:Real} <: AbstractMeasure
     base::M
@@ -229,15 +219,6 @@ end
     return MeasureBase.rand_impl(ctx, m.base)
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, m::MissingAtRandom) where {T}
-    if rng isa ConstantRNG
-        return m.p >= one(m.p) ? missing : rand(rng, T, m.base)
-    end
-    FT = T <: AbstractFloat ? T : Float64
-    rand(rng, FT) < m.p && return missing
-    return rand(rng, T, m.base)
-end
-
 function MeasureBase.batched_rand_impl(
     ctx::MeasureBase.GenContext,
     m::MissingAtRandom,
@@ -263,7 +244,18 @@ end
     missing_at_random(μ::AbstractMeasure, p::Real)
     missing_at_random(p::Real)
 
-Decorate `μ` with missing-completely-at-random dropout of probability `p`.
+A draw from `μ` that's replaced by `missing` with probability `p`, whatever its value is. The second form returns a
+function, for `μ |> missing_at_random(p)`.
+
+```jldoctest
+julia> d = Normal() |> missing_at_random(0.25);
+
+julia> densityof(d, missing)
+0.25
+
+julia> logdensityof(d^3, [0.4, missing, -1.2])
+-4.5995355724327975
+```
 """
 missing_at_random(μ::AbstractMeasure, p::Real) = MissingAtRandom(μ, p)
 missing_at_random(p::Real) = μ -> missing_at_random(μ, p)
@@ -275,9 +267,19 @@ missing_at_random(p::Real) = μ -> missing_at_random(μ, p)
     truncated(μ::AbstractMeasure, lo::Real, hi::Real)
     truncated(lo::Real, hi::Real)
 
-Restrict scalar measure `μ` to `[lo, hi]` and renormalize
-(`LinearAlgebra.normalize(truncate(μ, lo .. hi))`), contrasting with pushforward
-[`censor`](@ref).
+`μ` for values that are known to be in the interval from `lo` to `hi`. Values outside are impossible, and the density
+inside is scaled up so that the total mass is 1. The second form returns a function, for `μ |> truncated(lo, hi)`.
+
+This is `LinearAlgebra.normalize(truncate(μ, lo .. hi))`. `μ` must be a measure on numbers that's continuous and has an
+[`smf`](@ref), so `Poisson` for example can't be truncated. To move the values outside to the ends of the interval
+instead, use [`censor`](@ref).
+
+```jldoctest
+julia> d = truncated(Normal(), 0.0, Inf);
+
+julia> densityof(d, 0.7) ≈ 2 * densityof(Normal(), 0.7)
+true
+```
 """
 function truncated(μ::AbstractMeasure, lo::Real, hi::Real)
     lo <= hi || throw(ArgumentError("truncated requires lo <= hi, got ($lo, $hi)"))
@@ -402,7 +404,7 @@ function _censor_upper_logmass_finite(μ::AbstractMeasure, hi::Real)
     log_gt = _censor_strict_upper_logmass_finite(μ, hi)
     r_hi = MeasureBase.rootmeasure(MeasureBase.localmeasure(μ, hi))
     MeasureBase._atom_free(r_hi) == true && return log_gt
-    lp_atom = MeasureBase.logdensity_rel(μ, Dirac(hi), hi)
+    lp_atom = _atom_logmass(μ, hi)
     R = float(promote_type(typeof(log_gt), typeof(lp_atom)))
     (isnan(lp_atom) || (isinf(lp_atom) && signbit(lp_atom))) && return convert(R, log_gt)
     if isinf(log_gt) && signbit(log_gt) && isfinite(lp_atom)
@@ -427,13 +429,7 @@ end
 """
     CensoredMeasure(parent::AbstractMeasure, lo::Real, hi::Real)
 
-Pushforward of scalar measure `parent` through `x -> clamp(x, lo, hi)` (`lo < hi`),
-represented for density evaluation as the strictly disjoint 3-part superposition
-
-    μ((-∞, lo]) δ_{lo} + μ|_{(lo, hi)} + μ([hi, ∞)) δ_{hi}
-
-using `IntervalSets.OpenInterval(lo, hi)` on the interior so continuous, discrete,
-and mixed measures never double-count boundary mass at `lo` or `hi`.
+The measure of `clamp(x, lo, hi)`, where `x` is a draw from `parent`. See [`censor`](@ref).
 """
 struct CensoredMeasure{M<:AbstractMeasure,L<:Real,H<:Real} <: AbstractMeasure
     parent::M
@@ -496,14 +492,10 @@ function _censor_superposition(d::CensoredMeasure, lo::Real, hi::Real)
     ))
 end
 
-# The masses of the atoms don't matter here, and take time to compute
-MeasureBase.basemeasure(d::CensoredMeasure) = MeasureBase.basemeasure(
-    MeasureBase.superpose((
-        Dirac(d.lo),
-        restrict(in(MeasureBase.IntervalSets.OpenInterval(d.lo, d.hi)), d.parent),
-        Dirac(d.hi),
-    )),
-)
+# This needs neither the masses of the atoms, which take time to compute, nor the restriction,
+# which doesn't change the root measure and keeps Julia from inferring the type
+MeasureBase.basemeasure(d::CensoredMeasure) =
+    MeasureBase.basemeasure(MeasureBase.superpose((Dirac(d.lo), d.parent, Dirac(d.hi))))
 MeasureBase.localmeasure(d::CensoredMeasure, x) = MeasureBase.localmeasure(_censor_superposition(d, typeof(x)), x)
 
 function MeasureBase.insupportof(d::CensoredMeasure, x)
@@ -518,7 +510,9 @@ MeasureBase.logdensity_def(d::CensoredMeasure, x) =
     MeasureBase.logdensity_def(_censor_superposition(d, typeof(x)), x)
 MeasureBase.batched_logdensity_def(d::CensoredMeasure, X::AbstractArray) =
     MeasureBase.batched_logdensity_def(_censor_superposition(d, eltype(X)), X)
-MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _censor_superposition_logd(d, x)
+MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _checked_logdensityof(d, x)
+@inline is_variate(d::CensoredMeasure, x) = _fits_space(d, x)
+describe_variate(d::CensoredMeasure) = _describe_space(d)
 MeasureBase.batched_logdensityof_impl(d::CensoredMeasure, X::AbstractArray) =
     MeasureBase.batched_logdensityof_impl(_censor_superposition(d, eltype(X)), X)
 
@@ -527,13 +521,24 @@ _censor_superposition_logd(d::CensoredMeasure, x) =
 
 # The three parts of the superposition are disjoint, so only the part that holds `x` counts
 @inline function _censor_logd(d::CensoredMeasure, x::Real, log_lo::F, log_hi::G) where {F,G}
+    return _censored_part(d, x, () -> DensityInterface.logdensityof(d.parent, x), log_lo, log_hi)
+end
+@inline function _censored_part(d::CensoredMeasure, x::Real, interior::I, at_lo::F, at_hi::G) where {I,F,G}
     lo, hi = map(_primal_val, _bounds_for(typeof(x), d))
     v = _primal_val(x)
-    lo < v < hi && return DensityInterface.logdensityof(d.parent, x)
-    v == lo && return log_lo()
-    v == hi && return log_hi()
+    lo < v < hi && return interior()
+    v == lo && return at_lo()
+    v == hi && return at_hi()
     return oftype(float(x), -Inf)
 end
+
+@inline _atom_logmass(d::CensoredMeasure, x::Real) = _censored_part(
+    d,
+    x,
+    () -> _atom_logmass(d.parent, x),
+    () -> _censor_lower_logmass(d.parent, d.lo),
+    () -> _censor_upper_logmass(d.parent, d.hi),
+)
 
 # The type of the superposition's density at an `X`, promoted if it varies between points,
 # or `Real` if it can't be inferred
@@ -548,7 +553,7 @@ end
 @inline _censor_convert(::Type{Real}, ℓ, d::CensoredMeasure, x) =
     convert(promote_type(typeof(ℓ), typeof(x), typeof(d.lo), typeof(d.hi)), ℓ)
 
-@inline function MeasureBase.logdensityof_impl(d::CensoredMeasure, x::Real)
+@inline function _logdensityof_variate(d::CensoredMeasure, x)
     R = _censor_logdtype(d, typeof(x))
     (R !== Union{} && R <: Real) || return _censor_superposition_logd(d, x)
     ℓ = _censor_logd(d, x, () -> _censor_lower_logmass(d.parent, d.lo), () -> _censor_upper_logmass(d.parent, d.hi))
@@ -589,11 +594,6 @@ end
     return _clamp_draw(x, d.lo, d.hi)
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::CensoredMeasure) where {T}
-    x = rand(rng, T, d.parent)
-    return _clamp_draw(x, d.lo, d.hi)
-end
-
 function MeasureBase.batched_rand_impl(
     ctx::MeasureBase.GenContext,
     d::CensoredMeasure,
@@ -626,28 +626,33 @@ function MeasureBase.smf(d::CensoredMeasure, x::Real)
     return convert(T, s_x)
 end
 
+# Clamping is increasing, so the quantiles are the clamped quantiles of the parent
+for f in (:invsmf, :invcsmf, :invlogsmf, :invlogcsmf)
+    @eval MeasureBase.$f(d::CensoredMeasure, p::Real) = _clamp_quantile(MeasureBase.$f(d.parent, p), d)
+end
+# At `hi`, `smf` jumps to the total mass, and rounding must not go beyond that
+function MeasureBase.invsmf(d::CensoredMeasure, a::Real, Δp::Real)
+    F, G = smf(d, a), MeasureBase.csmf(d, a)
+    F isa MeasureBase.NoSMF && return MeasureBase.NoSMFInverse()
+    G isa MeasureBase.NoSMF || G >= F || return MeasureBase.invcsmf(d, max(G - Δp, zero(G)))
+    return invsmf(d, min(F + Δp, oftype(F, smf(d, d.hi))))
+end
+@inline _clamp_quantile(x, d::CensoredMeasure) = _clamp_draw(x, d.lo, d.hi)
+@inline _clamp_quantile(x::MeasureBase.NoSMFInverse, ::CensoredMeasure) = x
+
 function MeasureBase.csmf(d::CensoredMeasure, x::Real)
     v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
     c_x = MeasureBase.csmf(d.parent, x)
-    if !(c_x isa MeasureBase.NoSMF)
-        T = float(promote_type(typeof(c_x), typeof(d.lo), typeof(d.hi), typeof(x)))
-        isnan(x) && return convert(T, NaN)
-        v >= hi && return zero(T)
-        if v < lo
-            m = massof(d.parent)
-            m isa MeasureBase.AbstractUnknownMass && return convert(T, MeasureBase.csmf(d.parent, convert(T, -Inf)))
-            return convert(T, MeasureBase.asnonstatic(m))
-        end
-        return convert(T, c_x)
-    end
-    m = massof(d.parent)
-    s_x = smf(d, x)
-    (m isa MeasureBase.AbstractUnknownMass || s_x isa MeasureBase.NoSMF) && return MeasureBase.NoSMF()
-    T = float(promote_type(typeof(s_x), typeof(MeasureBase.asnonstatic(m))))
+    c_x isa MeasureBase.NoSMF && return c_x
+    T = float(promote_type(typeof(c_x), typeof(d.lo), typeof(d.hi), typeof(x)))
     isnan(x) && return convert(T, NaN)
     v >= hi && return zero(T)
-    v < lo && return convert(T, MeasureBase.asnonstatic(m))
-    return max(zero(T), convert(T, MeasureBase.asnonstatic(m)) - s_x)
+    if v < lo
+        m = massof(d.parent)
+        m isa MeasureBase.AbstractUnknownMass && return convert(T, MeasureBase.csmf(d.parent, convert(T, -Inf)))
+        return convert(T, MeasureBase.asnonstatic(m))
+    end
+    return convert(T, c_x)
 end
 
 function MeasureBase.logsmf(d::CensoredMeasure, x::Real)
@@ -684,10 +689,21 @@ end
     censor(μ::AbstractMeasure, lo::Real, hi::Real)
     censor(lo::Real, hi::Real)
 
-Push scalar measure `μ` forward through `x -> clamp(x, lo, hi)`. When `lo == hi`
-and `massof(μ)` is finite, collapses directly to `Dirac(lo)` (weighted by `massof(μ)`
-when unnormalized); when `lo < hi`, returns a [`CensoredMeasure`](@ref) with open
-interior `OpenInterval(lo, hi)` and boundary point masses at `lo` and `hi`.
+The measure of `clamp(x, lo, hi)`, where `x` is a draw from `μ`. This describes an instrument with a limited range,
+which shows `lo` or `hi` for anything outside. The second form returns a function, for `μ |> censor(lo, hi)`.
+
+The density at `lo` and `hi` is the probability of getting exactly this value. In between, it's the density of `μ`.
+To exclude the values outside instead, use [`truncated`](@ref).
+
+```jldoctest
+julia> d = censor(Normal(), -1.0, 1.0);
+
+julia> densityof(d, 1.0) ≈ csmf(Normal(), 1.0)
+true
+
+julia> densityof(d, 0.3) == densityof(Normal(), 0.3)
+true
+```
 """
 function censor(μ::AbstractMeasure, lo::Real, hi::Real)
     _check_scalar_measure(μ)

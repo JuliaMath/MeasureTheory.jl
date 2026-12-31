@@ -113,14 +113,14 @@ This time the plan goes through the data once per evaluation, and does as little
 
 ## How much faster?
 
-These are times for one evaluation, first with `logdensityof` and then with a plan. The regressions have a matrix `X` with four covariates, as in `For(i -> Normal(dot(X[i, :], β), σ), 1:n)`. The last row is the gradient for the row before.
+These are times for one evaluation, first with `logdensityof` and then with a plan. The regressions have a matrix `X` with four covariates, as in `For(i -> Normal(dot(X[i, :], β), σ), 1:n)`. The gradient is that of the logistic regression, from ForwardDiff. In the last row, `logdensityof` is already fast, so a plan only helps if there's a lot of data.
 
-| Model               | 10 data      | 100 data           | 1000 data          |
-|:--------------------|:-------------|:-------------------|:-------------------|
-| Independent normals | 72 → 14 ns   | 626 → 15 ns        | 6100 → 14 ns       |
-| Linear regression   | 112 → 55 ns  | 1080 → 54 ns       | 10 700 → 54 ns     |
-| Logistic regression | 148 → 104 ns | 1470 → 990 ns      | 14 500 → 9700 ns   |
-| Its gradient        | 394 → 330 ns | 2460 → 1600 ns     | 23 500 → 14 200 ns |
+| Model                     | 10 data       | 100 data        | 1000 data          |
+|:--------------------------|:--------------|:----------------|:-------------------|
+| Linear regression         | 120 → 50 ns   | 1200 → 50 ns    | 12 000 → 50 ns     |
+| Logistic regression       | 180 → 100 ns  | 1800 → 980 ns   | 21 000 → 9700 ns   |
+| Its gradient              | 310 → 160 ns  | 3300 → 1400 ns  | 36 000 → 14 000 ns |
+| `Normal(μ, σ)^n`          | 8 → 14 ns     | 15 → 14 ns      | 110 → 14 ns        |
 
 Making a plan and compiling its code takes a fraction of a second. So it's worthwhile if there are many evaluations, as in sampling.
 

@@ -3,7 +3,7 @@
 #
 # Parameters that are variables are assumed to have values that make sense for the family.
 
-import .MeasureTheory:
+using .MeasureTheory:
     BetaBinomial, BetaPrime, Dirichlet, Gumbel, InverseGamma, LKJCholesky, Laplace, Multinomial, MvNormal,
     NegativeBinomial, NormalInvChiSq, ScaledInvChiSq, SnedecorF, StudentT
 

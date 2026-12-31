@@ -1,15 +1,23 @@
 export Sorted
 
 """
-    Sorted(μ::AbstractMeasure, n::Int)
+    Sorted(μ::AbstractMeasure, n::Integer)
 
-Order-statistics measure of `n ≥ 0` independent draws from measure `μ`,
-sorted into non-decreasing order `x₁ ≤ x₂ ≤ ⋯ ≤ x_n`.
+`n` independent draws from `μ` in increasing order. For the measure of just one of them, like the largest, use
+[`OrderStatistic`](@ref).
 
-Accounts for the `n!` permutation multiplicity (and tie factorials for discrete
-or mixed measures). For continuous scalar measures `μ`, supports
-`as(Sorted(μ, n)) == Ordered(as(μ), n)` (when `TransformVariables` is loaded)
-and provides ``O(n)`` Rényi exponential-spacings `transport_to` maps.
+If `μ` is continuous, each sorted vector can come from `n!` different orders, so its density is `factorial(n)` times
+that of `μ^n`.
+
+```jldoctest
+julia> d = Sorted(Normal(), 3);
+
+julia> densityof(d, [-0.4, 0.1, 1.7]) ≈ 6 * densityof(Normal()^3, [-0.4, 0.1, 1.7])
+true
+
+julia> logdensityof(d, [0.1, -0.4, 1.7])
+-Inf
+```
 """
 struct Sorted{M} <: AbstractMeasure
     μ::M
@@ -18,9 +26,14 @@ struct Sorted{M} <: AbstractMeasure
     function Sorted{M}(μ::M, n::Integer) where {M}
         (!(n isa Bool) && n >= 0) ||
             throw(ArgumentError("Sorted requires a non-negative integer length n, got $n"))
+        MeasureBase.mspace_elsize(μ) === () ||
+            throw(ArgumentError("Sorted requires a scalar measure, got $(nameof(typeof(μ)))"))
         return new{M}(μ, Int(n))
     end
 end
+
+Pretty.tile(d::Sorted) = Pretty.list_layout([Pretty.tile(d.μ), Pretty.tile(d.n)]; prefix = :Sorted)
+
 Sorted(μ::M, n::Integer) where {M} = Sorted{M}(μ, n)
 
 @inline function _sorted_tie_logfact(x::AbstractVector)
@@ -43,15 +56,12 @@ end
 function MeasureBase.logdensity_def(s::Sorted, x::AbstractVector)
     logdensity_def(s.μ^s.n, x) + loggamma(s.n + 1) - _sorted_tie_logfact(x)
 end
-MeasureBase.logdensity_def(::Sorted, x) = _neg_inf(x)
+@inline MeasureBase.logdensityof_impl(d::Sorted, x) = _checked_logdensityof(d, x)
+@inline is_variate(d::Sorted, x) = _fits_space(d, x)
+describe_variate(d::Sorted) = _describe_space(d)
 MeasureBase.basemeasure(s::Sorted) = basemeasure(s.μ)^s.n
 
-@inline function MeasureBase.massof(s::Sorted)
-    m = massof(s.μ)
-    m === static(1.0) && return static(1.0)
-    m isa MeasureBase.UnknownMass && return s.n == 0 ? 1.0 : MeasureBase.UnknownMass()
-    return m^s.n
-end
+MeasureBase.massof(s::Sorted) = massof(s.μ^s.n)
 
 function MeasureBase.insupportof(s::Sorted, x)
     x isa AbstractVector && length(x) == s.n && issorted(x) && all(insupportof(s.μ), x)
@@ -67,7 +77,7 @@ function MeasureBase.testvalue(::Type{T}, s::Sorted) where {T}
         end
     end
     x0 = testvalue(T, s.μ)
-    if s.n > 1 && x0 isa AbstractFloat && MeasureBase._atom_free(MeasureBase.rootmeasure(s.μ)) == true
+    if s.n > 1 && x0 isa AbstractFloat && !_has_atoms(s.μ)
         x0f = FT(x0)
         for step in (one(FT), inv(FT(2 * s.n)), FT(1 // 1024))
             cand = FT[x0f + (i - 1) * step for i in 1:s.n]

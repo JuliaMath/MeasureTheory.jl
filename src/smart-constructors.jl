@@ -4,13 +4,21 @@
 export affine
 
 """
-    affine(nt::NamedTuple, μ::AbstractMeasure)
+    affine(par::NamedTuple, μ::AbstractMeasure)
     affine(f::AffineTransform, μ::AbstractMeasure)
     affine(f)
 
-Smart constructor for [`AffinePushfwd`](@ref)`(f, μ)` that simplifies weights
-and Lebesgue base measures algebraically before constructing an `AffinePushfwd`.
-Single-argument `affine(f)` returns the curried combinator `μ -> affine(f, μ)`.
+The measure of `σ * z + μ`, where `z` is a draw from a measure. The parameters are a named tuple with `μ`, and either
+`σ` or its inverse `λ`, or an [`AffineTransform`](@ref). The last form returns a function, for `ν |> affine(f)`.
+
+```jldoctest
+julia> d = affine((μ = 1.0, σ = 2.0), Gamma(3.0));
+
+julia> smf(d, 7.0) ≈ smf(Gamma(3.0), 3.0)
+true
+```
+
+The result is usually an [`AffinePushfwd`](@ref).
 """
 affine(f::AffineTransform, μ::AbstractMeasure) = AffinePushfwd(f, μ)
 

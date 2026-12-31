@@ -15,6 +15,9 @@ MeasureBase.mspace_elsize(::ScaleFree) = ()
 MeasureBase.massof(::ScaleFree) = static(Inf)
 
 MeasureBase.insupportof(::ScaleFree, x) = _ispos_real(x)
+@inline is_variate(::ScaleFree, x) = _has_ndims(x, 0)
+describe_variate(::ScaleFree) = "a real number"
+@inline MeasureBase.logdensityof_impl(d::ScaleFree, x) = _checked_logdensityof(d, x)
 
 @inline MeasureBase.logdensity_def(::ScaleFree, x) = -log(_pos(x))
 @inline MeasureBase.basemeasure(::ScaleFree) = LebesgueBase()

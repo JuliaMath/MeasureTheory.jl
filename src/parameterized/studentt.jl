@@ -2,9 +2,8 @@
 # StudentT distribution
 
 export StudentT, HalfStudentT
-using Statistics: quantile
 
-@parameterized StudentT(ν)
+@parameterized StudentT(ν) <: ScalarFamily
 
 @doc """
     StudentT(ν)
@@ -29,20 +28,6 @@ Keyword aliases: `df` / `nu` → `ν`, `location` / `mean` / `mu` → `μ`,
 @kwstruct StudentT(ν, μ, σ)
 @kwstruct StudentT(ν, μ, λ)
 
-for N in AFFINEPARS
-    @eval begin
-        function MeasureBase.proxy(d::StudentT{(:ν, $N...)})
-            affine(NamedTuple{$N}(paramsof(d)), StudentT((ν = d.ν,)))
-        end
-    end
-end
-
-MeasureBase.logdensity_def(d::StudentT, x) = logdensity_def(proxy(d), x)
-MeasureBase.basemeasure(d::StudentT) = basemeasure(proxy(d))
-Base.rand(rng::AbstractRNG, ::Type{T}, μ::StudentT) where {T} = rand(rng, T, proxy(μ))
-
-# @affinepars StudentT
-
 StudentT(ν, μ, σ) = StudentT((ν = ν, μ = μ, σ = σ))
 
 @kwalias StudentT [
@@ -55,30 +40,102 @@ StudentT(ν, μ, σ) = StudentT((ν = ν, μ = μ, σ = σ))
     sigma    => σ
 ]
 
-@inline function MeasureBase.logdensity_def(d::StudentT{(:ν,),Tuple{T}}, x::Number) where {T<:Number}
-    ν = d.ν
-    return _xlog1py((ν + 1) / (-2), x * (x / ν))
-end
+MeasureBase.preferred_stdmeasure(::Type{<:StudentT}) = StdLogistic
 
-@inline function MeasureBase.logdensity_def(d::StudentT{(:ν,)}, x)
-    ν = d.ν
-    return (ν + 1) / (-2) * log1p(x * (x / ν))
-end
+const AffineStudentT = Union{(StudentT{(:ν, N...)} for N in AFFINEPARS)...}
+MeasureBase.proxy(d::AffineStudentT) = affine(Base.tail(paramsof(d)), StudentT((ν = d.ν,)))
+@delegate AffineStudentT
+
+MeasureBase.massof(::StudentT{(:ν,)}) = static(1.0)
+MeasureBase.insupportof(::StudentT, x) = _isfinite_real(x)
+MeasureBase.insupportof(::StudentT) = _isfinite_real
+MeasureBase._symmetric_about_zero(::StudentT{(:ν,)}) = True()
+valid_params(d::StudentT{(:ν,)}) = _ispos_real(d.ν)
+
+@inline MeasureBase.basemeasure(d::StudentT{(:ν,)}) = weightedmeasure(_tdist_lognorm(d.ν), LebesgueBase())
+@inline MeasureBase.logdensity_def(d::StudentT{(:ν,)}, x) = (d.ν + 1) / (-2) * _log1p_square(x, d.ν)
 
 # log(Γ((ν + 1) / 2) / (Γ(ν / 2) √(π ν)))
 @inline function _tdist_lognorm(ν)
-    ν > 64 || return loggamma((ν + 1) / 2) - loggamma(ν / 2) - log(π * ν) / 2
+    h = _loggamma_halfstep(ν)
+    return h - oftype(h, log2π) / 2
+end
+
+# log(Γ((ν + 1) / 2) / (Γ(ν / 2) √(ν / 2)))
+@inline function _loggamma_halfstep(ν)
+    ν > 64 || return loggamma((ν + 1) / 2) - loggamma(ν / 2) - log(ν / 2) / 2
     # The `loggamma`s would cancel, so expand in 1 / ν instead. The next term is below 1 / ν^9.
-    T = float(typeof(ν))
-    r = inv(T(ν))
-    return r * evalpoly(r^2, map(T, (-1 / 4, 1 / 24, -1 / 20, 17 / 112))) - T(log2π) / 2
+    r = inv(float(ν))
+    return r * evalpoly(r^2, map(typeof(r), (-1 / 4, 1 / 24, -1 / 20, 17 / 112)))
+end
+# The result is close to zero already for a moderate `ν`
+_loggamma_halfstep(ν::Union{Float16,Float32}) = oftype(ν, _loggamma_halfstep(Float64(ν)))
+
+function MeasureBase.rand_impl(ctx::GenContext, d::StudentT{(:ν,)})
+    T = get_precision(ctx)
+    _check_params(d)
+    return _into_support(d, _rand_tdist(get_rng(ctx), T, d.ν))
 end
 
-@inline function MeasureBase.basemeasure(d::StudentT{(:ν,)})
-    weightedmeasure(_tdist_lognorm(d.ν), LebesgueBase())
+function standard_moments(d::StudentT)
+    ν = float(d.ν)
+    v = ν > 2 ? ν / (ν - 2) : oftype(ν, ν > 1 ? Inf : NaN)
+    return (ν > 1 ? zero(ν) : oftype(ν, NaN), v, sqrt(v))
+end
+# 2ν / (ν - 1) times the density at zero
+standard_folded_mean(d::StudentT) =
+    (ν = float(d.ν); ν > 1 ? 2 * ν / (ν - 1) * exp(_tdist_lognorm(ν)) : oftype(ν, Inf))
+
+# u = ν / (ν + X²) has a Beta(ν / 2, 1 / 2) distribution
+cdfrule(::StudentT{(:ν,)}) = Folded()
+
+# log P(X > |x|) in the far tail, where the probability underflows or x² overflows. With w = ν / x²,
+#     P(X > |x|) = (1 + 1/w)^(-ν/2) √(1 + w) / (ν B(ν/2, 1/2)) · Σₖ (-1)ᵏ (1/2)ₖ / (ν/2 + 1)ₖ wᵏ
+# Each term is less than (2k + 1) / x² times the one before it, for any ν. A tail that underflows has |x| > 37
+# (|x| > 12 for Float32), so a handful of terms suffices.
+function _tdist_logtail(ν, x)
+    T = float(promote_type(typeof(ν), typeof(x)))
+    a = T(ν) / 2
+    w = T(ν) / x / x
+    s = t = one(T)
+    for k in 0:20
+        t *= -(k + T(0.5)) * w / (a + 1 + k)
+        s += t
+        abs(_primal_val(t)) < eps(typeof(_primal_val(t))) && break
+    end
+    # log(ν / (ν + x²)), accurate as ν → ∞ and without overflow in x²
+    logu = _primal_val(w) > 1 ? -log1p(inv(w)) : log(T(ν)) - 2 * log(abs(T(x))) - log1p(w)
+    return a * logu + (log1p(w) - log(T(ν))) / 2 + _tdist_lognorm(T(ν)) + log(s)
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::StudentT{(:ν,)}) = _rand_tdist(rng, T, μ.ν)
+@inline function foldedtails(d::StudentT{(:ν,)}, a_)
+    ν, a = promote(float(d.ν), float(a_))
+    a2 = a^2
+    # The first term of the series in `a`
+    if _primal_val(a2) < eps(typeof(_primal_val(a2))) * min(1, _primal_val(ν))
+        P = 2 * exp(_tdist_lognorm(ν)) * a
+        return (P, one(P) - P)
+    end
+    # Far out, `u` and its derivative underflow
+    if _primal_val(a2) * eps(typeof(_primal_val(a2)))^2 > _primal_val(ν)
+        Q = 2 * exp(_tdist_logtail(ν, a))
+        return (one(Q) - Q, Q)
+    end
+    Q, P = _mt_beta_tails(ν / 2, oftype(ν, 0.5), ν / (ν + a2), a2 / (ν + a2))
+    return (P, Q)
+end
+
+@inline foldedlogtail(d::StudentT{(:ν,)}, a, Q) = _is_tiny(Q) ? _tdist_logtail(d.ν, a) + oftype(Q, logtwo) : log(Q)
+
+@inline function fromfolded(d::StudentT{(:ν,)}, P_, Q_)
+    ν, P, Q = promote(float(d.ν), P_, Q_)
+    P < sqrt(eps(typeof(_primal_val(P)))) / 8 && return P / (2 * exp(_tdist_lognorm(ν)))
+    half = oftype(ν, 0.5)
+    u, c = _beta_fromtails(ν / 2, half, Q, P)
+    # A small `u` is (Q B(ν/2, 1/2) ν/2)^(2/ν), which can underflow
+    _is_tiny(u) && return sqrt(ν) * exp(-(log(Q) + log(ν / 2) + logbeta(ν / 2, half)) / ν)
+    return sqrt(ν * (c / u))
+end
 
 @half StudentT
 
@@ -91,57 +148,3 @@ HalfStudentT(ν, σ) = HalfStudentT((ν = ν, σ = σ))
 
 Half-Student-``t`` distribution on `[0, ∞)` constructed as `Half(StudentT(...))`.
 """ HalfStudentT
-
-MeasureBase.insupportof(::StudentT, x) = _isfinite_real(x)
-MeasureBase.insupportof(::StudentT) = _isfinite_real
-
-function Statistics.mean(d::StudentT{(:ν,)})
-    T = float(typeof(d.ν))
-    return d.ν > one(d.ν) ? zero(T) : T(NaN)
-end
-Statistics.mean(d::StudentT) = mean(proxy(d))
-
-function Statistics.var(d::StudentT{(:ν,)})
-    T = float(typeof(d.ν))
-    return d.ν > 2 ? d.ν / (d.ν - 2) : (d.ν > one(d.ν) ? T(Inf) : T(NaN))
-end
-Statistics.var(d::StudentT) = var(proxy(d))
-Statistics.std(d::StudentT) = sqrt(var(d))
-
-MeasureBase.smf(d::StudentT, x) = smf(proxy(d), x)
-MeasureBase.csmf(d::StudentT, x) = MeasureBase.csmf(proxy(d), x)
-MeasureBase.logsmf(d::StudentT, x) = MeasureBase.logsmf(proxy(d), x)
-MeasureBase.logcsmf(d::StudentT, x) = MeasureBase.logcsmf(proxy(d), x)
-MeasureBase.invsmf(d::StudentT, p) = invsmf(proxy(d), p)
-MeasureBase.invcsmf(d::StudentT, q) = MeasureBase.invcsmf(proxy(d), q)
-
-MeasureBase.smf(d::StudentT{(:ν,)}, x) = _tdist_smf(d.ν, x)
-MeasureBase.csmf(d::StudentT{(:ν,)}, x) = _tdist_csmf(d.ν, x)
-MeasureBase.logsmf(d::StudentT{(:ν,)}, x) = _tdist_logsmf(d.ν, x)
-MeasureBase.logcsmf(d::StudentT{(:ν,)}, x) = _tdist_logcsmf(d.ν, x)
-MeasureBase.invsmf(d::StudentT{(:ν,)}, p) = _tdist_invsmf(d.ν, p)
-MeasureBase.invcsmf(d::StudentT{(:ν,)}, q) = _tdist_invcsmf(d.ν, q)
-
-MeasureBase.preferred_stdmeasure(::Type{<:StudentT}) = MeasureBase.StdLogistic
-
-@inline MeasureBase.transport_to_std(
-    ::Type{MeasureBase.StdLogistic},
-    d::StudentT{(:ν,)},
-    x,
-) = MeasureBase._nan_outside(d, x, _tdist_to_stdlogistic(d.ν, x))
-
-@inline MeasureBase.transport_from_std(
-    ::Type{MeasureBase.StdLogistic},
-    d::StudentT{(:ν,)},
-    l,
-) = _tdist_from_stdlogistic(d.ν, l)
-@inline MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::StudentT, x) =
-    MeasureBase.transport_to_std(MeasureBase.StdLogistic, proxy(d), x)
-@inline MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::StudentT, l) =
-    MeasureBase.transport_from_std(MeasureBase.StdLogistic, proxy(d), l)
-
-MeasureBase.massof(::StudentT) = static(1.0)
-MeasureBase.mspace_flatsize(::Type{<:StudentT}) = ()
-MeasureBase.mspace_elsize(::StudentT) = ()
-MeasureBase._symmetric_about_zero(::StudentT{(:ν,)}) = True()
-MeasureBase._symmetric_about_zero(d::StudentT) = MeasureBase._symmetric_about_zero(proxy(d))

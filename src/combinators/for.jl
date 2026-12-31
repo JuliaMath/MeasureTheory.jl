@@ -4,18 +4,26 @@ using Random
 import Base
 
 """
-    For(f, base...)
+    For(f, inputs...)
 
-Construct a `ProductMeasure` by mapping a measure-valued function `f` lazily over
-one or more index collections `base`, preserving semantic structure for
-analytical base-measure and density evaluation.
+The product of the measures `f(x)` for each `x` in `inputs`. The draws are arrays of independent values, where the
+measure of each one depends on its input. This is the usual way to write a regression.
 
-- `For(f, n::Integer)` maps over `Base.OneTo(n)`; `For(f, m::Integer, n::Integer, ...)`
-  maps over `CartesianIndices((m, n, ...))`.
-- `For(f, arrs::AbstractArray...)` maps elementwise over one or more arrays of
-  matching shape.
-- `For(f, gen::Base.Generator)` maps over arbitrary generator expressions
-  (e.g. `For((k^2 for k in 1:4)) do s Normal(0.0, s) end`).
+- With one or more arrays, `f` gets one element of each, like in `map`.
+- With integers `For(f, m, n)`, it gets indices, and the draws have size `(m, n)`.
+- Other iterators work too, for example `zip(xs, ys)` or a generator.
+
+`For` doesn't store the measures. It creates each one when it's needed, and evaluating the density doesn't allocate
+memory for them.
+
+```jldoctest
+julia> d = For([1.0, 2.0, 4.0]) do x
+           Normal(3x, 0.5)
+       end;
+
+julia> logdensityof(d, [3.1, 5.8, 12.4])
+-1.0973740579341833
+```
 """
 struct For{T,F,I} <: AbstractProductMeasure
     f::F
@@ -31,6 +39,10 @@ struct For{T,F,I} <: AbstractProductMeasure
         new{T,F,I}(f, inds)
     end
 end
+
+# Arrays allow random access and batches. Other index collections can only be iterated.
+# Only leave out parameters from the right: `_ForArrays{T,F,I} where {I}` would match any `I`.
+const _ForArrays{T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}} = For{T,F,I}
 
 @inline _check_for_inds(::Tuple{}) =
     throw(ArgumentError("For requires at least one index collection"))
@@ -64,20 +76,11 @@ function MeasureBase.Adapt.adapt_structure(to, d::For)
     return For(MeasureBase.Adapt.adapt(to, d.f), MeasureBase.Adapt.adapt(to, d.inds))
 end
 
-@inline function _check_gen_for_length(mar, x)
-    _count_iter(mar) == length(x) || throw(
-        ArgumentError(
-            "Variate doesn't match the structure of the marginals of a product measure",
-        ),
-    )
-    return nothing
-end
-
-# Filtered generators don't know their length
-_count_iter(g::Base.Generator) = _count_iter(g.iter)
-_count_iter(itr) =
-    Base.IteratorSize(typeof(itr)) isa Union{Base.HasLength,Base.HasShape} ? length(itr) :
-    count(Returns(true), itr)
+# The size of an array with the elements of `itr`. Filtered iterators don't know it.
+_iterator_dims(itr) = _iterator_dims(itr, Base.IteratorSize(typeof(itr)))
+_iterator_dims(itr, ::Base.HasShape) = size(itr)
+_iterator_dims(itr, ::Base.HasLength) = (length(itr),)
+_iterator_dims(itr, ::Base.IteratorSize) = (count(Returns(true), itr),)
 
 @inline _for_apply_f_offset(f::F, inds::Tuple{A}, oinds::Tuple{Int}, k::Int) where {F,A} =
     f(@inbounds inds[1][oinds[1] + k])
@@ -108,11 +111,7 @@ _count_iter(itr) =
 @inline _for_sample_ld(f_ld::FL, f::F, x1, args...) where {FL,F} =
     MeasureBase._dynamic_logd(f_ld(f(args...), x1), x1)
 
-@inline function _for_empty_scalar_ld(
-    f_ld::FL,
-    d::For{T,F,I},
-    x::AbstractArray,
-) where {FL,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+@inline function _for_empty_scalar_ld(f_ld::FL, d::For{T,F,I}, x::AbstractArray) where {FL,T,F,I}
     R = Core.Compiler.return_type(
         _for_sample_ld,
         Base.tuple_type_cons(
@@ -124,11 +123,7 @@ _count_iter(itr) =
            zero(MeasureBase._logd_numtype(x))
 end
 
-@inline function _for_host_scalar_ld(
-    f_ld::FL,
-    d::For{T,F,I},
-    x::AbstractArray,
-) where {FL,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+@inline function _for_host_scalar_ld(f_ld::FL, d::_ForArrays, x::AbstractArray) where {FL}
     ind1 = first(d.inds)
     (ndims(x) == ndims(ind1) && size(x) == size(ind1)) || MeasureBase._throw_size_mismatch()
     isempty(x) && return _for_empty_scalar_ld(f_ld, d, x)
@@ -171,165 +166,61 @@ end
 end
 
 @inline _can_fast_scalar_for(::Type{T}, inds::Tuple, x::AbstractArray) where {T} =
+    _is_host_scalar_for(T, inds) && MeasureBase._is_host_array(x)
+@inline _is_host_scalar_for(::Type{T}, inds::Tuple) where {T} =
     isconcretetype(T) &&
     MeasureBase.stream_ndims(T) === 0 &&
-    MeasureBase._is_host_array(x) &&
     all(MeasureBase._is_host_array, inds)
 
-@inline function MeasureBase.logdensity_def(
-    d::For{T,F,I},
-    x::AbstractArray,
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    if _can_fast_scalar_for(T, d.inds, x)
-        return _for_host_scalar_ld(MeasureBase.logdensity_def, d, x)
-    end
-    return MeasureBase.logdensity_def(MeasureBase.ProductMeasure(marginals(d)), x)
+@inline function _for_logdensity(f_ld::FL, d::_ForArrays{T}, x::AbstractArray) where {FL,T}
+    _can_fast_scalar_for(T, d.inds, x) && return _for_host_scalar_ld(f_ld, d, x)
+    return f_ld(_product(d), x)
 end
-
-function MeasureBase.logdensity_def(
-    d::For{T,F,I},
-    x::AbstractVector,
-) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
+function _for_logdensity(f_ld::FL, d::For, x::AbstractArray) where {FL}
     mar = marginals(d)
-    _check_gen_for_length(mar, x)
-    if isempty(mar)
-        isempty(x) || throw(
-            ArgumentError(
-                "Variate doesn't match the structure of the marginals of a product measure",
-            ),
-        )
-        ET = eltype(x)
-        return ET <: Number ? zero(float(ET)) : 0.0
-    end
-    return mapreduce(
-        ((m, xj),) -> logdensity_def(m, xj),
-        MeasureBase._add_logdensities,
-        zip(mar, x),
-    )
+    size(x) == _iterator_dims(mar) || MeasureBase._throw_size_mismatch()
+    isempty(x) && return zero(MeasureBase._logd_numtype(x))
+    return mapreduce(((m, xj),) -> f_ld(m, xj), MeasureBase._add_logdensities, zip(mar, x))
 end
+_for_logdensity(f_ld, ::For, x) = MeasureBase._throw_size_mismatch()
 
-function MeasureBase.insupportof(
-    d::For{T,F,I},
-    x::AbstractVector,
-) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
+@inline MeasureBase.logdensity_def(d::For, x) = _for_logdensity(MeasureBase.logdensity_def, d, x)
+@inline MeasureBase.logdensityof_impl(d::For, x) = _for_logdensity(MeasureBase.logdensityof_impl, d, x)
+
+function MeasureBase.insupportof(d::For, x::AbstractArray)
     mar = marginals(d)
-    _check_gen_for_length(mar, x)
+    size(x) == _iterator_dims(mar) || MeasureBase._throw_size_mismatch()
     return all(((m, xj),) -> insupportof(m, xj), zip(mar, x))
 end
+MeasureBase.insupportof(::For, _) = false
 
-function MeasureBase.marginals(d::For{T,F,Tuple{I}}) where {T,F,I}
-    f = d.f
-    data = first(d.inds)
-    MappedArrays.ReadonlyMappedArray{T,ndims(data),typeof(data),typeof(f)}(f, data)
-end
+MeasureBase.marginals(d::For) = Iterators.map(d.f, d.inds...)
+MeasureBase.marginals(d::_ForArrays{T}) where {T} = _mapped_marginals(T, d.f, d.inds)
 
-function MeasureBase.marginals(d::For{T,F,I}) where {T,F,I}
-    f = d.f
-    data = d.inds
-    MappedArrays.ReadonlyMultiMappedArray{T,ndims(first(data)),typeof(data),typeof(f)}(
-        f,
-        data,
-    )
-end
+_mapped_marginals(::Type{T}, f::F, (data,)::Tuple{A}) where {T,F,A} =
+    MappedArrays.ReadonlyMappedArray{T,ndims(data),A,F}(f, data)
+_mapped_marginals(::Type{T}, f::F, data::A) where {T,F,A<:Tuple} =
+    MappedArrays.ReadonlyMultiMappedArray{T,ndims(first(data)),A,F}(f, data)
 
-function MeasureBase.marginals(d::For{T,F,I}) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
-    Iterators.map(d.f, d.inds...)
-end
+MeasureBase.massof(d::For) = _for_mass(d, marginals(d))
+_for_mass(d::For, mar) = isempty(mar) ? static(1.0) : invoke(MeasureBase.massof, Tuple{MeasureBase.AbstractProductMeasure}, d)
 
-@inline function MeasureBase.mspace_elsize(
-    d::For{T,F,I},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    size(first(d.inds))
-end
+@inline MeasureBase.mspace_elsize(d::_ForArrays) = size(first(d.inds))
 
-@inline function MeasureBase.mspace_flatsize(
-    d::For{T,F,I},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+@inline function MeasureBase.mspace_flatsize(d::_ForArrays{T}) where {T}
     msz = MeasureBase.mspace_flatsize(T)
     msz isa Tuple && return (msz..., size(first(d.inds))...)
-    return MeasureBase.mspace_flatsize(MeasureBase.ProductMeasure(marginals(d)))
+    return MeasureBase.mspace_flatsize(_product(d))
 end
 
-function _first_array_ndims(::Type{I}) where {I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    I === Union{} && return nothing
-    A = fieldtype(I, 1)
-    return applicable(ndims, A) ? ndims(A) : nothing
+@inline _for_ndims(::Type{F}, nd) where {F} = MeasureBase.NoMSpaceElementSize{F}()
+@inline function _for_ndims(::Type{F}, nd::Integer) where {A,F<:For{<:Any,<:Any,<:Tuple{A,Vararg}}}
+    return applicable(ndims, A) ? nd + ndims(A) : MeasureBase.NoMSpaceElementSize{F}()
 end
-_first_array_ndims(::Type) = nothing
+@inline MeasureBase.mspace_ndims(::Type{F}) where {T,F<:_ForArrays{T}} = _for_ndims(F, MeasureBase.mspace_ndims(T))
+@inline MeasureBase.stream_ndims(::Type{F}) where {T,F<:_ForArrays{T}} = _for_ndims(F, MeasureBase.stream_ndims(T))
 
-@inline function MeasureBase.mspace_ndims(
-    ::Type{<:For{T,F,I}},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    nd = MeasureBase.mspace_ndims(T)
-    N = _first_array_ndims(I)
-    (nd isa Integer && N isa Integer) ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
-end
-
-@inline function MeasureBase.stream_ndims(
-    ::Type{<:For{T,F,I}},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    nd = MeasureBase.stream_ndims(T)
-    N = _first_array_ndims(I)
-    (nd isa Integer && N isa Integer) ? nd + N : MeasureBase.NoMSpaceElementSize{For{T,F,I}}()
-end
-
-@inline function MeasureBase.logdensityof_impl(
-    d::For{T,F,I},
-    x::AbstractArray,
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    if _can_fast_scalar_for(T, d.inds, x)
-        return _for_host_scalar_ld(MeasureBase.logdensityof_impl, d, x)
-    end
-    return MeasureBase.logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), x)
-end
-
-function MeasureBase.logdensityof_impl(
-    d::For{T,F,I},
-    x::AbstractVector,
-) where {N,T,F,I<:NTuple{N,<:Base.Generator}}
-    mar = marginals(d)
-    _check_gen_for_length(mar, x)
-    if isempty(mar)
-        isempty(x) || throw(
-            ArgumentError(
-                "Variate doesn't match the structure of the marginals of a product measure",
-            ),
-        )
-        ET = eltype(x)
-        return ET <: Number ? zero(float(ET)) : 0.0
-    end
-    return invoke(
-        MeasureBase.logdensityof_impl,
-        Tuple{MeasureBase.AbstractProductMeasure,Any},
-        d,
-        x,
-    )
-end
-
-@inline function MeasureBase.batched_logdensityof_impl(
-    d::For{T,F,I},
-    X::AbstractArray,
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.batched_logdensityof_impl(MeasureBase.ProductMeasure(marginals(d)), X)
-end
-
-@inline function MeasureBase.batched_logdensity_def(
-    d::For{T,F,I},
-    X::AbstractArray,
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.batched_logdensity_def(MeasureBase.ProductMeasure(marginals(d)), X)
-end
-
-@inline function MeasureBase.logdensityof_with_rest(
-    d::For{T,F,I},
-    x::AbstractVector,
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.logdensityof_with_rest(MeasureBase.ProductMeasure(marginals(d)), x)
-end
-
-@inline function MeasureBase.fixed_stream_size(
-    ::Type{<:For{T,F,I}},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+@inline function MeasureBase.fixed_stream_size(::Type{<:_ForArrays{T}}) where {T}
     MeasureBase._fixed_array_product_stream(
         MeasureBase.fixed_stream_size(T),
         MeasureBase.mspace_flatsize(T),
@@ -346,180 +237,69 @@ end
     ) ? instance(D) : nothing
 end
 
-@inline function MeasureBase.getdof(
-    d::For{T,F,I},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
+@inline function _for_dof(dof::F, d::_ForArrays{T}) where {F,T}
     sd = _for_marginal_static_dof(T)
     sd isa Static.StaticInteger && return Static.dynamic(sd) * length(first(d.inds))
     sd isa MeasureBase.NoDOF && return isempty(first(d.inds)) ? 0 : sd
-    return MeasureBase.getdof(MeasureBase.ProductMeasure(marginals(d)))
+    return dof(_product(d))
+end
+@inline MeasureBase.getdof(d::_ForArrays) = _for_dof(MeasureBase.getdof, d)
+@inline MeasureBase.fast_dof(d::_ForArrays) = _for_dof(MeasureBase.fast_dof, d)
+
+@inline function MeasureBase.preferred_stdmeasure(::Type{F}) where {T,F<:_ForArrays{T}}
+    isconcretetype(T) ? MeasureBase.preferred_stdmeasure(T) : MeasureBase.NoStdTransport{F}
 end
 
-@inline function MeasureBase.fast_dof(
-    d::For{T,F,I},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    sd = _for_marginal_static_dof(T)
-    sd isa Static.StaticInteger && return Static.dynamic(sd) * length(first(d.inds))
-    sd isa MeasureBase.NoDOF && return isempty(first(d.inds)) ? 0 : sd
-    return MeasureBase.fast_dof(MeasureBase.ProductMeasure(marginals(d)))
-end
+# For arrays, the rest is the same as for a product of an array of measures
+@inline _product(d::_ForArrays) = MeasureBase.ProductMeasure(marginals(d))
 
-Base.@propagate_inbounds function MeasureBase.checked_arg(
-    d::For{T,F,I},
-    x::AbstractArray,
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.checked_arg(MeasureBase.ProductMeasure(marginals(d)), x)
-end
+Base.@propagate_inbounds MeasureBase.checked_arg(d::_ForArrays, x::AbstractArray) = MeasureBase.checked_arg(_product(d), x)
+@inline MeasureBase.insupportof(d::_ForArrays, x::AbstractArray) = MeasureBase.insupportof(_product(d), x)
+@inline MeasureBase._relative_support(d::_ForArrays, x::AbstractArray) = MeasureBase._relative_support(_product(d), x)
+@inline MeasureBase.logdensity_rel_def(μ::_ForArrays, ν::_ForArrays, x::AbstractArray) =
+    MeasureBase.logdensity_rel_def(_product(μ), _product(ν), x)
+@inline MeasureBase.logdensityof_with_rest(d::_ForArrays, x::AbstractVector) =
+    MeasureBase.logdensityof_with_rest(_product(d), x)
+@inline MeasureBase.batched_logdensityof_impl(d::_ForArrays, X::AbstractArray) =
+    MeasureBase.batched_logdensityof_impl(_product(d), X)
+@inline MeasureBase.batched_logdensity_def(d::_ForArrays, X::AbstractArray) =
+    MeasureBase.batched_logdensity_def(_product(d), X)
+@inline MeasureBase._batch_variates(Y::AbstractArray, d::_ForArrays) = MeasureBase._batch_variates(Y, _product(d))
 
-@inline function MeasureBase.insupportof(
-    d::For{T,F,I},
-    x::AbstractArray,
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.insupportof(MeasureBase.ProductMeasure(marginals(d)), x)
+@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::_ForArrays{T}) where {T}
+    _is_host_scalar_for(T, d.inds) || return MeasureBase.rand_impl(ctx, _product(d))
+    return map(m -> MeasureBase.rand_impl(ctx, m), marginals(d))
 end
+@inline MeasureBase.batched_rand_impl(ctx::MeasureBase.GenContext, d::_ForArrays, sz::MeasureBase.SizeLike) =
+    MeasureBase.batched_rand_impl(ctx, _product(d), sz)
 
-# Variates are arrays: anything else is outside the support, rather than an iterator to zip with the marginals
-MeasureBase.insupportof(::For, _) = false
-MeasureBase.insupportof(d::For, x::AbstractArray) =
-    invoke(MeasureBase.insupportof, Tuple{MeasureBase.AbstractProductMeasure,AbstractArray}, d, x)
+@inline MeasureBase.transport_to_std(::Type{S}, d::_ForArrays, x::AbstractArray) where {S<:MeasureBase.StdMeasure} =
+    MeasureBase.transport_to_std(S, _product(d), x)
+@inline MeasureBase.transport_from_std(::Type{S}, d::_ForArrays, z::AbstractVector) where {S<:MeasureBase.StdMeasure} =
+    MeasureBase.transport_from_std(S, _product(d), z)
+@inline MeasureBase.transport_to_std_with_rest(::Type{S}, d::_ForArrays, x::AbstractVector) where {S<:MeasureBase.StdMeasure} =
+    MeasureBase.transport_to_std_with_rest(S, _product(d), x)
+@inline MeasureBase.transport_from_std_with_rest(::Type{S}, d::_ForArrays, z::AbstractVector) where {S<:MeasureBase.StdMeasure} =
+    MeasureBase.transport_from_std_with_rest(S, _product(d), z)
+@inline MeasureBase.batched_transport_to_std(::Type{S}, d::_ForArrays, X::AbstractArray) where {S<:MeasureBase.StdMeasure} =
+    MeasureBase.batched_transport_to_std(S, _product(d), X)
+@inline MeasureBase.batched_transport_from_std(::Type{S}, d::_ForArrays, Z::AbstractArray) where {S<:MeasureBase.StdMeasure} =
+    MeasureBase.batched_transport_from_std(S, _product(d), Z)
+@inline MeasureBase.batched_transport_to_std_with_rest(
+    ::Type{S}, d::_ForArrays, X::AbstractArray, sz::MeasureBase.SizeLike,
+) where {S<:MeasureBase.StdMeasure} = MeasureBase.batched_transport_to_std_with_rest(S, _product(d), X, sz)
+@inline MeasureBase.batched_transport_from_std_with_rest(
+    ::Type{S}, d::_ForArrays, Z::AbstractArray, sz::MeasureBase.SizeLike,
+) where {S<:MeasureBase.StdMeasure} = MeasureBase.batched_transport_from_std_with_rest(S, _product(d), Z, sz)
 
-@inline function MeasureBase._relative_support(
-    d::For{T,F,I},
-    x::AbstractArray,
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase._relative_support(MeasureBase.ProductMeasure(marginals(d)), x)
-end
+###############################################################################
+# Base measures
 
-@inline function MeasureBase.logdensity_rel_def(
-    μ::For{T1,F1,I1},
-    ν::For{T2,F2,I2},
-    x::AbstractArray,
-) where {
-    T1,
-    F1,
-    I1<:Tuple{AbstractArray,Vararg{AbstractArray}},
-    T2,
-    F2,
-    I2<:Tuple{AbstractArray,Vararg{AbstractArray}},
-}
-    MeasureBase.logdensity_rel_def(
-        MeasureBase.ProductMeasure(marginals(μ)),
-        MeasureBase.ProductMeasure(marginals(ν)),
-        x,
-    )
-end
-
-@inline function MeasureBase._batch_variates(
-    Y::AbstractArray,
-    d::For{T,F,I},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase._batch_variates(Y, MeasureBase.ProductMeasure(marginals(d)))
-end
-
-@inline function MeasureBase.rand_impl(
-    ctx::MeasureBase.GenContext,
-    d::For{T,F,I},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.rand_impl(ctx, MeasureBase.ProductMeasure(marginals(d)))
-end
-
-@inline function MeasureBase.batched_rand_impl(
-    ctx::MeasureBase.GenContext,
-    d::For{T,F,I},
-    sz::MeasureBase.SizeLike,
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.batched_rand_impl(ctx, MeasureBase.ProductMeasure(marginals(d)), sz)
-end
-@inline function MeasureBase.preferred_stdmeasure(
-    ::Type{<:For{T,F,I}},
-) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    isconcretetype(T) ? MeasureBase.preferred_stdmeasure(T) :
-    MeasureBase.NoStdTransport{For{T,F,I}}
-end
-
-@inline function MeasureBase.transport_to_std(
-    ::Type{S},
-    d::For{T,F,I},
-    x::AbstractArray,
-) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.transport_to_std(S, MeasureBase.ProductMeasure(marginals(d)), x)
-end
-
-@inline function MeasureBase.transport_from_std(
-    ::Type{S},
-    d::For{T,F,I},
-    z::AbstractVector,
-) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.transport_from_std(S, MeasureBase.ProductMeasure(marginals(d)), z)
-end
-
-@inline function MeasureBase.transport_to_std_with_rest(
-    ::Type{S},
-    d::For{T,F,I},
-    x::AbstractVector,
-) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.transport_to_std_with_rest(S, MeasureBase.ProductMeasure(marginals(d)), x)
-end
-
-@inline function MeasureBase.transport_from_std_with_rest(
-    ::Type{S},
-    d::For{T,F,I},
-    z::AbstractVector,
-) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.transport_from_std_with_rest(S, MeasureBase.ProductMeasure(marginals(d)), z)
-end
-
-@inline function MeasureBase.batched_transport_to_std(
-    ::Type{S},
-    d::For{T,F,I},
-    X::AbstractArray,
-) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.batched_transport_to_std(S, MeasureBase.ProductMeasure(marginals(d)), X)
-end
-
-@inline function MeasureBase.batched_transport_from_std(
-    ::Type{S},
-    d::For{T,F,I},
-    Z::AbstractArray,
-) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.batched_transport_from_std(S, MeasureBase.ProductMeasure(marginals(d)), Z)
-end
-
-@inline function MeasureBase.batched_transport_to_std_with_rest(
-    ::Type{S},
-    d::For{T,F,I},
-    X::AbstractArray,
-    sz::MeasureBase.SizeLike,
-) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.batched_transport_to_std_with_rest(
-        S,
-        MeasureBase.ProductMeasure(marginals(d)),
-        X,
-        sz,
-    )
-end
-
-@inline function MeasureBase.batched_transport_from_std_with_rest(
-    ::Type{S},
-    d::For{T,F,I},
-    Z::AbstractArray,
-    sz::MeasureBase.SizeLike,
-) where {S<:MeasureBase.StdMeasure,T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
-    MeasureBase.batched_transport_from_std_with_rest(
-        S,
-        MeasureBase.ProductMeasure(marginals(d)),
-        Z,
-        sz,
-    )
-end
 @inline function _for_type_depth(::Type{T}) where {T}
     B = Core.Compiler.return_type(basemeasure, Tuple{T})
     (B === T || B === Union{} || !isconcretetype(B)) && return static(0)
     static(1) + _for_type_depth(B)
 end
-
-_is_gen_inds(::Type{<:NTuple{N,Base.Generator}}) where {N} = True()
-_is_gen_inds(::Type) = False()
 
 @inline function MeasureBase.basemeasure_depth(d::For{T}) where {T}
     B = Core.Compiler.return_type(basemeasure, Tuple{T})
@@ -533,106 +313,44 @@ end
     _for_basemeasure(d, B)
 end
 
-@inline function _for_basemeasure(d::For{T,F,I}, ::Type{B}) where {T,F,I,B}
+@inline function _for_basemeasure(d::For{T}, ::Type{B}) where {T,B}
     B === T && return d
-    sing = static(isconcretetype(B) && Base.issingletontype(B))
-    return _for_basemeasure_impl(d, B, sing, _is_gen_inds(I))
+    return _for_basemeasure(d, B, static(isconcretetype(B) && Base.issingletontype(B)))
 end
 
-@inline function _for_basemeasure_impl(
-    d::For{T,F,I},
-    ::Type{<:WeightedMeasure{StaticFloat64{0.0},B}},
-    ::True,
-    ::False,
-) where {T,F,I,B}
+# All marginals have the same base measure
+@inline _for_basemeasure(d::_ForArrays, ::Type{B}, ::True) where {B} = instance(B)^size(first(d.inds))
+@inline function _for_basemeasure(d::_ForArrays, ::Type{<:WeightedMeasure{StaticFloat64{0.0},B}}, ::True) where {B}
+    return instance(B)^size(first(d.inds))
+end
+@inline function _for_basemeasure(d::_ForArrays, ::Type{<:WeightedMeasure{StaticFloat64{N},B}}, ::True) where {N,B}
     dim = size(first(d.inds))
-    instance(B)^dim
+    return weightedmeasure(static(N) * prod(dim), instance(B)^dim)
 end
+_for_basemeasure(d::For, ::Type{B}, ::True) where {B} = instance(B)^_iterator_dims(marginals(d))
 
-@inline function _for_basemeasure_impl(
-    d::For{T,F,I},
-    ::Type{<:WeightedMeasure{StaticFloat64{N},B}},
-    ::True,
-    ::False,
-) where {T,F,I,N,B}
-    dim = size(first(d.inds))
-    weightedmeasure(static(N) * prod(dim), instance(B)^dim)
-end
-
-@inline function _for_basemeasure_impl(
-    d::For{T,F,I},
-    ::Type{W},
-    ::False,
-    ::False,
-) where {T,F,I,N,B,W<:WeightedMeasure{StaticFloat64{N},B}}
+@inline function _for_basemeasure(d::_ForArrays, ::Type{W}, ::False) where {N,B,W<:WeightedMeasure{StaticFloat64{N},B}}
     isconcretetype(W) || return MeasureBase.productmeasure(map(basemeasure, marginals(d)))
-    dim = size(first(d.inds))
     f(args...) = basemeasure(d.f(args...)).base
-    base = For(f, d.inds...)
-    weightedmeasure(static(N) * prod(dim), base)
+    return weightedmeasure(static(N) * prod(size(first(d.inds))), For(f, d.inds...))
 end
-
-@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::True, ::False) where {T,F,I,B}
-    instance(B)^size(first(d.inds))
+@inline function _for_basemeasure(d::_ForArrays, ::Type{B}, ::False) where {B}
+    B <: AbstractMeasure && isconcretetype(B) ||
+        return MeasureBase.productmeasure(map(basemeasure, marginals(d)))
+    return For{B}(basekernel(d.f), d.inds)
 end
-
-@inline function _for_basemeasure_impl(
-    d::For{T,F,I},
-    ::Type{B},
-    ::False,
-    ::False,
-) where {T,F,I,B<:AbstractMeasure}
-    isconcretetype(B) || return MeasureBase.productmeasure(map(basemeasure, marginals(d)))
+function _for_basemeasure(d::For, ::Type{B}, ::False) where {B}
     f = basekernel(d.f)
-    For{B}(f, d.inds)
+    return isconcretetype(B) ? For{B}(f, d.inds) : For(f, d.inds...)
 end
 
-@inline function _for_basemeasure_impl(d::For{T,F,I}, ::Type{B}, ::False, ::False) where {T,F,I,B}
-    MeasureBase.productmeasure(map(basemeasure, marginals(d)))
-end
+###############################################################################
+# Draws
 
-function _for_basemeasure_impl(
-    d::For{T,F,I},
-    ::Type{B},
-    ::True,
-    ::True,
-) where {T,F,I,B}
-    n = all(ind -> Base.IteratorSize(typeof(ind)) isa Union{Base.HasLength,Base.HasShape}, d.inds) ?
-        minimum(length, d.inds) : count(_ -> true, marginals(d))
-    return instance(B)^n
-end
+MeasureBase.testvalue(::Type{T}, d::For) where {T} = [testvalue(T, m) for m in marginals(d)]
+MeasureBase.testvalue(::Type{T}, d::_ForArrays) where {T} = testvalue(T, _product(d))
 
-function _for_basemeasure_impl(
-    d::For{T,F,I},
-    ::Type{B},
-    ::False,
-    ::True,
-) where {T,F,I,B}
-    f = basekernel(d.f)
-    isconcretetype(B) ? For{B}(f, d.inds) : For(f, d.inds...)
-end
-
-function MeasureBase.testvalue(
-    ::Type{T},
-    d::For{M,F,I},
-) where {T,N,M,F,I<:NTuple{N,<:Base.Generator}}
-    [testvalue(T, m) for m in marginals(d)]
-end
-
-function Base.rand(
-    rng::AbstractRNG,
-    ::Type{T},
-    d::For{M,F,I},
-) where {T,N,M,F,I<:NTuple{N,<:Base.Generator}}
-    [rand(rng, T, m) for m in marginals(d)]
-end
-
-@inline function MeasureBase.rand_impl(
-    ctx::MeasureBase.GenContext,
-    d::For{M,F,I},
-) where {N,M,F,I<:NTuple{N,<:Base.Generator}}
-    [MeasureBase.rand_impl(ctx, m) for m in marginals(d)]
-end
+MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::For) = [MeasureBase.rand_impl(ctx, m) for m in marginals(d)]
 
 function Pretty.tile(d::For{T}) where {T}
     result = Pretty.literal("For{")
@@ -657,14 +375,17 @@ end
 @inline For(f, inds...) = For(f, inds)
 @inline For(f, n::Integer) = For(f, Base.OneTo(n))
 @inline For(f, inds::Integer...) = For(i -> f(Tuple(i)...), Base.CartesianIndices(inds))
-# For(f, inds::Base.Generator) = productmeasure(mymap(f, inds))
 
-function Random.rand!(rng::AbstractRNG, d::For{T,F,I}, x) where {T,F,I}
+function Random.rand!(rng::AbstractRNG, d::For, x::AbstractArray{T}) where {T}
     mar = marginals(d)
-    @inbounds for (j, dⱼ) in enumerate(mar)
-        x[j] = rand(rng, dⱼ)
-    end
-    return x
+    size(x) == _iterator_dims(mar) ||
+        throw(DimensionMismatch("expected an array of size $(_iterator_dims(mar)), got $(size(x))"))
+    ctx = MeasureBase.GenContext{T <: AbstractFloat ? T : Float64}(rng)
+    return _map!(m -> MeasureBase.rand_impl(ctx, m), x, mar)
 end
 
-Random.rand!(d::For, x) = rand!(Random.default_rng(), d, x)
+# `map!` is faster, but only takes arrays
+_map!(f::F, x, itr::AbstractArray) where {F} = map!(f, x, itr)
+_map!(f::F, x, itr) where {F} = copyto!(x, Iterators.map(f, itr))
+
+Random.rand!(d::For, x::AbstractArray) = rand!(Random.default_rng(), d, x)

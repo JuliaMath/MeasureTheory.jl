@@ -6,7 +6,7 @@
 # `logdensityof` in `test/symbolic/properties/staging.jl`. A family without a method works
 # too, but nothing is computed ahead of time for it.
 
-import .MeasureTheory: Normal, Cauchy, Uniform, Gamma, Bernoulli, Poisson, Exponential, Beta, Binomial
+using .MeasureTheory: Normal, Cauchy, Uniform, Gamma, Bernoulli, Poisson, Exponential, Beta, Binomial
 
 """
     density_formula(family, parameters::NamedTuple, x) -> Union{Nothing,Tuple}

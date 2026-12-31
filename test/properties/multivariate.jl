@@ -24,7 +24,7 @@ for (name, variants, ref) in (
             k = size(L, 1)
             μ, y = m[1:k], m[1:k] + L * z[1:k]
             r = Dists.logpdf(ref(ν, μ, spd(L * L')), y)
-            all(d -> approx(logdensityof(d, y), r; rtol = 1e-6, atol = 1e-6), variants(ν, μ, L))
+            all(d -> all(ℓ -> approx(ℓ, r; rtol = 1e-6, atol = 1e-6), (logdensityof(d, y), Dists.logpdf(distproxy(d), y))), variants(ν, μ, L))
         end
         check("mean and cov match across parameterizations", positive(2.5, 60.0), factor, coords) do ν, L, m
             μ = m[1:size(L, 1)]
@@ -53,7 +53,7 @@ for (name, variants, ref) in (
             k = size(L, 1)
             all(variants(ν, zeros(k), L)) do d
                 v = fill(float(x), k)
-                rejects_wrong_types(d) && !insupportof(d, zeros(k + 1)) && (abs(x) > 1e300 || insupportof(d, v) == isfinite(x)) && safe_density(d, v)
+                wrong_types_are_errors(d) && !insupportof(d, zeros(k + 1)) && (abs(x) > 1e300 || insupportof(d, v) == isfinite(x)) && safe_density(d, v)
             end
         end
         check("gradient in (μ, σ) matches finite differences", degrees, factor, coords, coords) do ν, L, m, z
@@ -82,7 +82,8 @@ covers!(:CompoundNormal)
         y = p.μ .+ p.σ .* z[1:p.n]
         d = CompoundNormal(p.μ, p.τ, p.σ, p.n)
         r = Dists.MvNormal(fill(p.μ, p.n), Symmetric(dense(p)))
-        approx(logdensityof(d, y), Dists.logpdf(r, y); rtol = 1e-6, atol = 1e-6) && mean(d) ≈ mean(r) && cov(d) ≈ cov(r)
+        approx(logdensityof(d, y), Dists.logpdf(r, y); rtol = 1e-6, atol = 1e-6) && mean(d) ≈ mean(r) && cov(d) ≈ cov(r) &&
+            approx(Dists.logpdf(distproxy(d), y), Dists.logpdf(r, y); rtol = 1e-6, atol = 1e-6)
     end
     check("transport from iid Normal", ps, coords) do p, z
         transport_laws(CompoundNormal(p.μ, p.τ, p.σ, p.n), Normal()^p.n, z[1:p.n])
@@ -99,7 +100,7 @@ covers!(:Dirichlet, :DirichletMultinomial, :Multinomial)
         x ./= sum(x)
         r = Dists.Dirichlet(α)
         all(variants(α)) do d
-            approx(logdensityof(d, x), Dists.logpdf(r, x)) && mean(d) ≈ mean(r) && isapprox(var(d), var(r); rtol = 1e-6)
+            approx(logdensityof(d, x), Dists.logpdf(r, x)) && approx(Dists.logpdf(distproxy(d), x), Dists.logpdf(r, x)) && mean(d) ≈ mean(r) && isapprox(var(d), var(r); rtol = 1e-6)
         end
     end
     check("transport and `as` are bijections onto the simplex", concentrations, coords) do α, z
@@ -116,7 +117,7 @@ covers!(:Dirichlet, :DirichletMultinomial, :Multinomial)
         v = α ./ sum(α)
         v[1] = float(x)
         d = Dirichlet(α)
-        rejects_wrong_types(d) && !insupportof(d, v[1:(end - 1)]) && safe_density(d, v)
+        wrong_types_are_errors(d) && !insupportof(d, v[1:(end - 1)]) && safe_density(d, v)
     end
 end
 
@@ -137,7 +138,7 @@ compositions(n, k) = k == 1 ? [[n]] : [vcat(i, c) for i in 0:n for c in composit
             all(variants(n, w)) do d
                 ℓ = [logdensityof(d, x) for x in xs]
                 approx(sum(exp, ℓ), 1.0) && all(insupportof(d), xs) && 
-                    (n == 0 || isapprox(ℓ, [Dists.logpdf(ref(n, w), x) for x in xs]; atol = 1e-6))
+                    (n == 0 || all(r -> isapprox(ℓ, [Dists.logpdf(r, x) for x in xs]; atol = 1e-6), (ref(n, w), distproxy(d))))
             end
         end
         check("$name mean and cov are the moments of its pmf", Data.Integers(0, 6), small) do n, w
@@ -153,7 +154,7 @@ compositions(n, k) = k == 1 ? [[n]] : [vcat(i, c) for i in 0:n for c in composit
                 y = rand(Xoshiro(s), d)
                 z = float.(y)
                 z[1] = x
-                sum(y) == n && insupportof(d, y) && isfinite(logdensityof(d, y)) && rejects_wrong_types(d) && safe_density(d, z)
+                sum(y) == n && insupportof(d, y) && isfinite(logdensityof(d, y)) && wrong_types_are_errors(d) && safe_density(d, z)
             end
         end
     end
@@ -171,7 +172,7 @@ covers!(:LKJCholesky)
         all(variants(k, η)) do d
             C = TV.transform(as(d), x)
             getdof(d) == q && insupportof(d, C) &&
-                approx(logdensityof(d, C), Dists.logpdf(Dists.LKJCholesky(k, η), Cholesky(Matrix(C.L), 'L', 0)); atol = 1e-6) &&
+                all(r -> approx(logdensityof(d, C), Dists.logpdf(r, Cholesky(Matrix(C.L), 'L', 0)); atol = 1e-6), (Dists.LKJCholesky(k, η), distproxy(d))) &&
                 bijection_laws(as(d), x; flat = offdiag) &&
                 (f = transport_to(d, logistic_std^q); isapprox(inverse(f)(f(x)), x; rtol = 1e-4, atol = 1e-4))
         end
@@ -180,7 +181,7 @@ covers!(:LKJCholesky)
         all(variants(k, η)) do d
             C = rand(Xoshiro(s), d)
             insupportof(d, C) && isfinite(logdensityof(d, C)) && diag(C.L * C.L') ≈ ones(k)
-        end && rejects_wrong_types(LKJCholesky(k, η))
+        end && wrong_types_are_errors(LKJCholesky(k, η))
     end
 end
 
@@ -200,7 +201,9 @@ for (name, W, ref, variants) in (
             Q = tril_factor(k, u)
             X = spd(Q * Q')
             r = Dists.logpdf(ref(k - 1 + δ, spd(L * L')), X)
-            all(d -> insupportof(d, X) && approx(logdensityof(d, X), r; rtol = 1e-6, atol = 1e-6), variants(k - 1 + δ, L))
+            all(variants(k - 1 + δ, L)) do d
+                insupportof(d, X) && all(ℓ -> approx(ℓ, r; rtol = 1e-6, atol = 1e-6), (logdensityof(d, X), Dists.logpdf(distproxy(d), X)))
+            end
         end
         check("Bartlett transport from iid StdLogistic", excess, factor, coords) do δ, L, z
             k = size(L, 1)
@@ -224,7 +227,7 @@ for (name, W, ref, variants) in (
             X = Matrix(1.0I, k, k)
             X[1, end] = x
             all(variants(k + 1.5, L)) do d
-                rejects_wrong_types(d) && safe_density(d, X) && (k == 1 || abs(x) < 1e-3 || !insupportof(d, X)) &&
+                wrong_types_are_errors(d) && safe_density(d, X) && (k == 1 || abs(x) < 1e-3 || !insupportof(d, X)) &&
                     !insupportof(d, -Matrix(1.0I, k, k)) && !insupportof(d, Matrix(1.0I, k + 1, k + 1))
             end
         end
@@ -262,7 +265,7 @@ covers!(:NormalInvChiSq)
     check("draws and support", ps, seed, any_real) do p, s, x
         d = build(p)
         y = rand(Xoshiro(s), d)
-        insupportof(d, y) && isfinite(logdensityof(d, y)) && rejects_wrong_types(d) &&
+        insupportof(d, y) && isfinite(logdensityof(d, y)) && wrong_types_are_errors(d) &&
             safe_density(d, (μ = 0.0, σ = x)) && safe_density(d, (μ = x, σ = 1.0))
     end
 end

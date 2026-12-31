@@ -50,7 +50,7 @@ covers!(:AbstractProcess, :DirichletProcess, :PitmanYorProcess)
         approx(expected_distinct(proc, n), sum(z -> maximum(z) * densityof(proc, z), partitions(n)); rtol = 1e-7)
     end
     check("non-canonical labels have zero density; any real is safe", processes, labels, any_real) do proc, l, x
-        insupportof(proc, l) == (canonical(l) == l) && safe_density(proc, l) && safe_density(proc, [1, x]) && rejects_wrong_types(proc)
+        insupportof(proc, l) == (canonical(l) == l) && safe_density(proc, l) && safe_density(proc, [1, x]) && wrong_types_are_errors(proc)
     end
     check("draws are canonical, consistent partitions", processes, seed, Data.Integers(1, 40)) do proc, s, n
         z = rand(Xoshiro(s), proc)
@@ -137,7 +137,7 @@ break_beta(sb, k) = ((a, b) = k ≤ length(sb.dα_dβ) ? sb.dα_dβ[k] : (0.0, 0
         rem < 1e-6 || approx(logdensityof(sb, w), r; rtol = 1e-6, atol = 1e-6)
     end
     check("invalid sticks have zero density", sticks, any_real) do sb, x
-        safe_density(sb, [0.3, x]) && !insupportof(sb, [0.6, 0.5]) && rejects_wrong_types(sb)
+        safe_density(sb, [0.3, x]) && !insupportof(sb, [0.6, 0.5]) && wrong_types_are_errors(sb)
     end
     check("realizations are positive sticks with mass at most one", positive(0.1, 20.0), between(0.0, 0.5), seed) do α, d, s
         w = rand(Xoshiro(s), StickBreaking(α, d))
@@ -148,21 +148,30 @@ break_beta(sb, k) = ((a, b) = k ≤ length(sb.dα_dβ) ? sb.dα_dβ[k] : (0.0, 0
         w = rand(Xoshiro(s), StickBreaking(α))
         d = Categorical(w)
         j = invsmf(d, q)
-        approx(densityof(d, k), w[k]) && approx(smf(d, k), sum(w[1:k])) && smf(d, j) ≥ q - 1e-9 && smf(d, j - 1) < q + 1e-9
+        i = MB.invcsmf(d, q)
+        approx(densityof(d, k), w[k]) && approx(smf(d, k), sum(w[1:k])) && smf(d, j) ≥ q > smf(d, j - 1) &&
+            MB.csmf(d, i) ≤ q < MB.csmf(d, i - 1) && approx(MB.csmf(d, k), 1 - sum(w[1:k]); atol = 1e-12)
     end
     check("StickBreakingDiscrete is total on arbitrary reals", positive(0.1, 20.0), seed, any_real, any_real) do α, s, x, y
         d = Categorical(rand(Xoshiro(s), StickBreaking(α)))
-        safe_density(d, x) && rejects_wrong_types(d) && insupportof(d, rand(Xoshiro(s), d)) &&
+        safe_density(d, x) && wrong_types_are_errors(d) && insupportof(d, rand(Xoshiro(s), d)) &&
             cdf_laws(t -> smf(d, t), x, y) && (isnan(x) || isnan(y) || approx(smf(d, x, y), smf(d, y) - smf(d, x); atol = 1e-12))
     end
     check("predictive: pmf is the product of expected breaks", sticks, Data.Integers(1, 80) | Data.Integers(1, 5000)) do sb, k
         m(j) = mean(break_beta(sb, j))
         approx(logdensityof(sb ▷ StickBreakingDiscrete, k), log(m(k)) + sum(j -> log1p(-m(j)), 1:(k - 1); init = 0.0); rtol = 1e-9, atol = 1e-9)
     end
+    check("predictive: the CDF adds up the density, and has exact quantiles", sticks, Data.Integers(1, 200), level) do sb, k, u
+        d = sb ▷ StickBreakingDiscrete
+        F, S = cumsum(densityof(d, j) for j in 1:k), MB.csmf(d, k)
+        q = invsmf(d, smf(d, k) * u)
+        approx(smf(d, k), last(F); rtol = 1e-9, atol = 1e-12) && approx(S, 1 - last(F); atol = 1e-9) &&
+            approx(MB.logcsmf(d, k), log(S)) && MB.invcsmf(d, S) == k && q == something(findfirst(≥(smf(d, k) * u), smf.(d, 1:k)))
+    end
     check("predictive: total, reproducible, heavy-tailed draws in support", sticks, any_real, seed) do sb, x, s
         d = sb ▷ StickBreakingDiscrete
         y = rand(Xoshiro(s), d)
-        safe_density(d, x) && rejects_wrong_types(d) && insupportof(d, y) && isfinite(logdensityof(d, y)) && y == rand(Xoshiro(s), d)
+        safe_density(d, x) && wrong_types_are_errors(d) && insupportof(d, y) && isfinite(logdensityof(d, y)) && y == rand(Xoshiro(s), d)
     end
     check("shared-stick law is the sequential product of predictives", sticks, vectors(Data.Integers(1, 12), 0, 12)) do sb, x
         ℓ, running = 0.0, sb
@@ -176,7 +185,7 @@ break_beta(sb, k) = ((a, b) = k ≤ length(sb.dα_dβ) ? sb.dα_dβ[k] : (0.0, 0
     check("shared-stick law is total", sticks, any_real; examples = min(EXAMPLES, 200)) do sb, x
         d = sb ▷ (iid ∘ StickBreakingDiscrete)
         abs(x) < 1e6 || !isinteger(x) || return true       # counts are stored densely up to the largest index
-        safe_density(d, [1, x]) && rejects_wrong_types(d)
+        safe_density(d, [1, x]) && wrong_types_are_errors(d)
     end
 end
 

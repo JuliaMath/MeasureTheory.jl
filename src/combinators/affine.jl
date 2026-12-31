@@ -10,33 +10,37 @@ const AFFINEPARS = [
     (:μ,)
 ]
 
-@inline _normalize_affine_par(nt::NamedTuple{(:σ,)}) =
-    nt.σ isa Cholesky ? (σ = getL(nt.σ),) : nt
-@inline _normalize_affine_par(nt::NamedTuple{(:λ,)}) =
-    nt.λ isa Cholesky ? (λ = getU(nt.λ),) : nt
-@inline _normalize_affine_par(nt::NamedTuple{(:μ, :σ)}) =
-    nt.σ isa Cholesky ? (μ = nt.μ, σ = getL(nt.σ)) : nt
-@inline _normalize_affine_par(nt::NamedTuple{(:μ, :λ)}) =
-    nt.λ isa Cholesky ? (μ = nt.μ, λ = getU(nt.λ)) : nt
 @inline _normalize_affine_par(nt::NamedTuple) = nt
+@inline _normalize_affine_par(nt::Union{NamedTuple{(:σ,)},NamedTuple{(:μ, :σ)}}) =
+    nt.σ isa Cholesky ? merge(nt, (σ = getL(nt.σ),)) : nt
+@inline _normalize_affine_par(nt::Union{NamedTuple{(:λ,)},NamedTuple{(:μ, :λ)}}) =
+    nt.λ isa Cholesky ? merge(nt, (λ = getU(nt.λ),)) : nt
 
 """
     AffineTransform(par::NamedTuple)
 
-Invertible (or full-rank rectangular) affine map parameterized by a `NamedTuple`
-with keys from `(:μ, :σ)`, `(:μ, :λ)`, `(:σ,)`, `(:λ,)`, or `(:μ,)`:
+The function `z -> σ * z + μ`, or `z -> λ \\ z + μ`. `par` has the parameters by name, with `μ`, and either `σ` or `λ`.
+You can leave out `μ`, or the scale. For vectors, `μ` is a vector, and the scale is a matrix, a factorization, or a
+number.
 
-- `(μ, σ)`: forward map `z ↦ σ * z + μ`
-- `(μ, λ)`: precision-parameterized forward map `z ↦ λ \\ z + μ`
+The inverse of a function with `σ` is one with `λ`, so it never needs the inverse of a matrix.
 
-Inverting an `AffineTransform` swaps `σ` and `λ` (`inverse(f)`) without forming
-explicit matrix inverses.
+```jldoctest
+julia> f = AffineTransform((μ = 3.0, σ = 2.0));
+
+julia> f(1.0)
+5.0
+
+julia> inverse(f)
+AffineTransform(μ = -1.5, λ = 2.0)
+```
 """
 struct AffineTransform{N,T}
     par::NamedTuple{N,T}
 
     function AffineTransform(par::NamedTuple)
         nt = _normalize_affine_par(par)
+        _check_shift_size(nt)
         new{keys(nt),typeof(values(nt))}(nt)
     end
     AffineTransform{N,T}(par::NamedTuple) where {N,T} = AffineTransform(par)
@@ -61,109 +65,135 @@ MeasureBase.paramsof(f::AffineTransform) = getfield(f, :par)
 
 Base.propertynames(d::AffineTransform{N}) where {N} = N
 
-@inline _lmul_mat_or_fac(A::Factorization, x) = Matrix(A) * x
-@inline _lmul_mat_or_fac(A, x) = A * x
-
-@inline _ldiv_mat_or_fac(A::Factorization, z::StridedVector) = A \ z
-@inline _ldiv_mat_or_fac(A::Factorization, Z::StridedMatrix) = A \ Z
-@inline _ldiv_mat_or_fac(A::Factorization, z::AbstractVector) = A \ collect(z)
-@inline _ldiv_mat_or_fac(A::Factorization, Z::AbstractMatrix) = A \ Matrix(Z)
-@inline _ldiv_mat_or_fac(A, Z) = A \ Z
-
 function MeasureBase.Adapt.adapt_structure(to, f::AffineTransform)
     AffineTransform(MeasureBase.Adapt.adapt(to, paramsof(f)))
 end
 
-@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :σ)}) = AffineTransform((μ = -(f.σ \ f.μ), λ = f.σ))
-@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :λ)}) = AffineTransform((μ = -_lmul_mat_or_fac(f.λ, f.μ), σ = f.λ))
+# An affine map is a linear map, given by `σ` or by its inverse `λ`, and then a shift by `μ`.
+# Each of the two can be missing.
+const _WithScale{T} = Union{AffineTransform{(:σ,),T},AffineTransform{(:μ, :σ),T}}
+const _WithInverseScale{T} = Union{AffineTransform{(:λ,),T},AffineTransform{(:μ, :λ),T}}
+const _WithShift{T} = Union{AffineTransform{(:μ,),T},AffineTransform{(:μ, :σ),T},AffineTransform{(:μ, :λ),T}}
+
+const _MatrixOrFactorization = Union{AbstractMatrix,Factorization}
+const _StaticallySquareMat = Union{LinearAlgebra.AbstractTriangular,Diagonal,Symmetric,Hermitian}
+
+@inline (f::AffineTransform)(z) = _shift(f, _scale(f, z))
+@inline _affine_pullback(f::AffineTransform, y) = _unscale(f, _unshift(f, y))
+
+# With a scalar scale, both steps fit in one broadcast
+const _ScalarScale{N} = AffineTransform{N,<:Tuple{Any,Number}}
+@inline (f::_ScalarScale{(:μ, :σ)})(z) = (_check_shift(z, f.μ); f.σ .* z .+ f.μ)
+@inline (f::_ScalarScale{(:μ, :λ)})(z) = (_check_shift(z, f.μ); f.λ .\ z .+ f.μ)
+@inline _affine_pullback(f::_ScalarScale{(:μ, :σ)}, y) = (_check_shift(y, f.μ); f.σ .\ (y .- f.μ))
+@inline _affine_pullback(f::_ScalarScale{(:μ, :λ)}, y) = (_check_shift(y, f.μ); f.λ .* (y .- f.μ))
+
+@inline _scale(::AffineTransform{(:μ,)}, z) = z
+@inline _scale(f::_WithScale, z) = _mul(f.σ, z)
+@inline _scale(f::_WithInverseScale, z) = _div(f.λ, z)
+
+@inline _unscale(::AffineTransform{(:μ,)}, y) = y
+@inline _unscale(f::_WithScale, y) = _div(f.σ, y)
+@inline _unscale(f::_WithInverseScale, y) = _mul(f.λ, y)
+
+@inline _shift(::AffineTransform, y) = y
+@inline _shift(f::_WithShift, y) = _plus(y, f.μ)
+
+@inline _unshift(::AffineTransform, y) = y
+@inline _unshift(f::_WithShift, y) = _minus(y, f.μ)
+
+# In all of these, the last dimensions of an array can be batch dimensions
+@inline _mul(a::Number, z) = a .* z
+@inline function _mul(A::_MatrixOrFactorization, Z::AbstractArray)
+    _check_leading_dims(Z, (size(A, 2),))
+    return _mv_from_columns(_lmul_mat_or_fac(A, _mv_as_columns(Z)), Z)
+end
+
+@inline _div(a::Number, y) = a .\ y
+@inline function _div(A::_MatrixOrFactorization, Y::AbstractArray)
+    _check_leading_dims(Y, (size(A, 1),))
+    return _mv_from_columns(solve(A, _mv_as_columns(Y)), Y)
+end
+
+@inline _plus(y, μ) = (_check_shift(y, μ); y .+ μ)
+@inline _minus(y, μ) = (_check_shift(y, μ); y .- μ)
+# Lazy, because it's often only an intermediate result
+@inline function _minus(y::AbstractArray{<:Any,N}, μ::AbstractArray{<:Any,N}) where {N}
+    _check_leading_dims(y, size(μ))
+    T = typeof(zero(eltype(y)) - zero(eltype(μ)))
+    data = (y, μ)
+    return MappedArrays.ReadonlyMultiMappedArray{T,N,typeof(data),typeof(-)}(-, data)
+end
+
+@inline _lmul_mat_or_fac(A::Factorization, x) = Matrix(A) * x
+@inline _lmul_mat_or_fac(A, x) = A * x
+
+@inline _check_shift(y, ::Number) = nothing
+@inline _check_shift(Y, μ::AbstractArray) = _check_leading_dims(Y, size(μ))
+
+@inline _check_leading_dims(_, ::Dims) = MeasureBase._throw_size_mismatch()
+@inline function _check_leading_dims(A::AbstractArray, sz::Dims{K}) where {K}
+    if ndims(A) < K || ntuple(i -> size(A, i), Val(K)) != sz
+        MeasureBase._throw_size_mismatch()
+    end
+    return nothing
+end
+
 @inline InverseFunctions.inverse(f::AffineTransform{(:σ,)}) = AffineTransform((λ = f.σ,))
 @inline InverseFunctions.inverse(f::AffineTransform{(:λ,)}) = AffineTransform((σ = f.λ,))
 @inline InverseFunctions.inverse(f::AffineTransform{(:μ,)}) = AffineTransform((μ = -f.μ,))
+@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :σ)}) = AffineTransform((μ = _unscale(f, -f.μ), λ = f.σ))
+@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :λ)}) = AffineTransform((μ = _unscale(f, -f.μ), σ = f.λ))
 
-# `size(f) == (m,n)` means `f : ℝⁿ → ℝᵐ`  
-Base.size(f::AffineTransform{(:μ, :σ)}) = size(f.σ)
-Base.size(f::AffineTransform{(:μ, :λ)}) = size(f.λ)
+# `size(f) == (m, n)` means `f : ℝⁿ → ℝᵐ`, and scalar maps have size `()`
+Base.size(f::AffineTransform{(:μ,)}) = _square_size(f.μ)
 Base.size(f::AffineTransform{(:σ,)}) = size(f.σ)
-Base.size(f::AffineTransform{(:λ,)}) = size(f.λ)
+Base.size(f::AffineTransform{(:λ,)}) = reverse(size(f.λ))
+Base.size(f::AffineTransform{(:μ, :σ)}) = f.σ isa Number ? _square_size(f.μ) : size(f.σ)
+Base.size(f::AffineTransform{(:μ, :λ)}) = f.λ isa Number ? _square_size(f.μ) : reverse(size(f.λ))
+Base.size(f::AffineTransform, n::Int) = size(f)[n]
 
-_mat_for_rank(A::Factorization) = Matrix(A)
-_mat_for_rank(A) = A
+_square_size(::Number) = ()
+_square_size(μ::AbstractArray) = (length(μ), length(μ))
+
+@inline _check_shift_size(::NamedTuple) = nothing
+@inline _check_shift_size(nt::NamedTuple{(:μ, :σ)}) = _check_shift_size(nt.μ, nt.σ, 1)
+@inline _check_shift_size(nt::NamedTuple{(:μ, :λ)}) = _check_shift_size(nt.μ, nt.λ, 2)
+@inline _check_shift_size(μ, A, dim) = nothing
+@inline function _check_shift_size(μ::AbstractArray, A::_MatrixOrFactorization, dim)
+    size(μ) == (size(A, dim),) ||
+        throw(DimensionMismatch("a shift of size $(size(μ)) doesn't match an output of size $((size(A, dim),))"))
+    return nothing
+end
+
+@inline _is_obviously_noninjective(f::AffineTransform) = _compare_dims(<, f)
+@inline _needs_subspace_check(f::AffineTransform) = _compare_dims(!=, f)
+
+# Compares the numbers of rows and columns, at compile time if the type shows that they're equal
+@inline _compare_dims(op, ::AffineTransform{(:μ,)}) = false
+@inline _compare_dims(op, f::_WithScale) = _compare_dims(op, f.σ, size(f))
+@inline _compare_dims(op, f::_WithInverseScale) = _compare_dims(op, f.λ, size(f))
+@inline _compare_dims(op, ::Union{Number,_StaticallySquareMat}, _) = false
+@inline _compare_dims(op, _, (m, n)) = op(m, n)
 
 LinearAlgebra.rank(f::AffineTransform{(:μ,)}) = length(f.μ)
-LinearAlgebra.rank(f::AffineTransform{(:σ,)}) = rank(_mat_for_rank(f.σ))
-LinearAlgebra.rank(f::AffineTransform{(:λ,)}) = rank(_mat_for_rank(f.λ))
-LinearAlgebra.rank(f::AffineTransform{(:μ, :σ)}) = rank(_mat_for_rank(f.σ))
-LinearAlgebra.rank(f::AffineTransform{(:μ, :λ)}) = rank(_mat_for_rank(f.λ))
+LinearAlgebra.rank(f::_WithScale) = _linear_rank(f.σ, f)
+LinearAlgebra.rank(f::_WithInverseScale) = _linear_rank(f.λ, f)
+_linear_rank(a::Number, f) = iszero(a) ? 0 : size(f) === () ? 1 : size(f, 1)
+_linear_rank(A::AbstractMatrix, f) = rank(A)
+_linear_rank(A::Factorization, f) = rank(Matrix(A))
 
-function Base.size(f::AffineTransform{(:μ,)})
-    (n,) = size(f.μ)
-    return (n, n)
-end
+rowsize(::Number) = ()
+rowsize(x::_MatrixOrFactorization) = (size(x, 1),)
+colsize(::Number) = ()
+colsize(x::_MatrixOrFactorization) = (size(x, 2),)
 
-Base.size(f::AffineTransform, n::Int) = @inbounds size(f)[n]
-
-(f::AffineTransform{(:μ,)})(x) = x + f.μ
-(f::AffineTransform{(:σ,)})(x) = _lmul_mat_or_fac(f.σ, x)
-(f::AffineTransform{(:λ,)})(x) = f.λ \ x
-(f::AffineTransform{(:μ, :σ)})(x) = _lmul_mat_or_fac(f.σ, x) + f.μ
-(f::AffineTransform{(:μ, :λ)})(x) = f.λ \ x + f.μ
-
-rowsize(x) = ()
-rowsize(x::Union{AbstractArray,Factorization}) = (size(x, 1),)
-
-function rowsize(f::AffineTransform)
-    size_f = size(f)
-
-    size_f isa Tuple{} && return 0
-    return first(size_f)
-end
-
-colsize(x) = ()
-colsize(x::Union{AbstractArray,Factorization}) = (size(x, 2),)
-
-function colsize(f::AffineTransform)
-    size_f = size(f)
-
-    size_f isa NTuple{2} && return last(size_f)
-    return 0
-end
-
-@inline function apply!(x, f::AffineTransform{(:μ,)}, z)
-    x .= z .+ f.μ
-    return x
-end
-
-@inline function apply!(x, f::AffineTransform{(:σ,),Tuple{F}}, z) where {F<:Factorization}
-    mul!(x, Matrix(f.σ), z)
-    return x
-end
-
-@inline function apply!(x, f::AffineTransform{(:σ,)}, z)
-    mul!(x, f.σ, z)
-    return x
-end
-
-@inline function apply!(x, f::AffineTransform{(:λ,),Tuple{F}}, z) where {F<:Factorization}
-    ldiv!(x, f.λ, z)
-    return x
-end
-
-@inline function apply!(x, f::AffineTransform{(:λ,)}, z)
-    ldiv!(x, factorize(f.λ), z)
-    return x
-end
-
-@inline function apply!(x, f::AffineTransform{(:μ, :σ)}, z)
-    apply!(x, AffineTransform((σ = f.σ,)), z)
-    apply!(x, AffineTransform((μ = f.μ,)), x)
-    return x
-end
-
-@inline function apply!(x, f::AffineTransform{(:μ, :λ)}, z)
-    apply!(x, AffineTransform((λ = f.λ,)), z)
-    apply!(x, AffineTransform((μ = f.μ,)), x)
-    return x
-end
+# The size of the parent's variates
+supportdim(nt::NamedTuple{(:μ,)}) = size(nt.μ)
+supportdim(nt::NamedTuple{(:σ,)}) = colsize(nt.σ)
+supportdim(nt::NamedTuple{(:λ,)}) = rowsize(nt.λ)
+supportdim(nt::NamedTuple{(:μ, :σ)}) = nt.σ isa Number ? size(nt.μ) : colsize(nt.σ)
+supportdim(nt::NamedTuple{(:μ, :λ)}) = nt.λ isa Number ? size(nt.μ) : rowsize(nt.λ)
 
 @inline function logjac(x::AbstractMatrix)
     (m, n) = size(x)
@@ -177,196 +207,31 @@ end
 logjac(x::Factorization) = first(logabsdet(x))
 logjac(x::Number) = log(abs(x))
 
-# TODO: `log` doesn't work for the multivariate case, we need the log absolute determinant
-logjac(f::AffineTransform{(:μ, :σ)}) = logjac(f.σ)
-logjac(f::AffineTransform{(:μ, :λ)}) = -logjac(f.λ)
-logjac(f::AffineTransform{(:σ,)}) = logjac(f.σ)
-logjac(f::AffineTransform{(:λ,)}) = -logjac(f.λ)
-logjac(f::AffineTransform{(:μ,)}) = static(0.0)
-
-###############################################################################
-
-@inline _as_columns(x::AbstractVector) = x
-@inline _as_columns(X::AbstractArray) = reshape(X, (size(X, 1), :))
-@inline _columns_back(y::AbstractVector, ::AbstractVector) = y
-@inline _columns_back(Y::AbstractMatrix, X::AbstractArray) =
-    reshape(Y, (size(Y, 1), Base.tail(size(X))...))
-
-@inline function _check_leading_dims(A::AbstractArray, sz::Dims{K}) where {K}
-    if ndims(A) < K || ntuple(i -> size(A, i), Val(K)) != sz
-        MeasureBase._throw_size_mismatch()
-    end
-    return nothing
-end
-
-@inline _affine_batched_fwd(f::AffineTransform{(:μ,),<:Tuple{Number}}, Z) = Z .+ f.μ
-@inline _affine_batched_fwd(f::AffineTransform{(:σ,),<:Tuple{Number}}, Z) = f.σ .* Z
-@inline _affine_batched_fwd(f::AffineTransform{(:λ,),<:Tuple{Number}}, Z) = f.λ .\ Z
-@inline _affine_batched_fwd(f::AffineTransform{(:μ, :σ),<:Tuple{Number,Number}}, Z) =
-    f.σ .* Z .+ f.μ
-@inline _affine_batched_fwd(f::AffineTransform{(:μ, :λ),<:Tuple{Number,Number}}, Z) =
-    f.λ .\ Z .+ f.μ
-
-@inline function _affine_batched_fwd(
-    f::AffineTransform{(:μ,),<:Tuple{AbstractArray}},
-    Z::AbstractArray,
-)
-    _check_leading_dims(Z, size(f.μ))
-    return Z .+ f.μ
-end
-@inline function _affine_batched_fwd(
-    f::AffineTransform{(:μ, :σ),<:Tuple{AbstractArray,Number}},
-    Z::AbstractArray,
-)
-    _check_leading_dims(Z, size(f.μ))
-    return f.σ .* Z .+ f.μ
-end
-@inline function _affine_batched_fwd(
-    f::AffineTransform{(:μ, :λ),<:Tuple{AbstractArray,Number}},
-    Z::AbstractArray,
-)
-    _check_leading_dims(Z, size(f.μ))
-    return f.λ .\ Z .+ f.μ
-end
-@inline function _affine_batched_fwd(
-    f::AffineTransform{(:σ,),<:Tuple{Union{AbstractMatrix,Factorization}}},
-    Z::AbstractArray,
-)
-    (_, n_in) = _affine_inout_dims(f)
-    ndims(Z) >= 1 && size(Z, 1) == n_in || MeasureBase._throw_size_mismatch()
-    return _columns_back(_lmul_mat_or_fac(f.σ, _as_columns(Z)), Z)
-end
-@inline function _affine_batched_fwd(
-    f::AffineTransform{(:μ, :σ),<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}},
-    Z::AbstractArray,
-)
-    (m_out, n_in) = _affine_inout_dims(f)
-    length(f.μ) == m_out || throw(
-        DimensionMismatch(
-            "AffineTransform shift length $(length(f.μ)) does not match output dimension $m_out",
-        ),
-    )
-    ndims(Z) >= 1 && size(Z, 1) == n_in || MeasureBase._throw_size_mismatch()
-    return _columns_back(_lmul_mat_or_fac(f.σ, _as_columns(Z)) .+ f.μ, Z)
-end
-@inline function _affine_batched_fwd(
-    f::AffineTransform{(:λ,),<:Tuple{Union{AbstractMatrix,Factorization}}},
-    Z::AbstractArray,
-)
-    (_, n_in) = _affine_inout_dims(f)
-    ndims(Z) >= 1 && size(Z, 1) == n_in || MeasureBase._throw_size_mismatch()
-    return _columns_back(_ldiv_mat_or_fac(f.λ, _as_columns(Z)), Z)
-end
-@inline function _affine_batched_fwd(
-    f::AffineTransform{(:μ, :λ),<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}},
-    Z::AbstractArray,
-)
-    (m_out, n_in) = _affine_inout_dims(f)
-    length(f.μ) == m_out || throw(
-        DimensionMismatch(
-            "AffineTransform shift length $(length(f.μ)) does not match output dimension $m_out",
-        ),
-    )
-    ndims(Z) >= 1 && size(Z, 1) == n_in || MeasureBase._throw_size_mismatch()
-    return _columns_back(_ldiv_mat_or_fac(f.λ, _as_columns(Z)) .+ f.μ, Z)
-end
+logjac(::AffineTransform{(:μ,)}) = static(0.0)
+logjac(f::_WithScale) = logjac(f.σ)
+logjac(f::_WithInverseScale) = -logjac(f.λ)
 
 function MeasureBase.batched_apply(
     f::AffineTransform,
     X::AbstractArray{<:AbstractVector{<:Number}},
 )
     X_flat = MeasureBase._flat_storage(X)
-    X_flat isa AbstractArray{<:Number} && return _affine_batched_fwd(f, X_flat)
+    X_flat isa AbstractArray{<:Number} && return f(X_flat)
     return MeasureBase._stack_variates(map(f, X))
 end
 
-@inline _affine_batched_inv(f::AffineTransform{(:μ,),<:Tuple{Number}}, Y) = Y .- f.μ
-@inline _affine_batched_inv(f::AffineTransform{(:σ,),<:Tuple{Number}}, Y) = f.σ .\ Y
-@inline _affine_batched_inv(f::AffineTransform{(:λ,),<:Tuple{Number}}, Y) = f.λ .* Y
-@inline _affine_batched_inv(f::AffineTransform{(:μ, :σ),<:Tuple{Number,Number}}, Y) =
-    f.σ .\ (Y .- f.μ)
-@inline _affine_batched_inv(f::AffineTransform{(:μ, :λ),<:Tuple{Number,Number}}, Y) =
-    f.λ .* (Y .- f.μ)
-
-@inline function _affine_batched_inv(
-    f::AffineTransform{(:μ,),<:Tuple{AbstractArray}},
-    Y::AbstractArray,
-)
-    _check_leading_dims(Y, size(f.μ))
-    return Y .- f.μ
-end
-@inline function _affine_batched_inv(
-    f::AffineTransform{(:μ, :σ),<:Tuple{AbstractArray,Number}},
-    Y::AbstractArray,
-)
-    _check_leading_dims(Y, size(f.μ))
-    return f.σ .\ (Y .- f.μ)
-end
-@inline function _affine_batched_inv(
-    f::AffineTransform{(:μ, :λ),<:Tuple{AbstractArray,Number}},
-    Y::AbstractArray,
-)
-    _check_leading_dims(Y, size(f.μ))
-    return f.λ .* (Y .- f.μ)
-end
-@inline function _affine_batched_inv(
-    f::AffineTransform{(:σ,),<:Tuple{Union{AbstractMatrix,Factorization}}},
-    Y::AbstractArray,
-)
-    (m_out, _) = _affine_inout_dims(f)
-    ndims(Y) >= 1 && size(Y, 1) == m_out || MeasureBase._throw_size_mismatch()
-    return _columns_back(solve(f.σ, _as_columns(Y)), Y)
-end
-@inline function _affine_batched_inv(
-    f::AffineTransform{(:μ, :σ),<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}},
-    Y::AbstractArray,
-)
-    (m_out, _) = _affine_inout_dims(f)
-    length(f.μ) == m_out || throw(
-        DimensionMismatch(
-            "AffineTransform shift length $(length(f.μ)) does not match output dimension $m_out",
-        ),
-    )
-    ndims(Y) >= 1 && size(Y, 1) == m_out || MeasureBase._throw_size_mismatch()
-    Y2 = _as_columns(Y)
-    Yc = Y2 isa AbstractVector ? _sub_mapped(Y2, f.μ) : Y2 .- f.μ
-    return _columns_back(solve(f.σ, Yc), Y)
-end
-@inline function _affine_batched_inv(
-    f::AffineTransform{(:λ,),<:Tuple{Union{AbstractMatrix,Factorization}}},
-    Y::AbstractArray,
-)
-    (m_out, _) = _affine_inout_dims(f)
-    ndims(Y) >= 1 && size(Y, 1) == m_out || MeasureBase._throw_size_mismatch()
-    return _columns_back(_lmul_mat_or_fac(f.λ, _as_columns(Y)), Y)
-end
-@inline function _affine_batched_inv(
-    f::AffineTransform{(:μ, :λ),<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}},
-    Y::AbstractArray,
-)
-    (m_out, _) = _affine_inout_dims(f)
-    length(f.μ) == m_out || throw(
-        DimensionMismatch(
-            "AffineTransform shift length $(length(f.μ)) does not match output dimension $m_out",
-        ),
-    )
-    ndims(Y) >= 1 && size(Y, 1) == m_out || MeasureBase._throw_size_mismatch()
-    Y2 = _as_columns(Y)
-    Yc = Y2 isa AbstractVector ? _sub_mapped(Y2, f.μ) : Y2 .- f.μ
-    return _columns_back(_lmul_mat_or_fac(f.λ, Yc), Y)
-end
+###############################################################################
 
 export SubspaceLebesgue
 
 """
-    SubspaceLebesgue(nt::NamedTuple)
+    SubspaceLebesgue(par::NamedTuple)
 
-`k`-dimensional Hausdorff / intrinsic volume root measure on an affine subspace
-`{μ + σ * z : z ∈ ℝ^k} ⊂ ℝ^m` (`m > k`), returned as `rootmeasure(d)` for
-tall full-column-rank [`AffinePushfwd`](@ref), [`MvNormal`](@ref), and
-[`MvStudentT`](@ref) embeddings. Two measures sharing the same affine subspace
-(even with different basis parameterizations) compare equal under `SubspaceLebesgue`
-and admit finite relative Radon–Nikodym densities via `logdensity_rel`.
+Length on a line, or area on a plane, inside of a space with more dimensions, and the same for more dimensions than
+two. The points are `σ * z + μ` for a matrix `σ` with more rows than columns.
+
+This is the root measure of [`MvNormal`](@ref), [`MvStudentT`](@ref) and [`AffinePushfwd`](@ref) with such a `σ`. Two
+of these are equal if they have the same points, even if `μ` and `σ` are different.
 """
 struct SubspaceLebesgue{N,T} <: AbstractMeasure
     par::NamedTuple{N,T}
@@ -414,15 +279,10 @@ MeasureBase.testvalue(::Type{T}, d::SubspaceLebesgue{(:μ,)}) where {T} = Measur
 MeasureBase.testvalue(::Type{T}, d::SubspaceLebesgue{(:σ,)}) where {T} = zeros(T, size(d.σ, 1))
 MeasureBase.testvalue(::Type{T}, d::SubspaceLebesgue{(:λ,)}) where {T} = zeros(T, size(d.λ, 2))
 
-_affine_par_eltype(f::AffineTransform{(:μ,)}) = eltype(f.μ)
-_affine_par_eltype(f::AffineTransform{(:σ,)}) = eltype(f.σ)
-_affine_par_eltype(f::AffineTransform{(:λ,)}) = eltype(f.λ)
-_affine_par_eltype(f::AffineTransform{(:μ, :σ)}) = promote_type(eltype(f.μ), eltype(f.σ))
-_affine_par_eltype(f::AffineTransform{(:μ, :λ)}) = promote_type(eltype(f.μ), eltype(f.λ))
+_affine_par_eltype(f::AffineTransform) = promote_type(map(eltype, values(paramsof(f)))...)
 
-_affine_shift_norm(::AffineTransform{(:σ,)}) = 0.0
-_affine_shift_norm(::AffineTransform{(:λ,)}) = 0.0
-_affine_shift_norm(f::AffineTransform) = norm(f.μ)
+_affine_shift_norm(::AffineTransform) = 0.0
+_affine_shift_norm(f::_WithShift) = norm(f.μ)
 
 function _in_affine_image(f::AffineTransform, z, x::AbstractArray)
     all(isfinite, x) || return false
@@ -437,9 +297,9 @@ end
 @inline _batched_in_affine_image(f::AffineTransform, z::AbstractVector, x::AbstractVector) =
     _in_affine_image(f, z, x)
 function _batched_in_affine_image(f::AffineTransform, Z::AbstractArray, Y::AbstractArray)
-    Z2 = _as_columns(Z)
-    Y2 = _as_columns(Y)
-    Y_hat = _affine_batched_fwd(f, Z2)
+    Z2 = _mv_as_columns(Z)
+    Y2 = _mv_as_columns(Y)
+    Y_hat = f(Z2)
     T = float(promote_type(eltype(Y2), eltype(Y_hat), _affine_par_eltype(f)))
     R = float(MeasureBase._logd_realtype(T))
     rtol = sqrt(eps(R))
@@ -453,20 +313,20 @@ function _batched_in_affine_image(f::AffineTransform, Z::AbstractArray, Y::Abstr
     return reshape(ins2, Base.tail(size(Y)))
 end
 
-@inline _affine_pullback(f::AffineTransform{(:σ,),<:Tuple{Union{AbstractMatrix,Factorization}}}, x::AbstractArray) =
-    solve(f.σ, x)
-@inline _affine_pullback(f::AffineTransform{(:μ, :σ),<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}}, x::AbstractArray) =
-    solve(f.σ, _sub_mapped(x, f.μ))
-@inline _affine_pullback(f::AffineTransform{(:λ,)}, x::AbstractArray) = _lmul_mat_or_fac(f.λ, x)
-@inline _affine_pullback(f::AffineTransform{(:μ, :λ),<:Tuple{AbstractArray,Any}}, x::AbstractArray) =
-    _lmul_mat_or_fac(f.λ, _sub_mapped(x, f.μ))
-@inline _affine_pullback(f::AffineTransform{(:μ,),<:Tuple{AbstractArray}}, x::AbstractArray) =
-    _sub_mapped(x, f.μ)
-@inline _affine_pullback(f::AffineTransform, x) = inverse(f)(x)
+# The size of the image, or `nothing` if it's up to the parent
+@inline function _affine_outsize(f::AffineTransform)
+    size(f) === () && return nothing
+    f isa _WithShift && f.μ isa AbstractArray && return size(f.μ)
+    return (size(f, 1),)
+end
+
+@inline _has_size(x, sz::Dims) = x isa AbstractArray && size(x) == sz
+@inline _has_size(x, ::Tuple{}) = x isa Number
+@inline _has_size(x, sz) = x isa Union{Number,AbstractArray}
 
 function MeasureBase.insupportof(d::SubspaceLebesgue, x)
     f = AffineTransform(paramsof(d))
-    _affine_domain_compatible(f, x) || return false
+    _has_size(x, _affine_outsize(f)) || return false
     z = _affine_pullback(f, x)
     return _in_affine_image(f, z, x)
 end
@@ -487,7 +347,7 @@ function MeasureBase.batched_logdensityof_impl(d::SubspaceLebesgue, X::AbstractA
     (m,) = MeasureBase.mspace_flatsize(d)
     ndims(X) >= 1 && size(X, 1) == m || MeasureBase._throw_size_mismatch()
     f = AffineTransform(paramsof(d))
-    Z = _affine_batched_inv(f, X)
+    Z = _affine_pullback(f, X)
     ins = _batched_in_affine_image(f, Z, X)
     T = MeasureBase._logd_numtype(X)
     return ifelse.(ins, zero(T), T(-Inf))
@@ -555,12 +415,18 @@ end
     AffinePushfwd(f::AffineTransform, parent::AbstractMeasure)
     AffinePushfwd(par::NamedTuple, parent::AbstractMeasure)
 
-Pushforward of `parent` under an [`AffineTransform`](@ref) `f`.
+The measure of `f(z)`, where `z` is a draw from `parent` and `f` is an [`AffineTransform`](@ref). `par` has the
+parameters of `f`. Usually, you'd write [`affine`](@ref)`(par, parent)` instead.
 
-Supports scalar and multivariate location-scale `(μ, σ)` and location-precision
-`(μ, λ)` transforms, `Cholesky` and `LU` factorizations, batched evaluation and
-`transport_to`, and full-column-rank tall embeddings onto lower-dimensional
-affine subspaces (`SubspaceLebesgue`).
+```jldoctest
+julia> d = affine((μ = 1.0, σ = 2.0), Exponential());
+
+julia> densityof(d, 4.0) ≈ densityof(Exponential(), 1.5) / 2
+true
+```
+
+If the scale is a matrix with more rows than columns, the measure is on a line or a plane, see
+[`SubspaceLebesgue`](@ref).
 """
 struct AffinePushfwd{N,M,T} <: MeasureBase.AbstractPushforward
     f::AffineTransform{N,T}
@@ -576,15 +442,8 @@ end
 
 MeasureBase.gettransform(d::AffinePushfwd) = getfield(d, :f)
 
-@inline _is_obviously_noninjective(::AffineTransform{N,<:Union{Tuple{Number},Tuple{Number,Number}}}) where {N} =
-    false
-@inline _is_obviously_noninjective(::AffineTransform{(:μ,)}) = false
-@inline _is_obviously_noninjective(::AffineTransform{N,<:Tuple{AbstractArray,Number}}) where {N} =
-    false
-@inline function _is_obviously_noninjective(f::AffineTransform)
-    (m_out, n_in) = _affine_inout_dims(f)
-    return m_out < n_in
-end
+const _ScalarPars = Union{Tuple{Number},Tuple{Number,Number}}
+const _ScalarAffine{N,M,T<:_ScalarPars} = AffinePushfwd{N,M,T}
 
 @inline function MeasureBase.getdof(d::AffinePushfwd)
     _is_obviously_noninjective(getfield(d, :f)) && return MeasureBase.NoDOF{typeof(d)}()
@@ -639,7 +498,7 @@ function MeasureBase.batched_transport_to_std(
     Y,
 ) where {S<:MeasureBase.StdMeasure}
     f = getfield(d, :f)
-    Z = _affine_batched_inv(f, Y)
+    Z = _affine_pullback(f, Y)
     U = MeasureBase.batched_transport_to_std(S, parent(d), Z)
     if Y isa AbstractArray && _needs_subspace_check(f)
         if Y isa AbstractVector
@@ -660,85 +519,25 @@ function MeasureBase.batched_transport_from_std(
     U::AbstractArray,
 ) where {S<:MeasureBase.StdMeasure}
     Z = MeasureBase.batched_transport_from_std(S, parent(d), U)
-    return _affine_batched_fwd(getfield(d, :f), Z)
+    return getfield(d, :f)(Z)
 end
 
-@inline function MeasureBase.mspace_ndims(
-    ::Type{<:AffinePushfwd{N,M,T}},
-) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    MeasureBase.mspace_ndims(M)
-end
+@inline MeasureBase.mspace_ndims(::Type{<:_ScalarAffine{N,M}}) where {N,M} = MeasureBase.mspace_ndims(M)
+@inline MeasureBase.stream_ndims(::Type{<:_ScalarAffine{N,M}}) where {N,M} = MeasureBase.stream_ndims(M)
+@inline MeasureBase.fixed_stream_size(::Type{<:_ScalarAffine{N,M}}) where {N,M} = MeasureBase.fixed_stream_size(M)
+@inline MeasureBase.mspace_flatsize(::Type{<:_ScalarAffine{N,M}}) where {N,M} = MeasureBase.mspace_flatsize(M)
+@inline MeasureBase.mspace_flatsize(d::_ScalarAffine) = MeasureBase.mspace_flatsize(parent(d))
+@inline MeasureBase.mspace_elsize(d::_ScalarAffine) = MeasureBase.mspace_elsize(parent(d))
 
-@inline function MeasureBase.stream_ndims(
-    ::Type{<:AffinePushfwd{N,M,T}},
-) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    MeasureBase.stream_ndims(M)
-end
+@inline MeasureBase.mspace_ndims(::Type{<:AffinePushfwd{(:μ,),M,<:Tuple{AbstractArray{<:Any,K}}}}) where {M,K} = K
+@inline MeasureBase.mspace_ndims(::Type{<:AffinePushfwd{N,M,<:Tuple{AbstractArray{<:Any,K},Number}}}) where {N,M,K} = K
+@inline MeasureBase.mspace_ndims(::Type{<:AffinePushfwd{N,M,<:Tuple{Any,_MatrixOrFactorization}}}) where {N,M} = 1
+@inline MeasureBase.mspace_ndims(::Type{<:AffinePushfwd{(:σ,),M,<:Tuple{_MatrixOrFactorization}}}) where {M} = 1
+@inline MeasureBase.mspace_ndims(::Type{<:AffinePushfwd{(:λ,),M,<:Tuple{_MatrixOrFactorization}}}) where {M} = 1
+@inline MeasureBase.mspace_flatsize(d::AffinePushfwd) = _affine_outsize(getfield(d, :f))
+@inline MeasureBase.mspace_elsize(d::AffinePushfwd) = _affine_outsize(getfield(d, :f))
 
-@inline function MeasureBase.fixed_stream_size(
-    ::Type{<:AffinePushfwd{N,M,T}},
-) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    MeasureBase.fixed_stream_size(M)
-end
-
-@inline function MeasureBase.mspace_flatsize(
-    ::Type{<:AffinePushfwd{N,M,T}},
-) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    MeasureBase.mspace_flatsize(M)
-end
-
-@inline function MeasureBase.mspace_flatsize(
-    d::AffinePushfwd{N,M,T},
-) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    MeasureBase.mspace_flatsize(parent(d))
-end
-
-@inline function MeasureBase.mspace_elsize(
-    d::AffinePushfwd{N,M,T},
-) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    MeasureBase.mspace_elsize(parent(d))
-end
-
-const _AffineArrayOrFac = Union{AbstractArray,Factorization}
-const _AffineVecParTuple = Union{
-    Tuple{_AffineArrayOrFac},
-    Tuple{AbstractArray,_AffineArrayOrFac},
-    Tuple{AbstractArray,Number},
-}
-
-@inline MeasureBase.mspace_ndims(
-    ::Type{<:AffinePushfwd{(:μ,),M,<:Tuple{AbstractArray{<:Any,K}}}},
-) where {M,K} = K
-@inline MeasureBase.mspace_ndims(
-    ::Type{<:AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractArray{<:Any,K},Number}}},
-) where {M,K} = K
-@inline MeasureBase.mspace_ndims(
-    ::Type{<:AffinePushfwd{(:μ, :λ),M,<:Tuple{AbstractArray{<:Any,K},Number}}},
-) where {M,K} = K
-@inline MeasureBase.mspace_ndims(
-    ::Type{<:AffinePushfwd{(:σ,),M,<:Tuple{Union{AbstractMatrix,Factorization}}}},
-) where {M} = 1
-@inline MeasureBase.mspace_ndims(
-    ::Type{<:AffinePushfwd{(:λ,),M,<:Tuple{Union{AbstractMatrix,Factorization}}}},
-) where {M} = 1
-@inline MeasureBase.mspace_ndims(
-    ::Type{<:AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}}},
-) where {M} = 1
-@inline MeasureBase.mspace_ndims(
-    ::Type{<:AffinePushfwd{(:μ, :λ),M,<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}}},
-) where {M} = 1
-
-@inline function MeasureBase.mspace_flatsize(
-    d::AffinePushfwd{N,M,T},
-) where {N,M,T<:_AffineVecParTuple}
-    size(d)
-end
-
-@inline function MeasureBase.mspace_elsize(
-    d::AffinePushfwd{N,M,T},
-) where {N,M,T<:_AffineVecParTuple}
-    size(d)
-end
+Base.size(d::AffinePushfwd) = MeasureBase.mspace_elsize(d)
 
 @inline function MeasureBase.testvalue(::Type{T}, d::AffinePushfwd) where {T}
     f = getfield(d, :f)
@@ -776,72 +575,13 @@ end
 
 MeasureBase.massof(d::AffinePushfwd) = massof(parent(d))
 
-Base.size(d::AffinePushfwd) = size(d.μ)
-Base.size(d::AffinePushfwd{(:σ,)}) = (size(d.σ, 1),)
-Base.size(d::AffinePushfwd{(:λ,)}) = (size(d.λ, 2),)
-
-@inline function MeasureBase.logdensity_def(
-    d::AffinePushfwd{(:σ,),M,<:Tuple{Union{AbstractMatrix,Factorization}}},
-    x::AbstractArray,
-) where {M}
-    z = solve(d.σ, x)
-    MeasureBase.logdensity_def(d.parent, z)
-end
-
-@inline function MeasureBase.logdensity_def(
-    d::AffinePushfwd{(:σ,),M,<:Tuple{Number}},
-    x::AbstractArray,
-) where {M}
-    z = d.σ \ x
-    MeasureBase.logdensity_def(d.parent, z)
-end
-
-@inline function MeasureBase.logdensity_def(d::AffinePushfwd{(:λ,)}, x::AbstractArray)
-    z = _lmul_mat_or_fac(d.λ, x)
-    MeasureBase.logdensity_def(d.parent, z)
-end
-
-@inline function _sub_mapped(x::AbstractArray, μ::AbstractArray)
-    T = typeof(zero(eltype(x)) - zero(eltype(μ)))
-    data = (x, μ)
-    MappedArrays.ReadonlyMultiMappedArray{T,ndims(x),typeof(data),typeof(-)}(-, data)
-end
-
-@inline function MeasureBase.logdensity_def(
-    d::AffinePushfwd{(:μ,),M,<:Tuple{AbstractArray}},
-    x::AbstractArray,
-) where {M}
-    z = _sub_mapped(x, d.μ)
-    MeasureBase.logdensity_def(d.parent, z)
-end
-
-@inline function MeasureBase.logdensity_def(
-    d::AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractArray,Union{AbstractMatrix,Factorization}}},
-    x::AbstractArray,
-) where {M}
-    z = solve(d.σ, _sub_mapped(x, d.μ))
-    MeasureBase.logdensity_def(d.parent, z)
-end
-
-@inline function MeasureBase.logdensity_def(
-    d::AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractArray,Number}},
-    x::AbstractArray,
-) where {M}
-    z = d.σ \ _sub_mapped(x, d.μ)
-    MeasureBase.logdensity_def(d.parent, z)
-end
-
-@inline function MeasureBase.logdensity_def(
-    d::AffinePushfwd{(:μ, :λ),M,<:Tuple{AbstractArray,Any}},
-    x::AbstractArray,
-) where {M}
-    z = _lmul_mat_or_fac(d.λ, _sub_mapped(x, d.μ))
-    MeasureBase.logdensity_def(d.parent, z)
-end
+@inline MeasureBase.logdensity_def(d::AffinePushfwd, x::AbstractArray) =
+    MeasureBase.logdensity_def(d.parent, _affine_pullback(d.f, x))
 
 @inline function MeasureBase.logdensity_def(d::AffinePushfwd, x)
-    if x isa Real && isfinite(x) && _affine_domain_compatible(d.f, x) && _is_counting_int_1d(d.parent)
-        z = _affine_1d_pullback(d.f, x)
+    size(d.f) === () || MeasureBase._throw_size_mismatch()
+    if x isa Real && isfinite(x) && _is_counting_int_1d(d.parent)
+        z = _affine_pullback(d.f, x)
         v = _primal_val(z)
         if isfinite(v) && abs(v) < Float64(typemax(Int) ÷ 2)
             k = round(Int, v)
@@ -849,154 +589,54 @@ end
                 return logdensity_def(d.parent, _is_ad_dual(z) ? oftype(z, k) : k)
         end
     end
-    z = _affine_scalar(d.f, x) ? _affine_1d_preimage(d, x) : inverse(d.f)(x)
+    z = x isa Real ? _affine_1d_preimage(d, x) : _affine_pullback(d.f, x)
     logdensity_def(d.parent, z)
 end
 
-# # # logdensity_def(d::AffinePushfwd{(:μ,:λ)}, x) = logdensity_def(d.parent, d.σ \ (x - d.μ))
-# # @inline function logdensity_def(d::AffinePushfwd{(:μ,:σ), P, Tuple{V,M}}, x) where {P, V<:AbstractVector, M<:AbstractMatrix}
-# #     z = x - d.μ
-# #     σ = d.σ
-# #     if σ isa Factorization
-# #         ldiv!(σ, z)
-# #     else
-# #         ldiv!(factorize(σ), z)
-# #     end
-# #     sum(zⱼ -> logdensity_def(d.parent, zⱼ), z)
-# # end
+const _LebesgueRoot = Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}
 
-# # # logdensity_def(d::AffinePushfwd{(:μ,:λ)}, x) = logdensity_def(d.parent, d.λ * (x - d.μ))
-# # @inline function logdensity_def(d::AffinePushfwd{(:μ,:λ), P,Tuple{V,M}}, x) where {P,V<:AbstractVector, M<:AbstractMatrix}
-# #     z = x - d.μ
-# #     lmul!(d.λ, z)
-# #     logdensity_def(d.parent, z)
-# # end
+@inline MeasureBase.logdensityof_impl(d::AffinePushfwd, x) = _checked_logdensityof(d, x)
+@inline is_variate(d::AffinePushfwd, x) = _fits_space(d, x)
+describe_variate(d::AffinePushfwd) = _describe_space(d)
 
-@inline _affine_inout_dims(f::AffineTransform{(:μ,),<:Tuple{AbstractArray}}) =
-    (length(f.μ), length(f.μ))
-@inline _affine_inout_dims(f::AffineTransform{(:σ,)}) = size(f.σ)
-@inline _affine_inout_dims(f::AffineTransform{(:μ, :σ)}) = size(f.σ)
-@inline _affine_inout_dims(f::AffineTransform{(:λ,)}) = (size(f.λ, 2), size(f.λ, 1))
-@inline _affine_inout_dims(f::AffineTransform{(:μ, :λ)}) = (size(f.λ, 2), size(f.λ, 1))
+@inline _logdensityof_variate(d::_ScalarAffine, x::Real) = _scalar_affine_logd(d, x, _root(d.parent))
+@inline _scalar_affine_logd(d, x, root) = invoke(_logdensityof_variate, Tuple{Any,Any}, d, x)
+@inline _scalar_affine_logd(d, x, ::_LebesgueRoot) = logdensityof(d.parent, _affine_1d_preimage(d, x)) - logjac(d)
 
-const _StaticallySquareMat = Union{
-    LinearAlgebra.AbstractTriangular,
-    Diagonal,
-    Symmetric,
-    Hermitian,
-}
-
-@inline _check_affine_parent_dim(
-    ::AffineTransform{N,<:Union{Tuple{Number},Tuple{Number,Number}}},
-    parent,
-) where {N} = nothing
-
-@inline function _check_affine_parent_dim(
-    f::AffineTransform{N,<:Tuple{AbstractArray,Number}},
-    parent,
-) where {N}
-    size(f.μ) == size(parent) || throw(
-        DimensionMismatch(
-            "AffineTransform shift size $(size(f.μ)) does not match parent measure size $(size(parent))",
-        ),
-    )
-    return nothing
+# The image of a Lebesgue measure on ℝⁿ
+function _affine_power_lebesgue_base(f::AffineTransform, parent::MeasureBase.PowerMeasure{<:_LebesgueRoot})
+    size(f) === () || size(parent) == supportdim(paramsof(f)) ||
+        throw(DimensionMismatch("an affine transform of input size $(supportdim(paramsof(f))) doesn't match a parent of size $(size(parent))"))
+    return _affine_lebesgue_image(f, parent)
 end
 
-function _affine_power_lebesgue_base(
-    f::AffineTransform{N,T},
-    parent::MeasureBase.PowerMeasure{L},
-) where {
-    N,
-    L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}},
-    T<:Union{Tuple{Number},Tuple{Number,Number},Tuple{AbstractArray,Number}},
-}
-    _check_affine_parent_dim(f, parent)
-    return weightedmeasure(-length(parent) * logjac(f), parent)
-end
-
-function _affine_power_lebesgue_base(
-    f::AffineTransform{(:μ,),<:Tuple{AbstractArray}},
-    parent::MeasureBase.PowerMeasure{L},
-) where {L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
-    size(f.μ) == size(parent) || throw(
-        DimensionMismatch(
-            "AffineTransform shift size $(size(f.μ)) does not match parent measure size $(size(parent))",
-        ),
-    )
-    return weightedmeasure(-logjac(f), parent)
-end
-
-function _affine_power_lebesgue_base(
-    f::AffineTransform{N,T},
-    parent::MeasureBase.PowerMeasure{L},
-) where {
-    N,
-    L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}},
-    S<:_StaticallySquareMat,
-    T<:Union{Tuple{S},Tuple{AbstractArray,S}},
-}
-    (m_out, n_in) = _affine_inout_dims(f)
-    length(parent) == n_in || throw(
-        DimensionMismatch(
-            "AffineTransform input dimension $n_in does not match parent measure length $(length(parent))",
-        ),
-    )
-    if N === (:μ, :σ) || N === (:μ, :λ)
-        length(f.μ) == m_out || throw(
-            DimensionMismatch(
-                "AffineTransform shift length $(length(f.μ)) does not match output dimension $m_out",
-            ),
-        )
-    end
-    lj = logjac(f)
-    isfinite(lj) || throw(
-        ArgumentError("AffinePushfwd basemeasure requires full rank (got logjac = $lj)"),
-    )
-    return weightedmeasure(-lj, parent)
-end
-
-function _affine_power_lebesgue_base(
-    f::AffineTransform{N},
-    parent::MeasureBase.PowerMeasure{L},
-) where {N,L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}}
-    (m_out, n_in) = _affine_inout_dims(f)
-    length(parent) == n_in || throw(
-        DimensionMismatch(
-            "AffineTransform input dimension $n_in does not match parent measure length $(length(parent))",
-        ),
-    )
-    if N === (:μ, :σ) || N === (:μ, :λ)
-        length(f.μ) == m_out || throw(
-            DimensionMismatch(
-                "AffineTransform shift length $(length(f.μ)) does not match output dimension $m_out",
-            ),
-        )
-    end
-    m_out < n_in && throw(
-        ArgumentError(
-            "AffinePushfwd basemeasure requires an injective transform (got input dimension $n_in > output dimension $m_out)",
-        ),
-    )
-    lj = logjac(f)
-    isfinite(lj) || throw(
-        ArgumentError("AffinePushfwd basemeasure requires full column/row rank (got logjac = $lj)"),
-    )
-    if m_out > n_in && !_is_ad_dual_type(_affine_par_eltype(f))
+_affine_lebesgue_image(f::AffineTransform{(:μ,)}, parent) = weightedmeasure(-logjac(f), parent)
+_affine_lebesgue_image(f::AffineTransform{N,<:Union{_ScalarPars,Tuple{AbstractArray,Number}}}, parent) where {N} =
+    weightedmeasure(-length(parent) * logjac(f), parent)
+_affine_lebesgue_image(f::AffineTransform{N,<:Union{Tuple{S},Tuple{Any,S}}}, parent) where {N,S<:_StaticallySquareMat} =
+    weightedmeasure(-_finite_logjac(f), parent)
+function _affine_lebesgue_image(f::AffineTransform, parent)
+    (m, n) = size(f)
+    m < n &&
+        throw(ArgumentError("AffinePushfwd basemeasure requires an injective transform (got input dimension $n > output dimension $m)"))
+    lj = _finite_logjac(f)
+    if m > n && !_is_ad_dual_type(_affine_par_eltype(f))
         r = rank(f)
-        r == n_in || throw(
-            ArgumentError(
-                "AffinePushfwd basemeasure requires full rank $n_in (got rank $r)",
-            ),
-        )
+        r == n || throw(ArgumentError("AffinePushfwd basemeasure requires full rank $n (got rank $r)"))
     end
     return weightedmeasure(-lj, SubspaceLebesgue(paramsof(f)))
 end
 
+function _finite_logjac(f::AffineTransform)
+    lj = logjac(f)
+    isfinite(lj) || throw(ArgumentError("AffinePushfwd basemeasure requires full rank (got logjac = $lj)"))
+    return lj
+end
+
 @inline _affine_root_logweight(
-    f::AffineTransform{N,T},
-    ::Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}},
-) where {N,T<:Union{Tuple{Number},Tuple{Number,Number}}} = -Static.dynamic(logjac(f))
+    f::AffineTransform{N,<:_ScalarPars},
+    ::_LebesgueRoot,
+) where {N} = -Static.dynamic(logjac(f))
 
 @inline function _affine_root_logweight(
     f::AffineTransform,
@@ -1011,7 +651,7 @@ end
 function _affine_batched_lattice_preimage(f::AffineTransform, parent, Y::AbstractArray, Z::AbstractArray)
     if MeasureBase._integer_lattice(parent) && eltype(Z) <: AbstractFloat
         K = round.(Z)
-        Y_img = _affine_batched_fwd(f, K)
+        Y_img = f(K)
         if Y isa AbstractVector
             return all(Y_img .== Y) ? K : oftype.(Z, NaN)
         else
@@ -1032,7 +672,7 @@ function MeasureBase.batched_logdensity_def(d::AffinePushfwd, Y::AbstractArray)
     end
     if k isa Static.StaticInteger
         f = getfield(d, :f)
-        Z = _affine_batched_inv(f, Y)
+        Z = _affine_pullback(f, Y)
         return MeasureBase._batched_logdensity_def(d.parent, Z)
     end
     return MeasureBase._default_batched_kernel(logdensity_def, d, Y, k)
@@ -1046,9 +686,9 @@ function MeasureBase.batched_logdensityof_impl(d::AffinePushfwd, Y::AbstractArra
         return MeasureBase._default_batched_kernel(MeasureBase.logdensityof_impl, d, Y, k)
     end
     f = getfield(d, :f)
-    r = rootmeasure(d.parent)
+    r = _root(d.parent)
     ladj = _affine_root_logweight(f, r)
-    Z_raw = _affine_batched_inv(f, Y)
+    Z_raw = _affine_pullback(f, Y)
     Z = _affine_batched_lattice_preimage(f, d.parent, Y, Z_raw)
     ℓ_parent = MeasureBase.batched_logdensityof_impl(d.parent, Z)
     ℓ = iszero(ladj) && ladj isa Integer ? ℓ_parent : MeasureBase._lazy_combine_ladj(ℓ_parent, ladj)
@@ -1063,72 +703,45 @@ end
 
 # We can't do this until we know we're working with Lebesgue measure, since for
 # example it wouldn't make sense to apply a log-Jacobian to a point measure
-@inline function MeasureBase.basemeasure(
-    d::AffinePushfwd{N,L,T},
-) where {N,L<:Lebesgue{MeasureBase.RealValues},T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    weightedmeasure(-logjac(d), d.parent)
-end
-@inline function MeasureBase.basemeasure(
-    d::AffinePushfwd{N,L,T},
-) where {N,L<:LebesgueBase,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    weightedmeasure(-logjac(d), d.parent)
-end
-@inline function MeasureBase.basemeasure(
-    d::AffinePushfwd{N,P,T},
-) where {
-    N,
-    L<:Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}},
-    P<:MeasureBase.PowerMeasure{L},
-    T,
-}
+@inline MeasureBase.basemeasure(d::_ScalarAffine{N,<:_LebesgueRoot}) where {N} = weightedmeasure(-logjac(d), d.parent)
+@inline MeasureBase.basemeasure(d::AffinePushfwd{N,<:MeasureBase.PowerMeasure{<:_LebesgueRoot}}) where {N} =
     _affine_power_lebesgue_base(getfield(d, :f), d.parent)
-end
 
 logjac(d::AffinePushfwd) = logjac(getfield(d, :f))
 
-function Random.rand!(
-    rng::Random.AbstractRNG,
-    d::AffinePushfwd,
-    x::AbstractVector{T},
-) where {T}
-    z = T <: AbstractFloat ? rand(MeasureBase.GenContext{T}(rng), parent(d)) : rand(rng, parent(d))
+function Random.rand!(rng::Random.AbstractRNG, d::AffinePushfwd, x::AbstractArray{T}) where {T}
     f = getfield(d, :f)
-    apply!(x, f, z)
+    z = rand(MeasureBase.GenContext{T <: AbstractFloat ? T : Float64}(rng), parent(d))
+    sz = size(f) === () ? size(z) : _affine_outsize(f)
+    size(x) == sz || throw(DimensionMismatch("expected an array of size $sz, got $(size(x))"))
+    _scale!(x, f, z)
+    f isa _WithShift && (x .+= f.μ)
     return x
 end
+Random.rand!(d::AffinePushfwd, x::AbstractArray) = rand!(Random.default_rng(), d, x)
 
-# function Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::AffinePushfwd) where {T}
-#     f = getfield(d, :f)
-#     z = rand(rng, T, parent(d))
-#     apply!(x, f, z)
-#     return z
-# end
-
-supportdim(nt::NamedTuple{(:μ, :σ),T}) where {T} = colsize(nt.σ)
-supportdim(nt::NamedTuple{(:μ, :λ),T}) where {T} = rowsize(nt.λ)
-supportdim(nt::NamedTuple{(:σ,),T}) where {T} = colsize(nt.σ)
-supportdim(nt::NamedTuple{(:λ,),T}) where {T} = rowsize(nt.λ)
-supportdim(nt::NamedTuple{(:μ,),T}) where {T} = size(nt.μ)
-
-Random.rand!(d::AffinePushfwd, x::AbstractVector) = rand!(Random.default_rng(), d, x)
-
-function Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::AffinePushfwd) where {T}
-    z = rand(rng, T, parent(d))
-    y = getfield(d, :f)(z)
-    # An atom of the parent is rounded to `T`, and only the image in `T` still shows that it's one
-    (y isa T || !(z isa T)) && return y
-    return _has_atoms(parent(d)) ? _convert_realtype(T, y) : y
-end
+_scale!(x, ::AffineTransform{(:μ,)}, z) = copyto!(x, z)
+_scale!(x, f::_WithScale, z) = _mul!(x, f.σ, z)
+_scale!(x, f::_WithInverseScale, z) = _div!(x, f.λ, z)
+_mul!(x, a::Number, z) = x .= a .* z
+_mul!(x, A::AbstractMatrix, z) = mul!(x, A, z)
+_mul!(x, A::Factorization, z) = mul!(x, Matrix(A), z)
+_div!(x, a::Number, z) = x .= a .\ z
+_div!(x, A::AbstractMatrix, z) = ldiv!(x, factorize(A), z)
+_div!(x, A::Factorization, z) = ldiv!(x, A, z)
 
 @inline _has_atomic_root(m) =
     MeasureBase._atomic_draw(m) ||
     (MeasureBase._has_basemeasure(typeof(m)) &&
-     MeasureBase._root_kind(rootmeasure(m)) isa MeasureBase._AtomicRoot)
+     MeasureBase._root_kind(_root(m)) isa MeasureBase._AtomicRoot)
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::AffinePushfwd)
     T = MeasureBase.get_precision(ctx)
-    y = rand(MeasureBase.get_rng(ctx), T, d)
-    return _has_atomic_root(parent(d)) ? y : _convert_realtype(T, y)
+    z = MeasureBase.rand_impl(ctx, parent(d))
+    y = getfield(d, :f)(z)
+    _has_atomic_root(parent(d)) || return _convert_realtype(T, y)
+    # An atom of the parent is rounded to `T`, and only the image in `T` still shows that it's one
+    return z isa T ? _convert_realtype(T, y) : y
 end
 
 function MeasureBase.batched_rand_impl(
@@ -1137,70 +750,27 @@ function MeasureBase.batched_rand_impl(
     sz::MeasureBase.SizeLike,
 )
     Z = MeasureBase.batched_rand_impl(ctx, parent(d), sz)
-    Y = _affine_batched_fwd(getfield(d, :f), Z)
+    Y = getfield(d, :f)(Z)
     return _has_atomic_root(parent(d)) ? Y : _convert_realtype(MeasureBase.get_precision(ctx), Y)
 end
 
-@inline _affine_scalar(::AffineTransform{N,<:Tuple{Vararg{Real}}}, x) where {N} = x isa Real
-@inline _affine_scalar(::AffineTransform, x) = false
-
-@inline _affine_domain_compatible(::AffineTransform{(:μ,),<:Tuple{Number}}, x) = x isa Number
-@inline _affine_domain_compatible(::AffineTransform{(:μ, :σ),<:Tuple{Number,Number}}, x) = x isa Number
-@inline _affine_domain_compatible(::AffineTransform{(:μ, :λ),<:Tuple{Number,Number}}, x) = x isa Number
-@inline _affine_domain_compatible(::AffineTransform{(:σ,),<:Tuple{Number}}, x) =
-    x isa Number || x isa AbstractArray
-@inline _affine_domain_compatible(::AffineTransform{(:λ,),<:Tuple{Number}}, x) =
-    x isa Number || x isa AbstractArray
-@inline _affine_domain_compatible(f::AffineTransform{(:μ,),<:Tuple{AbstractArray}}, x::AbstractArray) =
-    size(x) == size(f.μ)
-@inline _affine_domain_compatible(
-    f::AffineTransform{(:σ,),<:Tuple{Union{AbstractMatrix,Factorization}}},
-    x::AbstractVector,
-) = length(x) == size(f.σ, 1)
-@inline _affine_domain_compatible(
-    f::AffineTransform{(:λ,),<:Tuple{Union{AbstractMatrix,Factorization}}},
-    x::AbstractVector,
-) = length(x) == size(f.λ, 2)
-@inline _affine_domain_compatible(
-    f::AffineTransform{(:μ, :σ),<:Tuple{AbstractArray,Any}},
-    x::AbstractArray,
-) = size(x) == size(f.μ) && (f.σ isa Number || (x isa AbstractVector && length(x) == size(f.σ, 1)))
-@inline _affine_domain_compatible(
-    f::AffineTransform{(:μ, :λ),<:Tuple{AbstractArray,Any}},
-    x::AbstractArray,
-) = size(x) == size(f.μ) && (f.λ isa Number || (x isa AbstractVector && length(x) == size(f.λ, 2)))
-@inline _affine_domain_compatible(::AffineTransform, x) = false
-
-@inline _needs_subspace_check(f::AffineTransform{(:σ,)}) = !(f.σ isa Number) && size(f.σ, 1) != size(f.σ, 2)
-@inline _needs_subspace_check(f::AffineTransform{(:μ, :σ)}) = !(f.σ isa Number) && size(f.σ, 1) != size(f.σ, 2)
-@inline _needs_subspace_check(f::AffineTransform{(:λ,)}) = !(f.λ isa Number) && size(f.λ, 1) != size(f.λ, 2)
-@inline _needs_subspace_check(f::AffineTransform{(:μ, :λ)}) = !(f.λ isa Number) && size(f.λ, 1) != size(f.λ, 2)
-@inline _needs_subspace_check(::AffineTransform) = false
-
 @inline function MeasureBase.insupportof(d::AffinePushfwd, x)
-    _affine_domain_compatible(d.f, x) || return false
+    _has_size(x, MeasureBase.mspace_elsize(d)) || return false
     if x isa Real && isfinite(x) && _is_counting_int_1d(d.parent)
-        z1 = _primal_val(_affine_1d_pullback(d.f, x))
+        z1 = _primal_val(_affine_pullback(d.f, x))
         isfinite(z1) && abs(z1) < Float64(typemax(Int) ÷ 2) || return false
         k = round(Int, z1)
         return _primal_val(d.f(k)) == _primal_val(x) && insupportof(d.parent, k)
     end
-    _affine_scalar(d.f, x) && return insupportof(d.parent, _affine_1d_preimage(d, x))
+    x isa Real && return insupportof(d.parent, _affine_1d_preimage(d, x))
     z = _affine_pullback(d.f, x)
     insupportof(d.parent, z) || return false
     _needs_subspace_check(d.f) && return _in_affine_image(d.f, z, x)
     return true
 end
 
-MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M} =
-    MeasureBase._symmetric_about_zero(parent(d))
-MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M} =
-    MeasureBase._symmetric_about_zero(parent(d))
-MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:μ,),M,<:Tuple{Number}}) where {M} =
-    iszero(d.μ) ? MeasureBase._symmetric_about_zero(parent(d)) : False()
-MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Number,Number}}) where {M} =
-    iszero(d.μ) ? MeasureBase._symmetric_about_zero(parent(d)) : False()
-MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,Number}}) where {M} =
+MeasureBase._symmetric_about_zero(d::_ScalarAffine) = MeasureBase._symmetric_about_zero(parent(d))
+MeasureBase._symmetric_about_zero(d::Union{_ScalarAffine{(:μ,)},_ScalarAffine{(:μ, :σ)},_ScalarAffine{(:μ, :λ)}}) =
     iszero(d.μ) ? MeasureBase._symmetric_about_zero(parent(d)) : False()
 
 @inline function Statistics.mean(d::AffinePushfwd)
@@ -1208,128 +778,30 @@ MeasureBase._symmetric_about_zero(d::AffinePushfwd{(:μ, :λ),M,<:Tuple{Number,N
     f(mean(parent(d)))
 end
 
-@inline function Statistics.std(d::AffinePushfwd{(:μ,)})
-    std(parent(d))
-end
-
-@inline function Statistics.std(
-    d::AffinePushfwd{(:μ, :σ),M,<:Union{Tuple{Number,Number},Tuple{AbstractArray,Number}}},
-) where {M}
-    abs(d.σ) * std(parent(d))
-end
-
-@inline function Statistics.std(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M}
-    abs(d.σ) * std(parent(d))
-end
-
-@inline function Statistics.std(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M}
-    std(parent(d)) / abs(d.λ)
-end
-
-@inline function Statistics.std(
-    d::AffinePushfwd{(:μ, :λ),M,<:Union{Tuple{Number,Number},Tuple{AbstractArray,Number}}},
-) where {M}
-    std(parent(d)) / abs(d.λ)
-end
-
-@inline function Statistics.var(d::AffinePushfwd{(:μ,)})
-    var(parent(d))
-end
-
-@inline function Statistics.var(
-    d::AffinePushfwd{(:μ, :σ),M,<:Union{Tuple{Number,Number},Tuple{AbstractArray,Number}}},
-) where {M}
-    d.σ^2 * var(parent(d))
-end
-
-@inline function Statistics.var(d::AffinePushfwd{(:σ,),M,<:Tuple{Number}}) where {M}
-    d.σ^2 * var(parent(d))
-end
-
-@inline function Statistics.var(d::AffinePushfwd{(:λ,),M,<:Tuple{Number}}) where {M}
-    var(parent(d)) / d.λ^2
-end
-
-@inline function Statistics.var(
-    d::AffinePushfwd{(:μ, :λ),M,<:Union{Tuple{Number,Number},Tuple{AbstractArray,Number}}},
-) where {M}
-    var(parent(d)) / d.λ^2
-end
-
-function Statistics.cov(d::AffinePushfwd{(:μ,),M,<:Tuple{AbstractVector}}) where {M}
-    cov(parent(d))
-end
-
-function Statistics.cov(
-    d::AffinePushfwd{(:σ,),M,<:Tuple{Number}},
-) where {M}
-    d.σ^2 * cov(parent(d))
-end
-
-function Statistics.cov(
-    d::AffinePushfwd{(:μ, :σ),M,<:Tuple{AbstractVector,Number}},
-) where {M}
-    d.σ^2 * cov(parent(d))
-end
-
-function Statistics.cov(
-    d::AffinePushfwd{(:λ,),M,<:Tuple{Number}},
-) where {M}
-    cov(parent(d)) / d.λ^2
-end
-
-function Statistics.cov(
-    d::AffinePushfwd{(:μ, :λ),M,<:Tuple{AbstractVector,Number}},
-) where {M}
-    cov(parent(d)) / d.λ^2
-end
-
-function Statistics.cov(
-    d::AffinePushfwd{N,M,T},
-) where {N,M,T<:Union{Tuple{AbstractMatrix},Tuple{AbstractVector,AbstractMatrix}}}
-    C = cov(parent(d))
-    if N === (:σ,) || N === (:μ, :σ)
-        return d.σ * C * d.σ'
-    else
-        A = d.λ \ Matrix{eltype(C)}(I, size(d.λ, 1), size(d.λ, 1))
-        return A * C * A'
-    end
-end
-
-function Statistics.cov(
-    d::AffinePushfwd{N,M,T},
-) where {N,M,F<:Factorization,T<:Union{Tuple{F},Tuple{AbstractVector,F}}}
-    C = cov(parent(d))
-    if N === (:σ,) || N === (:μ, :σ)
-        L = d.σ isa Cholesky ? getL(d.σ) : Matrix(d.σ)
-        return L * C * L'
-    else
-        A = d.λ \ Matrix{eltype(C)}(I, size(d.λ, 1), size(d.λ, 1))
-        return A * C * A'
-    end
-end
-
-function Statistics.var(
-    d::AffinePushfwd{N,M,T},
-) where {N,M,T<:Union{Tuple{AbstractMatrix},Tuple{AbstractVector,AbstractMatrix},Tuple{Factorization},Tuple{AbstractVector,Factorization}}}
-    diag(cov(d))
-end
-
-function Statistics.std(
-    d::AffinePushfwd{N,M,T},
-) where {N,M,T<:Union{Tuple{AbstractMatrix},Tuple{AbstractVector,AbstractMatrix},Tuple{Factorization},Tuple{AbstractVector,Factorization}}}
-    sqrt.(var(d))
+# With a scalar for the linear map, the coordinates are scaled one by one
+const _Coordinatewise = Union{
+    AffinePushfwd{(:μ,)},
+    AffinePushfwd{N,M,<:Union{_ScalarPars,Tuple{AbstractArray,Number}}} where {N,M},
+}
+Statistics.std(d::_Coordinatewise) = abs.(_scale(getfield(d, :f), std(parent(d))))
+Statistics.var(d::_Coordinatewise) = _scale(getfield(d, :f), _scale(getfield(d, :f), var(parent(d))))
+Statistics.std(d::AffinePushfwd) = sqrt.(var(d))
+Statistics.var(d::AffinePushfwd) = diag(cov(d))
+Statistics.cov(d::_Coordinatewise) = _scale(getfield(d, :f), _scale(getfield(d, :f), cov(parent(d))))
+function Statistics.cov(d::AffinePushfwd)
+    f = getfield(d, :f)
+    # `A * C * A'` for the linear map `A`, because `C` is symmetric
+    return _scale(f, _scale(f, Matrix(cov(parent(d))))')
 end
 
 @inline _is_counting_int_root(::Union{CountingBase,Counting}) = true
-@inline _is_counting_int_root(d::AffinePushfwd{(:μ,),M,<:Tuple{Integer}}) where {M} =
-    _is_counting_int_root(parent(d))
-@inline _is_counting_int_root(d::AffinePushfwd{(:σ,),M,<:Tuple{Integer}}) where {M} =
-    _is_counting_int_root(parent(d))
-@inline _is_counting_int_root(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Integer,Integer}}) where {M} =
-    _is_counting_int_root(parent(d))
+@inline _is_counting_int_root(d::Union{
+    AffinePushfwd{(:μ,),<:Any,<:Tuple{Integer}},
+    AffinePushfwd{(:σ,),<:Any,<:Tuple{Integer}},
+    AffinePushfwd{(:μ, :σ),<:Any,<:Tuple{Integer,Integer}},
+}) = _is_counting_int_root(parent(d))
 @inline _is_counting_int_root(::Any) = false
-@inline _is_counting_int_1d(m) = _is_counting_int_root(rootmeasure(m))
+@inline _is_counting_int_1d(m) = _is_counting_int_root(_root(m))
 
 ###############################################################################
 # Atoms
@@ -1338,8 +810,6 @@ end
 
 # An affine map moves atoms, but doesn't remove them
 MeasureBase._atom_free(d::AffinePushfwd) = MeasureBase._atom_free(parent(d))
-
-@inline _has_atoms(m) = !(MeasureBase._atom_free(rootmeasure(m)) == true)
 
 # The atom of `m` for which `hits` is true, or `z` if there's none
 @inline _snap_to_atom(m, hits::F, z) where {F} = z
@@ -1352,7 +822,7 @@ MeasureBase._atom_free(d::AffinePushfwd) = MeasureBase._atom_free(parent(d))
     foldl((z, c) -> _snap_to_atom(c, hits, z), m.components; init = z)
 @inline function _snap_to_atom(m::AffinePushfwd, hits::F, z) where {F}
     f = getfield(m, :f)
-    c = _snap_to_atom(parent(m), hits ∘ f, _affine_1d_pullback(f, z))
+    c = _snap_to_atom(parent(m), hits ∘ f, _affine_pullback(f, z))
     return _snap_to(f(c), hits, z)
 end
 
@@ -1367,13 +837,9 @@ end
 # `f \ x`, or the atom that `f` maps to `x`
 @inline function _affine_1d_preimage(d::AffinePushfwd, x)
     f = getfield(d, :f)
-    z = _affine_1d_pullback(f, x)
+    z = _affine_pullback(f, x)
     return _has_atoms(parent(d)) ? _snap_to_atom(parent(d), c -> _maps_to(f, c, x), z) : z
 end
-
-# The mass of `{z}`
-@inline _atom_mass(m, z) = exp(MeasureBase.logdensity_rel(m, Dirac(z), z))
-@inline _atom_mass(m::AffinePushfwd, z) = _atom_mass(parent(m), _affine_1d_preimage(m, z))
 
 @inline _apply_or_noinv(f, z::MeasureBase.NoSMFInverse) = z
 @inline _apply_or_noinv(f, z) = f(z)
@@ -1389,24 +855,16 @@ end
     return md isa Real && isfinite(md) ? md - fp : one(fp) - fp
 end
 
-@inline _affine_1d_pullback(f::AffineTransform{(:μ,)}, x) = x - f.μ
-@inline _affine_1d_pullback(f::AffineTransform{(:σ,)}, x) = f.σ \ x
-@inline _affine_1d_pullback(f::AffineTransform{(:μ, :σ)}, x) = f.σ \ (x - f.μ)
-@inline _affine_1d_pullback(f::AffineTransform{(:λ,)}, x) = f.λ * x
-@inline _affine_1d_pullback(f::AffineTransform{(:μ, :λ)}, x) = f.λ * (x - f.μ)
+@inline _is_increasing(::AffineTransform{(:μ,)}) = true
+@inline _is_increasing(f::_WithScale) = f.σ > 0
+@inline _is_increasing(f::_WithInverseScale) = f.λ > 0
 
-@inline function _tail_smf(parent_d, z)
-    cs = MeasureBase.csmf(parent_d, z)
-    cs isa Real && return cs
-    return _flip_smf(parent_d, smf(parent_d, z))
-end
-
-# The end of `{z : f(z) ≤ x}` for a parent with atoms, ignoring derivatives
+# The end of `{z : f(z) ≤ x}`, for a parent with atoms, without derivatives
 function _affine_1d_bound(d::AffinePushfwd, x)
     f, p_d, v = _primal_val ∘ getfield(d, :f), parent(d), _primal_val(x)
     z = _primal_val(_affine_1d_preimage(d, x))
     isfinite(z) && isfinite(v) || return z
-    up = _affine_1d_pos_scale(d)
+    up = _is_increasing(getfield(d, :f))
     if _is_counting_int_1d(p_d)
         abs(z) < Float64(typemax(Int) ÷ 2) || return z
         k, s = up ? (floor(Int, z), 1) : (ceil(Int, z), -1)
@@ -1424,189 +882,65 @@ function _affine_1d_bound(d::AffinePushfwd, x)
     return up ? prevfloat(z) : nextfloat(z)
 end
 
-function _affine_1d_smf(d::AffinePushfwd, x)
-    p_d, up = parent(d), _affine_1d_pos_scale(d)
-    z = _affine_1d_pullback(getfield(d, :f), x)
-    _has_atoms(p_d) || return up ? smf(p_d, z) : _tail_smf(p_d, z)
-    b = _affine_1d_bound(d, x)
-    # `b`, with the derivatives of `z`
-    zb = isfinite(b) ? z + (b - _primal_val(z)) : z
-    up && return smf(p_d, zb)
-    # P(X ≥ b)
-    if _is_counting_int_1d(p_d)
-        isfinite(b) && return _tail_smf(p_d, zb - 1)
-        s0 = smf(p_d, 0)
-        s0 isa MeasureBase.NoSMF && return s0
-        T = float(typeof(s0))
-        return isnan(b) ? T(NaN) : b < zero(b) ? T(_flip_smf(p_d, zero(T))) : zero(T)
+# The `c` with `{z : f(z) ≤ x} = {z ≤ c}`, or `{z > c}` if `f` is decreasing
+@inline function _affine_cut(d::AffinePushfwd, x)
+    f, m = getfield(d, :f), parent(d)
+    z = _affine_pullback(f, x)
+    _has_atoms(m) || return z
+    c = _affine_1d_bound(d, x)
+    isfinite(c) || return z
+    if !_is_increasing(f)
+        c = _is_counting_int_1d(m) ? c - 1 : prevfloat(c)
     end
-    tail = _tail_smf(p_d, zb)
-    (tail isa MeasureBase.NoSMF || !isfinite(b)) && return tail
-    return tail + _atom_mass(p_d, b)
+    # With the derivatives of `z`
+    return c + (z - _primal_val(z))
 end
 
-function _neg_scale_invsmf(d::AffinePushfwd, p)
+# The upper tail of `m`, from the lower one if there's no method for it
+@inline _upper(F::Fn, m, z) where {Fn} = F(m, z)
+@inline _upper(::typeof(csmf), m, z) = _or_else(() -> _flip_smf(m, smf(m, z)), csmf(m, z))
+@inline _upper(::typeof(logcsmf), m, z) = _or_else(() -> MeasureBase._log_smf(_upper(csmf, m, z)), logcsmf(m, z))
+@inline _upper(::typeof(invcsmf), m, q) = _or_else(() -> invsmf(m, _flip_smf(m, q)), invcsmf(m, q))
+@inline _upper(::typeof(invlogcsmf), m, lq) = _or_else(() -> _upper(invcsmf, m, exp(lq)), invlogcsmf(m, lq))
+@inline _or_else(f::F, x) where {F} = x
+@inline _or_else(f::F, ::Union{MeasureBase.NoSMF,MeasureBase.NoSMFInverse}) where {F} = f()
+
+# A decreasing map swaps the tails
+for (F, G) in ((:smf, :csmf), (:csmf, :smf), (:logsmf, :logcsmf), (:logcsmf, :logsmf))
+    @eval @inline function MeasureBase.$F(d::_ScalarAffine, x)
+        c = _affine_cut(d, x)
+        return _is_increasing(getfield(d, :f)) ? $F(parent(d), c) : _upper($G, parent(d), c)
+    end
+end
+
+@inline function MeasureBase.smf(d::_ScalarAffine, a, x)
+    p = smf(parent(d), _affine_cut(d, a), _affine_cut(d, x))
+    return p isa MeasureBase.NoSMF || _is_increasing(getfield(d, :f)) ? p : -p
+end
+
+for (F, G, tail, compare) in (
+    (:invsmf, :invcsmf, :csmf, :≥),
+    (:invcsmf, :invsmf, :smf, :≤),
+    (:invlogsmf, :invlogcsmf, :logcsmf, :≥),
+    (:invlogcsmf, :invlogsmf, :logsmf, :≤),
+)
+    @eval @inline function MeasureBase.$F(d::_ScalarAffine, p)
+        m = parent(d)
+        _is_increasing(getfield(d, :f)) && return _apply_or_noinv(getfield(d, :f), $F(m, p))
+        return _decreasing_quantile(c -> _upper($tail, m, c), $compare, d, _upper($G, m, p), p)
+    end
+end
+
+function MeasureBase.invsmf(d::_ScalarAffine, a::Real, p::Real)
+    m, c = parent(d), _affine_cut(d, a)
+    _is_increasing(getfield(d, :f)) && return _apply_or_noinv(getfield(d, :f), invsmf(m, c, p))
+    return _decreasing_quantile(z -> -smf(m, c, z), ≥, d, invsmf(m, c, -p), p)
+end
+
+# `f(z)` for the quantile `z` of the parent. On the integers, that can be off by one: `z` is the smallest one that
+# reaches a level, but under a decreasing `f` we need the largest one, and the tail of `f(z)` is the one above `z - 1`.
+@inline function _decreasing_quantile(tail::F, compare::C, d, z, p) where {F,C}
     f = getfield(d, :f)
-    p_d = parent(d)
-    q = _flip_smf(p_d, p)
-    z = invsmf(p_d, q)
-    z isa MeasureBase.NoSMFInverse && return z
-    if _is_counting_int_1d(p_d) && !_is_ad_dual(p) && p isa Real
-        isnan(p) && return f(z)
-        isfinite(z) || return f(z)
-        k = Int(z)
-        fp = float(p)
-        tol = 8 * eps(fp)
-        thresh = p ≤ zero(p) ? fp : max(fp - tol, fp / 2, nextfloat(zero(fp)))
-        while insupportof(p_d, k + 1) && smf(d, f(k + 1)) ≥ thresh
-            k += 1
-        end
-        while insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
-            k -= 1
-        end
-        return f(k)
-    end
-    return f(z)
-end
-
-###############################################################################
-# smf
-
-for N_af in ((:μ,), (:σ,), (:μ, :σ), (:λ,), (:μ, :λ))
-    @eval @inline MeasureBase.smf(d::AffinePushfwd{$N_af}, x) = _affine_1d_smf(d, x)
-end
-
-###############################################################################
-# csmf / logsmf / logcsmf / invcsmf / invlogsmf / invlogcsmf (atom-free 1D parents)
-
-@inline function _affine_1d_csmf(d::AffinePushfwd, x)
-    p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
-    z = _affine_1d_pullback(getfield(d, :f), x)
-    c = MeasureBase.csmf(p_d, z)
-    c isa MeasureBase.NoSMF && return c
-    return _affine_1d_pos_scale(d) ? c : smf(p_d, z)
-end
-
-@inline function _affine_1d_logsmf(d::AffinePushfwd, x)
-    p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
-    z = _affine_1d_pullback(getfield(d, :f), x)
-    return _affine_1d_pos_scale(d) ? MeasureBase.logsmf(p_d, z) : MeasureBase.logcsmf(p_d, z)
-end
-
-@inline function _affine_1d_logcsmf(d::AffinePushfwd, x)
-    p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
-    z = _affine_1d_pullback(getfield(d, :f), x)
-    return _affine_1d_pos_scale(d) ? MeasureBase.logcsmf(p_d, z) : MeasureBase.logsmf(p_d, z)
-end
-
-@inline function _affine_1d_invcsmf(d::AffinePushfwd, q)
-    p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMFInverse()
-    ci = MeasureBase.invcsmf(p_d, q)
-    ci isa MeasureBase.NoSMFInverse && return ci
-    f = getfield(d, :f)
-    return _affine_1d_pos_scale(d) ? _apply_or_noinv(f, ci) :
-           _apply_or_noinv(f, invsmf(p_d, q))
-end
-
-@inline function _affine_1d_invlogsmf(d::AffinePushfwd, lp)
-    p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMFInverse()
-    f = getfield(d, :f)
-    return _affine_1d_pos_scale(d) ? _apply_or_noinv(f, MeasureBase.invlogsmf(p_d, lp)) :
-           _apply_or_noinv(f, MeasureBase.invlogcsmf(p_d, lp))
-end
-
-@inline function _affine_1d_invlogcsmf(d::AffinePushfwd, lq)
-    p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMFInverse()
-    f = getfield(d, :f)
-    return _affine_1d_pos_scale(d) ? _apply_or_noinv(f, MeasureBase.invlogcsmf(p_d, lq)) :
-           _apply_or_noinv(f, MeasureBase.invlogsmf(p_d, lq))
-end
-
-for N_af in ((:μ,), (:σ,), (:μ, :σ), (:λ,), (:μ, :λ))
-    @eval begin
-        @inline MeasureBase.csmf(d::AffinePushfwd{$N_af,M,T}, x) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
-            _affine_1d_csmf(d, x)
-        @inline MeasureBase.logsmf(d::AffinePushfwd{$N_af,M,T}, x) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
-            _affine_1d_logsmf(d, x)
-        @inline MeasureBase.logcsmf(d::AffinePushfwd{$N_af,M,T}, x) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
-            _affine_1d_logcsmf(d, x)
-        @inline MeasureBase.invcsmf(d::AffinePushfwd{$N_af,M,T}, q) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
-            _affine_1d_invcsmf(d, q)
-        @inline MeasureBase.invlogsmf(d::AffinePushfwd{$N_af,M,T}, lp) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
-            _affine_1d_invlogsmf(d, lp)
-        @inline MeasureBase.invlogcsmf(d::AffinePushfwd{$N_af,M,T}, lq) where {M,T<:Union{Tuple{Number},Tuple{Number,Number}}} =
-            _affine_1d_invlogcsmf(d, lq)
-    end
-end
-
-###############################################################################
-# invsmf
-
-@inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ,)}, p)
-    _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p))
-end
-
-@inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ, :σ)}, p)
-    d.σ > 0 ? _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
-end
-
-@inline function MeasureBase.invsmf(d::AffinePushfwd{(:σ,)}, p)
-    d.σ > 0 ? _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
-end
-
-@inline function MeasureBase.invsmf(d::AffinePushfwd{(:λ,)}, p)
-    d.λ > 0 ? _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
-end
-
-@inline function MeasureBase.invsmf(d::AffinePushfwd{(:μ, :λ)}, p)
-    d.λ > 0 ? _apply_or_noinv(getfield(d, :f), invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
-end
-
-@inline _affine_1d_pos_scale(::AffinePushfwd{(:μ,)}) = true
-@inline _affine_1d_pos_scale(d::AffinePushfwd{(:σ,)}) = d.σ > 0
-@inline _affine_1d_pos_scale(d::AffinePushfwd{(:μ, :σ)}) = d.σ > 0
-@inline _affine_1d_pos_scale(d::AffinePushfwd{(:λ,)}) = d.λ > 0
-@inline _affine_1d_pos_scale(d::AffinePushfwd{(:μ, :λ)}) = d.λ > 0
-
-function MeasureBase.invsmf(
-    d::AffinePushfwd{N,M,T},
-    a::Real,
-    Δp::Real,
-) where {N,M,T<:Union{Tuple{Number},Tuple{Number,Number}}}
-    p_d = parent(d)
-    f = getfield(d, :f)
-    if _affine_1d_pos_scale(d)
-        return _apply_or_noinv(f, invsmf(p_d, _affine_1d_pullback(f, a), Δp))
-    end
-    if !_is_counting_int_1d(p_d)
-        return _apply_or_noinv(f, invsmf(p_d, _affine_1d_pullback(f, a), -Δp))
-    end
-    (isnan(a) || isnan(Δp)) && return f(NaN)
-    fa = smf(d, a)
-    fa isa MeasureBase.NoSMF && return MeasureBase.NoSMFInverse()
-    iszero(Δp) && return invsmf(d, fa)
-    m = dynamic(massof(p_d))
-    m_hi = m isa Real && isfinite(m) ? float(m) : one(float(fa))
-    target = clamp(fa + Δp, zero(float(fa)), m_hi)
-    q = _flip_smf(p_d, target)
-    z = invsmf(p_d, q)
-    z isa MeasureBase.NoSMFInverse && return z
-    isfinite(z) || return f(z)
-    k = Int(z)
-    ft = float(target)
-    tol = 8 * eps(float(max(abs(fa), abs(Δp), abs(target))))
-    thresh = target ≤ zero(target) ? ft : max(ft - tol, ft / 2, nextfloat(zero(ft)))
-    while insupportof(p_d, k + 1) && smf(d, f(k + 1)) ≥ thresh
-        k += 1
-    end
-    while insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
-        k -= 1
-    end
-    return f(k)
+    z isa Real && isfinite(z) && _is_counting_int_1d(parent(d)) || return _apply_or_noinv(f, z)
+    return f(-_exact_quantile(k -> tail(-k - 1), compare, -Int(_primal_val(z)), p))
 end

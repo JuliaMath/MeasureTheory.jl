@@ -382,5 +382,3 @@ end
 end
 
 # These belong in `test/runtests.jl`
-include("soundness_tests.jl")
-include("properties.jl")

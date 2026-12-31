@@ -106,14 +106,11 @@ function Base.setindex!(::CountVector, ::Int, ::Int)
     throw(ArgumentError("setindex! is not supported for CountVector; use push! and popat!"))
 end
 
-function Base.:(==)(c1::CountVector, c2::CountVector)
-    c1.n_counts == c2.n_counts || return false
-    n = max(length(c1.prefix), length(c2.prefix))
-    for j in 1:n
-        c1[j] == c2[j] || return false
-    end
-    return true
-end
+# Zeros at the end don't matter
+_occupied(cv::CountVector) = @view cv.prefix[1:something(findlast(!iszero, cv.prefix), 0)]
+Base.:(==)(c1::CountVector, c2::CountVector) = _occupied(c1) == _occupied(c2)
+Base.isequal(c1::CountVector, c2::CountVector) = c1 == c2
+Base.hash(cv::CountVector, h::UInt) = hash(_occupied(cv), hash(CountVector, h))
 
 """
     isconsistent(x) -> Bool
@@ -181,7 +178,8 @@ end
 
 Build a [`CountVector`](@ref) tallying positive integer category indices from a
 vector (skipping `missing` entries) or extract the maintained counts of an
-[`Assignment`](@ref).
+[`Assignment`](@ref). It has a count for each index up to the largest one, so a huge index
+needs a lot of memory.
 """
 function getcounts(v::AbstractVector{<:Integer})
     isempty(v) && return CountVector()

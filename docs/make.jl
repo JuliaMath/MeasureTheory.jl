@@ -6,19 +6,20 @@ DocMeta.setdocmeta!(MeasureTheory, :DocTestSetup, :(using MeasureTheory); recurs
 
 pages = [
     "Home" => "index.md",
-    "Manual" => [
-        "Standardized Metavariables" => "metavariables.md",
+    "Example: A Rain Gauge" => "rain-gauge.md",
+    "Building models" => [
         "Parameterized Distributions" => "distributions.md",
-        "Combinators & Decorators" => "combinators.md",
-        "Sequential & Projective Processes" => "processes.md",
-        "Bayesian Nonparametrics" => "nonparametrics.md",
-    ],
-    "Tutorials & Theory" => [
-        "Example: A Rain Gauge" => "rain-gauge.md",
-        "Faster Log-Densities" => "staging.md",
+        "Parameter Names" => "metavariables.md",
+        "Combining Measures" => "combinators.md",
+        "Sequences and Processes" => "processes.md",
         "Affine Transformations" => "affine.md",
-        "Variate & Parameter Transforms" => "vartransform.md",
         "Adding a New Measure" => "adding.md",
+    ],
+    "Fitting models" => [
+        "Conjugate Updates" => "conjugate.md",
+        "Transforms" => "vartransform.md",
+        "Bayesian Nonparametrics" => "nonparametrics.md",
+        "Faster Log-Densities" => "staging.md",
     ],
     "API Reference" => [
         "MeasureTheory" => "api_measuretheory.md",

@@ -2,18 +2,20 @@
 
 export TriangularDist
 
-@parameterized TriangularDist(a, b, c)
+@parameterized TriangularDist(a, b, c) <: ScalarFamily
 
 @doc """
+    TriangularDist()
     TriangularDist(a, b)
     TriangularDist(a, b, c)
     TriangularDist(; a, b, c)
 
-Triangular distribution on `[a, b]` (`a < b`) with mode `c ∈ [a, b]`
-(defaulting to the symmetric midpoint `c = (a + b) / 2` for `TriangularDist(a, b)`).
+Triangular distribution on `[a, b]` (`a < b`, default `[0, 1]`) with mode `c ∈ [a, b]` (default: the midpoint
+`(a + b) / 2`).
 Keyword aliases: `lo` → `a`, `hi` → `b`, `mode` → `c`.
 """ TriangularDist
 
+@kwstruct TriangularDist()
 @kwstruct TriangularDist(a, b)
 @kwstruct TriangularDist(a, b, c)
 
@@ -25,21 +27,21 @@ TriangularDist(a, b) = TriangularDist((a = a, b = b))
     mode => c
 ]
 
+@inline _tri_abc(::TriangularDist{()}) = (0, 1, 0.5f0)
 @inline _tri_abc(d::TriangularDist{(:a, :b)}) = (d.a, d.b, (d.a + d.b) / 2)
 @inline _tri_abc(d::TriangularDist{(:a, :b, :c)}) = (d.a, d.b, d.c)
 
-MeasureBase.mspace_flatsize(::Type{<:TriangularDist}) = ()
-MeasureBase.mspace_elsize(::TriangularDist) = ()
 MeasureBase.massof(::TriangularDist) = static(1.0)
 
+@inline function valid_params(d::TriangularDist)
+    (a, b, c) = _tri_abc(d)
+    return _isfinite_real(a) && _isfinite_real(b) && a < b && a ≤ c ≤ b
+end
+
+# The density is zero at an end, unless it's the mode
 @inline function MeasureBase.insupportof(d::TriangularDist, x)
     (a, b, c) = _tri_abc(d)
-    if !(x isa Real && isfinite(x) && a < b && a ≤ c ≤ b)
-        return false
-    end
-    lo_ok = a < c ? (x > a) : (x ≥ a)
-    hi_ok = c < b ? (x < b) : (x ≤ b)
-    return lo_ok && hi_ok
+    return x isa Real && valid_params(d) && (a < x < b || (x == a == c) || (x == b == c))
 end
 
 @inline function MeasureBase.basemeasure(d::TriangularDist)
@@ -53,17 +55,11 @@ end
     _x = _finite(x)
     if _x ≤ c
         _same_param(c, a) && return zero(T)
-        return convert(T, log(_pos(_x - a)) - log(_pos(c - a)))
+        return convert(T, _logratio(_pos(_x - a), _pos(c - a)))
     else
         _same_param(b, c) && return zero(T)
-        return convert(T, log(_pos(b - _x)) - log(_pos(b - c)))
+        return convert(T, _logratio(_pos(b - _x), _pos(b - c)))
     end
-end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::TriangularDist) where {T}
-    FT = T <: AbstractFloat ? T : Float64
-    rng isa ConstantRNG && return testvalue(FT, d)
-    return convert(FT, invsmf(d, rand(rng, FT)))
 end
 
 function MeasureBase.testvalue(::Type{T}, d::TriangularDist) where {T}
@@ -72,80 +68,48 @@ function MeasureBase.testvalue(::Type{T}, d::TriangularDist) where {T}
 end
 
 function Statistics.mean(d::TriangularDist)
-    (a, b, c) = _tri_abc(d)
+    (a, b, c) = map(_numtype(d), _tri_abc(d))
     return (a + b + c) / 3
 end
 
 function Statistics.var(d::TriangularDist)
-    (a, b, c) = _tri_abc(d)
+    (a, b, c) = map(_numtype(d), _tri_abc(d))
     return (a^2 + b^2 + c^2 - a * b - a * c - b * c) / 18
 end
 Statistics.std(d::TriangularDist) = sqrt(var(d))
 
-function MeasureBase.smf(d::TriangularDist, x::Real)
+MeasureBase.preferred_stdmeasure(::Type{<:TriangularDist}) = StdUniform
+support_ends(d::TriangularDist) = (_tri_abc(d)[1], _tri_abc(d)[2])
+cdfrule(::TriangularDist) = FromTails()
+
+# From the lower end to the mode, the probability is ((x - a) / (c - a))² times the one at the mode. Beyond the mode, that
+# one and the probability from there to `x` are added, which is accurate for `a == c` too. The upper tail is the same,
+# reflected.
+@inline function tails(d::TriangularDist, x)
     (a, b, c) = _tri_abc(d)
-    T = float(promote_type(typeof(a), typeof(b), typeof(c), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ a && return zero(T)
-    x ≥ b && return one(T)
-    if x ≤ c
-        return convert(T, (x - a)^2 / ((b - a) * (c - a)))
-    else
-        return convert(T, one(T) - (b - x)^2 / ((b - a) * (b - c)))
-    end
+    return (_tri_lower(x - a, b - x, c - a, b - c, b - a), _tri_lower(b - x, x - a, b - c, c - a, b - a))
+end
+@inline function _tri_lower(below, above, to_mode, from_mode, width)
+    below ≤ to_mode && return (below / to_mode) * (below / width)
+    return to_mode / width + ((below - to_mode) / width) * ((above + from_mode) / from_mode)
 end
 
-function MeasureBase.csmf(d::TriangularDist, x::Real)
+@inline function logtails(d::TriangularDist, x)
+    F, S = tails(d, x)
     (a, b, c) = _tri_abc(d)
-    T = float(promote_type(typeof(a), typeof(b), typeof(c), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ a && return one(T)
-    x ≥ b && return zero(T)
-    if x ≤ c
-        return convert(T, one(T) - (x - a)^2 / ((b - a) * (c - a)))
-    else
-        return convert(T, (b - x)^2 / ((b - a) * (b - c)))
-    end
+    _is_tiny(F) && x ≤ c && return (2 * log(x - a) - log(b - a) - log(c - a), log1p(-F))
+    _is_tiny(S) && x ≥ c && return (log1p(-S), 2 * log(b - x) - log(b - a) - log(b - c))
+    return _logs_of_tails(F, S)
 end
 
-function MeasureBase.invsmf(d::TriangularDist, p::Real)
+@inline function fromtails(d::TriangularDist, p, q)
     (a, b, c) = _tri_abc(d)
-    T = float(promote_type(typeof(a), typeof(b), typeof(c), typeof(p)))
-    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
-    iszero(p) && return convert(T, a)
-    isone(p) && return convert(T, b)
-    fc = (c - a) / (b - a)
-    if p ≤ fc
-        return convert(T, a + sqrt(p * (b - a) * (c - a)))
-    else
-        return convert(T, b - sqrt((one(T) - p) * (b - a) * (b - c)))
-    end
+    p < q && return a + _tri_distance(p, q, c - a, b - c, b - a)
+    return b - _tri_distance(q, p, b - c, c - a, b - a)
 end
-
-function MeasureBase.invcsmf(d::TriangularDist, q::Real)
-    (a, b, c) = _tri_abc(d)
-    T = float(promote_type(typeof(a), typeof(b), typeof(c), typeof(q)))
-    (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
-    iszero(q) && return convert(T, b)
-    isone(q) && return convert(T, a)
-    qc = (b - c) / (b - a)
-    if q ≤ qc
-        return convert(T, b - sqrt(q * (b - a) * (b - c)))
-    else
-        return convert(T, a + sqrt((one(T) - q) * (b - a) * (c - a)))
-    end
-end
-
-MeasureBase.preferred_stdmeasure(::Type{<:TriangularDist}) = MeasureBase.StdUniform
-
-@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdUniform}, d::TriangularDist, x)
-    MeasureBase._nan_outside(d, x, float(smf(d, _finite(x))))
-end
-
-@inline function MeasureBase.transport_from_std(::Type{MeasureBase.StdUniform}, d::TriangularDist, u)
-    fu = float(u)
-    (a, b, c) = _tri_abc(d)
-    T = float(promote_type(typeof(a), typeof(b), typeof(c), typeof(fu)))
-    (isnan(fu) || fu ≤ zero(fu) || fu ≥ one(fu)) && return T(NaN)
-    return convert(T, invsmf(d, fu))
+# The distance from the end with probability `p ≤ 1/2` between them
+@inline function _tri_distance(p, q, to_mode, from_mode, width)
+    at_mode = to_mode / width
+    p ≤ at_mode && return sqrt(p * width * to_mode)
+    return to_mode + (p - at_mode) * width / (1 + sqrt(q * width / from_mode))
 end

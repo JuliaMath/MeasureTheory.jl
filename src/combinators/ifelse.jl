@@ -1,10 +1,8 @@
 """
     IfElse.ifelse(b::Bernoulli, t::AbstractMeasure, f::AbstractMeasure)
 
-Construct the two-component mixture weighting `t` by `P(b == true)` and `f` by
-`P(b == false)`. Delegates density and reference-measure semantics to a
-`MeasureBase.SuperpositionMeasure` (`MeasureJoin` root), supporting continuous,
-discrete, and mixed continuous-atomic branches.
+A draw from `t` if a draw from `b` is `true`, and otherwise from `f`. The result has the same density as a
+[`mixture`](@ref) of the two.
 """
 struct IfElseMeasure{B,T,F} <: AbstractMeasure
     b::B
@@ -49,13 +47,8 @@ end
 
 @useproxy IfElseMeasure
 
-@inline function Base.rand(rng::AbstractRNG, ::Type{T}, m::IfElseMeasure) where {T}
-    rand(rng, T, m.b) ? rand(rng, T, m.t) : rand(rng, T, m.f)
-end
-
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, m::IfElseMeasure)
-    T = MeasureBase.get_precision(ctx)
-    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, m))
+    MeasureBase.rand_impl(ctx, m.b) ? MeasureBase.rand_impl(ctx, m.t) : MeasureBase.rand_impl(ctx, m.f)
 end
 
 IfElse.ifelse(b::Bernoulli, t::AbstractMeasure, f::AbstractMeasure) = IfElseMeasure(b, t, f)
