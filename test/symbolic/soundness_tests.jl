@@ -111,6 +111,20 @@ end
         @test ForwardDiff.gradient(ll, [2.0, -1.0]) ≈ [-0.5, -1.0]
     end
 
+    @testset "a summary cannot hide the sign of zero or a failed rewrite" begin
+        weighted = Sum(1:n, @λ i -> c * x[i])
+        # Summing -1 and 1 gives +0.0. Taking c out of the sum gives -0.0.
+        @test run_staged(exp(1 / weighted), s; n = 2, x = [1.0, -1.0], c = -1.0) == Inf
+        magnitude = StagedRunner(compile_staged(abs(weighted), s))
+        @test ForwardDiff.derivative(a -> magnitude(; n = 2, x = [-3.0, 1.0], c = a), 0.0) == -2.0
+        choice = IfTerm(symgt(weighted, 0.0), 1.0, 2.0)
+        @test run_staged(choice, s; n = 2, x = [1, 2], c = 1) == 1.0
+        # The same sum can still be summarized outside the comparison.
+        plan = compile_staged(weighted + choice, s)
+        @test any(b -> last(b) isa SC.Reduction, SC.prepared_bindings(plan))
+        @test StagedRunner(plan)(; n = 2, x = [1.0, 2.0], c = 2.0) == 7.0
+    end
+
     @testset "a sum over part of an array reads only that part" begin
         @test same_value(c * Sum(1:n, @λ i -> x[i]^2), s; n = 2, x = [1.0, 2.0, 3.0], c = 1.0)
         @test same_value(c * Sum(1:n, @λ i -> x[i] * y[i]), s; n = 2, x = [1.0, 2.0, 3.0], y = [1.0, 2.0], c = 1.0)

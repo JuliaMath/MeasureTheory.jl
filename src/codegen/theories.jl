@@ -87,6 +87,35 @@ end
 assemble_codegen_theory(senv::StageEnv; kwargs...) =
     RewriteRule[LINEAR_OP_THEORY; make_reduction_theory(senv; kwargs...)]
 
+# Regrouping a sum can change the sign of zero or signal a failed rewrite
+# with a nonfinite value. Neither is safe inside e.g. a reciprocal or a
+# comparison. Mark such sums before saturation so they don't share an
+# e-class with sums that can use summaries. The marker never reaches codegen.
+struct OrderedSum <: AbstractMonoid end
+_order_sums(t) = rebuild(_order_sums, t)
+_order_sums(::SumMonoid) = OrderedSum()
+_restore_sums(t) = rebuild(_restore_sums, t)
+_restore_sums(::OrderedSum) = SumMonoid()
+
+# Only pass a summary through operations that preserve a nonfinite result
+# and cannot distinguish the two zeros, even in a derivative. For example,
+# abs has the same value at both zeros but ForwardDiff uses the sign bit.
+_protect_sums(t) = _order_sums(t)
+_protect_sums(t::Union{Lambda,TupleTerm,NamedTupleTerm}) = rebuild(_protect_sums, t)
+_protect_sums(t::IfTerm) =
+    IfTerm(_order_sums(t.cond), _protect_sums(t.then_branch), _protect_sums(t.else_branch))
+_protect_sums(t::Reduction) = t.monoid isa SumMonoid ?
+    Reduction(t.monoid, _order_sums(t.domain), _protect_sums(t.map)) : _order_sums(t)
+function _protect_sums(t::SymCall)
+    f, args = t.op, t.args
+    if f in (/, checked_div) && length(args) == 2
+        return SymCall(f, Any[_protect_sums(args[1]), _order_sums(args[2])])
+    end
+    positive_power = f in (^, checked_pow) && length(args) == 2 && args[2] isa Integer && args[2] > 0
+    safe = positive_power || f in (+, -, *, abs2, float, wide, inexact, checked_mul)
+    return safe ? rebuild(_protect_sums, t) : _order_sums(t)
+end
+
 """
     optimize_scalar(term, senv::StageEnv; workload, group_covariates)
 
@@ -97,7 +126,7 @@ function optimize_scalar(
     budget::SaturationParams = SaturationParams(timeout = 12, eclasslimit = 2000, enodelimit = 8000, timer = false),
 )
     term isa SymTerm && TI.isexpr(term) || return term
-    g = term_graph(term)
+    g = term_graph(_protect_sums(term))
     saturate!(g, assemble_codegen_theory(senv; workload, group_covariates), budget)
-    return extract_workload_optimal(analyze_egraph_stages(g, senv, workload))
+    return _restore_sums(extract_workload_optimal(analyze_egraph_stages(g, senv, workload)))
 end
