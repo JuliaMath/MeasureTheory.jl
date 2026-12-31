@@ -66,11 +66,36 @@ function Statistics.mean(d::BetaPrime)
     return β > 1 ? α / (β - 1) : oftype(α / β, Inf)
 end
 Statistics.mean(d::BetaPrime{(:μ, :ν)}) = float(d.μ)
-function Statistics.var(d::BetaPrime)
-    (α, β) = map(float, _betaprime_ab(d))
-    return β > 2 ? α * (α + β - 1) / ((β - 2) * (β - 1)^2) : oftype(α / β, Inf)
+
+# Var(X) = μ(1 + μ)/gap, where μ = a/b and gap = ν - 1 = β - 2.
+# Subtract 1 from ν directly since ν + 1 can round to 2 even when ν > 1.
+function _betaprime_parts(d::BetaPrime{(:μ, :ν)})
+    μ, ν = map(_numtype(d), (d.μ, d.ν))
+    return μ, one(μ), ν - 1
 end
-Statistics.std(d::BetaPrime) = sqrt(var(d))
+function _betaprime_parts(d::BetaPrime{(:α, :β)})
+    α, β = _betaprime_ab(d)
+    return α, β - 1, β - 2
+end
+
+function Statistics.var(d::BetaPrime)
+    a, b, gap = _betaprime_parts(d)
+    _primal_val(gap) > 0 || return oftype(gap, Inf)
+    μ = a / b
+    p = μ * (1 + μ)
+    # Divide first if the numerator overflowed.
+    return isfinite(_primal_val(p)) ? p / gap : μ * ((1 + μ) / gap)
+end
+
+function Statistics.std(d::BetaPrime)
+    v = var(d)
+    x = _primal_val(v)
+    floatmin(typeof(x)) ≤ x < Inf && return sqrt(v)
+    # σ can be representable even when σ² underflows or overflows.
+    a, b, gap = _betaprime_parts(d)
+    _primal_val(gap) > 0 || return oftype(gap, Inf)
+    return (sqrt(a) / sqrt(b)) * (sqrt(1 + a / b) / sqrt(gap))
+end
 
 # X / (1 + X) has a Beta(α, β) distribution
 MeasureBase.preferred_stdmeasure(::Type{<:BetaPrime}) = StdLogistic
