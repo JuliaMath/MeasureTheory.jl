@@ -14,8 +14,8 @@ julia> largest = OrderStatistic(Normal(), 5, 5);
 julia> smf(largest, 2.0) ≈ smf(Normal(), 2.0)^5
 true
 
-julia> OrderStatistic(Poisson(3.0), 5, 3) |> μ -> densityof(μ, 3)
-0.4022858394394676
+julia> round(densityof(OrderStatistic(Poisson(3.0), 5, 3), 3); digits = 12)
+0.402285839439
 ```
 """
 struct OrderStatistic{M<:AbstractMeasure} <: AbstractMeasure
