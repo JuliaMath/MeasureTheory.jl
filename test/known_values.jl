@@ -241,6 +241,8 @@ end
             (MixtureProcess(Exponential, Normal(), DirichletProcess(1.0)),
                 "MixtureProcess(Exponential, Normal(), DirichletProcess(α = 1.0,))"),
             (atoms, "AtomicMeasure($(atoms.sticks), $(atoms.atoms))"),
+            (For(Poisson, 3), "For(Poisson, 3)"),
+            (For(Normal, [0.5, 1.5], 1:2), "For(Normal, [0.5, 1.5], 1:2)"),
         )
             @test sprint(show, d; context = :displaysize => (24, 200)) == str
         end

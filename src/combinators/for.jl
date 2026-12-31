@@ -352,15 +352,11 @@ MeasureBase.testvalue(::Type{T}, d::_ForArrays) where {T} = testvalue(T, _produc
 
 MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::For) = [MeasureBase.rand_impl(ctx, m) for m in marginals(d)]
 
-function Pretty.tile(d::For{T}) where {T}
-    result = Pretty.literal("For{")
-    result *= Pretty.tile(T)
-    result *= Pretty.literal("}")
-    result *= Pretty.list_layout([
-        Pretty.literal(func_string(d.f, Tuple{_eltype.(d.inds)...})),
-        Pretty.literal(sprint(show, d.inds; context = :compact => true)),
-    ])
-end
+# As in `For(f, 3)` or `For(f, xs)`. An anonymous function is shown by its internal name.
+Pretty.tile(d::For) =
+    Pretty.list_layout([Pretty.literal(string(d.f)), map(_tile_indices, d.inds)...]; prefix = :For)
+_tile_indices(inds) = Pretty.literal(sprint(show, inds; context = (:compact => true, :limit => true)))
+_tile_indices(inds::Base.OneTo) = Pretty.tile(length(inds))
 
 Statistics.mean(d::For) = [mean(m) for m in marginals(d)]
 Statistics.var(d::For) = [var(m) for m in marginals(d)]
