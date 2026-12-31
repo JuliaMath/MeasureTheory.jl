@@ -20,6 +20,8 @@ import TransformVariables as TV
 # This code is compiled once per measure type and hardly ever hot, so compile it quickly
 Base.Experimental.@optlevel 0
 
+using MeasureBase: csmf, invcsmf, logsmf, logcsmf, invlogsmf, invlogcsmf
+
 const X = randn(Xoshiro(1), 10, 3)
 const Σ = cholesky(X' * X)
 const Λ = cholesky(inv(Σ))
@@ -271,7 +273,9 @@ const SCALAR_MEASURES =
         [Beta(2.0, 3.0), Beta(μ = 0.35, ν = 8.0), Beta(logitμ = -0.4, ν = 8.0)]
         [BetaPrime(2.0, 4.0), BetaPrime(μ = 1.5, ν = 4.0)]
         [InverseGamma(), InverseGamma(2.5), InverseGamma(2.5, 1.8), InverseGamma(k = 2.5, λ = 0.8), InverseGamma(μ = 2.0, ϕ = 0.5)]
-        [ScaledInvChiSq(5.0, 1.5), SnedecorF(4.0, 6.0), HalfLaplace(1.5)]
+        [ScaledInvChiSq(5.0, 1.5), SnedecorF(4.0, 6.0)]
+        [HalfNormal(1.5), HalfCauchy(1.5), HalfLaplace(1.5), HalfStudentT(3.0, 1.5)]
+        [NegativeBinomial(3.5, 0.4), NegativeBinomial(r = 3.5, logitp = 0.3), NegativeBinomial(r = 3.5, λ = 2.0)]
         [OrderStatistic(Normal(0.5, 1.5), 5, 2), OrderStatistic(Uniform(-1.0, 2.0), 6, 6), OrderStatistic(Categorical([0.2, 0.5, 0.3]), 5, 3)]
         [Logistic(), Logistic(1.0, 2.0), Logistic(μ = -0.5, λ = 1.5), HalfLogistic(1.5)]
         [LogNormal(), LogNormal(μ = 3.0, ϕ = 0.25), LogNormal(μ_log = 0.4, σ_log = 0.8)]
@@ -385,6 +389,38 @@ function allocations(f::F, a, b) where {F}
     return @allocated f(a, b)
 end
 
+is_family(μ) = μ isa MeasureTheory.MeasureFamily
+is_family(μ::MeasureBase.Half) = is_family(MeasureBase.unhalf(μ))
+
+# Quantiles of counts are integers, or infinite
+is_inferred(::Type{T}) where {T} = all(isconcretetype, Base.uniontypes(T))
+
+knows(moment, μ) =
+    try
+        moment(μ)
+        true
+    catch e
+        e isa Union{ArgumentError,MethodError} || rethrow()
+        false
+    end
+
+"The functions of `μ` whose results don't have an inferred type"
+function uninferred(μ)
+    rng = Xoshiro(1)
+    x, xs = rand(rng, μ), rand(rng, μ^3)
+    calls = Any[(rand, rng, μ), (rand, rng, μ^3), (logdensityof, μ^3, xs), (insupportof, μ, x)]
+    append!(calls, [(f, μ) for f in (mean, var, std) if knows(f, μ)])
+    if x isa Real && smf(μ, x) isa Real
+        append!(calls, [(F, μ, x) for F in (smf, csmf, logsmf, logcsmf)], [(F, μ, 0.3) for F in (invsmf, invcsmf)])
+        append!(calls, [(F, μ, -0.3) for F in (invlogsmf, invlogcsmf)], [(smf, μ, x, x), (invsmf, μ, x, 0.1)])
+    end
+    if has_transport(μ)
+        ν = normal_like(μ)
+        append!(calls, [(transport_to, ν, μ, x), (transport_to, μ, ν, rand(rng, ν))])
+    end
+    return [f for (f, args...) in calls if !is_inferred(Base.promote_op(f, map(typeof, args)...))]
+end
+
 "A measure that counts how often its base measure is computed, which can be expensive"
 struct CountedBase <: AbstractMeasure
     n::Base.RefValue{Int}
@@ -420,13 +456,18 @@ MeasureBase.insupportof(::CountedBase, x) = x isa Real
     @testset "Scalar measures don't allocate" begin
         for μ in [MEASURES; SCALAR_MEASURES]
             massof(μ) isa Real && massof(μ) == 1 && testvalue(μ) isa Real || continue
-            # This has to normalize its weights
-            μ isa Categorical{(:logp,)} && continue
             # Before Julia 1.11, `SpecialFunctions.besselix` allocates
             bessel = VERSION < v"1.11" && μ isa Union{VonMises,Skellam}
             @testset "$μ" begin
                 @test allocations(draw, μ, Xoshiro(1)) == 0
                 bessel || @test allocations(logdensityof, μ, rand(Xoshiro(1), μ)) == 0
+            end
+        end
+    end
+    @testset "Results of families have an inferred type" begin
+        for μ in filter(is_family, [MEASURES; SCALAR_MEASURES])
+            @testset "$μ" begin
+                @test uninferred(μ) == []
             end
         end
     end

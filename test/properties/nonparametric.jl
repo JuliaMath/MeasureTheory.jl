@@ -244,6 +244,9 @@ loglik(d, x) = sum(v -> logdensityof(d, v), x; init = 0.0)
 predicts(pred, k, p, v, θ) = approx(logdensityof(pred, v),
     logdensityof(k(θ), v) + logdensityof(p, θ) - logdensityof(p | suffstat(iid(k(θ)), [v]), θ); rtol = 1e-6, atol = 1e-6)
 
+"Every form of a Gamma prior with shape `k`, with rate `r` if it has one"
+gammas(k, r) = (Gamma(k), Gamma(k = k, λ = r), Gamma(k = k, σ = inv(r)), Gamma(k = k, logλ = log(r)), Gamma(μ = k / r, ϕ = inv(k)))
+
 @testset "Conjugate updates satisfy Bayes' rule" begin
     pair = vectors(positive(0.1, 10.0), 2)
     check("iid is the sum of the log-densities for any element type", probability, positive(0.1, 200.0), vectors(Data.Integers(0, 200), 1, 30), Data.Integers(1, 2000),
@@ -262,13 +265,13 @@ predicts(pred, k, p, v, θ) = approx(logdensityof(pred, v),
         end
     end
     check("Gamma prior on Poisson", shape, scale, vectors(Data.Integers(0, 30), 0, 12), pair, Data.Integers(0, 30)) do k, r, x, (a, b), v
-        all((Gamma(k = k, λ = r), Gamma(k = k, σ = inv(r)), Gamma(k = k, logλ = log(r)), Gamma(μ = k / r, ϕ = inv(k)))) do prior
+        all(gammas(k, r)) do prior
             post = prior | suffstat(iid(Poisson()), x)
             bayes(post, prior, λ -> loglik(Poisson(λ), x), a, b) && predicts(post ▷ Poisson, Poisson, post, v, a)
         end
     end
     check("Gamma prior on Beta(α), Beta(β)", shape, scale, vectors(between(0.01, 0.99), 0, 12), pair) do k, r, x, (a, b)
-        all((Gamma(k = k, λ = r), Gamma(k = k, σ = inv(r)))) do g
+        all(gammas(k, r)) do g
             bayes(g | suffstat(iid(Beta(α = 1.0)), x), g, t -> loglik(Beta(α = t), x), a, b) &&
                 bayes(g | suffstat(iid(Beta(β = 1.0)), x), g, t -> loglik(Beta(β = t), x), a, b)
         end
@@ -292,8 +295,7 @@ predicts(pred, k, p, v, θ) = approx(logdensityof(pred, v),
             push!(w, f * rem)
             rem *= 1 - f
         end
-        g = Gamma(k = k, λ = r)
-        bayes(g | suffstat(StickBreaking(1.0), w), g, α -> logdensityof(StickBreaking(α), w), a, b)
+        all(g -> bayes(g | suffstat(StickBreaking(1.0), w), g, α -> logdensityof(StickBreaking(α), w), a, b), gammas(k, r))
     end
     check("BetaPrime prior on the predictive concentration", shape, shape, vectors(Data.Integers(1, 12), 0, 12), pair) do p, q, x, (a, b)
         prior = BetaPrime(p, q)

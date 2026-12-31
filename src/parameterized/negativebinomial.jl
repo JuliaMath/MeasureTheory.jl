@@ -67,6 +67,6 @@ Statistics.std(d::NegativeBinomial) = sqrt(var(d))
 # A gamma variate with shape `r` is below a multiple of an independent one with shape `k + 1`
 support_ends(::NegativeBinomial) = (0, Inf)
 cdfrule(::NegativeBinomial) = IntegerTails()
-@inline tails(d::NegativeBinomial, k) = _mt_beta_tails(_negbinom_beta(d, k)...)
-@inline logtails(d::NegativeBinomial, k) = _beta_logtails(_negbinom_beta(d, k)...)
+@inline tails(d::NegativeBinomial, k) = _incbeta_tails(_negbinom_beta(d, k)...)
+@inline logtails(d::NegativeBinomial, k) = _incbeta_logtails(_negbinom_beta(d, k)...)
 @inline _negbinom_beta(d, k) = (s = probof(d); (d.r, float(k) + 1, coprob(s), prob(s)))

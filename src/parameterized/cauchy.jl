@@ -42,9 +42,13 @@ standard_moments(::Cauchy) = (NaN, NaN, NaN)
 standard_folded_mean(::Cauchy) = Inf
 
 cdfrule(::Cauchy{()}) = Folded()
-@inline foldedtails(::Cauchy{()}, a) = (2 * (invπ * atan(a)), 2 * (invπ * atan(one(a), a)))
-# tan(π P / 2), or cot(π Q / 2)
-@inline fromfolded(::Cauchy{()}, P, Q) = P < Q ? sinpi(P / 2) / cospi(P / 2) : cospi(Q / 2) / sinpi(Q / 2)
+# The smaller one of the two is accurate, so the other one is too
+@inline function foldedtails(::Cauchy{()}, a)
+    a > one(a) && return (Q = 2 * (invπ * atan(inv(a))); (one(Q) - Q, Q))
+    P = 2 * (invπ * atan(a))
+    return (P, one(P) - P)
+end
+@inline fromfolded(::Cauchy{()}, P, Q) = P < Q ? tan(oftype(P, π) * P / 2) : inv(tan(oftype(Q, π) * Q / 2))
 
 @half Cauchy
 

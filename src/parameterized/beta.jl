@@ -129,13 +129,6 @@ Statistics.std(d::Beta) = sqrt(var(d))
 
 MeasureBase.preferred_stdmeasure(::Type{<:Beta}) = StdLogistic
 cdfrule(::Beta) = FromTails()
-@inline tails(d::Beta, x) = _mt_beta_tails(_beta_ab(d)..., x, one(x) - x)
-@inline logtails(d::Beta, x) = _beta_logtails(_beta_ab(d)..., x, one(x) - x)
-@inline fromtails(d::Beta, p, q) = first(_beta_fromtails(_beta_ab(d)..., p, q))
-
-@inline function _beta_logtails(α, β, x, y)
-    F, S = _mt_beta_tails(α, β, x, y)
-    _is_tiny(F) && return (_log_beta_lower(α, β, x, y), log1p(-F))
-    _is_tiny(S) && return (log1p(-S), _log_beta_lower(β, α, y, x))
-    return _logs_of_tails(F, S)
-end
+@inline tails(d::Beta, x) = _incbeta_tails(_beta_ab(d)..., x, one(x) - x)
+@inline logtails(d::Beta, x) = _incbeta_logtails(_beta_ab(d)..., x, one(x) - x)
+@inline fromtails(d::Beta, p, q) = first(_incbeta_fromtails(_beta_ab(d)..., p, q))

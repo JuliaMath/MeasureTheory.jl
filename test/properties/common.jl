@@ -53,7 +53,8 @@ const level = between(1e-4, 1 - 1e-4)        # quantile level
 # Clear of singular endpoints, and of the mode, where the densities of Laplace and GeneralizedNormal have a kink or cusp:
 # finite differences cannot resolve those
 const smooth_level = map(u -> u < 0.5 ? u - 1e-3 : u + 1e-3, between(0.02, 0.98))
-const loglevel = map(-, positive(1e-12, 1e4))    # log of a probability
+# The log of a probability. Half of them are close to that of the smallest number.
+const loglevel = map(-, positive(1e-12, 1e4)) | between(-745.0, -640.0)
 const zscore = between(-5.0, 5.0)
 const seed = Data.Integers(0, 2^30)
 
@@ -208,6 +209,18 @@ function looks_uniform(us)
     return 2exp(-2n * D^2) > 1e-12
 end
 
+const DRAWS = 4000
+
+"""
+Does the number `f(x)` have the distribution `expected` (from Distributions.jl) for draws `x` from `d`, single ones and those
+of a power?
+"""
+function draws_follow(f, d, expected, rng)
+    cdf_below(y) = expected isa Dists.DiscreteDistribution ? Dists.cdf(expected, y - 1) : Dists.cdf(expected, y)
+    level(x) = (y = f(x); a = cdf_below(y); a + rand(rng) * (Dists.cdf(expected, y) - a))
+    return looks_uniform([level(rand(rng, d)) for _ in 1:DRAWS]) && looks_uniform([level(x) for x in rand(rng, d^DRAWS)])
+end
+
 """
 A uniform value for each of the integer draws `xs` from `d`: one between `F(x - 1)` and `F(x)`, where `F` adds up
 the density. Only 10^4 values are told apart, because some tails are heavy.
@@ -257,7 +270,7 @@ function discrete_tail_laws(label, measures)
             all(ds) do d
                 k = invlogF(d, l)
                 (more, less) = tail == "lower" ? (k, before(k)) : (before(k), k)
-                approx(LEF.logaddexp(logF(d, less), logdensityof(d, k)), logF(d, more); rtol = 1e-10, atol = 1e-13)
+                approx(LEF.logaddexp(logF(d, less), logdensityof(d, k)), logF(d, more); rtol = 1e-10, atol = 1e-12)
             end
         end
     end

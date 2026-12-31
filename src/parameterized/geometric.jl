@@ -46,10 +46,15 @@ valid_params(d::Geometric) = (s = probof(d); valid_prob(s) && coprob(s) > 0)
     return convert(_numtype(d, y), _mul_logp(_nonneg(y), logprob(probof(d))))
 end
 
-function MeasureBase.rand_impl(ctx::GenContext, d::Geometric)
-    _check_params(d)
-    return _rand_geometric(get_rng(ctx), -logprob(probof(d)))
+MeasureBase.rand_impl(ctx::GenContext, d::Geometric) = rand_impl(ctx, GeometricSampler(d))
+
+# Most of the time goes into a logarithm that's the same for all draws
+struct GeometricSampler{T}
+    γ::T
+    GeometricSampler(d::Geometric) = (_check_params(d); γ = -logprob(probof(d)); new{typeof(γ)}(γ))
 end
+sampler(d::Geometric, n) = GeometricSampler(d)
+MeasureBase.rand_impl(ctx::GenContext, s::GeometricSampler) = _rand_geometric(get_rng(ctx), s.γ)
 
 Statistics.mean(d::Geometric) = _to_numtype(d, odds(probof(d)))
 Statistics.var(d::Geometric) = (m = mean(d); m * (1 + m))

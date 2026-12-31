@@ -116,22 +116,26 @@ end
         P = 2 * exp(_tdist_lognorm(ν)) * a
         return (P, one(P) - P)
     end
-    # Far out, `u` and its derivative underflow
-    if _primal_val(a2) * eps(typeof(_primal_val(a2)))^2 > _primal_val(ν)
+    if _is_far_out(ν, a)
         Q = 2 * exp(_tdist_logtail(ν, a))
         return (one(Q) - Q, Q)
     end
-    Q, P = _mt_beta_tails(ν / 2, oftype(ν, 0.5), ν / (ν + a2), a2 / (ν + a2))
+    Q, P = _incbeta_tails(ν / 2, oftype(ν, 0.5), inv(1 + a2 / ν), inv(1 + ν / a2))
     return (P, Q)
 end
 
-@inline foldedlogtail(d::StudentT{(:ν,)}, a, Q) = _is_tiny(Q) ? _tdist_logtail(d.ν, a) + oftype(Q, logtwo) : log(Q)
+# The derivative of a small `Q` can underflow, but not that of its log
+@inline foldedlogtail(d::StudentT{(:ν,)}, a, Q) =
+    _is_lost(Q) || _is_far_out(d.ν, a) ? _tdist_logtail(d.ν, a) + oftype(Q, logtwo) : log(Q)
+
+# Where `u = ν / (ν + a²)` or its derivative could underflow
+@inline _is_far_out(ν, a) = (a_ = float(_primal_val(a)); a_^2 * eps(typeof(a_))^2 > _primal_val(ν))
 
 @inline function fromfolded(d::StudentT{(:ν,)}, P_, Q_)
     ν, P, Q = promote(float(d.ν), P_, Q_)
     P < sqrt(eps(typeof(_primal_val(P)))) / 8 && return P / (2 * exp(_tdist_lognorm(ν)))
     half = oftype(ν, 0.5)
-    u, c = _beta_fromtails(ν / 2, half, Q, P)
+    u, c = _incbeta_fromtails(ν / 2, half, Q, P)
     # A small `u` is (Q B(ν/2, 1/2) ν/2)^(2/ν), which can underflow
     _is_tiny(u) && return sqrt(ν) * exp(-(log(Q) + log(ν / 2) + logbeta(ν / 2, half)) / ν)
     return sqrt(ν * (c / u))

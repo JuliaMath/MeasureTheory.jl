@@ -59,17 +59,17 @@ function MeasureBase.testvalue(::Type{T}, d::Frechet) where {T}
     return _convert_realtype(T, float(locationof(d) + scalevalue(scaleof(d))))
 end
 
-# E[((X - μ) / σ)^m] = Γ(1 - m / k)
+# E[((X - μ) / σ)^m] = Γ(1 - m / k). In Float32, `1 - m / k` would lose digits close to `k = m`.
 function Statistics.mean(d::Frechet)
     T = _numtype(d)
-    t = inv(T(shapeof(d)))
+    t = inv(first(_widened(shapeof(d))))
     t < 1 || return T(Inf)
     return T(locationof(d) + scaled(scaleof(d), SpecialFunctions.gamma(1 - t)))
 end
 Statistics.var(d::Frechet) = std(d)^2
 function Statistics.std(d::Frechet)
     T = _numtype(d)
-    t = inv(T(shapeof(d)))
+    t = inv(first(_widened(shapeof(d))))
     2t < 1 || return T(Inf)
     return T(scaled(scaleof(d), SpecialFunctions.gamma(1 - t) * sqrt(expm1(_loggamma_curvature(1 - t, t)))))
 end

@@ -4,29 +4,29 @@
     with_total(p)
     with_logtotal(logp)
 
-A vector of weights `p` or of log-weights `logp`, with a [`Summarized`](@ref) `total` and `logtotal`. For log-weights, the
-`total` is 1, because the weights are `exp.(logp .- logtotal)`. For invalid weights, `logtotal` is NaN.
+A vector of weights `p` or of log-weights `logp`, with a [`Summarized`](@ref) `total` and `logtotal`. For log-weights, these
+are for the weights `exp.(logp .- peak)`, where `peak` is the largest log-weight. With `exp.(logp .- logtotal)`, the
+probabilities wouldn't add up to 1, because of the rounding of `logtotal`. For invalid weights, `logtotal` is NaN.
 """
-with_total(p::AbstractVector) = _with_weight_total(p, _weight_total(p))
+with_total(p::AbstractVector) = Summarized(p, _weight_total(p))
 with_total(p::Summarized) = p
-with_logtotal(logp::AbstractVector) = _with_weight_total(logp, _logweight_total(logp))
+with_logtotal(logp::AbstractVector) = Summarized(logp, _logweight_total(logp))
 with_logtotal(logp::Summarized) = logp
-
-_with_weight_total(w, (total, logtotal)) = Summarized(w, (total = total, logtotal = logtotal))
 
 function _weight_total(p)
     Base.require_one_based_indexing(p)
     T = float(eltype(p))
     total = convert(T, sum(p; init = zero(T)))
-    return (total, _ispos_real(total) && all(_isnonneg_real, p) ? log(total) : oftype(total, NaN))
+    return (; total, logtotal = _ispos_real(total) && all(_isnonneg_real, p) ? log(total) : oftype(total, NaN))
 end
 
 function _logweight_total(logp)
     Base.require_one_based_indexing(logp)
     T = float(eltype(logp))
-    # It's finite exactly when no entry is NaN or Inf, and some entry is finite
-    logtotal = isempty(logp) ? T(NaN) : convert(T, LogExpFunctions.logsumexp(logp))
-    return (one(T), isfinite(logtotal) ? logtotal : T(NaN))
+    # The total is NaN if an entry is NaN or Inf, or if none is finite
+    peak = convert(T, maximum(logp; init = T(-Inf)))
+    total = convert(T, sum(logw -> exp(logw - peak), logp; init = zero(T)))
+    return (; total, logtotal = isempty(logp) ? T(NaN) : log(total), peak)
 end
 
 # Measures with weights `p` or `logp`
@@ -38,21 +38,21 @@ const LogWeightedCategories = Union{Categorical{(:logp,)},Multinomial{(:n, :logp
 @inline _category_count(d::WeightedCategories) = length(_weights(d))
 
 valid_weights(d) = isfinite(_primal_val(_logtotal(d)))
-@inline _logtotal(d) = _weights(d).summary.logtotal
-@inline _total(d) = _weights(d).summary.total
+@inline _totals(d) = _weights(d).summary
+@inline _logtotal(d) = _totals(d).logtotal
+@inline _total(d) = _totals(d).total
 
 "The log of the probability of a category, from its entry in `_weights(d)`"
-@inline _category_logprob(::WeightedCategories, w, logtotal) = log(w) - logtotal
-@inline _category_logprob(::LogWeightedCategories, logw, logtotal) = logw - logtotal
+@inline _category_logprob(::WeightedCategories, w, totals) = log(w) - totals.logtotal
+@inline _category_logprob(::LogWeightedCategories, logw, totals) = (logw - totals.peak) - totals.logtotal
 
 "The weight of a category, relative to `_total(d)`"
-@inline _relative_weight(::WeightedCategories, w, logtotal) = w
-@inline _relative_weight(::LogWeightedCategories, logw, logtotal) = exp(logw - logtotal)
-@inline _relative_weight(d::WeightedCategories, i::Int) =
-    @inbounds _relative_weight(d, _weights(d)[i], _logtotal(d))
+@inline _relative_weight(::WeightedCategories, w, totals) = w
+@inline _relative_weight(::LogWeightedCategories, logw, totals) = exp(logw - totals.peak)
+@inline _relative_weight(d::WeightedCategories, i::Int) = @inbounds _relative_weight(d, _weights(d)[i], _totals(d))
 
 "The probabilities of all categories"
-category_probs(d::WeightedCategories) = _relative_weight.(Ref(d), _weights(d), _logtotal(d)) ./ _total(d)
+category_probs(d::WeightedCategories) = _relative_weight.(Ref(d), _weights(d), Ref(_totals(d))) ./ _total(d)
 
 ###############################################################################
 # Draws

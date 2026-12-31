@@ -4,11 +4,14 @@
 
 @inline _widened(xs...) = promote(xs..., 0.0)
 
+# The sums below take about `sqrt(k)` terms for a large parameter `k`. This only ends them for a `NaN`.
+const _MAX_TERMS = 10^7
+
 "`log P(X ≤ x)` for `X ~ Gamma(k)`, from the power series. It takes few terms if `x` isn't much larger than `k`."
 function _log_gamma_lower(k_, x_)
     k, x, _ = _widened(k_, x_)
     total = term = one(x)
-    for n in 1:100_000
+    for n in 1:_MAX_TERMS
         term *= x / (k + n)
         total += term
         _primal_val(term) < eps(typeof(_primal_val(term))) * _primal_val(total) && break
@@ -24,7 +27,7 @@ function _log_gamma_upper(k_, x_)
     b = x + 1 - k
     h = d = inv(b)
     c = b
-    for n in 1:100_000
+    for n in 1:_MAX_TERMS
         a = -n * (n - k)
         b += 2
         d = inv(a * d + b)
@@ -36,25 +39,84 @@ function _log_gamma_upper(k_, x_)
     return _poisson_logprob(k, x, log(x)) + log(k * h)
 end
 
-"`log P(X ≤ x)` for `X ~ Beta(α, β)` and `y = 1 - x`. It takes few terms if `x` is small."
+"`log P(X ≤ x)` for `X ~ Beta(α, β)` and `y = 1 - x`. It takes few terms if `x` isn't close to the mean."
 function _log_beta_lower(α_, β_, x_, y_)
     α, β, x, y, _ = _widened(α_, β_, x_, y_)
-    return α * log(x) - log(α) - logbeta(α, β) + β * log(y) + log(_beta_series(α, β, x))
+    return α * _log_of_part(x, y) - log(α) - logbeta(α, β) + β * _log_of_part(y, x) + log(_beta_fraction(α, β, x))
 end
 
-# The hypergeometric series of the incomplete beta function
-function _beta_series(α, β, x)
-    total = term = one(x)
-    for n in 1:100_000
-        term *= (α + β + n - 1) / (α + n) * x
-        total += term
-        _primal_val(term) < eps(typeof(_primal_val(term))) * _primal_val(total) && break
+"`log P(X > x)`, in the same way"
+_log_beta_upper(α, β, x, y) = _log_beta_lower(β, α, y, x)
+
+# `log(x)`, with the precision of the smaller one of `x` and `y = 1 - x`
+@inline _log_of_part(x, y) = x < y ? log(x) : log1p(-y)
+
+# The continued fraction of the incomplete beta function, by Lentz's method (DLMF 8.17.22)
+function _beta_fraction(α, β, x)
+    c = one(x)
+    h = d = inv(1 - (α + β) / (α + 1) * x)
+    for n in 1:_MAX_TERMS
+        # These products could overflow, but not their factors
+        a = n / (α + 2n - 1) * ((β - n) / (α + 2n)) * x
+        d = inv(1 + a * d)
+        c = 1 + a / c
+        h *= c * d
+        a = -(α + n) / (α + 2n) * ((α + β + n) / (α + 2n + 1)) * x
+        d = inv(1 + a * d)
+        c = 1 + a / c
+        step = c * d
+        h *= step
+        abs(_primal_val(step) - 1) < 2eps(typeof(_primal_val(step))) && break
     end
-    return total
+    return h
+end
+
+###############################################################################
+# The functions of SpecialFunctions, except where they fail
+
+# For smaller probabilities, the incomplete beta function can be 0 or lose digits
+@inline _is_lost(p) = _is_tiny(p) || _primal_val(p) < 1e-200
+# For smaller levels, their inverses can be far off, throw an error, or take a minute
+const _LOWEST_LEVEL = 1e-100
+# A dual number with the value 0 can be larger than 0
+@inline _is_too_low(p) = 0 < _primal_val(p) < _LOWEST_LEVEL
+
+@inline _incgamma_tails(k, x) = _repaired(_mt_gamma_cdf_pair(k, x)..., _log_gamma_lower, _log_gamma_upper, k, x)
+@inline _incgamma_logtails(k, x) = _repaired_logs(_mt_gamma_cdf_pair(k, x)..., _log_gamma_lower, _log_gamma_upper, k, x)
+
+# With `y = 1 - x`
+@inline _incbeta_tails(α, β, x, y) = _repaired(_mt_beta_tails(α, β, x, y)..., _log_beta_lower, _log_beta_upper, α, β, x, y)
+@inline _incbeta_logtails(α, β, x, y) =
+    _repaired_logs(_mt_beta_tails(α, β, x, y)..., _log_beta_lower, _log_beta_upper, α, β, x, y)
+
+@inline function _repaired(F, S, loglower::L, logupper::U, args...) where {L,U}
+    _is_lost(F) && return (oftype(F, exp(loglower(args...))), S)
+    _is_lost(S) && return (F, oftype(S, exp(logupper(args...))))
+    return (F, S)
+end
+
+@inline function _repaired_logs(F, S, loglower::L, logupper::U, args...) where {L,U}
+    _is_lost(F) && return (loglower(args...), log1p(-F))
+    _is_lost(S) && return (log1p(-S), logupper(args...))
+    return _logs_of_tails(F, S)
 end
 
 "The `x` with `P(X ≤ x) = p` and `P(X > x) = q` for `X ~ Gamma(k)`"
-@inline function _gamma_fromtails(k, p, q)
+@inline function _incgamma_fromtails(k_, p_, q_)
+    T = float(promote_type(typeof(k_), typeof(p_), typeof(q_)))
+    k, p, q, _ = _widened(k_, p_, q_)
+    _is_too_low(p) && return T(_solve_farther(Gamma(k), p, q, _incgamma_quantile(k, _LOWEST_LEVEL, 1.0)))
+    _is_too_low(q) && return T(_solve_farther(Gamma(k), p, q, _incgamma_quantile(k, 1.0, _LOWEST_LEVEL)))
+    return T(_incgamma_quantile(k, p, q))
+end
+
+# The quantile of a positive family for a level that's farther out than that of `x`
+@inline function _solve_farther(d, p, q, x)
+    l = log(p) - log(q)
+    return 0 < x < Inf ? solve_logit(d, l, x) : convert(_numtype(d, l), x)
+end
+
+@inline function _incgamma_quantile(k, p, q)
     _primal_val(k) < 1 && _primal_val(q) < 1e-50 && return _gamma_far_quantile(k, q)
     return _mt_gamma_tail_quantile(k, p, q)
 end
@@ -70,13 +132,16 @@ function _gamma_far_quantile(k_, q_)
 end
 
 "`(x, 1 - x)` for the `x` with `P(X ≤ x) = p` and `P(X > x) = q` for `X ~ Beta(α, β)`"
-@inline function _beta_fromtails(α, β, p, q)
+@inline function _incbeta_fromtails(α, β, p, q)
     T = float(promote_type(typeof(α), typeof(β), typeof(p), typeof(q)))
     x = _beta_near_quantile(α, β, p)
     isnan(x) || return (T(x), T(one(x) - x))
     y = _beta_near_quantile(β, α, q)
     isnan(y) || return (T(one(y) - y), T(y))
-    return _mt_beta_quantiles(α, β, p, q)
+    _is_too_low(min(p, q)) || return _mt_beta_quantiles(α, β, p, q)
+    x, y = p < q ? _mt_beta_quantiles(α, β, _LOWEST_LEVEL, 1.0) : _mt_beta_quantiles(α, β, 1.0, _LOWEST_LEVEL)
+    # From the odds `x / y`, both `x` and `y` are accurate
+    return map(T, _from_odds(_solve_farther(BetaPrime(α, β), p, q, x / y)))
 end
 
 # NaN if `x` isn't small enough
@@ -87,7 +152,7 @@ function _beta_near_quantile(α_, β_, p_)
     _primal_val(x0 * (α + β + 1)) < 1e-3 * min(1, _primal_val(α)) || return oftype(x0, NaN)
     # Each step gains about three digits
     for _ in 1:6
-        x = x0 * exp(-(β * log1p(-x) + log(_beta_series(α, β, x))) / α)
+        x = x0 * exp(-(β * log1p(-x) + log(_beta_fraction(α, β, x))) / α)
     end
     return x
 end

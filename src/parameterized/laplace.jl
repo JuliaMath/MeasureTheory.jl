@@ -47,7 +47,12 @@ standard_moments(::Laplace) = (0, 2, sqrt(2))
 standard_folded_mean(::Laplace) = 1
 
 cdfrule(::Laplace{()}) = Folded()
-@inline foldedtails(::Laplace{()}, a) = (-expm1(-a), exp(-a))
+# The smaller one of the two is accurate, so the other one is too
+@inline function foldedtails(::Laplace{()}, a)
+    a > oftype(a, logtwo) && return (Q = exp(-a); (one(Q) - Q, Q))
+    P = -expm1(-a)
+    return (P, one(P) - P)
+end
 @inline foldedlogtail(::Laplace{()}, a, Q) = -a
 @inline fromfolded(::Laplace{()}, P, Q) = P < Q ? -log1p(-P) : -log(Q)
 
