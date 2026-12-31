@@ -39,7 +39,7 @@ Frechet(k, μ, σ) = Frechet((k = k, μ = μ, σ = σ))
 ]
 
 @inline shapeof(::Frechet{()}) = 1
-@inline shapeof(d::Frechet) = d.k
+@inline shapeof(d::Frechet) = _to_numtype(d, d.k)
 valid_params(d::Frechet) = _ispos_real(shapeof(d)) && valid_scale(scaleof(d)) && _isfinite_real(locationof(d))
 
 MeasureBase.massof(::Frechet) = static(1.0)

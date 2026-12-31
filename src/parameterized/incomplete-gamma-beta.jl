@@ -63,7 +63,16 @@ function _log_beta_term(α, β, x, y)
 end
 
 # `u - log(r)` for `u = r - 1`
-@inline _log_excess(r, u) = u - (2 * u < -one(u) ? log(r) : log1p(u))
+@inline _log_excess(r, u) = 2 * u < -one(u) ? u - log(r) : -LogExpFunctions.log1pmx(u)
+
+# A binomial probability with no subtraction of large logarithms when
+# k is near n*p. For 0 < k < n, C(n,k) = n / (k * (n-k) * B(k,n-k)).
+function _log_binomial_term(n, k, p, q)
+    m = n - k
+    iszero(k) && return m * _log_of_part(q, p)
+    iszero(m) && return k * _log_of_part(p, q)
+    return _log_beta_term(k, m, p, q) + log(n / k / m)
+end
 
 # `α - (α + β) * x`, without cancellation for a huge `α` or `β`
 @inline _below_mean(α, β, x, y) = α > β ? (α + β) * y - β : α - (α + β) * x
@@ -154,9 +163,28 @@ function _gamma_far_quantile(k_, q_)
     return x
 end
 
+# If X ~ Beta(α, β), Z = -b * log(1-X) has the density of Gamma(α)
+# times a constant and (sinh(Z/2b) / (Z/2b))^(α-1), b = β + (α-1)/2.
+# Here even for Z = α + 40√α + 800 the first omitted log-density term
+# (α-1) * Z² / (24b²) is below 3e-16. This avoids subtracting two nearly
+# equal digammas in the derivative with respect to the larger shape.
+@inline function _beta_gamma_limit(α, β)
+    a, b = _primal_val(α), _primal_val(β)
+    return b ≥ 1e10 && isfinite(b) && 0 < a ≤ min(1e5, b * 1e-10)
+end
+@inline _beta_gamma_scale(α, β) = β + (α - 1) / 2
+
+function _beta_gamma_quantile(α, β, p, q)
+    z = _incgamma_fromtails(α, p, q)
+    x = -expm1(-z / _beta_gamma_scale(α, β))
+    return (x, 1 - x)
+end
+
 "`(x, 1 - x)` for the `x` with `P(X ≤ x) = p` and `P(X > x) = q` for `X ~ Beta(α, β)`"
 @inline function _incbeta_fromtails(α, β, p, q)
     T = float(promote_type(typeof(α), typeof(β), typeof(p), typeof(q)))
+    _beta_gamma_limit(α, β) && return _beta_gamma_quantile(α, β, p, q)
+    _beta_gamma_limit(β, α) && return reverse(_beta_gamma_quantile(β, α, q, p))
     if _may_be_near(α, p)
         x = _beta_near_quantile(α, β, p)
         isnan(x) || return (T(x), T(one(x) - x))

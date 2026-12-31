@@ -37,8 +37,8 @@ Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` / `betaPrime` → `β`,
     kappa     => ν
 ]
 
-@inline _betaprime_ab(d::BetaPrime{(:α, :β)}) = (d.α, d.β)
-@inline _betaprime_ab(d::BetaPrime{(:μ, :ν)}) = (d.μ * d.ν, d.ν + one(d.ν))
+@inline _betaprime_ab(d::BetaPrime{(:α, :β)}) = map(_numtype(d), (d.α, d.β))
+@inline _betaprime_ab(d::BetaPrime{(:μ, :ν)}) = (ν = _to_numtype(d, d.ν); (d.μ * ν, ν + one(ν)))
 
 MeasureBase.massof(::BetaPrime) = static(1.0)
 MeasureBase.insupportof(::BetaPrime, x) = _ispos_real(x)

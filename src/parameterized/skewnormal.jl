@@ -59,7 +59,7 @@ MeasureBase.proxy(d::AffineSkewNormal) =
 @inline _skewnormal_params(::SkewNormal{()}) = (0.0, 1.0, 0.0)
 
 MeasureBase.massof(::SkewNormal{(:α,)}) = static(1.0)
-valid_params(d::SkewNormal{(:α,)}) = d.α isa Real && !isnan(d.α)
+valid_params(d::SkewNormal{(:α,)}) = _isfinite_real(d.α)
 
 # The log-density without its constant, log(2 / √(2π))
 MeasureBase.basemeasure(::SkewNormal{(:α,)}) =
@@ -97,13 +97,15 @@ standard_moments(::SkewNormal{()}) = standard_moments(Normal())
 cdfrule(::SkewNormal{(:α,)}) = FromTails()
 @inline tails(d::SkewNormal{(:α,)}, x) = map(exp, logtails(d, x))
 @inline function logtails(d::SkewNormal{(:α,)}, x)
+    valid_params(d) && !isnan(x) || return ntuple(_ -> _numtype(d, x)(NaN), 2)
     # -X has the slant -α
-    x ≤ zero(x) || return reverse(logtails(SkewNormal((α = -d.α,)), -x))
+    x ≤ zero(x) || return reverse(logtails(SkewNormal((α = -float(d.α),)), -x))
     lF = _skewnormal_logcdf(x, d.α)
     return (lF, log1mexp(lF))
 end
 @inline fromtails(d::SkewNormal{(:α,)}, p, q) = fromlogit(d, log(p) - log(q))
-@inline fromlogit(d::SkewNormal{(:α,)}, l) = solve_logit(d, l, fromtails_normal(d, l))
+@inline fromlogit(d::SkewNormal{(:α,)}, l) =
+    valid_params(d) ? solve_logit(d, l, fromtails_normal(d, l)) : _numtype(d, l)(NaN)
 # The quantile of a normal distribution with the same mean and variance
 @inline function fromtails_normal(d::SkewNormal{(:α,)}, l)
     m, _, s = standard_moments(d)

@@ -53,7 +53,7 @@ MeasureBase._symmetric_about_zero(::StudentT{(:ν,)}) = True()
 valid_params(d::StudentT{(:ν,)}) = _ispos_real(d.ν)
 
 @inline MeasureBase.basemeasure(d::StudentT{(:ν,)}) = weightedmeasure(_tdist_lognorm(d.ν), LebesgueBase())
-@inline MeasureBase.logdensity_def(d::StudentT{(:ν,)}, x) = (d.ν + 1) / (-2) * _log1p_square(x, d.ν)
+@inline MeasureBase.logdensity_def(d::StudentT{(:ν,)}, x) = (float(d.ν) + 1) / (-2) * _log1p_square(x, d.ν)
 
 # log(Γ((ν + 1) / 2) / (Γ(ν / 2) √(π ν)))
 @inline function _tdist_lognorm(ν)

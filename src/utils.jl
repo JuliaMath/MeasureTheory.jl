@@ -98,7 +98,12 @@ end
 @inline _finite_count(y) = y
 
 # log(n! / (k! (n - k)!)), without the cancellation between factorials
-@inline _logchoose(n, k) = -log1p(n) - logbeta(n - k + 1, k + 1)
+@inline function _logchoose(n, k)
+    # Subtract before converting, but add 1 in floating point: n can be typemax(Int).
+    T = float(promote_type(typeof(n), typeof(k)))
+    (iszero(k) || k == n) && return zero(T)
+    return -log1p(T(n)) - logbeta(T(n - k) + 1, T(k) + 1)
+end
 
 # log(a (a + 1) ⋯ (a + k - 1)), without the cancellation in `loggamma(a + k) - loggamma(a)` for a large `a`
 @inline function _log_rising(a, loga, k)
@@ -118,10 +123,10 @@ _as_integers(x::AbstractVector) = Int.(x)
 end
 @inline _mul_logp(k, lp) = k * lp
 
-"`log(x / y)`, also if `x / y` underflows"
+"`log(x / y)`, even if the ratio underflows or overflows"
 @inline function _logratio(x, y)
     r = x / y
-    return _is_tiny(r) ? log(x) - log(y) : log(r)
+    return _is_tiny(r) || isinf(_primal_val(r)) ? log(x) - log(y) : log(r)
 end
 
 "`log(1 + x^2 / ν)`, also if `x^2` is too large for a floating-point number"
@@ -142,6 +147,18 @@ end
     T = MeasureBase._logd_numtype(x)
     T <: Number ? float(T)(-Inf) : -Inf
 end
+
+# The type of `f(a)` or `f(a, b)` for arguments of these types, or a supertype of it. An error in the call doesn't say
+# anything about its type, so that gives `Any`.
+@inline _inferred_type(f::F, ::Type{A}) where {F,A} = _or_any(Core.Compiler.return_type(f, Tuple{A}))
+@inline _inferred_type(f::F, ::Type{A}, ::Type{B}) where {F,A,B} = _or_any(Core.Compiler.return_type(f, Tuple{A,B}))
+@inline _inferred_type(f::F, ::Type{A}, ::Type{B}, ::Type{C}) where {F,A,B,C} =
+    _or_any(Core.Compiler.return_type(f, Tuple{A,B,C}))
+@inline _or_any(::Type{T}) where {T} = T
+@inline _or_any(::Type{Union{}}) = Any
+
+# The type of a log-density at `x`, from what Julia infers for it. If that isn't a type of numbers, the data decides.
+@inline _logdtype(::Type{R}, x) where {R} = R <: Real && isconcretetype(R) ? float(R) : MeasureBase._logd_numtype(x)
 
 _eltype(T) = eltype(T)
 
@@ -212,6 +229,7 @@ end
 # Whether a root measure has atoms, or may have some
 @inline _has_atoms(m) = _root_has_atoms(_root(m))
 @inline _root_has_atoms(r) = !(MeasureBase._atom_free(r) == true)
+@inline _root_has_atoms(r::MeasureBase.MeasureJoin) = any(_root_has_atoms, r.roots)
 @inline _root_has_atoms(r::MeasureBase.PowerMeasure) = _root_has_atoms(r.parent)
 @inline _root_has_atoms(r::MeasureBase.AbstractProductMeasure) = any(_root_has_atoms, marginals(r))
 _root_has_atoms(::MeasureBase.OpaqueRoot) = true

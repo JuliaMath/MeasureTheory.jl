@@ -42,8 +42,16 @@ MeasureBase.rootmeasure(d::_StdMvStudentT) = LebesgueBase()^d.k
     T = float(promote_type(typeof(d.ν), eltype(z)))
     d.k == 0 && return zero(T)
     fν = T(_pos(d.ν))
-    sq = sum(zi -> _finite(zi)^2, z; init = zero(T))
-    return convert(T, -((fν + T(d.k)) / T(2)) * log1p(sq / fν))
+    return convert(T, -((fν + T(d.k)) / T(2)) * _log1p_normsq(z, fν))
+end
+
+@inline function _log1p_normsq(z, ν)
+    ratio = _mv_column_sums(x -> _finite(x)^2, z) / ν
+    isinf(_primal_val(ratio)) || return log1p(ratio)
+    # Rescale before squaring. Even the norm can overflow near floatmax.
+    scale = maximum(x -> abs(_finite(x)), z)
+    scaled_sq = _mv_column_sums(x -> (_finite(x) / scale)^2, z)
+    return 2 * log(scale) - log(ν) + log(scaled_sq)
 end
 
 function MeasureBase.batched_logdensity_def(d::_StdMvStudentT, Z::AbstractArray)
@@ -51,6 +59,10 @@ function MeasureBase.batched_logdensity_def(d::_StdMvStudentT, Z::AbstractArray)
     T = float(promote_type(typeof(d.ν), eltype(Z)))
     ν = T(_pos(d.ν))
     Zc = _mv_as_columns(Z)
+    if MeasureBase._is_host_array(Z)
+        Zc isa AbstractVector && return logdensity_def(d, Zc)
+        return _mv_batch_results(map(z -> logdensity_def(d, z), eachcol(Zc)), Z)
+    end
     squares = _mv_column_sums(z -> _finite(z)^2, Zc)
     return _mv_batch_results(T.(-(ν + d.k) / 2 .* log1p.(squares ./ ν)), Z)
 end

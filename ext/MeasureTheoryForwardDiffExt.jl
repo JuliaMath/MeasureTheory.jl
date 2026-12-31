@@ -110,12 +110,17 @@ for M in (Normal{()}, Normal{(:σ²,)}, Normal{(:τ,)}, Normal{(:μ, :logσ)})
     end
 end
 
+# D identifies the outer tag only. Keep the number of directions, including at a support endpoint.
+@inline function _constant_dual(::Type{D}, y, xs...) where {D<:Dual}
+    return _chain(D, y, map(Returns(zero(y)), xs), xs)
+end
+
 # Incomplete Gamma & Beta Dual derivatives (variate & shape parameters, nested-tag safe)
 @inline function MeasureTheory._mt_gamma_cdf_pair_impl(::Type{D}, α::Real, x::Real) where {D<:Dual}
     αv, xv = _value(D, α), _value(D, x)
     p, q = MeasureTheory._mt_gamma_cdf_pair(αv, xv)
     if !(MeasureTheory._primal_val(xv) > 0 && isfinite(MeasureTheory._primal_val(xv)))
-        return (D(p), D(q))
+        return (_constant_dual(D, p, α, x), _constant_dual(D, q, α, x))
     end
     ∂α = _isdual(D, α) ? MeasureBase._gamma_cdf_dshape(αv, xv) : zero(p)
     ∂x = exp(MeasureTheory._mt_gamma_logpdf(αv, xv))
@@ -127,7 +132,7 @@ end
     αv, pv = _value(D, α), _value(D, p)
     xv = MeasureTheory._mt_gamma_quantile(αv, pv, upper)
     if !(0 < MeasureTheory._primal_val(pv) < 1)
-        return D(xv)
+        return _constant_dual(D, xv, α, p)
     end
     ∂F = exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
     ∂α = _isdual(D, α) ? -MeasureBase._gamma_cdf_dshape(αv, xv) * ∂F : zero(xv)
@@ -143,7 +148,7 @@ end
     αv, βv, xv = _value(D, α), _value(D, β), _value(D, x)
     p, q = MeasureTheory._mt_beta_cdf_pair(αv, βv, xv)
     if !(0 < MeasureTheory._primal_val(xv) < 1)
-        return (D(p), D(q))
+        return (_constant_dual(D, p, α, β, x), _constant_dual(D, q, α, β, x))
     end
     ∂α, ∂β = _isdual(D, α, β) ? MeasureBase._beta_cdf_dshape(αv, βv, xv) : (zero(p), zero(p))
     ∂x = exp(MeasureTheory._mt_beta_logpdf(αv, βv, xv))
@@ -160,7 +165,7 @@ end
     αv, βv, pv = _value(D, α), _value(D, β), _value(D, p)
     x, y = MeasureTheory._mt_beta_quantile_pair(αv, βv, pv)
     if !(0 < MeasureTheory._primal_val(pv) < 1)
-        return (D(x), D(y))
+        return (_constant_dual(D, x, α, β, p), _constant_dual(D, y, α, β, p))
     end
     ∂p = exp(-MeasureTheory._mt_beta_logpdf(αv, βv, x, y))
     ∂α, ∂β = if _isdual(D, α, β)

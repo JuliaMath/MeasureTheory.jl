@@ -1,0 +1,75 @@
+# Independent reference values for tails that lose precision in a subtraction.
+module NumericTails
+
+using Test
+using MeasureTheory
+using MeasureBase: smf, csmf, invsmf, invcsmf, logdensityof, densityof
+using ForwardDiff
+using MeasureTheory.SpecialFunctions: loggamma
+
+@testset "Numerical tails" begin
+    @testset "Nonfinite shapes" begin
+        for d in (StudentT(Inf), Beta(Inf, 1.0), Beta(1.0, Inf), SnedecorF(2.0, Inf),
+                  Gamma(Inf), SkewNormal(NaN), SkewNormal(Inf), SkewNormal(-Inf))
+            @test isnan(invsmf(d, 0.3))
+            @test isnan(invcsmf(d, 0.3))
+        end
+    end
+
+    @testset "Imbalanced beta shapes" begin
+        for d in (StudentT(1e10), StudentT(1e18), Beta(0.1, 1e10), Beta(0.1, 1e18),
+                  SnedecorF(1.0, 1e18), SnedecorF(1e18, 1.0))
+            for p in (1e-10, 0.1, 0.5)
+                @test smf(d, invsmf(d, p)) ≈ p rtol = 1e-11
+                @test csmf(d, invcsmf(d, p)) ≈ p rtol = 1e-11
+            end
+            for p in (0.1, 0.9)
+                slope = ForwardDiff.derivative(q -> invsmf(d, q), p)
+                @test slope * densityof(d, invsmf(d, p)) ≈ 1 rtol = 1e-10
+            end
+        end
+        # With first shape 1, the upper tail is (1-x)^b. In particular the
+        # shape derivative must survive even if 1-x rounds to 1.
+        for p in (0.1, 0.5, 0.9, 1 - 1e-10)
+            b = 1e18
+            q(t) = invsmf(Beta(1.0, t), p)
+            @test q(b) ≈ -expm1(log1p(-p) / b) rtol = 1e-12
+            @test ForwardDiff.derivative(q, b) ≈ exp(log1p(-p) / b) * log1p(-p) / b^2 rtol = 1e-11
+        end
+        @test logdensityof(StudentT(typemax(Int)), 2.0) ≈ logdensityof(Normal(), 2.0)
+        for p in (1e-80, 0.1, 0.4)
+            @test invsmf(StudentT(1e18), p) ≈ invsmf(Normal(), p) rtol = 1e-12
+        end
+        for x in (0.1, 1.0, 10.0)
+            @test logdensityof(SnedecorF(1e18, 1.0), x) ≈
+                  logdensityof(SnedecorF(1.0, 1e18), inv(x)) - 2log(x) atol = 1e-12
+        end
+    end
+
+    @testset "Scaled inverse chi-squared" begin
+        d, s = ScaledInvChiSq(10.0, 1e308), InverseGamma(5.0, 5.0)
+        @test logdensityof(d, 1e308) ≈ logdensityof(s, 1.0) - log(1e308)
+        @test smf(d, 1e308) ≈ smf(s, 1.0)
+        @test invsmf(d, 0.5) / 1e308 ≈ invsmf(s, 0.5)
+    end
+
+    @testset "Probabilities with large counts" begin
+        # Direct factorials in log space with enough precision to absorb cancellation.
+        lg(x) = loggamma(BigFloat(x))
+        choose(n, k) = lg(n + 1) - lg(k + 1) - lg(n - k + 1)
+        for (s, f, n, k) in ((10, 10^9, 10^8, 1), (10, 10^12, 10^11, 0),
+                             (10^6, 10^12, 10^9, 1000), (100, 10^7, 10^6, 10))
+            d = Hypergeometric(s, f, n)
+            ℓ = choose(s, k) + choose(f, n - k) - choose(s + f, n)
+            @test logdensityof(d, k) ≈ ℓ atol = 2e-12
+            @test smf(d, k) - smf(d, k - 1) ≈ exp(ℓ) rtol = 5e-11
+        end
+        for (n, a, b, k) in ((10^6, 0.1, 1e4, 1), (10^7, 10.0, 20.0, 3333333), (10^6, 1e4, 0.1, 10^6))
+            α, β = BigFloat(a), BigFloat(b)
+            ℓ = choose(n, k) + lg(α + k) + lg(β + n - k) - lg(α + β + n) - lg(α) - lg(β) + lg(α + β)
+            @test logdensityof(BetaBinomial(n, a, b), k) ≈ ℓ atol = 2e-12
+        end
+    end
+end
+
+end # module

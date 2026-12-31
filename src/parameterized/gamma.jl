@@ -62,7 +62,7 @@ MeasureBase.proxy(::Gamma{()}) = Exponential()
 @inline shapeof(::Gamma{()}) = 1
 @inline shapeof(d::Gamma) = d.k
 @inline shapeof(d::Gamma{(:μ, :ϕ)}) = inv(d.ϕ)
-@inline scaleof(d::Gamma{(:μ, :ϕ)}) = Scale(d.μ * d.ϕ)
+@inline scaleof(d::Gamma{(:μ, :ϕ)}) = Scale(_to_numtype(d, d.μ) * d.ϕ)
 valid_params(d::Gamma) = _ispos_real(shapeof(d)) && valid_scale(scaleof(d))
 
 MeasureBase.basemeasure(::Gamma{()}) = LebesgueBase()
@@ -85,7 +85,7 @@ end
     return inv(d.ϕ) * (logr - r) - log(_pos(x))
 end
 
-Statistics.mean(d::Gamma) = float(scaled(scaleof(d), shapeof(d)))
+Statistics.mean(d::Gamma) = scaled(scaleof(d), _to_numtype(d, shapeof(d)))
 Statistics.mean(d::Gamma{(:μ, :ϕ)}) = float(d.μ)
 Statistics.var(d::Gamma) = float(scalesquared(scaleof(d)) * shapeof(d))
 Statistics.std(d::Gamma) = scaled(scaleof(d), sqrt(shapeof(d)))

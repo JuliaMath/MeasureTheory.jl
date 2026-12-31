@@ -31,13 +31,17 @@ function _is_nearly_symmetric(X::AbstractMatrix{T}) where {T}
     size(X, 1) == size(X, 2) || return false
     R = float(typeof(_primal_val(zero(T))))
     largest = asymmetry = zero(R)
+    finite = true
     for j in axes(X, 2), i in j:lastindex(X, 1)
         lower, upper = R(_primal_val(@inbounds X[i, j])), R(_primal_val(@inbounds X[j, i]))
-        largest = max(largest, abs(lower), abs(upper))
-        asymmetry = max(asymmetry, abs(lower - upper))
+        δ = abs(lower - upper)
+        finite &= isfinite(δ)
+        largest = ifelse(abs(lower) > largest, abs(lower), largest)
+        largest = ifelse(abs(upper) > largest, abs(upper), largest)
+        asymmetry = ifelse(δ > asymmetry, δ, asymmetry)
     end
     # Also false for `NaN` and `Inf`
-    return asymmetry ≤ 64 * eps(R) * largest < Inf
+    return finite && asymmetry ≤ 64 * eps(R) * largest
 end
 
 # The lower Cholesky factor of a variate, or `nothing` if it isn't positive definite

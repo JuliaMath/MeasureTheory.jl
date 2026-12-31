@@ -19,7 +19,7 @@ Arcsine distribution on the open interval `(0, 1)` (`Arcsine()`) or `(a, b)`
 MeasureBase.massof(::Arcsine) = static(1.0)
 
 support_ends(::Arcsine{()}) = (false, true)
-support_ends(d::Arcsine) = (d.a, d.b)
+support_ends(d::Arcsine) = map(_numtype(d), (d.a, d.b))
 valid_params(d::Arcsine) = _both(_isfinite_real, support_ends(d)) && <(support_ends(d)...)
 
 @inline function MeasureBase.insupportof(d::Arcsine, x)

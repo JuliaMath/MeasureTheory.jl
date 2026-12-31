@@ -13,7 +13,7 @@ unless it has its own.
 | `ReversedImageOf(μ)` | the same, with a decreasing function | `fromsource`, `tosource` |
 | `Folded()` | `d` is symmetric about zero, and we know the probability of being within a distance of zero | [`foldedtails`](@ref), `fromfolded` |
 | `FromTails()` | we know the probabilities below and above `x` | [`tails`](@ref), and [`fromtails`](@ref) or [`fromlogit`](@ref tologit) |
-| `IntegerTails()` | the same, for a measure on the integers | `tails` |
+| `IntegerTails()` | the same, for a measure on the integers | `tails`, plus `quantile_guess` or both `mean` and `std` |
 | `nothing` | the family has its own methods, or none | |
 
 All of them also need [`support_ends`](@ref), unless the support is the whole line. For transports, declare a
@@ -165,26 +165,45 @@ end
 # `tosource` can overflow for a machine integer
 @inline _tosource(d, x) = tosource(d, float(x))
 
-@inline _smf(r::ImageOf, d, x) = smf(r.source, _tosource(d, x))
-@inline _csmf(r::ImageOf, d, x) = csmf(r.source, _tosource(d, x))
-@inline _logsmf(r::ImageOf, d, x) = _source_logsmf(r.source, d, x)
-@inline _logcsmf(r::ImageOf, d, x) = _source_logcsmf(r.source, d, x)
+# At or beyond a support endpoint the CDF is constant. Neither the inverse
+# map nor the source CDF needs to be differentiable there. In particular,
+# evaluating a normal tail at Inf can give a NaN even in a second derivative.
+@inline function _image_cdf(f::F, d, x, below, above) where {F}
+    _is_ad_dual_type(_numtype(d, x)) || return f(x)
+    return _between_ends(f, FromTails(), d, x, below, above)
+end
+
+@inline function _smf(r::AnyImageOf, d, a, x)
+    T = _numtype(d, a, x)
+    if _is_ad_dual_type(T)
+        lo, hi = map(_primal_val, support_ends(d))
+        _primal_val(a) ≤ lo && return convert(T, smf(d, x))
+        _primal_val(x) ≥ hi && return convert(T, csmf(d, a))
+        _primal_val(x) ≤ lo && return convert(T, -smf(d, a))
+        _primal_val(a) ≥ hi && return convert(T, -csmf(d, x))
+    end
+    u, v = _tosource(d, a), _tosource(d, x)
+    return r isa ImageOf ? _source_smf(r.source, u, v) : _source_smf(r.source, v, u)
+end
+
+@inline _smf(r::ImageOf, d, x) = _image_cdf(z -> smf(r.source, _tosource(d, z)), d, x, 0, 1)
+@inline _csmf(r::ImageOf, d, x) = _image_cdf(z -> csmf(r.source, _tosource(d, z)), d, x, 1, 0)
+@inline _logsmf(r::ImageOf, d, x) = _image_cdf(z -> _source_logsmf(r.source, d, z), d, x, -Inf, 0)
+@inline _logcsmf(r::ImageOf, d, x) = _image_cdf(z -> _source_logcsmf(r.source, d, z), d, x, 0, -Inf)
 @inline _invsmf(r::ImageOf, d, p) = _with_ends(d, p, fromsource(d, invsmf(r.source, p)), 0, 1)
 @inline _invcsmf(r::ImageOf, d, q) = _with_ends(d, q, fromsource(d, invcsmf(r.source, q)), 1, 0)
 @inline _invlogsmf(r::ImageOf, d, lp) = _with_ends(d, lp, _source_invlogsmf(r.source, d, lp), -Inf, 0)
 @inline _invlogcsmf(r::ImageOf, d, lq) = _with_ends(d, lq, _source_invlogcsmf(r.source, d, lq), 0, -Inf)
-@inline _smf(r::ImageOf, d, a, x) = _source_smf(r.source, _tosource(d, a), _tosource(d, x))
 @inline _invsmf(r::ImageOf, d, a, p) = fromsource(d, _source_invsmf(r.source, _tosource(d, a), p))
 
-@inline _smf(r::ReversedImageOf, d, x) = csmf(r.source, _tosource(d, x))
-@inline _csmf(r::ReversedImageOf, d, x) = smf(r.source, _tosource(d, x))
-@inline _logsmf(r::ReversedImageOf, d, x) = _source_logcsmf(r.source, d, x)
-@inline _logcsmf(r::ReversedImageOf, d, x) = _source_logsmf(r.source, d, x)
+@inline _smf(r::ReversedImageOf, d, x) = _image_cdf(z -> csmf(r.source, _tosource(d, z)), d, x, 0, 1)
+@inline _csmf(r::ReversedImageOf, d, x) = _image_cdf(z -> smf(r.source, _tosource(d, z)), d, x, 1, 0)
+@inline _logsmf(r::ReversedImageOf, d, x) = _image_cdf(z -> _source_logcsmf(r.source, d, z), d, x, -Inf, 0)
+@inline _logcsmf(r::ReversedImageOf, d, x) = _image_cdf(z -> _source_logsmf(r.source, d, z), d, x, 0, -Inf)
 @inline _invsmf(r::ReversedImageOf, d, p) = _with_ends(d, p, fromsource(d, invcsmf(r.source, p)), 0, 1)
 @inline _invcsmf(r::ReversedImageOf, d, q) = _with_ends(d, q, fromsource(d, invsmf(r.source, q)), 1, 0)
 @inline _invlogsmf(r::ReversedImageOf, d, lp) = _with_ends(d, lp, _source_invlogcsmf(r.source, d, lp), -Inf, 0)
 @inline _invlogcsmf(r::ReversedImageOf, d, lq) = _with_ends(d, lq, _source_invlogsmf(r.source, d, lq), 0, -Inf)
-@inline _smf(r::ReversedImageOf, d, a, x) = _source_smf(r.source, _tosource(d, x), _tosource(d, a))
 @inline _invsmf(r::ReversedImageOf, d, a, p) = fromsource(d, _source_invsmf(r.source, _tosource(d, a), -p))
 
 # In the lower tail of the standard exponential, `log(1 - exp(-z)) ≈ log(z)`. That's also right if `z` underflows.
@@ -440,13 +459,13 @@ function fromtails end
     lo, hi = support_ends(d)
     isnan(x) && return _to_type(T, map(Returns(NaN), below))
     _is_below(r, x, lo) && return _to_type(T, below)
-    _primal_val(x) ≥ hi && return _to_type(T, above)
+    _primal_val(x) ≥ _primal_val(hi) && return _to_type(T, above)
     return _to_type(T, f(_tails_point(r, x)))
 end
 @inline _to_type(::Type{T}, y::Number) where {T} = convert(T, y)
 @inline _to_type(::Type{T}, (p, q)::Tuple{Any,Any}) where {T} = (convert(T, p), convert(T, q))
 
-@inline _is_below(::FromTails, x, lo) = x ≤ lo
+@inline _is_below(::FromTails, x, lo) = _primal_val(x) ≤ _primal_val(lo)
 @inline _is_below(::IntegerTails, x, lo) = _primal_val(x) < lo
 @inline _tails_point(::FromTails, x) = float(x)
 @inline _tails_point(::IntegerTails, x) = _lattice_point(x)

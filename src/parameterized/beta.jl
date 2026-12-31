@@ -53,7 +53,7 @@ Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` → `β`, `df` / `nu` / `�
 
 @inline _beta_ab(d::Beta{(:α,)}) = (d.α, one(d.α))
 @inline _beta_ab(d::Beta{(:β,)}) = (one(d.β), d.β)
-@inline _beta_ab(d::Beta{(:α, :β)}) = (d.α, d.β)
+@inline _beta_ab(d::Beta{(:α, :β)}) = map(_numtype(d), (d.α, d.β))
 @inline _beta_ab(d::Beta{(:μ, :ν)}) = (d.μ * d.ν, (one(d.μ) - d.μ) * d.ν)
 @inline _beta_ab(d::Beta{(:logitμ, :ν)}) = (logistic(d.logitμ) * d.ν, logistic(-d.logitμ) * d.ν)
 
@@ -75,13 +75,13 @@ MeasureBase.proxy(::Beta{()}) = Uniform()
 @inline MeasureBase.basemeasure(d::Beta{(:α,)}) = weightedmeasure(log(d.α), LebesgueBase())
 @inline MeasureBase.logdensity_def(d::Beta{(:α,)}, x) = _xlogy(d.α - 1, _unit(x))
 cdfrule(::Beta{(:α,)}) = ReversedImageOf(StdExponential())
-@inline tosource(d::Beta{(:α,)}, x) = -d.α * log(clamp(x, zero(x), one(x)))
+@inline tosource(d::Beta{(:α,)}, x) = -float(d.α) * log(clamp(x, zero(x), one(x)))
 @inline fromsource(d::Beta{(:α,)}, z) = exp(-z / d.α)
 
 @inline MeasureBase.basemeasure(d::Beta{(:β,)}) = weightedmeasure(log(d.β), LebesgueBase())
 @inline MeasureBase.logdensity_def(d::Beta{(:β,)}, x) = _xlog1py(d.β - 1, -_unit(x))
 cdfrule(::Beta{(:β,)}) = ImageOf(StdExponential())
-@inline tosource(d::Beta{(:β,)}, x) = -d.β * log1p(-clamp(x, zero(x), one(x)))
+@inline tosource(d::Beta{(:β,)}, x) = -float(d.β) * log1p(-clamp(x, zero(x), one(x)))
 @inline fromsource(d::Beta{(:β,)}, z) = -expm1(-z / d.β)
 
 MeasureBase.preferred_stdmeasure(::Type{<:Union{Beta{()},Beta{(:α,)},Beta{(:β,)}}}) = StdUniform

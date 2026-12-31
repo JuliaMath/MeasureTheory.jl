@@ -18,6 +18,9 @@ A [`MeasureFamily`](@ref) whose variates are real numbers.
 """
 abstract type ScalarFamily{N} <: MeasureFamily{N} end
 
+# Check structural constraints once, including for positional and keyword aliases.
+@inline _check_param_dims(::Type, par) = nothing
+
 function _parameterized_macro(__module__, expr)
     supertype = GlobalRef(@__MODULE__, :MeasureFamily)
     if Meta.isexpr(expr, :<:, 2)
@@ -34,7 +37,10 @@ function _parameterized_macro(__module__, expr)
         struct $μ{N,T} <: $supertype{N}
             par::NamedTuple{N,T}
 
-            $μ{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple} = new{N,T}(nt)
+            function $μ{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple}
+                _check_param_dims($μ, nt)
+                return new{N,T}(nt)
+            end
         end
 
         # `@kwstruct` adds a method for each set of names the measure has

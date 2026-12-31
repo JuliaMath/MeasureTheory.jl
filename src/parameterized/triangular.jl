@@ -28,8 +28,11 @@ TriangularDist(a, b) = TriangularDist((a = a, b = b))
 ]
 
 @inline _tri_abc(::TriangularDist{()}) = (0, 1, 0.5f0)
-@inline _tri_abc(d::TriangularDist{(:a, :b)}) = (d.a, d.b, (d.a + d.b) / 2)
-@inline _tri_abc(d::TriangularDist{(:a, :b, :c)}) = (d.a, d.b, d.c)
+@inline function _tri_abc(d::TriangularDist{(:a, :b)})
+    a, b = map(_numtype(d), (d.a, d.b))
+    return (a, b, a / 2 + b / 2)
+end
+@inline _tri_abc(d::TriangularDist{(:a, :b, :c)}) = map(_numtype(d), (d.a, d.b, d.c))
 
 MeasureBase.massof(::TriangularDist) = static(1.0)
 
@@ -74,7 +77,8 @@ end
 
 function Statistics.var(d::TriangularDist)
     (a, b, c) = map(_numtype(d), _tri_abc(d))
-    return (a^2 + b^2 + c^2 - a * b - a * c - b * c) / 18
+    u, v = c - a, b - c
+    return (u^2 + u * v + v^2) / 18
 end
 Statistics.std(d::TriangularDist) = sqrt(var(d))
 
@@ -117,6 +121,9 @@ end
 # The distance from the end with probability `p ≤ 1/2` between them
 @inline function _tri_distance(p, q, to_mode, from_mode, width)
     at_mode = to_mode / width
-    p ≤ at_mode && return sqrt(p * width * to_mode)
+    if p ≤ at_mode
+        r = p * at_mode
+        return _is_tiny(r) ? sqrt(p) * sqrt(to_mode) * sqrt(width) : sqrt(r) * width
+    end
     return to_mode + (p - at_mode) * width / (1 + sqrt(q * width / from_mode))
 end

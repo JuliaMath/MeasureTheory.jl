@@ -189,12 +189,12 @@ function MeasureBase.testvalue(::Type{T}, d::CompoundNormal) where {T}
 end
 
 Statistics.mean(d::CompoundNormal) = Fill(float(_cn_μ(d)), Int(d.n))
-Statistics.var(d::CompoundNormal) = Fill(float(d.σ^2 + d.τ^2), Int(d.n))
+Statistics.var(d::CompoundNormal) = Fill(float(d.σ)^2 + float(d.τ)^2, Int(d.n))
 Statistics.std(d::CompoundNormal) = Fill(hypot(d.σ, d.τ), Int(d.n))
 function Statistics.cov(d::CompoundNormal)
     n = Int(d.n)
-    d_diag = float(d.σ^2 + d.τ^2)
-    d_off = float(d.τ^2)
+    d_diag = float(d.σ)^2 + float(d.τ)^2
+    d_off = float(d.τ)^2
     T = promote_type(typeof(d_diag), typeof(d_off))
     M = fill(convert(T, d_off), n, n)
     @inbounds for i in 1:n

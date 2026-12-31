@@ -90,7 +90,8 @@ end
 @inline scalevalue(::UnitScale) = true
 @inline scalevalue(s) = scaled(s, true)
 
-@inline scalesquared(s) = scalevalue(s)^2
+@inline scalesquared(::UnitScale) = true
+@inline scalesquared(s) = float(scalevalue(s))^2
 @inline scalesquared(s::Variance) = s.σ²
 @inline scalesquared(s::Precision) = inv(s.τ)
 
