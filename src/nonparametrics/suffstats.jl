@@ -10,9 +10,7 @@ export vocabulary_size, logpredictive, log_dirichlet_multinomial
 
 Return an updated sufficient statistic incorporating one additional observation `x`.
 """
-function insert(stat::AbstractSuffStat, x)
-    throw(MethodError(insert, (stat, x)))
-end
+function insert end
 
 """
     delete(stat::AbstractSuffStat, x)
@@ -20,18 +18,14 @@ end
 Return an updated sufficient statistic after removing observation `x` (dowel /
 cavity update for collapsed Gibbs sampling).
 """
-function delete(stat::AbstractSuffStat, x)
-    throw(MethodError(delete, (stat, x)))
-end
+function delete end
 
 """
     n_obs(stat::AbstractSuffStat) -> Int
 
 Return the number of observations summarized in `stat`.
 """
-function n_obs(stat::AbstractSuffStat)
-    throw(MethodError(n_obs, (stat,)))
-end
+function n_obs end
 
 """
     suffstat(d::IID[, x])
@@ -74,135 +68,107 @@ end
     return 0.0
 end
 
+"""
+    iid_suffstat(μ[, x])
+
+Return an empty sufficient statistic for i.i.d. draws from `μ`, or summarize a
+vector of observations `x` for `μ`. `μ` can also be a family like `Normal`.
+"""
+function iid_suffstat end
+
 ###############################################################################
-# Beta(α = α) and Beta(β = β) sufficient statistics & Gamma conjugacy
+# Beta(α = α) and Beta(β = β)
 
 """
     BetaAlphaSuffStat{T<:Real} <: AbstractSuffStat
 
 Sufficient statistic `(n, ∑logx)` for `iid(Beta(α = α))` unit power-law draws.
-Conjugate with `Gamma(k, λ)` and `Gamma(k, σ)` priors on `α` via `prior | stat`.
+Conjugate with every form of [`Gamma`](@ref) as a prior on `α` via `prior | stat`.
 """
 struct BetaAlphaSuffStat{T<:Real} <: AbstractSuffStat
     n::Int
     ∑logx::T
 end
 
-BetaAlphaSuffStat{T}() where {T<:Real} = BetaAlphaSuffStat{T}(0, zero(T))
-BetaAlphaSuffStat() = BetaAlphaSuffStat{Float64}()
-
-Base.isempty(s::BetaAlphaSuffStat) = s.n == 0
-n_obs(s::BetaAlphaSuffStat) = s.n
-Base.:(==)(a::BetaAlphaSuffStat, b::BetaAlphaSuffStat) = a.n == b.n && a.∑logx == b.∑logx
-
-function insert(s::BetaAlphaSuffStat{S}, x::X) where {S,X<:Real}
-    T = float(promote_type(S, X))
-    return BetaAlphaSuffStat{T}(s.n + 1, T(s.∑logx) + log(T(x)))
-end
-
-function delete(s::BetaAlphaSuffStat{S}, x::X) where {S,X<:Real}
-    s.n ≥ 1 || throw(ArgumentError("Cannot delete from empty BetaAlphaSuffStat"))
-    T = float(promote_type(S, X))
-    s.n == 1 && return BetaAlphaSuffStat{T}()
-    return BetaAlphaSuffStat{T}(s.n - 1, min(zero(T), T(s.∑logx) - log(T(x))))
-end
-
-function Base.merge(s1::BetaAlphaSuffStat{S1}, s2::BetaAlphaSuffStat{S2}) where {S1,S2}
-    T = float(promote_type(S1, S2))
-    return BetaAlphaSuffStat{T}(s1.n + s2.n, T(s1.∑logx) + T(s2.∑logx))
-end
-
-@inline check_suffstat(::IID{<:Beta{(:α,)}}) = HasSuffStat()
-is_compatible_suffstat(::Beta{(:α,)}, s::BetaAlphaSuffStat) = s.n ≥ 0 && s.∑logx ≤ 0
-is_compatible_suffstat(::MeasureBase.WeightedMeasure, ::BetaAlphaSuffStat) = true
-is_compatible_suffstat(::LebesgueBase, ::BetaAlphaSuffStat) = true
-
-"""
-    iid_suffstat(μ[, x])
-
-Return an empty sufficient statistic for i.i.d. draws from `μ`, or summarize a
-vector of observations `x` for `μ`.
-"""
-iid_suffstat(::Beta{(:α,)}) = BetaAlphaSuffStat()
-iid_suffstat(::Type{<:Beta{(:α,)}}) = BetaAlphaSuffStat()
-
-function iid_suffstat(::Beta{(:α,)}, x::AbstractVector{<:Real})
-    lp = float(logprod(x))
-    return BetaAlphaSuffStat{typeof(lp)}(length(x), lp)
-end
-
-@inline function MeasureBase.logdensity_def(d::IID{<:Beta{(:α,)}}, s::BetaAlphaSuffStat)
-    return _mul_logp(d.parent.α - 1, s.∑logx)
-end
-
-function MeasureBase.condition(d::Gamma{(:k, :λ)}, s::BetaAlphaSuffStat)
-    return Gamma(k = d.k + s.n, λ = d.λ - s.∑logx)
-end
-
-function MeasureBase.condition(d::Gamma{(:k, :σ)}, s::BetaAlphaSuffStat)
-    return Gamma(k = d.k + s.n, σ = inv(inv(d.σ) - s.∑logx))
-end
-
 """
     BetaBetaSuffStat{T<:Real} <: AbstractSuffStat
 
 Sufficient statistic `(n, ∑log1mx)` for `iid(Beta(β = β))` draws. Conjugate with
-`Gamma(k, λ)` and `Gamma(k, σ)` priors on `β` via `prior | stat`.
+every form of [`Gamma`](@ref) as a prior on `β` via `prior | stat`.
 """
 struct BetaBetaSuffStat{T<:Real} <: AbstractSuffStat
     n::Int
     ∑log1mx::T
 end
 
+const BetaSuffStat = Union{BetaAlphaSuffStat,BetaBetaSuffStat}
+
+BetaAlphaSuffStat{T}() where {T<:Real} = BetaAlphaSuffStat{T}(0, zero(T))
 BetaBetaSuffStat{T}() where {T<:Real} = BetaBetaSuffStat{T}(0, zero(T))
+BetaAlphaSuffStat() = BetaAlphaSuffStat{Float64}()
 BetaBetaSuffStat() = BetaBetaSuffStat{Float64}()
 
-Base.isempty(s::BetaBetaSuffStat) = s.n == 0
-n_obs(s::BetaBetaSuffStat) = s.n
-Base.:(==)(a::BetaBetaSuffStat, b::BetaBetaSuffStat) = a.n == b.n && a.∑log1mx == b.∑log1mx
+@inline _logsum(s::BetaAlphaSuffStat) = s.∑logx
+@inline _logsum(s::BetaBetaSuffStat) = s.∑log1mx
+@inline _logterm(::BetaAlphaSuffStat, x) = log(x)
+@inline _logterm(::BetaBetaSuffStat, x) = log1p(-x)
+@inline _betastat(s::BetaSuffStat, n, logsum) = constructorof(typeof(s))(n, logsum)
 
-function insert(s::BetaBetaSuffStat{S}, x::X) where {S,X<:Real}
-    T = float(promote_type(S, X))
-    return BetaBetaSuffStat{T}(s.n + 1, T(s.∑log1mx) + log1p(-T(x)))
+Base.isempty(s::BetaSuffStat) = s.n == 0
+n_obs(s::BetaSuffStat) = s.n
+
+insert(s::BetaSuffStat, x::Real) = _betastat(s, s.n + 1, _logsum(s) + _logterm(s, x))
+
+function delete(s::BetaSuffStat, x::Real)
+    s.n ≥ 1 || throw(ArgumentError("Cannot delete from an empty $(nameof(typeof(s)))"))
+    logsum = _logsum(s) - _logterm(s, x)
+    # Rounding can leave a sum for no observations, or a positive one
+    return _betastat(s, s.n - 1, s.n == 1 ? zero(logsum) : min(logsum, zero(logsum)))
 end
 
-function delete(s::BetaBetaSuffStat{S}, x::X) where {S,X<:Real}
-    s.n ≥ 1 || throw(ArgumentError("Cannot delete from empty BetaBetaSuffStat"))
-    T = float(promote_type(S, X))
-    s.n == 1 && return BetaBetaSuffStat{T}()
-    return BetaBetaSuffStat{T}(s.n - 1, min(zero(T), T(s.∑log1mx) - log1p(-T(x))))
+Base.merge(s1::BetaAlphaSuffStat, s2::BetaAlphaSuffStat) = BetaAlphaSuffStat(s1.n + s2.n, s1.∑logx + s2.∑logx)
+Base.merge(s1::BetaBetaSuffStat, s2::BetaBetaSuffStat) = BetaBetaSuffStat(s1.n + s2.n, s1.∑log1mx + s2.∑log1mx)
+
+const AnyBetaAlpha = Beta{(:α,)}
+const AnyBetaBeta = Beta{(:β,)}
+
+@inline check_suffstat(::IID{<:Union{AnyBetaAlpha,AnyBetaBeta}}) = HasSuffStat()
+is_compatible_suffstat(::AnyBetaAlpha, s::BetaAlphaSuffStat) = s.n ≥ 0 && s.∑logx ≤ 0
+is_compatible_suffstat(::AnyBetaBeta, s::BetaBetaSuffStat) = s.n ≥ 0 && s.∑log1mx ≤ 0
+is_compatible_suffstat(::Union{MeasureBase.WeightedMeasure,LebesgueBase}, ::BetaSuffStat) = true
+
+iid_suffstat(::Union{AnyBetaAlpha,Type{<:AnyBetaAlpha}}) = BetaAlphaSuffStat()
+iid_suffstat(::Union{AnyBetaBeta,Type{<:AnyBetaBeta}}) = BetaBetaSuffStat()
+iid_suffstat(::Union{AnyBetaAlpha,Type{<:AnyBetaAlpha}}, x::AbstractVector{<:Real}) =
+    BetaAlphaSuffStat(length(x), _sum_of_logs(log, identity, x))
+iid_suffstat(::Union{AnyBetaBeta,Type{<:AnyBetaBeta}}, x::AbstractVector{<:Real}) =
+    BetaBetaSuffStat(length(x), _sum_of_logs(log1p ∘ -, xj -> 1 - xj, x))
+
+# `sum(logf, x)`, where `logf(x) == log(f(x))` and `f(x) ≤ 1`
+_sum_of_logs(logf, f, x) = _sum_of_logs(_common_float(x), logf, f, x)
+_sum_of_logs(::Type{T}, logf, f, x) where {T} = sum(xj -> logf(T(xj)), x; init = zero(T))
+
+# It's faster to multiply first. But each factor adds a rounding error of up to `eps(T)`, which is too much if the logs
+# are small.
+function _sum_of_logs(::Type{T}, logf::L, f::F, x) where {T<:AbstractFloat,L,F}
+    total = _logprod(T, (f(T(xj)) for xj in x))
+    abs(total) < length(x) * sqrt(sqrt(eps(T))) || return total
+    return sum(xj -> logf(T(xj)), x; init = zero(T))
 end
 
-function Base.merge(s1::BetaBetaSuffStat{S1}, s2::BetaBetaSuffStat{S2}) where {S1,S2}
-    T = float(promote_type(S1, S2))
-    return BetaBetaSuffStat{T}(s1.n + s2.n, T(s1.∑log1mx) + T(s2.∑log1mx))
-end
+# `eltype(x)` can be abstract
+@inline _common_float(x) =
+    float(isconcretetype(eltype(x)) ? eltype(x) : mapreduce(typeof, promote_type, x; init = Bool))
 
-@inline check_suffstat(::IID{<:Beta{(:β,)}}) = HasSuffStat()
-is_compatible_suffstat(::Beta{(:β,)}, s::BetaBetaSuffStat) = s.n ≥ 0 && s.∑log1mx ≤ 0
-is_compatible_suffstat(::MeasureBase.WeightedMeasure, ::BetaBetaSuffStat) = true
-is_compatible_suffstat(::LebesgueBase, ::BetaBetaSuffStat) = true
+@inline MeasureBase.logdensity_def(d::IID{<:AnyBetaAlpha}, s::BetaAlphaSuffStat) = _mul_logp(d.parent.α - 1, s.∑logx)
+@inline MeasureBase.logdensity_def(d::IID{<:AnyBetaBeta}, s::BetaBetaSuffStat) = _mul_logp(d.parent.β - 1, s.∑log1mx)
 
-iid_suffstat(::Beta{(:β,)}) = BetaBetaSuffStat()
-iid_suffstat(::Type{<:Beta{(:β,)}}) = BetaBetaSuffStat()
-
-function iid_suffstat(::Beta{(:β,)}, x::AbstractVector{<:Real})
-    isempty(x) && return BetaBetaSuffStat{float(eltype(x))}()
-    lp = float(logprod(one(eltype(x)) - xj for xj in x))
-    return BetaBetaSuffStat{typeof(lp)}(length(x), lp)
-end
-
-@inline function MeasureBase.logdensity_def(d::IID{<:Beta{(:β,)}}, s::BetaBetaSuffStat)
-    return _mul_logp(d.parent.β - 1, s.∑log1mx)
-end
-
-function MeasureBase.condition(d::Gamma{(:k, :λ)}, s::BetaBetaSuffStat)
-    return Gamma(k = d.k + s.n, λ = d.λ - s.∑log1mx)
-end
-
-function MeasureBase.condition(d::Gamma{(:k, :σ)}, s::BetaBetaSuffStat)
-    return Gamma(k = d.k + s.n, σ = inv(inv(d.σ) - s.∑log1mx))
-end
+MeasureBase.condition(prior::AbstractMeasure, s::AbstractSuffStat) = throw(
+    ArgumentError(
+        "There's no formula for the posterior from a `$(nameof(typeof(s)))` if the prior is `$prior`. " *
+        "You can use `mintegrate(likelihoodof(kernel, data), prior)`, which doesn't need one",
+    ),
+)
 
 ###############################################################################
 # BernoulliSuffStat & Beta conjugacy
@@ -265,12 +231,17 @@ function MeasureBase.logdensity_def(d::IID{<:Bernoulli}, s::BernoulliSuffStat)
            _mul_logp(s.n - s.k, logdensity_def(d.parent, false))
 end
 
-function MeasureBase.condition(prior::Beta, s::BernoulliSuffStat)
+# Both are also a `Beta(a, b)`. `Arcsine()` is the Jeffreys prior for a probability.
+@inline _beta_ab(::Uniform{()}) = (1.0, 1.0)
+@inline _beta_ab(::Arcsine{()}) = (0.5, 0.5)
+const BetaLike = Union{Beta,Uniform{()},Arcsine{()}}
+
+function MeasureBase.condition(prior::BetaLike, s::BernoulliSuffStat)
     (α, β) = _beta_ab(prior)
     return Beta(α + s.k, β + (s.n - s.k))
 end
 
-function MeasureBase.mbind(::Type{Bernoulli}, d::Beta)
+function MeasureBase.mbind(::Type{Bernoulli}, d::BetaLike)
     (α, β) = _beta_ab(d)
     return Bernoulli(α / (α + β))
 end
@@ -338,10 +309,10 @@ is_compatible_suffstat(::Union{CountingBase,Counting}, ::PoissonSuffStat) = true
 
 iid_suffstat(::Union{Poisson,Type{<:Poisson}}) = PoissonSuffStat()
 
-function iid_suffstat(::Union{Poisson,Type{<:Poisson}}, x::AbstractVector{X}) where {X}
+function iid_suffstat(::Union{Poisson,Type{<:Poisson}}, x::AbstractVector)
     foreach(_check_poisson_obs, x)
     # The sums can be much larger than the data
-    T = isconcretetype(X) ? promote_type(Float64, X) : mapreduce(typeof, promote_type, x; init = Float64)
+    T = promote_type(Float64, _common_float(x))
     return PoissonSuffStat{T}(
         length(x),
         sum(T, x; init = zero(T)),
@@ -358,27 +329,31 @@ function MeasureBase.logdensity_def(d::IID{<:Poisson}, s::PoissonSuffStat)
     return -_poisson_cost(d.parent, s) - s.∑logfact
 end
 
-@inline _gamma_k_rate(::Gamma{()}) = (1.0, 1.0)
-@inline _gamma_k_rate(d::Gamma{(:k,)}) = (d.k, one(d.k))
-@inline _gamma_k_rate(d::Gamma{(:k, :λ)}) = (d.k, d.λ)
-@inline _gamma_k_rate(d::Gamma{(:k, :σ)}) = (d.k, inv(d.σ))
-@inline _gamma_k_rate(d::Gamma{(:k, :logλ)}) = (d.k, exp(d.logλ))
-@inline _gamma_k_rate(d::Gamma{(:k, :logσ)}) = (d.k, exp(-d.logσ))
-@inline _gamma_k_rate(d::Gamma{(:μ, :ϕ)}) = (inv(d.ϕ), inv(d.μ * d.ϕ))
-
-function MeasureBase.condition(prior::Gamma, s::PoissonSuffStat)
-    (k, λ) = _gamma_k_rate(prior)
-    return Gamma(k = k + s.∑x, λ = λ + s.n)
+function MeasureBase.mbind(::Type{Poisson}, d::GammaLike)
+    return NegativeBinomial(shapeof(d), prob(Odds(scalevalue(scaleof(d)))))
 end
 
-function MeasureBase.condition(prior::Gamma{(:k, :σ)}, s::PoissonSuffStat)
-    return Gamma(k = prior.k + s.∑x, σ = prior.σ / (1 + s.n * prior.σ))
+###############################################################################
+# Gamma priors, for likelihoods proportional to `θ^n * exp(-r * θ)`
+
+"The `n` and `r` of the likelihood that a statistic gives"
+function gamma_exponents end
+
+@inline gamma_exponents(s::PoissonSuffStat) = (s.∑x, s.n)
+@inline gamma_exponents(s::BetaSuffStat) = (s.n, -_logsum(s))
+
+function MeasureBase.condition(prior::GammaLike, s::Union{PoissonSuffStat,BetaSuffStat})
+    return _gamma_posterior(prior, gamma_exponents(s))
 end
 
-function MeasureBase.mbind(::Type{Poisson}, d::Gamma)
-    (k, λ) = _gamma_k_rate(d)
-    return NegativeBinomial(k, inv(1 + λ))
-end
+@inline _gamma_posterior(prior, (n, r)) = with_scale(Gamma, shapeof(prior) + n, add_rate(scaleof(prior), r))
+
+"The scale whose inverse is larger by `r`, in the same parameterization if possible"
+@inline add_rate(::UnitScale, r) = Rate(1 + r)
+@inline add_rate(s::Scale, r) = Scale(s.σ / (1 + r * s.σ))
+@inline add_rate(s::Rate, r) = Rate(s.λ + r)
+@inline add_rate(s::LogScale, r) = LogScale(s.logσ - LogExpFunctions.log1pexp(s.logσ + log(r)))
+@inline add_rate(s::LogRate, r) = LogRate(LogExpFunctions.logaddexp(s.logλ, log(r)))
 
 ###############################################################################
 # NormalSuffStat (Welford online algorithm) & NormalInvChiSq conjugacy
@@ -414,8 +389,6 @@ NormalSuffStat() = NormalSuffStat{Float64}()
 
 Base.isempty(s::NormalSuffStat) = s.n == 0
 n_obs(s::NormalSuffStat) = s.n
-Base.:(==)(a::NormalSuffStat, b::NormalSuffStat) =
-    a.n == b.n && a.x̄ == b.x̄ && a.∑Δx² == b.∑Δx²
 
 Statistics.mean(s::NormalSuffStat) = s.x̄
 function Statistics.var(s::NormalSuffStat; corrected::Bool = true, mean = nothing)
@@ -474,10 +447,9 @@ is_compatible_suffstat(::AffinePushfwd, ::NormalSuffStat) = true
 is_compatible_suffstat(::MeasureBase.WeightedMeasure, ::NormalSuffStat) = true
 is_compatible_suffstat(::LebesgueBase, ::NormalSuffStat) = true
 
-iid_suffstat(::Type{<:Normal}) = NormalSuffStat()
-iid_suffstat(::Normal) = NormalSuffStat()
+iid_suffstat(::Union{Normal,Type{<:Normal}}) = NormalSuffStat()
 
-function iid_suffstat(::Type{<:Normal}, x::AbstractVector{<:Real})
+function iid_suffstat(::Union{Normal,Type{<:Normal}}, x::AbstractVector{<:Real})
     isempty(x) && return NormalSuffStat{float(eltype(x))}()
     n = length(x)
     x̄ = float(mean(x))
@@ -485,24 +457,20 @@ function iid_suffstat(::Type{<:Normal}, x::AbstractVector{<:Real})
     return NormalSuffStat(n, x̄, ∑Δx²)
 end
 
-iid_suffstat(::Normal, x::AbstractVector{<:Real}) = iid_suffstat(Normal, x)
-
-# Note: Normal{(:σ²,)}, Normal{(:μ, :σ²)}, Normal{(:τ,)}, Normal{(:μ, :τ)}, and
-# Normal{(:μ, :logσ)} carry `-0.5 * log2π` in `basemeasure`, whereas `Normal{()}`
-# and the `AFFINEPARS` parameterizations carry `-0.5 * log2π` in `logdensity_def`.
-@inline _normal_log2pi_in_base(::Normal{(:σ²,)}) = true
-@inline _normal_log2pi_in_base(::Normal{(:μ, :σ²)}) = true
-@inline _normal_log2pi_in_base(::Normal{(:τ,)}) = true
-@inline _normal_log2pi_in_base(::Normal{(:μ, :τ)}) = true
-@inline _normal_log2pi_in_base(::Normal{(:μ, :logσ)}) = true
-@inline _normal_log2pi_in_base(::Normal) = false
-
 function MeasureBase.logdensity_def(d::IID{<:Normal}, s::NormalSuffStat)
-    p = d.parent
-    μ = mean(p)
-    σ² = var(p)
-    quad = (s.∑Δx² + s.n * (s.x̄ - μ)^2) / σ²
-    return _normal_log2pi_in_base(p) ? -0.5 * quad : -0.5 * (s.n * log2π + quad)
+    σ, μ = scaleof(d.parent), locationof(d.parent)
+    # Dividing before squaring avoids overflow
+    quad = abs2(unscaled(σ, sqrt(s.∑Δx²))) + s.n * abs2(unscaled(σ, s.x̄ - μ))
+    return muladd(s.n, oftype(quad, log2π), quad) / (-2)
+end
+
+# Adding up the squares is as fast as computing the statistic, and more accurate
+function _iid_logdensity_def(::HasSuffStat, d::IID{<:Normal}, x::AbstractVector)
+    σ, μ = simplified(scaleof(d.parent)), locationof(d.parent)
+    square(xj) = abs2(unscaled(σ, float(xj) - μ))
+    quad = sum(square, x; init = zero(Base.promote_op(square, eltype(x))))
+    isfinite(quad) || insupportof(d, x) || return oftype(quad, -Inf)
+    return muladd(length(x), oftype(quad, log2π), quad) / (-2)
 end
 
 function MeasureBase.condition(
@@ -561,8 +529,6 @@ n_obs(s::CategoricalSuffStat) = s.n
 Return the number of categories `length(s.counts)` tracked by `s`.
 """
 vocabulary_size(s::CategoricalSuffStat) = length(s.counts)
-Base.:(==)(a::CategoricalSuffStat, b::CategoricalSuffStat) =
-    a.n == b.n && a.counts == b.counts
 
 function Base.insert!(s::CategoricalSuffStat, w::Int)
     @boundscheck checkbounds(s.counts, w)
@@ -605,67 +571,41 @@ end
 
 @inline check_suffstat(::IID{<:Categorical}) = HasSuffStat()
 is_compatible_suffstat(d::Categorical, s::CategoricalSuffStat) =
-    length(s.counts) == _cat_length(d) &&
+    length(s.counts) == _category_count(d) &&
     s.n == sum(s.counts) &&
     all(≥(0), s.counts)
 is_compatible_suffstat(::CountingBase, ::CategoricalSuffStat) = true
 
-iid_suffstat(d::Categorical) = CategoricalSuffStat(_cat_length(d))
+iid_suffstat(d::Categorical) = CategoricalSuffStat(_category_count(d))
 
 function iid_suffstat(d::Categorical, x::AbstractVector{<:Real})
-    s = CategoricalSuffStat(_cat_length(d))
+    s = CategoricalSuffStat(_category_count(d))
     for w in x
         insert!(s, Int(w))
     end
     return s
 end
 
-function MeasureBase.logdensity_def(d::IID{<:Categorical{(:p,)}}, s::CategoricalSuffStat)
-    p = d.parent.p
-    (ok, tot) = _cat_p_valid_and_sum(p)
-    T = float(typeof(tot))
-    !ok && return oftype(zero(T), -Inf)
-    length(p) == length(s.counts) || return oftype(zero(T), -Inf)
-    ℓ = -T(s.n) * log(tot)
-    @inbounds for i in eachindex(p, s.counts)
-        ci = s.counts[i]
-        if ci > 0
-            pi = p[i]
-            _primal_val(pi) <= 0 && return oftype(zero(T), -Inf)
-            ℓ += _xlogy(ci, pi)
-        end
+function MeasureBase.logdensity_def(d::IID{<:Categorical}, s::CategoricalSuffStat)
+    w, totals = _weights(d.parent), _totals(d.parent)
+    ℓ = zero(_numtype(d.parent))
+    length(w) == length(s.counts) || return oftype(ℓ, -Inf)
+    for i in eachindex(w, s.counts)
+        ℓ += _mul_logp(s.counts[i], _category_logprob(d.parent, w[i], totals))
     end
-    return ℓ
-end
-
-function MeasureBase.logdensity_def(d::IID{<:Categorical{(:logp,)}}, s::CategoricalSuffStat)
-    lp = d.parent.logp
-    if !_cat_logp_valid(lp) || length(lp) != length(s.counts)
-        return oftype(zero(float(eltype(lp))), -Inf)
-    end
-    lse = LogExpFunctions.logsumexp(lp)
-    T = float(typeof(lse))
-    ℓ = -T(s.n) * lse
-    @inbounds for i in eachindex(lp, s.counts)
-        ci = s.counts[i]
-        if ci > 0
-            v = lp[i]
-            isfinite(_primal_val(v)) || return oftype(zero(T), -Inf)
-            ℓ += _mul_logp(ci, v)
-        end
-    end
-    return ℓ
+    # That's what invalid weights give
+    return isnan(ℓ) ? oftype(ℓ, -Inf) : ℓ
 end
 
 function MeasureBase.condition(d::Dirichlet, s::CategoricalSuffStat)
-    α = _dirichlet_alpha(d)
+    α = concentration(d)
     length(α) == length(s.counts) ||
         throw(DimensionMismatch("Dirichlet dimension $(length(α)) does not match CategoricalSuffStat size $(length(s.counts))"))
     return Dirichlet(α .+ s.counts)
 end
 
 function MeasureBase.mbind(::Type{Categorical}, d::Dirichlet)
-    α = _dirichlet_alpha(d)
+    α = concentration(d)
     return Categorical(α ./ sum(α))
 end
 
@@ -696,33 +636,20 @@ Log marginal likelihood of counts `s` under a symmetric `Dirichlet(V, β)` prior
 (optionally conditioned on existing `base` counts), integrating out the category
 probabilities analytically.
 """
-function log_dirichlet_multinomial(
-    s::CategoricalSuffStat,
-    base::CategoricalSuffStat,
-    β::Real,
-)
+function log_dirichlet_multinomial(s::CategoricalSuffStat, base::CategoricalSuffStat, β::Real)
     length(s.counts) == length(base.counts) ||
         throw(DimensionMismatch("CategoricalSuffStat vocabulary sizes must match, got $(length(s.counts)) and $(length(base.counts))"))
-    Vβ = length(s.counts) * β
-    n₀ = base.n
-    n = s.n
-    ℓ = loggamma(n₀ + Vβ) - loggamma(n₀ + n + Vβ)
-    @inbounds for v in eachindex(s.counts)
-        c = s.counts[v]
-        c > 0 || continue
-        c₀ = base.counts[v]
-        ℓ += loggamma(c₀ + c + β) - loggamma(c₀ + β)
-    end
-    return ℓ
+    return _log_dirichlet_multinomial(s, base.counts, base.n, β)
 end
 
-function log_dirichlet_multinomial(s::CategoricalSuffStat, β::Real)
-    Vβ = length(s.counts) * β
-    ℓ = loggamma(Vβ) - loggamma(s.n + Vβ)
-    @inbounds for v in eachindex(s.counts)
-        c = s.counts[v]
-        c > 0 || continue
-        ℓ += loggamma(c + β) - loggamma(β)
+log_dirichlet_multinomial(s::CategoricalSuffStat, β::Real) =
+    _log_dirichlet_multinomial(s, FillArrays.Zeros{Int}(length(s.counts)), 0, β)
+
+function _log_dirichlet_multinomial(s, base_counts, base_n, β)
+    total = base_n + length(s.counts) * β
+    ℓ = -_log_rising(total, log(total), s.n)
+    for (c, c₀) in zip(s.counts, base_counts)
+        iszero(c) || (ℓ += _log_rising(c₀ + β, log(c₀ + β), c))
     end
     return ℓ
 end

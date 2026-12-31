@@ -25,6 +25,7 @@ Base.AbstractVector(v::AbstractInfiniteVector{T}) where {T} =
     InfiniteArrayView{T,typeof(v)}(v)
 Base.AbstractArray(v::AbstractInfiniteVector) = AbstractVector(v)
 
+# `^` for measures is defined in MeasureBase, but infinite powers only exist here
 Base.:^(μ::AbstractMeasure, ::InfiniteCardinal{0}) = iid(μ)
 Base.:^(μ::AbstractMeasure, ::Tuple{InfiniteCardinal{0}}) = iid(μ)
 Base.:^(μ::AbstractMeasure, ::OneToInf) = iid(μ)

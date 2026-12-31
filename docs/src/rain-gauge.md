@@ -71,7 +71,14 @@ julia> θ
  3.037240814073892
 ```
 
-The estimate of `p` is 18/28, the fraction of dry days. For `σ` there's no such formula, because one reading only says "at least 10 mm". The curvature at the maximum gives approximate standard errors:
+The estimate of `p` is 18/28, the fraction of dry days. The nine exact wet-day readings total 47 mm. The overflow contributes the probability of at least 10 mm, ``e^{-10/σ}(1+10/σ)``, to the likelihood. With shape 2, setting the derivative of the log-likelihood to zero gives ``18σ^2 + 133σ - 570 = 0``. Its positive root provides a check on the numerical fit.
+
+```jldoctest rain
+julia> θ[2] ≈ (sqrt(133^2 + 4 * 18 * 570) - 133) / 36
+true
+```
+
+The curvature at the maximum gives approximate standard errors.
 
 ```jldoctest rain
 julia> using LinearAlgebra
@@ -105,10 +112,10 @@ julia> round.((sum(w .* ps), sum(w .* σs')); digits = 4)
 (0.625, 3.2687)
 ```
 
-These are the posterior means of `p` and `σ`. The first can be checked by hand: only the number of dry days says anything about `p`, so its posterior is `Beta(2 + 18, 2 + 10)`, with mean 20/32 = 0.625.
+These approximate the posterior means of `p` and `σ`. A finer grid over a wider range lets you check the numerical error. You can also check the first mean by hand. Only the number of dry days says anything about `p`, so its posterior is `Beta(2 + 18, 2 + 10)`, with mean 20/32 = 0.625.
 
 !!! note "If you've used version 0.19"
-    There, a posterior was written `prior ⊙ ℓ`. Now `⊙` means something else, so use `mintegrate(ℓ, prior)`.
+    Use `mintegrate(ℓ, prior)` for the posterior. The operator `⊙` now denotes a pullback. See [Upgrading from 0.19](@ref).
 
 ## A gauge that fails
 

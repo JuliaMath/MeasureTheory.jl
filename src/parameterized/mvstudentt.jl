@@ -1,6 +1,4 @@
-# Multivariate Student-t distribution `MvStudentT`
-# Spherical base `_StdMvStudentT(ν, k)` on R^k pushed forward via `AffinePushfwd`
-# across all 9 location-scatter parameterizations `(μ, σ, λ, Σ, Λ)` matching `MvNormal`.
+# Multivariate Student-t distribution
 
 export MvStudentT
 
@@ -10,9 +8,6 @@ struct _StdMvStudentT{V} <: AbstractMeasure
     k::Int
 end
 
-Base.:(==)(a::_StdMvStudentT, b::_StdMvStudentT) = a.ν == b.ν && a.k == b.k
-Base.isequal(a::_StdMvStudentT, b::_StdMvStudentT) = isequal(a.ν, b.ν) && a.k == b.k
-Base.hash(d::_StdMvStudentT, h::UInt) = hash(d.k, hash(d.ν, hash(:_StdMvStudentT, h)))
 
 MeasureBase.Adapt.adapt_structure(to, d::_StdMvStudentT) =
     _StdMvStudentT(MeasureBase.Adapt.adapt(to, d.ν), d.k)
@@ -41,60 +36,68 @@ end
     weightedmeasure(_std_mvt_lognorm(d.ν, d.k), LebesgueBase()^d.k)
 end
 
+MeasureBase.rootmeasure(d::_StdMvStudentT) = LebesgueBase()^d.k
+
 @inline function MeasureBase.logdensity_def(d::_StdMvStudentT, z::AbstractVector)
     T = float(promote_type(typeof(d.ν), eltype(z)))
     d.k == 0 && return zero(T)
     fν = T(_pos(d.ν))
-    sq = sum(zi -> _finite(zi)^2, z; init = zero(T))
-    return convert(T, -((fν + T(d.k)) / T(2)) * log1p(sq / fν))
+    return convert(T, -((fν + T(d.k)) / T(2)) * _log1p_normsq(z, fν))
 end
-MeasureBase.logdensity_def(::_StdMvStudentT, x) = _neg_inf(x)
+
+@inline function _log1p_normsq(z, ν)
+    ratio = _mv_column_sums(x -> _finite(x)^2, z) / ν
+    isinf(_primal_val(ratio)) || return log1p(ratio)
+    # Rescale before squaring. Even the norm can overflow near floatmax.
+    scale = maximum(x -> abs(_finite(x)), z)
+    scaled_sq = _mv_column_sums(x -> (_finite(x) / scale)^2, z)
+    return 2 * log(scale) - log(ν) + log(scaled_sq)
+end
+
+function MeasureBase.batched_logdensity_def(d::_StdMvStudentT, Z::AbstractArray)
+    ndims(Z) ≥ 1 && size(Z, 1) == d.k || MeasureBase._throw_size_mismatch()
+    T = float(promote_type(typeof(d.ν), eltype(Z)))
+    ν = T(_pos(d.ν))
+    Zc = _mv_as_columns(Z)
+    if MeasureBase._is_host_array(Z)
+        Zc isa AbstractVector && return logdensity_def(d, Zc)
+        return _mv_batch_results(map(z -> logdensity_def(d, z), eachcol(Zc)), Z)
+    end
+    squares = _mv_column_sums(z -> _finite(z)^2, Zc)
+    return _mv_batch_results(T.(-(ν + d.k) / 2 .* log1p.(squares ./ ν)), Z)
+end
+
+function MeasureBase.batched_logdensityof_impl(d::_StdMvStudentT, Z::AbstractArray)
+    ℓ = MeasureBase.batched_logdensity_def(d, Z) .+ _std_mvt_lognorm(d.ν, d.k)
+    inside = _mv_batch_results(_mv_column_all(_isfinite_real, _mv_as_columns(Z)), Z)
+    return ifelse.(inside .& _ispos_real(d.ν), ℓ, oftype.(ℓ, -Inf))
+end
 
 function MeasureBase.testvalue(::Type{T}, d::_StdMvStudentT) where {T}
-    FT = T <: AbstractFloat ? T : Float64
+    FT = _float_type(T)
     return zeros(FT, d.k)
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::_StdMvStudentT) where {T}
-    _ispos_real(d.ν) ||
-        throw(DomainError(d.ν, "MvStudentT degrees of freedom ν must be positive and finite"))
-    FT = T <: AbstractFloat ? T : Float64
-    d.k == 0 && return zeros(FT, 0)
-    rng isa ConstantRNG && return zeros(FT, d.k)
-    g = randn(rng, FT, d.k)
-    w = _rand_chisq(rng, FT, d.ν)
-    scale = sqrt(FT(d.ν) / w)
-    g .*= scale
-    return g
+_check_dof(d) = _ispos_real(d.ν) ||
+    throw(DomainError(d.ν, "MvStudentT degrees of freedom ν must be positive and finite"))
+
+function MeasureBase.rand_impl(ctx::GenContext, d::_StdMvStudentT)
+    _check_dof(d)
+    return _normal_to_student!(MeasureBase._randn_bulk(ctx, (d.k,)), ctx, d.ν)
 end
 
-@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::_StdMvStudentT) =
-    rand(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
-
-function Statistics.mean(d::_StdMvStudentT)
-    T = float(typeof(d.ν))
-    return (_ispos_real(d.ν) && d.ν > 1) ? zeros(T, d.k) : fill(T(NaN), d.k)
+function MeasureBase.batched_rand_impl(ctx::GenContext, d::_StdMvStudentT, sz::MeasureBase.SizeLike)
+    MeasureBase._on_host(ctx) || return MeasureBase._rand_default(ctx, d, sz)
+    _check_dof(d)
+    Z = MeasureBase._randn_bulk(ctx, (d.k, MeasureBase.asnonstatic(sz)...))
+    foreach(z -> _normal_to_student!(z, ctx, d.ν), eachcol(_mv_as_columns(Z)))
+    return Z
 end
 
-function Statistics.var(d::_StdMvStudentT)
-    T = float(typeof(d.ν))
-    !_ispos_real(d.ν) && return fill(T(NaN), d.k)
-    v = d.ν > 2 ? T(d.ν / (d.ν - 2)) : (d.ν > 1 ? T(Inf) : T(NaN))
-    return fill(v, d.k)
-end
-Statistics.std(d::_StdMvStudentT) = sqrt.(var(d))
-
-function Statistics.cov(d::_StdMvStudentT)
-    T = float(typeof(d.ν))
-    !_ispos_real(d.ν) && return fill(T(NaN), d.k, d.k)
-    if d.ν > 2
-        v = T(d.ν / (d.ν - 2))
-        return Matrix(v * I(d.k))
-    elseif d.ν > 1
-        return fill(T(Inf), d.k, d.k)
-    else
-        return fill(T(NaN), d.k, d.k)
-    end
+function _normal_to_student!(z, ctx, ν)
+    T = get_precision(ctx)
+    z .*= sqrt(T(ν) / _rand_chisq(get_rng(ctx), T, ν))
+    return z
 end
 
 @inline MeasureBase.getdof(d::_StdMvStudentT) = d.k
@@ -119,7 +122,7 @@ function MeasureBase.transport_to_std(
         df_j = ν_f + (j - 1)
         s_j = sqrt((fν + sq) / (fν + T(j - 1)))
         zj = T(z[j])
-        out[j] = _tdist_to_stdlogistic(df_j, zj / s_j)
+        out[j] = transport_to_std(StdLogistic, StudentT(df_j), zj / s_j)
         sq += zj^2
     end
     return out
@@ -141,7 +144,7 @@ function MeasureBase.transport_from_std(
     @inbounds for j in 1:k
         df_j = ν_f + (j - 1)
         s_j = sqrt((fν + sq) / (fν + T(j - 1)))
-        tj = _tdist_from_stdlogistic(df_j, T(l[j]))
+        tj = transport_from_std(StdLogistic, StudentT(df_j), T(l[j]))
         zj = s_j * T(tj)
         out[j] = zj
         sq += zj^2
@@ -199,221 +202,35 @@ end
 @doc """
     MvStudentT(ν, μ)
     MvStudentT(ν, μ, σ)
-    MvStudentT(ν, Σ::Cholesky)
-    MvStudentT(; kwargs...)
+    MvStudentT(ν, μ, C::Cholesky)
+    MvStudentT(ν, C::Cholesky)
+    MvStudentT(; ν, kwargs...)
 
-Multivariate Student's ``t``-distribution with degrees of freedom `ν > 0`,
-optional location vector `μ`, and scale factor `σ` / precision factor `λ`
-(including scalar isotropic scale or tall full-column-rank subspace embeddings)
-or SPD scale matrix / `Cholesky` factorization `Σ` / precision `Λ`.
+Multivariate Student's ``t``-distribution with `ν > 0` degrees of freedom. The location `μ` and the scale `σ`, `λ`, `Σ` or
+`Λ` have the same forms and the same meaning as for [`MvNormal`](@ref). A positional `Cholesky` factorization is one of
+`Σ`. The covariance is `ν / (ν - 2) * Σ` for `ν > 2`.
 
-Provides Rosenblatt conditional-`StudentT` `StdLogistic` transports.
 Keyword aliases: `df` / `nu` → `ν`.
 """ MvStudentT
 
 @kwstruct MvStudentT(ν, μ)
 @kwstruct MvStudentT(ν, σ)
 @kwstruct MvStudentT(ν, λ)
-@kwstruct MvStudentT(ν, μ, σ)
-@kwstruct MvStudentT(ν, μ, λ)
 @kwstruct MvStudentT(ν, Σ)
 @kwstruct MvStudentT(ν, Λ)
+@kwstruct MvStudentT(ν, μ, σ)
+@kwstruct MvStudentT(ν, μ, λ)
 @kwstruct MvStudentT(ν, μ, Σ)
 @kwstruct MvStudentT(ν, μ, Λ)
 
 MvStudentT(ν::Real, μ::AbstractVector) = MvStudentT((ν = ν, μ = μ))
 MvStudentT(ν::Real, Σ::Cholesky) = MvStudentT((ν = ν, Σ = Σ))
 MvStudentT(ν::Real, μ::AbstractVector, Σ::Cholesky) = MvStudentT((ν = ν, μ = μ, Σ = Σ))
+MvStudentT(par::MatrixScatter) = _from_params(MvStudentT, factorized(par))
 
 @kwalias MvStudentT [
     df => ν
     nu => ν
 ]
 
-@inline function _mvt_affine_nt(d::MvStudentT{N}) where {N}
-    af_keys = Base.tail(N)
-    return NamedTuple{af_keys}(map(k -> getproperty(d, k), af_keys))
-end
-
-MeasureBase.mspace_ndims(::Type{<:MvStudentT}) = 1
-MeasureBase.mspace_flatsize(d::MvStudentT) = size(proxy(d))
-MeasureBase.mspace_elsize(d::MvStudentT) = size(proxy(d))
-
-@inline function MeasureBase.proxy(d::MvStudentT)
-    af = _mvt_affine_nt(d)
-    sd = supportdim(af)
-    k = sd === () ? length(d.μ) : only(sd)
-    return affine(af, _StdMvStudentT(d.ν, k))
-end
-
-@inline function MeasureBase.proxy(d::MvStudentT{(:ν, :Σ),Tuple{V,C}}) where {V,C<:Cholesky}
-    k = size(d.Σ, 1)
-    return affine((σ = getL(d.Σ),), _StdMvStudentT(d.ν, k))
-end
-@inline function MeasureBase.proxy(d::MvStudentT{(:ν, :Σ),Tuple{V,M}}) where {V,M<:AbstractMatrix}
-    C = cholesky(Symmetric(d.Σ isa Matrix ? d.Σ : Matrix(d.Σ)))
-    k = size(C, 1)
-    return affine((σ = getL(C),), _StdMvStudentT(d.ν, k))
-end
-@inline function MeasureBase.proxy(d::MvStudentT{(:ν, :Λ),Tuple{V,C}}) where {V,C<:Cholesky}
-    k = size(d.Λ, 1)
-    return affine((λ = getU(d.Λ),), _StdMvStudentT(d.ν, k))
-end
-@inline function MeasureBase.proxy(d::MvStudentT{(:ν, :Λ),Tuple{V,M}}) where {V,M<:AbstractMatrix}
-    C = cholesky(Symmetric(d.Λ isa Matrix ? d.Λ : Matrix(d.Λ)))
-    k = size(C, 1)
-    return affine((λ = getU(C),), _StdMvStudentT(d.ν, k))
-end
-@inline function MeasureBase.proxy(d::MvStudentT{(:ν, :μ, :Σ),Tuple{V,T,C}}) where {V,T,C<:Cholesky}
-    k = size(d.Σ, 1)
-    return affine((μ = d.μ, σ = getL(d.Σ)), _StdMvStudentT(d.ν, k))
-end
-@inline function MeasureBase.proxy(d::MvStudentT{(:ν, :μ, :Σ),Tuple{V,T,M}}) where {V,T,M<:AbstractMatrix}
-    C = cholesky(Symmetric(d.Σ isa Matrix ? d.Σ : Matrix(d.Σ)))
-    k = size(C, 1)
-    return affine((μ = d.μ, σ = getL(C)), _StdMvStudentT(d.ν, k))
-end
-@inline function MeasureBase.proxy(d::MvStudentT{(:ν, :μ, :Λ),Tuple{V,T,C}}) where {V,T,C<:Cholesky}
-    k = size(d.Λ, 1)
-    return affine((μ = d.μ, λ = getU(d.Λ)), _StdMvStudentT(d.ν, k))
-end
-@inline function MeasureBase.proxy(d::MvStudentT{(:ν, :μ, :Λ),Tuple{V,T,M}}) where {V,T,M<:AbstractMatrix}
-    C = cholesky(Symmetric(d.Λ isa Matrix ? d.Λ : Matrix(d.Λ)))
-    k = size(C, 1)
-    return affine((μ = d.μ, λ = getU(C)), _StdMvStudentT(d.ν, k))
-end
-
-supportdim(d::MvStudentT) = parent(proxy(d)).k
-
-@useproxy MvStudentT
-
-MeasureBase.basemeasure_depth(::MvStudentT) = static(3)
-
-Base.rand(rng::AbstractRNG, ::Type{T}, d::MvStudentT) where {T} = rand(rng, T, proxy(d))
-
-function Statistics.mean(d::MvStudentT)
-    p = proxy(d)
-    f = getfield(p, :f)
-    m = only(size(p))
-    k = supportdim(d)
-    T = float(promote_type(typeof(d.ν), _affine_par_eltype(f)))
-    (_ispos_real(d.ν) && d.ν > 1) || return fill(T(NaN), m)
-    return convert(Vector{T}, collect(f(zeros(T, k))))
-end
-
-function Statistics.cov(d::MvStudentT)
-    p = proxy(d)
-    f = getfield(p, :f)
-    m = only(size(p))
-    k = supportdim(d)
-    T = float(promote_type(typeof(d.ν), _affine_par_eltype(f)))
-    (!_ispos_real(d.ν) || d.ν <= 1) && return fill(T(NaN), m, m)
-    d.ν <= 2 && return fill(T(Inf), m, m)
-    Σ_unit = cov(AffinePushfwd(f, Normal()^k))
-    return (T(d.ν) / T(d.ν - 2)) .* Matrix{T}(Σ_unit)
-end
-
-Statistics.var(d::MvStudentT) = diag(cov(d))
-Statistics.std(d::MvStudentT) = sqrt.(var(d))
-
-MeasureBase.preferred_stdmeasure(::Type{<:MvStudentT}) = MeasureBase.StdLogistic
-
-@inline function MeasureBase.transport_to_std(
-    ::Type{S},
-    d::MvStudentT,
-    y,
-) where {S<:MeasureBase.StdMeasure}
-    MeasureBase.transport_to_std(S, proxy(d), y)
-end
-@inline function MeasureBase.transport_from_std(
-    ::Type{S},
-    d::MvStudentT,
-    z,
-) where {S<:MeasureBase.StdMeasure}
-    MeasureBase.transport_from_std(S, proxy(d), z)
-end
-@inline function MeasureBase.batched_transport_to_std(
-    ::Type{S},
-    d::MvStudentT,
-    Y::AbstractArray,
-) where {S<:MeasureBase.StdMeasure}
-    MeasureBase.batched_transport_to_std(S, proxy(d), Y)
-end
-@inline function MeasureBase.batched_transport_from_std(
-    ::Type{S},
-    d::MvStudentT,
-    Z::AbstractArray,
-) where {S<:MeasureBase.StdMeasure}
-    MeasureBase.batched_transport_from_std(S, proxy(d), Z)
-end
-
-function MeasureBase.batched_logdensity_def(d::MvStudentT, X::AbstractArray)
-    p = proxy(d)
-    f = getfield(p, :f)
-    m = only(size(p))
-    k = supportdim(d)
-    ndims(X) >= 1 && size(X, 1) == m || MeasureBase._throw_size_mismatch()
-    Xc = _mv_as_columns(X)
-    T_out = float(promote_type(typeof(d.ν), _affine_par_eltype(f), eltype(Xc)))
-    if Xc isa AbstractMatrix && size(Xc, 2) == 0
-        return _mv_batch_results(similar(Xc, T_out, 0), X)
-    end
-    fν = T_out(_pos(d.ν))
-    Zc = _mvn_pullback_cols(f, Xc)
-    sq = _mv_column_sums(z -> _finite(z)^2, Zc)
-    c = -((fν + T_out(k)) / T_out(2))
-    ℓ = c .* log1p.(sq ./ fν)
-    return _mv_batch_results(ℓ, X)
-end
-
-function MeasureBase.batched_logdensityof_impl(d::MvStudentT, X::AbstractArray)
-    p = proxy(d)
-    f = getfield(p, :f)
-    m = only(size(p))
-    k = supportdim(d)
-    ndims(X) >= 1 && size(X, 1) == m || MeasureBase._throw_size_mismatch()
-    ladj = _affine_root_logweight(f, LebesgueBase()^k)
-    lnorm = _std_mvt_lognorm(d.ν, k)
-    Xc = _mv_as_columns(X)
-    Zc, ins_x = _mvn_pullback_and_mask(f, k, m, Xc)
-    ins = _ispos_real(d.ν) ? ins_x : (ins_x .& false)
-    T_out = float(promote_type(typeof(d.ν), _affine_par_eltype(f), eltype(Xc)))
-    fν = T_out(_pos(d.ν))
-    sq = _mv_column_sums(z -> _finite(z)^2, Zc)
-    ℓ = (-((fν + T_out(k)) / T_out(2))) .* log1p.(sq ./ fν) .+ (lnorm + ladj)
-    return _mv_batch_results(_mv_masked(ℓ, ins), X)
-end
-
-function MeasureBase.batched_rand_impl(
-    ctx::MeasureBase.GenContext,
-    d::MvStudentT,
-    sz::MeasureBase.SizeLike,
-)
-    _ispos_real(d.ν) ||
-        throw(DomainError(d.ν, "MvStudentT degrees of freedom ν must be positive and finite"))
-    MeasureBase._on_host(ctx) || return MeasureBase._rand_default(ctx, d, sz)
-    p = proxy(d)
-    f = getfield(p, :f)
-    m = only(size(p))
-    k = supportdim(d)
-    T = MeasureBase.get_precision(ctx)
-    rng = MeasureBase.get_rng(ctx)
-    sz_ns = MeasureBase.asnonstatic(sz)
-    if rng isa ConstantRNG
-        return MeasureBase._const_batch(ctx, testvalue(T, d), sz)
-    end
-    sz_ns === () && return MeasureBase.convert_realtype(T, rand(rng, T, d))
-    G = MeasureBase._randn_bulk(ctx, (k, sz_ns...))
-    Gc = _mv_as_columns(G)
-    if size(Gc, 2) == 0
-        T_out = float(promote_type(typeof(d.ν), _affine_par_eltype(f), T))
-        return reshape(similar(Gc, T_out, m, 0), (m, sz_ns...))
-    end
-    @inbounds for j in axes(Gc, 2)
-        w = _rand_chisq(rng, T, d.ν)
-        sc = sqrt(T(d.ν) / w)
-        @views Gc[:, j] .*= sc
-    end
-    Yc = _mvn_pushfwd_cols(f, Gc)
-    return MeasureBase.convert_realtype(T, _mv_from_columns(Yc, G))
-end
+@inline _affine_parent(d::MvStudentT, k) = _StdMvStudentT(d.ν, only(k))

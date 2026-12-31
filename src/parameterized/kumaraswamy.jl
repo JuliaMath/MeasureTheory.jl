@@ -2,7 +2,7 @@
 
 export Kumaraswamy
 
-@parameterized Kumaraswamy(α, β)
+@parameterized Kumaraswamy(α, β) <: ScalarFamily
 
 @doc """
     Kumaraswamy(α, β)
@@ -22,96 +22,35 @@ Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` → `β`.
     beta  => β
 ]
 
-MeasureBase.mspace_flatsize(::Type{<:Kumaraswamy}) = ()
-MeasureBase.mspace_elsize(::Kumaraswamy) = ()
 MeasureBase.massof(::Kumaraswamy) = static(1.0)
 MeasureBase.insupportof(::Kumaraswamy, x) = _isopen_unit(x)
+valid_params(d::Kumaraswamy) = _ispos_real(d.α) && _ispos_real(d.β)
 
-@inline function MeasureBase.basemeasure(d::Kumaraswamy{(:α, :β)})
-    weightedmeasure(log(d.α) + log(d.β), LebesgueBase())
-end
+@inline MeasureBase.basemeasure(d::Kumaraswamy) = weightedmeasure(log(d.α) + log(d.β), LebesgueBase())
 
-@inline function MeasureBase.logdensity_def(d::Kumaraswamy{(:α, :β)}, x)
+@inline function MeasureBase.logdensity_def(d::Kumaraswamy, x)
     _x = _open_unit(x)
-    return _xlogy(d.α - 1, _x) + _mul_logp(d.β - 1, LogExpFunctions.log1mexp(d.α * log(_x)))
-end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::Kumaraswamy{(:α, :β)}) where {T}
-    FT = T <: AbstractFloat ? T : Float64
-    (_ispos_real(d.α) && _ispos_real(d.β)) ||
-        throw(DomainError((d.α, d.β), "Kumaraswamy requires α > 0 and β > 0"))
-    e = rng isa ConstantRNG ? FT(logtwo) : randexp(rng, FT)
-    raw = convert(FT, (-expm1(-e / FT(d.β)))^inv(FT(d.α)))
-    return clamp(raw, nextfloat(zero(FT)), prevfloat(one(FT)))
+    return _xlogy(d.α - 1, _x) + _mul_logp(d.β - 1, log1mexp(d.α * log(_x)))
 end
 
 MeasureBase.testvalue(::Type{T}, ::Kumaraswamy) where {T} = _convert_realtype(T, 0.5)
 
-function Statistics.mean(d::Kumaraswamy{(:α, :β)})
-    (α, β) = (d.α, d.β)
-    return exp(log(β) + logbeta(1 + inv(α), β))
+# E[X^m] = Γ(1 + m / α) Γ(1 + β) / Γ(1 + β + m / α)
+function Statistics.mean(d::Kumaraswamy)
+    t = inv(d.α)
+    return d.β * exp(logbeta(1 + t, d.β))
+end
+Statistics.var(d::Kumaraswamy) = std(d)^2
+function Statistics.std(d::Kumaraswamy)
+    t = inv(d.α)
+    return mean(d) * sqrt(expm1(_loggamma_curvature(1 + t, t) - _loggamma_curvature(1 + d.β + t, t)))
 end
 
-function Statistics.var(d::Kumaraswamy{(:α, :β)})
-    (α, β) = (d.α, d.β)
-    m1 = exp(log(β) + logbeta(1 + inv(α), β))
-    m2 = exp(log(β) + logbeta(1 + 2 / α, β))
-    return max(zero(m1), m2 - m1^2)
-end
-Statistics.std(d::Kumaraswamy) = sqrt(var(d))
-
-function MeasureBase.smf(d::Kumaraswamy{(:α, :β)}, x::Real)
-    T = float(promote_type(typeof(d.α), typeof(d.β), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    x ≥ one(x) && return one(T)
-    return convert(T, -expm1(d.β * LogExpFunctions.log1mexp(d.α * log(x))))
-end
-
-function MeasureBase.csmf(d::Kumaraswamy{(:α, :β)}, x::Real)
-    T = float(promote_type(typeof(d.α), typeof(d.β), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return one(T)
-    x ≥ one(x) && return zero(T)
-    return convert(T, exp(d.β * LogExpFunctions.log1mexp(d.α * log(x))))
-end
-
-function MeasureBase.invsmf(d::Kumaraswamy{(:α, :β)}, p::Real)
-    T = float(promote_type(typeof(d.α), typeof(d.β), typeof(p)))
-    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
-    iszero(p) && return zero(T)
-    isone(p) && return one(T)
-    return convert(T, (-expm1(log1p(-p) / d.β))^inv(d.α))
-end
-
-function MeasureBase.invcsmf(d::Kumaraswamy{(:α, :β)}, q::Real)
-    T = float(promote_type(typeof(d.α), typeof(d.β), typeof(q)))
-    (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
-    iszero(q) && return one(T)
-    isone(q) && return zero(T)
-    return convert(T, (-expm1(log(q) / d.β))^inv(d.α))
-end
-
-MeasureBase.preferred_stdmeasure(::Type{<:Kumaraswamy}) = MeasureBase.StdExponential
-
-@inline function MeasureBase.transport_to_std(
-    ::Type{MeasureBase.StdExponential},
-    d::Kumaraswamy{(:α, :β)},
-    x,
-)
-    _x = _open_unit(x)
-    MeasureBase._nan_outside(d, x, float(-d.β * LogExpFunctions.log1mexp(d.α * log(_x))))
-end
-
-@inline function MeasureBase.transport_from_std(
-    ::Type{MeasureBase.StdExponential},
-    d::Kumaraswamy{(:α, :β)},
-    e,
-)
-    fe = float(e)
-    T = float(promote_type(typeof(d.α), typeof(d.β), typeof(fe)))
-    (isnan(fe) || fe ≤ zero(fe)) && return T(NaN)
-    R = float(typeof(_primal_val(zero(T))))
-    u = clamp(T(-expm1(-fe / d.β))^inv(T(d.α)), nextfloat(zero(R)), prevfloat(one(R)))
-    return u
-end
+# X = (1 - exp(-Z / β))^(1 / α) for a standard exponential Z
+MeasureBase.preferred_stdmeasure(::Type{<:Kumaraswamy}) = StdExponential
+support_ends(::Kumaraswamy) = (0, 1)
+cdfrule(::Kumaraswamy) = ImageOf(StdExponential())
+@inline tosource(d::Kumaraswamy, x) = -float(d.β) * log1mexp(d.α * log(clamp(x, zero(x), one(x))))
+@inline fromsource(d::Kumaraswamy, z) = exp(log1mexp(-z / d.β) / d.α)
+@inline logtosource(d::Kumaraswamy, x) = log(d.β) + d.α * log(max(x, zero(x)))
+@inline fromlogsource(d::Kumaraswamy, lz) = exp((lz - log(d.β)) / d.α)

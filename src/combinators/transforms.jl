@@ -3,11 +3,17 @@ export tvtransform
 """
     tvtransform(t)
 
-Wrap a `TransformVariables.AbstractTransform` (or `CallableTransform` /
-`CallableInverse`) as a `Function` supporting `InverseFunctions.inverse`,
-`ChangesOfVariables.with_logabsdet_jacobian`, and `pushfwd` / `pullbck`
-on `MeasureBase` measures. Requires loading `TransformVariables`
-(e.g. `import TransformVariables as TV`).
+Turn a transform `t` from TransformVariables into a function that you can use with [`pushfwd`](@ref) and
+[`pullbck`](@ref). It has an `inverse` and a `with_logabsdet_jacobian`. This needs `import TransformVariables as TV`.
+
+```jldoctest
+julia> import TransformVariables as TV
+
+julia> f = tvtransform(TV.asℝ₊);
+
+julia> f(0.0)
+1.0
+```
 """
 function tvtransform end
 

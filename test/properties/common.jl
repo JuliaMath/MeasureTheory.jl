@@ -53,6 +53,8 @@ const level = between(1e-4, 1 - 1e-4)        # quantile level
 # Clear of singular endpoints, and of the mode, where the densities of Laplace and GeneralizedNormal have a kink or cusp:
 # finite differences cannot resolve those
 const smooth_level = map(u -> u < 0.5 ? u - 1e-3 : u + 1e-3, between(0.02, 0.98))
+# The log of a probability. Half of them are close to that of the smallest number.
+const loglevel = map(-, positive(1e-12, 1e4)) | between(-745.0, -640.0)
 const zscore = between(-5.0, 5.0)
 const seed = Data.Integers(0, 2^30)
 
@@ -102,6 +104,15 @@ function safe_density(d, x)
     return insupportof(d, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(d, x)))
 end
 
+"The types of the floating-point parameters of `d`"
+numbertypes(d) = unique(filter(T -> T <: AbstractFloat, collect(Type, map(eltype, values(MeasureTheory.paramsof(d))))))
+numbertypes(d::MB.Half) = numbertypes(MB.unhalf(d))
+in_float32(p) = p isa AbstractFloat ? Float32(p) : p isa AbstractArray{<:AbstractFloat} ? Float32.(p) : p
+in_float64(p) = p isa Float32 ? Float64(p) : p isa AbstractArray{Float32} ? Float64.(p) : p
+in_float64(d::MeasureTheory.MeasureFamily) =
+    MeasureTheory.ConstructionBase.constructorof(typeof(d))(map(in_float64, MeasureTheory.paramsof(d)))
+in_float64(d::MB.Half) = MB.Half(in_float64(MB.unhalf(d)))
+
 "Is `F` a CDF at `x ≤ y`? Monotone up to rounding, with the right limits."
 function cdf_laws(F, x, y)
     (isnan(x) || isnan(y)) && return true
@@ -109,12 +120,39 @@ function cdf_laws(F, x, y)
     return 0 ≤ a ≤ b + 1e-14 && b ≤ 1 && F(-Inf) == 0 && F(Inf) == 1
 end
 
-rejects_wrong_types(d) = all(x -> insupportof(d, x) === false, WRONG_TYPES)
+"The CDF, its complement and their logs, at any real number"
+tails_are_total(d, x) =
+    isnan(x) || (0 ≤ MB.csmf(d, x) ≤ 1 && all(logF -> logF(d, x) ≤ 0, (MB.logsmf, MB.logcsmf)))
 
-"Does `x` solve `F(x) == q` up to relative error `rtol` or the Float64 resolution of `x`?"
-function solves(F, x, q; rtol = 1e-6, atol = 1e-13)
-    a, b = minmax(F(prevfloat(x, 4)), F(nextfloat(x, 4)))
-    return a ≤ q * (1 + rtol) + atol && b ≥ q * (1 - rtol) - atol
+rejects_wrong_types(d, xs = WRONG_TYPES) = all(x -> insupportof(d, x) === false, xs)
+
+"Is `f()` an error that says what's wrong with an argument?"
+throws_argument_error(f) =
+    try
+        f()
+        false
+    catch e
+        e isa ArgumentError || rethrow()
+    end
+wrong_types_are_errors(d, xs = WRONG_TYPES) =
+    rejects_wrong_types(d, xs) && all(x -> throws_argument_error(() -> logdensityof(d, x)), xs)
+
+"""
+Numbers just below and above `x`, at the relative distance `near`. Extreme numbers aren't told apart, because `x / σ` can
+overflow or underflow.
+"""
+function neighbors(x, near = 0.0)
+    abs(x) < 1e-290 && return (-1e-290, 1e-290)
+    abs(x) > 1e290 && return minmax(copysign(1e290, x), copysign(Inf, x))
+    δ = near * abs(x)
+    return (prevfloat(x - δ, 4), nextfloat(x + δ, 4))
+end
+
+"Does `x` solve `F(x) == q` up to relative error `rtol`, or up to the relative error `near` of `x`?"
+function solves(F, x, q; rtol = 1e-6, atol = 1e-13, near = 0.0)
+    a, b = minmax(map(F, neighbors(x, near))...)
+    tol = rtol * abs(q) + atol
+    return a ≤ q + tol && b ≥ q - tol
 end
 
 """
@@ -153,4 +191,109 @@ function bijection_laws(t, z; d = nothing, flat = identity, rtol = 1e-5, atol = 
     y, ℓ = TV.transform_and_logjac(t, z)
     J = isempty(z) ? 0.0 : first(logabsdet(ForwardDiff.jacobian(v -> flat(TV.transform(t, v)), z)))
     return (d === nothing || insupportof(d, y)) && isapprox(TV.inverse(t, y), z; rtol, atol) && approx(ℓ, J; rtol, atol)
+end
+
+###############################################################################
+# Do draws have the right distribution?
+
+"""
+Could `us` be independent draws from `StdUniform()`? The largest distance `D` between their empirical
+CDF and `u -> u` satisfies `P(D > ε) ≤ 2exp(-2nε²)` for every `n` (Massart 1990), so a right sampler
+fails with probability at most 1e-12. With `n = 4000`, a CDF that is wrong by 0.12 at any point fails
+nearly always.
+"""
+function looks_uniform(us)
+    n, v = length(us), sort!(collect(Float64, us))
+    all(u -> 0 ≤ u ≤ 1, v) || return false
+    D = maximum(i -> max(i / n - v[i], v[i] - (i - 1) / n), 1:n; init = 0.0)
+    return 2exp(-2n * D^2) > 1e-12
+end
+
+const DRAWS = 4000
+
+"""
+Does the number `f(x)` have the distribution `expected` (from Distributions.jl) for draws `x` from `d`, single ones and those
+of a power?
+"""
+function draws_follow(f, d, expected, rng)
+    cdf_below(y) = expected isa Dists.DiscreteDistribution ? Dists.cdf(expected, y - 1) : Dists.cdf(expected, y)
+    level(x) = (y = f(x); a = cdf_below(y); a + rand(rng) * (Dists.cdf(expected, y) - a))
+    return looks_uniform([level(rand(rng, d)) for _ in 1:DRAWS]) && looks_uniform([level(x) for x in rand(rng, d^DRAWS)])
+end
+
+"""
+A uniform value for each of the integer draws `xs` from `d`: one between `F(x - 1)` and `F(x)`, where `F` adds up
+the density. Only 10^4 values are told apart, because some tails are heavy.
+"""
+function discrete_levels(d, xs, rng)
+    lo = Int(minimum(xs))
+    hi = Int(min(maximum(xs), lo + 10^4))
+    # Nothing is known about the values below the smallest draw, except that they should be rare
+    F = cumsum([sum(k -> densityof(d, k), (lo - 1000):(lo - 1)); [densityof(d, k) for k in lo:hi]])
+    return map(xs) do x
+        a, b = x > hi ? (F[end], 1.0) : (F[Int(x) - lo + 1], F[Int(x) - lo + 2])
+        min(a + rand(rng) * (b - a), 1.0)
+    end
+end
+
+###############################################################################
+# Laws for measures with atoms
+
+# Points next to an atom that have no other atom in between
+before(k::Integer) = k - 1
+before(x) = x - 1e-9 * (1 + abs(x))
+after(k::Integer) = k + 1
+after(x) = x + 1e-9 * (1 + abs(x))
+
+"""
+Laws for both tails of measures with atoms. A quantile is the first atom that reaches a level, so it can be checked
+without a tolerance. Each value of `measures` is a collection of them.
+"""
+function discrete_tail_laws(label, measures)
+    lower = ("lower", smf, invsmf, MB.logsmf, MB.invlogsmf, ≥)
+    upper = ("upper", MB.csmf, MB.invcsmf, MB.logcsmf, MB.invlogcsmf, ≤)
+    for (tail, F, invF, logF, invlogF, reaches) in (lower, upper)
+        isfirst(F, k, p) = reaches(F(k), p) && !reaches(F(before(k)), p)
+        check("$(label)quantiles of the $tail tail are the first to reach their level", measures, loglevel) do ds, l
+            all(ds) do d
+                # The last numbers above zero have less than two digits, and what they're computed from may round to zero
+                1e-321 < exp(l) < 1 && !isfirst(k -> F(d, k), invF(d, exp(l)), exp(l)) && return false
+                isfirst(k -> logF(d, k), invlogF(d, l), l)
+            end
+        end
+        check("$(label)the $tail tail's probability and log agree", measures, loglevel) do ds, l
+            all(ds) do d
+                k = invlogF(d, l)
+                approx(F(d, k), exp(logF(d, k)); rtol = 1e-11, atol = floatmin())
+            end
+        end
+        check("$(label)the density adds up to the log of the $tail tail", measures, loglevel) do ds, l
+            all(ds) do d
+                k = invlogF(d, l)
+                (more, less) = tail == "lower" ? (k, before(k)) : (before(k), k)
+                approx(LEF.logaddexp(logF(d, less), logdensityof(d, k)), logF(d, more); rtol = 1e-10, atol = 1e-12)
+            end
+        end
+    end
+    check("$(label)both tails add up to one", measures, level) do ds, u
+        all(ds) do d
+            k = invsmf(d, u)
+            approx(smf(d, k) + MB.csmf(d, k), 1.0; atol = 1e-13)
+        end
+    end
+    check("$(label)intervals", measures, level, level) do ds, u, v
+        all(ds) do d
+            a, b = invsmf(d, u), invsmf(d, v)
+            q = smf(d, a, b)
+            approx(q, smf(d, b) - smf(d, a); atol = 1e-13) && approx(smf(d, a, invsmf(d, a, q)), q; atol = 1e-13)
+        end
+    end
+    check("$(label)quantiles agree at both ends", measures; examples = 20) do ds
+        all(ds) do d
+            lo, hi = invsmf(d, 0.0), invsmf(d, 1.0)
+            lo == MB.invcsmf(d, 1.0) == MB.invlogsmf(d, -Inf) == MB.invlogcsmf(d, 0.0) &&
+                hi == MB.invcsmf(d, 0.0) == MB.invlogsmf(d, 0.0) == MB.invlogcsmf(d, -Inf) &&
+                (isinf(lo) || insupportof(d, lo)) && !insupportof(d, before(lo)) && !insupportof(d, after(hi)) && smf(d, before(lo)) == 0 && smf(d, hi) == 1
+        end
+    end
 end

@@ -21,7 +21,8 @@ Family(kind, names, params, variants, ref = nothing; point = nothing, skip = Sym
 
 halved(d) = Dists.truncated(d, 0.0, Inf)
 
-const FAMILIES = [
+"Every family, with shape parameters from `shape`"
+families(shape) = [
     ######## Continuous, location-scale
     Family(:continuous, [:Normal], params(μ = location, σ = scale),
         p -> (Normal(p.μ, p.σ), Normal(μ = p.μ, λ = inv(p.σ)), Normal(μ = p.μ, σ² = p.σ^2),
@@ -41,7 +42,7 @@ const FAMILIES = [
     Family(:continuous, [:Logistic], params(μ = location, σ = scale),
         p -> (Logistic(p.μ, p.σ), Logistic(μ = p.μ, λ = inv(p.σ))), p -> Dists.Logistic(p.μ, p.σ)),
     Family(:continuous, [:Gumbel], params(μ = location, β = scale),
-        p -> (Gumbel(p.μ, p.β),), p -> Dists.Gumbel(p.μ, p.β); skip = [:csmf]),
+        p -> (Gumbel(p.μ, p.β),), p -> Dists.Gumbel(p.μ, p.β)),
     Family(:continuous, [:GeneralizedNormal], params(μ = location, σ = scale, β = positive(0.5, 10.0)),
         p -> (GeneralizedNormal(p.μ, p.σ, p.β), GeneralizedNormal(μ = p.μ, λ = inv(p.σ), β = p.β)),
         p -> Dists.PGeneralizedGaussian(p.μ, p.σ, p.β)),
@@ -51,7 +52,7 @@ const FAMILIES = [
         point = (p, u) -> p.μ + p.σ * (10u - 5), skip = [:refcdf]),
     ######## Continuous, bounded
     Family(:continuous, [:Uniform], params(a = location, w = scale),
-        p -> (Uniform(p.a, p.a + p.w),), p -> Dists.Uniform(p.a, p.a + p.w); skip = [:asparams, :csmf]),
+        p -> (Uniform(p.a, p.a + p.w),), p -> Dists.Uniform(p.a, p.a + p.w); skip = [:asparams]),
     Family(:continuous, [:Arcsine], params(a = location, w = scale),
         p -> (Arcsine(p.a, p.a + p.w),), p -> Dists.Arcsine(p.a, p.a + p.w); skip = [:asparams]),
     Family(:continuous, [:TriangularDist], params(a = location, w = scale, m = between(0.01, 0.99)),
@@ -131,9 +132,9 @@ const FAMILIES = [
     ######## Forms with defaulted parameters, which have their own density and smf methods
     (Family(:continuous, [nameof(typeof(d))], Data.Just((;)), _ -> (d,), _ -> r; skip = [:gradient, skip...]) for (d, r, skip...) in (
         (Normal(), Dists.Normal()), (Cauchy(), Dists.Cauchy(), :moments), (Laplace(), Dists.Laplace()),
-        (Logistic(), Dists.Logistic()), (Gumbel(), Dists.Gumbel(), :csmf), (Exponential(), Dists.Exponential()),
+        (Logistic(), Dists.Logistic()), (Gumbel(), Dists.Gumbel()), (Exponential(), Dists.Exponential()),
         (Rayleigh(), Dists.Rayleigh()), (LogNormal(), Dists.LogNormal()), (LogitNormal(), Dists.LogitNormal(), :moments),
-        (Uniform(), Dists.Uniform(), :csmf), (Beta(), Dists.Uniform()), (Arcsine(), Dists.Arcsine()),
+        (Uniform(), Dists.Uniform()), (Beta(), Dists.Uniform()), (Arcsine(), Dists.Arcsine()),
     ))...,
     Family(:discrete, [:Bernoulli], Data.Just((;)), _ -> (Bernoulli(),), _ -> Dists.Bernoulli(0.5); skip = [:gradient]),
     Family(:discrete, [:Poisson], Data.Just((;)), _ -> (Poisson(),), _ -> Dists.Poisson(1.0); skip = [:gradient]),
@@ -149,20 +150,21 @@ const FAMILIES = [
         p -> Dists.SkewNormal(0.0, 1.0, p.α); point = (p, u) -> 10u - 5, skip = [:refcdf]),
     Family(:continuous, [:GeneralizedNormal], params(β = positive(0.5, 10.0)), p -> (GeneralizedNormal(p.β),),
         p -> Dists.PGeneralizedGaussian(0.0, 1.0, p.β)),
-    ######## Half families. `insupportof(::Half, x)` in MeasureBase compares `x ≥ 0` before checking its type.
+    ######## Half families. `insupportof(::Half, x)` in MeasureBase compares `x ≥ 0` before checking its type,
+    ######## and `invlogsmf` and the quantiles at 0 and 1 of a `Half` lose accuracy, because they go through `exp(l)`.
     Family(:continuous, [:HalfNormal], params(σ = scale), p -> (HalfNormal(p.σ),),
-        p -> halved(Dists.Normal(0.0, p.σ)); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> halved(Dists.Normal(0.0, p.σ)); skip = [:log_tails], broken = [:wrong_types]),
     Family(:continuous, [:HalfCauchy], params(σ = scale), p -> (HalfCauchy(p.σ),),
-        p -> halved(Dists.Cauchy(0.0, p.σ)); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> halved(Dists.Cauchy(0.0, p.σ)); skip = [:moments, :log_tails], broken = [:wrong_types]),
     Family(:continuous, [:HalfStudentT], params(ν = shape, σ = scale), p -> (HalfStudentT(p.ν, p.σ),),
-        p -> halved(p.σ * Dists.TDist(p.ν)); skip = [:moments, :asparams, :refcdf], broken = [:wrong_types]),
+        p -> halved(p.σ * Dists.TDist(p.ν)); skip = [:moments, :log_tails, :refcdf], broken = [:wrong_types]),
     Family(:continuous, [:HalfLaplace], params(σ = scale), p -> (HalfLaplace(p.σ),),
-        p -> Dists.Exponential(p.σ); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> Dists.Exponential(p.σ); skip = [:log_tails], broken = [:wrong_types]),
     Family(:continuous, [:HalfLogistic], params(σ = scale), p -> (HalfLogistic(p.σ),),
-        p -> halved(Dists.Logistic(0.0, p.σ)); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> halved(Dists.Logistic(0.0, p.σ)); skip = [:moments, :log_tails], broken = [:wrong_types]),
     Family(:continuous, [:HalfGeneralizedNormal], params(β = positive(0.5, 10.0), σ = scale),
         p -> (HalfGeneralizedNormal(p.β, p.σ),),
-        p -> halved(Dists.PGeneralizedGaussian(0.0, p.σ, p.β)); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> halved(Dists.PGeneralizedGaussian(0.0, p.σ, p.β)); skip = [:moments, :log_tails], broken = [:wrong_types]),
     ######## Discrete
     Family(:discrete, [:Bernoulli], params(p = probability),
         p -> (Bernoulli(p.p), Bernoulli(logitp = logit(p.p)), Bernoulli(probitp = norminvcdf(p.p))),
@@ -183,7 +185,7 @@ const FAMILIES = [
         p -> Dists.BetaBinomial(p.n, p.α, p.β)),
     Family(:discrete, [:Categorical], params(w = vectors(positive(1e-3, 10.0), 1, 8), c = between(-300.0, 300.0)),
         p -> (Categorical(p.w ./ sum(p.w)), Categorical(logp = log.(p.w) .+ p.c)),
-        p -> Dists.Categorical(p.w ./ sum(p.w)); skip = [:moments, :gradient, :asparams]),
+        p -> Dists.Categorical(p.w ./ sum(p.w)); skip = [:moments, :gradient]),
     Family(:discrete, [:Geometric], params(p = between(0.001, 0.95)),
         p -> (Geometric(p.p), Geometric(logitp = logit(p.p)), Geometric(probitp = norminvcdf(p.p)),
             Geometric(μ = p.p / (1 - p.p)), Geometric(logμ = logit(p.p))),
@@ -193,19 +195,69 @@ const FAMILIES = [
     Family(:discrete, [:Hypergeometric],
         params(s = Data.Integers(0, 40), f = Data.Integers(0, 40), t = between(0.0, 1.0)),
         p -> (n = floor(Int, p.t * (p.s + p.f)); (Hypergeometric(p.s, p.f, n), Hypergeometric(N = p.s + p.f, K = p.s, n = n))),
-        p -> Dists.Hypergeometric(p.s, p.f, floor(Int, p.t * (p.s + p.f))); skip = [:gradient, :asparams]),
+        p -> Dists.Hypergeometric(p.s, p.f, floor(Int, p.t * (p.s + p.f))); skip = [:gradient]),
     Family(:discrete, [:Skellam], params(λ1 = positive(0.05, 40.0), λ2 = positive(0.05, 40.0)),
         p -> (Skellam(p.λ1, p.λ2), Skellam(logλ1 = log(p.λ1), logλ2 = log(p.λ2))),
         p -> Dists.Skellam(p.λ1, p.λ2);
         point = (p, u) -> round(Int, p.λ1 - p.λ2 + sqrt(p.λ1 + p.λ2) * (8u - 4)), skip = [:smf]),
     Family(:discrete, [:DiscreteLaplace], params(μ = Data.Integers(-10, 10), σ = scale),
         p -> (DiscreteLaplace(p.μ, p.σ), DiscreteLaplace(μ = p.μ, λ = inv(p.σ)), DiscreteLaplace(μ = p.μ, p = exp(-inv(p.σ))));
-        skip = [:gradient, :asparams]),
+        skip = [:gradient]),
+    Family(:discrete, [:StickBreakingPredictive], params(α = positive(0.1, 20.0)),
+        p -> (StickBreaking(p.α) ▷ StickBreakingDiscrete,); skip = [:moments, :gradient, :asparams]),
+    # With a discount, some quantiles are too large for an `Int`
     Family(:discrete, [:StickBreakingPredictive], params(α = positive(0.1, 20.0), d = between(0.0, 0.8)),
         p -> (StickBreaking(p.α, p.d) ▷ StickBreakingDiscrete,); skip = [:moments, :gradient, :asparams, :smf]),
 ]
+const FAMILIES = families(shape)
 
 applies(fam::Family, law::Symbol) = !(law in fam.skip)
+
+"""
+Laws for both tails, for log-probabilities `l` from close to 0 to far below that of the smallest number. The tolerances
+are relative, so a tail can't be lost to rounding.
+"""
+function tail_laws(fam::Family, label = "")
+    applies(fam, :smf) && applies(fam, :log_tails) || return
+    lower = ("lower", smf, invsmf, MB.logsmf, MB.invlogsmf, 1)
+    upper = ("upper", MB.csmf, MB.invcsmf, MB.logcsmf, MB.invlogcsmf, -1)
+    for (tail, F, invF, logF, invlogF, sign) in (lower, upper)
+        check("$(label)the $tail tail and its log have accurate inverses", fam.params, loglevel) do p, l
+            all(fam.variants(p)) do d
+                solves(x -> logF(d, x), invlogF(d, l), l; rtol = 1e-9, atol = 0.0) &&
+                    (l < -700 || solves(x -> F(d, x), invF(d, exp(l)), exp(l); rtol = 1e-9, atol = 0.0))
+            end
+        end
+        # So `logF` is right if it's right at one point
+        check("$(label)the derivative of the $tail tail's log is the hazard rate", fam.params, loglevel) do p, l
+            all(fam.variants(p)) do d
+                x = invlogF(d, l)
+                # If the derivative of the tail or of `1 / x` underflows, it's no use for that of the log
+                insupportof(d, x) && 1e-150 < abs(x) < 1e150 && (l < -709 || logdensityof(d, x) > -690) || return true
+                hazard = logdensityof(d, x) - logF(d, x)
+                slope = sign * ForwardDiff.derivative(t -> logF(d, t), x)
+                !isfinite(hazard) || approx(slope, exp(hazard); rtol = 1e-6, atol = 0.0)
+            end
+        end
+        check("$(label)the $tail tail's probability and log agree", fam.params, loglevel) do p, l
+            all(fam.variants(p)) do d
+                x = invlogF(d, l)
+                approx(F(d, x), exp(logF(d, x)); rtol = 1e-11, atol = floatmin())
+            end
+        end
+    end
+    check("$(label)quantiles agree at both ends", fam.params; examples = 20) do p
+        all(fam.variants(p)) do d
+            lo, hi = invsmf(d, 0.0), invsmf(d, 1.0)
+            isequal(lo, MB.invcsmf(d, 1.0)) && isequal(hi, MB.invcsmf(d, 0.0)) &&
+                isequal(lo, MB.invlogsmf(d, -Inf)) && isequal(hi, MB.invlogsmf(d, 0.0)) &&
+                isequal(lo, MB.invlogcsmf(d, 0.0)) && isequal(hi, MB.invlogcsmf(d, -Inf)) &&
+                smf(d, lo) == 0 && smf(d, hi) == 1 && !insupportof(d, prevfloat(lo)) && !insupportof(d, nextfloat(hi))
+        end
+    end
+end
+
+discrete_tail_laws(fam::Family) = applies(fam, :smf) && discrete_tail_laws("", map(fam.variants, fam.params))
 
 "Place a variate at quantile level `u`"
 function variate(fam::Family, p, u)
@@ -219,6 +271,9 @@ end
 variate(fam::Family{G,V,Nothing}, p, u) where {G,V} =
     applies(fam, :smf) ? invsmf(first(fam.variants(p)), u) : rand(Xoshiro(round(Int, u * GRID)), first(fam.variants(p)))
 
+with_params(d, θ) = MeasureTheory.ConstructionBase.constructorof(typeof(d))(θ)
+with_params(d::MB.Half, θ) = MB.Half(with_params(d.parent, θ))
+
 # Laws shared by continuous and discrete families
 function common_laws(fam::Family)
     check("total on arbitrary reals; zero density off support", fam.params, any_real) do p, x
@@ -230,8 +285,8 @@ function common_laws(fam::Family)
                 (!applies(fam, :smf) || approx(smf(d, n), smf(d, Float64(n))))
         end
     end
-    check("insupportof rejects wrong types", fam.params; examples = 20, broken = :wrong_types in fam.broken) do p
-        all(rejects_wrong_types, fam.variants(p))
+    check("variates of a wrong type are errors, and not in the support", fam.params; examples = 20, broken = :wrong_types in fam.broken) do p
+        all(wrong_types_are_errors, fam.variants(p))
     end
     check("all parameterizations are the same measure", fam.params, level) do p, u
         x = variate(fam, p, u)
@@ -241,6 +296,10 @@ function common_laws(fam::Family)
     fam.ref === nothing || check("log-density matches Distributions.jl", fam.params, level) do p, u
         x = variate(fam, p, u)
         all(d -> approx(logdensityof(d, x), Dists.logpdf(fam.ref(p), x)), fam.variants(p))
+    end
+    fam.ref === nothing || check("distproxy is the same distribution", fam.params, level) do p, u
+        x = variate(fam, p, u)
+        all(d -> approx(Dists.logpdf(distproxy(d), x), Dists.logpdf(fam.ref(p), x)), fam.variants(p))
     end
     fam.ref === nothing || !applies(fam, :moments) || check("mean, var, std match Distributions.jl", fam.params) do p
         m, v = Dists.mean(fam.ref(p)), Dists.var(fam.ref(p))
@@ -279,14 +338,74 @@ function common_laws(fam::Family)
             all(i -> gradient_matches_fd(v -> F(fam.variants(rebuild(v))[i], x), θ), eachindex(fam.variants(p)))
         end
     end
-    applies(fam, :asparams) && check("asparams is a bijection onto valid parameters", fam.params, vectors(between(-2.0, 2.0), 4)) do p, zs
+    applies(fam, :asparams) && check("asparams is a bijection onto valid parameters", fam.params, vectors(between(-2.0, 2.0), 8)) do p, zs
         all(fam.variants(p)) do d
-            fixed = haskey(p, :n) ? (n = p.n,) : (;)
-            t = isempty(fixed) ? asparams(d) : asparams(d, fixed)
+            t = asparams(d)
             z = zs[1:TV.dimension(t)]
             θ = TV.transform(t, z)
-            d′ = MeasureTheory.ConstructionBase.constructorof(typeof(d))(θ)
+            d′ = with_params(d, θ)
             isapprox(TV.inverse(t, θ), z; atol = 1e-6) && insupportof(d′, testvalue(d′))
+        end
+    end
+end
+
+"Values that are uniform if `xs` are draws from `d`. Measures without `smf` use their density or the reference."
+levels(fam::Family, p, d, xs, rng) =
+    fam.kind === :discrete ? discrete_levels(d, xs, rng) :
+    applies(fam, :smf) ? [smf(d, Float64(x)) for x in xs] : [Dists.cdf(fam.ref(p), Float64(x)) for x in xs]
+
+draw_laws(fam::Family) =
+    check("single draws, Float32 draws and powers have the right distribution", fam.params, seed; examples = min(EXAMPLES, 10)) do p, s
+        rng = Xoshiro(s)
+        all(fam.variants(p)) do d
+            looks_uniform(levels(fam, p, d, [rand(rng, d) for _ in 1:DRAWS], rng)) &&
+                looks_uniform(levels(fam, p, d, [rand(rng, Float32, d) for _ in 1:DRAWS], rng)) &&
+                looks_uniform(levels(fam, p, d, rand(rng, d^DRAWS), rng))
+        end
+    end
+
+# Parameters and variates in Float32 give results in Float32, which are close to those in Float64
+function float32_laws(fam::Family)
+    close(y, z; tol = 1e-3) = y isa Float32 && (isequal(y, Float32(z)) || isapprox(y, z; rtol = tol, atol = tol))
+    # A measure with parameters in Float32, the same one in Float64, and a variate
+    law(f, name, gens...) = check(name, fam.params, level, gens...) do p, u, args...
+        p32 = map(in_float32, p)
+        x = in_float32(variate(fam, map(in_float64, p32), u))
+        all(d -> !in_support32(d, x) || f(d, in_float64(d), x, args...), fam.variants(p32))
+    end
+    # Some variants have another number type, for example `Beta(α, 1.0)`
+    in_support32(d, x) = (T = numbertypes(d); T == [Float32] || (isempty(T) && x isa Float32)) && insupportof(d, x)
+    law("densities of a Float32 measure are Float32, and accurate") do d, d64, x
+        close(logdensityof(d, x), logdensityof(d64, in_float64(x))) && eltype(logdensities(d, [x, x])) === Float32
+    end
+    applies(fam, :moments) && law("moments of a Float32 measure are Float32, and accurate") do d, d64, _
+        isempty(numbertypes(d)) || all(m -> close(m(d), m(d64); tol = 1e-4), (mean, var, std))
+    end
+    applies(fam, :smf) || return
+    law("the CDF of a Float32 measure is Float32, and accurate") do d, d64, x
+        x64 = in_float64(x)
+        all(F -> close(F(d, x), F(d64, x64)), (smf, MB.csmf, MB.logsmf, MB.logcsmf)) &&
+            close(smf(d, x, x + 1), smf(d64, x64, in_float64(x + 1)))
+    end
+    fam.kind === :continuous || return
+    # Is `q` between the values of `F` at points of the support that are close to `y`?
+    function solves32(F, d64, y, q)
+        lo, hi = nextfloat(Float64(invsmf(d64, 0.0))), prevfloat(Float64(invsmf(d64, 1.0)))
+        return y isa Float32 &&
+               solves(x -> F(d64, clamp(x, lo, hi)), Float64(y), Float64(q); near = 32 * eps(Float32), rtol = 1e-3, atol = 1e-3)
+    end
+    law("quantiles of a Float32 measure are Float32, and accurate", between(0.001, 0.999)) do d, d64, _, q
+        q, l = Float32(q), log(Float32(q))
+        solves32(smf, d64, invsmf(d, q), q) && solves32(MB.csmf, d64, MB.invcsmf(d, q), q) &&
+            solves32(MB.logsmf, d64, MB.invlogsmf(d, l), l) && solves32(MB.logcsmf, d64, MB.invlogcsmf(d, l), l)
+    end
+    applies(fam, :transport) && law("transports of a Float32 measure are Float32, and accurate", between(-3.0, 3.0)) do d, d64, x, z
+        all((Normal(), StdUniform(), StdExponential(), StdLogistic())) do ν
+            w = Float32(transport_to(ν, Normal())(z))
+            y = transport_to(d, ν)(w)
+            # MeasureBase replaces smaller tails by this one
+            in_range = min(smf(d64, Float64(x)), MB.csmf(d64, Float64(x))) > floatmin(Float32)
+            (!in_range || close(transport_to(ν, d)(x), transport_to(ν, d64)(Float64(x)))) && solves32((e, t) -> transport_to(ν, e)(t), d64, y, w)
         end
     end
 end
@@ -294,7 +413,7 @@ end
 function continuous_laws(fam::Family)
     applies(fam, :smf) && begin
         check("smf is a CDF on arbitrary reals", fam.params, any_real, any_real) do p, x, y
-            all(d -> cdf_laws(t -> smf(d, t), x, y), fam.variants(p))
+            all(d -> cdf_laws(t -> smf(d, t), x, y) && tails_are_total(d, x), fam.variants(p))
         end
         check("logsmf is the log of smf", fam.params, level) do p, u
             x = variate(fam, p, u)
@@ -356,7 +475,7 @@ end
 function discrete_laws(fam::Family)
     applies(fam, :smf) || return
     check("smf is a CDF on arbitrary reals", fam.params, any_real, any_real) do p, x, y
-        all(d -> cdf_laws(t -> smf(d, t), x, y), fam.variants(p))
+        all(d -> cdf_laws(t -> smf(d, t), x, y) && tails_are_total(d, x), fam.variants(p))
     end
     check("smf increments are the pmf", fam.params, level, Data.Integers(-3, 3)) do p, u, δ
         k = Int(variate(fam, p, u)) + δ
@@ -370,13 +489,32 @@ function discrete_laws(fam::Family)
     end
 end
 
+label(fam::Family) = string(first(fam.names), keys(Supposition.example(fam.params)))
+
 for fam in FAMILIES
     covers!(fam.names...)
-    label = string(first(fam.names), keys(Supposition.example(fam.params)))
-    @testset "$label" begin
+    @testset "$(label(fam))" begin
         common_laws(fam)
-        fam.kind === :continuous ? continuous_laws(fam) : discrete_laws(fam)
+        draw_laws(fam)
+        float32_laws(fam)
+        fam.kind === :continuous ? (continuous_laws(fam); tail_laws(fam)) : (discrete_laws(fam); discrete_tail_laws(fam))
     end
+end
+
+# Shapes far from 1. With small shapes, much of the probability can be closer to an end of the support than two numbers are to
+# each other, so only the tails can be checked.
+const WITH_SHAPES = [
+    :StudentT, :HalfStudentT, :Beta, :BetaPrime, :Kumaraswamy, :SnedecorF, :Gamma, :InverseGamma, :ChiSq, :InvChiSq, :ScaledInvChiSq,
+    :Chi, :Weibull, :Pareto, :Lomax, :LogLogistic, :Frechet, :NegativeBinomial, :BetaBinomial,
+]
+with_shapes(shape) = filter(fam -> !isempty(intersect(fam.names, WITH_SHAPES)), families(shape))
+@testset "Extreme shapes: $(label(fam))" for fam in with_shapes(positive(0.02, 1e4))
+    fam.kind === :continuous ? tail_laws(fam) : discrete_tail_laws(fam)
+end
+@testset "Large shapes: $(label(fam))" for fam in with_shapes(positive(1.0, 1e4))
+    common_laws(fam)
+    draw_laws(fam)
+    fam.kind === :continuous ? continuous_laws(fam) : discrete_laws(fam)
 end
 
 # For ν < 1, `cdf(TDist(ν), x)` and `cdf(FDist(ν, ν), x)` lose up to 10% in the tails (they round u = ν / (ν + x²)

@@ -50,10 +50,6 @@ struct IID{M<:AbstractMeasure} <: AbstractMeasure
     parent::M
 end
 
-Base.:(==)(a::IID, b::IID) = a.parent == b.parent
-Base.isequal(a::IID, b::IID) = isequal(a.parent, b.parent)
-Base.hash(d::IID, h::UInt) = hash(d.parent, hash(:IID, h))
-
 function Pretty.tile(μ::IID)
     return Pretty.literal("iid(") * Pretty.tile(μ.parent) * Pretty.literal(")")
 end
@@ -99,6 +95,10 @@ function MeasureBase.insupportof(μ::IID, x::AbstractVector)
     return all(xj -> insupportof(μ.parent, xj), x)
 end
 MeasureBase.insupportof(::IID, ::Any) = false
+
+# The compiler removes this loop if the type of `x` is enough to know the answer
+is_variate(d::IID, x) = x isa AbstractSuffStat || x isa AbstractVector && all(xj -> is_variate(d.parent, xj), x)
+describe_variate(d::IID) = "a sufficient statistic, or a vector where each element is $(describe_variate(d.parent))"
 
 function MeasureBase.testvalue(::Type{T}, d::IID) where {T}
     return [testvalue(T, d.parent)]
@@ -161,14 +161,7 @@ function MeasureBase.logdensity_rel_def(a::PowerMeasure, b::IID, x::AbstractVect
     return logdensity_def(a, b.parent^length(x), x)
 end
 
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::IID)
-    T = MeasureBase.get_precision(ctx)
-    return rand(MeasureBase.get_rng(ctx), T, d)
-end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::IID) where {T}
-    return IIDSample(rng, T, d.parent)
-end
+MeasureBase.rand_impl(ctx::GenContext, d::IID) = IIDSample(get_rng(ctx), get_precision(ctx), d.parent)
 
 function project_finite(d::IID, indices::AbstractVector{<:Integer})
     return project_finite(InfiniteIID(d.parent), indices)

@@ -1,11 +1,10 @@
 export NormalInvChiSq
 import MeasureBase
-using MeasureTheory
 using KeywordCalls
 
 using SpecialFunctions: loggamma
 
-# @parameterized NormalInvChiSq(μ, σ², κ, ν)
+@parameterized NormalInvChiSq(μ, σ², κ, ν)
 
 """
     NormalInvChiSq(μ₀, σ²₀, κ, ν)
@@ -23,48 +22,17 @@ hierarchically by `s² ~ ScaledInvChiSq(ν, σ²₀)`, `σ = √s²`, and
   integrates out `(μ, σ)` analytically, yielding
   `StudentT(ν, μ₀, √(σ²₀ (1 + 1/κ)))`.
 """
-struct NormalInvChiSq{N,T} <: ParameterizedMeasure{N}
-    par::NamedTuple{N,T}
-    function (NormalInvChiSq{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple})
-        # @assert nt.σ² > 0
-        # @assert nt.κ > 0
-        # @assert nt.ν > 0
-        new{N,T}(nt)
-    end
-end
-
-function NormalInvChiSq(μ, σ², κ, ν)
-    NormalInvChiSq(NamedTuple{(:μ, :σ², :κ, :ν)}((μ, σ², κ, ν)))
-end
+NormalInvChiSq
 
 @kwstruct NormalInvChiSq(μ, σ², κ, ν)
 
-function KeywordCalls._call_in_default_order(::Type{NormalInvChiSq}, ::NamedTuple{N}) where {N}
-    _throw_unknown_params(NormalInvChiSq, N)
-end
-
 MeasureBase.massof(::NormalInvChiSq) = static(1.0)
 
-function Base.rand(
-    ::ConstantRNG,
-    ::Type{T},
-    ::NormalInvChiSq{(:μ, :σ², :κ, :ν)},
-) where {T<:Real}
-    (; μ = zero(T), σ = one(T))
-end
+MeasureBase.testvalue(::Type{T}, ::NormalInvChiSq) where {T} = (; μ = zero(T), σ = one(T))
 
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::NormalInvChiSq)
-    T = MeasureBase.get_precision(ctx)
-    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
-end
-
-function MeasureBase.insupportof(
-    d::NormalInvChiSq,
-    x::NamedTuple{(:μ, :σ),Tuple{M,S}},
-) where {M<:Real,S<:Real}
-    isfinite(x.μ) && _ispos_real(x.σ)
-end
-MeasureBase.insupportof(::NormalInvChiSq, ::Any) = false
+@inline is_variate(::NormalInvChiSq, x) = x isa NamedTuple{(:μ, :σ)} && x.μ isa Real && x.σ isa Real
+describe_variate(::NormalInvChiSq) = "a named tuple of two real numbers `μ` and `σ`"
+MeasureBase.insupportof(d::NormalInvChiSq, x) = is_variate(d, x) && isfinite(x.μ) && _ispos_real(x.σ)
 
 # See Gelman et al BDA 2nd edition, section 3.3
 function MeasureBase.logdensity_def(
@@ -88,7 +56,6 @@ function MeasureBase.logdensity_def(
            (ν₀ + 2) * log(_σ) -
            (ν₀ * (s₀ / _σ)^2 + κ₀ * ((_μ - μ₀) / _σ)^2) / 2
 end
-MeasureBase.logdensity_def(::NormalInvChiSq, ::Any) = -Inf
 
 function MeasureBase.batched_logdensityof_impl(
     d::NormalInvChiSq{(:μ, :σ², :κ, :ν)},
@@ -102,18 +69,11 @@ function MeasureBase.basemeasure(::NormalInvChiSq)
 end
 
 # See Gelman et al BDA 2nd edition, section 3.3
-function Base.rand(
-    rng::AbstractRNG,
-    ::Type{T},
-    d::NormalInvChiSq{(:μ, :σ², :κ, :ν)},
-) where {T}
+function MeasureBase.rand_impl(ctx::GenContext, d::NormalInvChiSq{(:μ, :σ², :κ, :ν)})
     (μ₀, σ²₀, κ₀, ν₀) = paramsof(d)
-
-    σ² = rand(rng, T, ScaledInvChiSq(ν₀, σ²₀))
-    σ = sqrt(σ²)
-    # TODO: See about avoiding the sqrt here.
-    μ = rand(rng, T, Normal(μ₀, σ / sqrt(κ₀)))
-    return (; μ, σ)
+    σ² = rand_impl(ctx, ScaledInvChiSq(ν₀, σ²₀))
+    μ = rand_impl(ctx, Normal(μ = μ₀, σ² = σ² / κ₀))
+    return (; μ, σ = sqrt(σ²))
 end
 
 function MeasureBase.mbind(::Type{Normal}, dist::NormalInvChiSq{(:μ, :σ², :κ, :ν)})
@@ -125,7 +85,6 @@ end
 @inline MeasureBase.getdof(::NormalInvChiSq) = static(2)
 @inline MeasureBase.fast_dof(::NormalInvChiSq) = static(2)
 MeasureBase.preferred_stdmeasure(::Type{<:NormalInvChiSq}) = MeasureBase.StdLogistic
-MeasureBase.Adapt.adapt_structure(to, d::NormalInvChiSq) = _adapt_parameterized(to, d)
 
 @inline function _nic_to_std_pair(
     d::NormalInvChiSq{(:μ, :σ², :κ, :ν)},

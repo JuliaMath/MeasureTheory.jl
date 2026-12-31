@@ -1,13 +1,11 @@
 export Ordered
 
 """
-    Ordered(transformation, dim::Int)
-    Ordered(dim::Int)
+    Ordered(transformation, n::Int)
+    Ordered(n::Int)
 
-`TransformVariables` vector bijection mapping `ℝ^dim` onto strictly increasing
-vectors `y₁ < y₂ < ⋯ < y_dim` whose elements lie in the codomain of the scalar
-`transformation` (defaulting to `asℝ`). Returned by `as(Sorted(μ, dim))` for
-continuous scalar measures `μ`. Requires loading `TransformVariables`
-(e.g. `import TransformVariables as TV`).
+A transform from ``n`` real numbers to vectors of length ``n`` in increasing order. `transformation` says which values
+the elements can have, `asℝ` by default. This is what you get from `as(Sorted(μ, n))`, and it needs
+`import TransformVariables as TV`.
 """
 function Ordered end

@@ -146,15 +146,7 @@ end
 MeasureBase.massof(::AtomicMeasure) = static(1.0)
 MeasureBase.testvalue(::Type{T}, m::AtomicMeasure) where {T} = m.atoms[1]
 
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, m::AtomicMeasure)
-    T = MeasureBase.get_precision(ctx)
-    return rand(MeasureBase.get_rng(ctx), T, m)
-end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, m::AtomicMeasure) where {T}
-    k = rand(rng, Int, StickBreakingDiscrete(m.sticks))
-    return m.atoms[k]
-end
+MeasureBase.rand_impl(ctx::GenContext, m::AtomicMeasure) = m.atoms[rand_impl(ctx, StickBreakingDiscrete(m.sticks))]
 
 ###############################################################################
 # DirichletProcess and PitmanYorProcess
@@ -166,6 +158,8 @@ Abstract supertype for nonparametric stochastic process measures such as
 [`DirichletProcess`](@ref) and [`PitmanYorProcess`](@ref).
 """
 abstract type AbstractProcess <: AbstractMeasure end
+
+Pretty.tile(proc::AbstractProcess) = Pretty.literal(string(nameof(typeof(proc)))) * Pretty.tile(paramsof(proc))
 
 """
     DirichletProcess(α)
@@ -199,22 +193,6 @@ DirichletProcess(; α = 1.0, base = nothing) = DirichletProcess(α, base)
 DirichletProcess(nt::NamedTuple{(:α,)}) = DirichletProcess(nt.α, nothing)
 DirichletProcess(nt::NamedTuple{(:α, :base)}) = DirichletProcess(nt.α, nt.base)
 
-Base.:(==)(a::DirichletProcess, b::DirichletProcess) = a.α == b.α && a.base == b.base
-
-function Pretty.tile(proc::DirichletProcess{<:Real,Nothing})
-    return Pretty.literal("DirichletProcess(α = ") *
-           Pretty.tile(proc.α) *
-           Pretty.literal(")")
-end
-
-function Pretty.tile(proc::DirichletProcess)
-    return Pretty.literal("DirichletProcess(α = ") *
-           Pretty.tile(proc.α) *
-           Pretty.literal(", base = ") *
-           Pretty.tile(proc.base) *
-           Pretty.literal(")")
-end
-
 MeasureBase.paramsof(proc::DirichletProcess{<:Real,Nothing}) = (α = proc.α,)
 MeasureBase.paramsof(proc::DirichletProcess) = (α = proc.α, base = proc.base)
 
@@ -227,6 +205,10 @@ Two-parameter Pitman-Yor process with strength `α` and discount `d`
 
 Like [`DirichletProcess`](@ref), supports both the partition / urn form (without
 `base`) and the random discrete measure form (with `base`).
+
+For a large discount, most of the mass can be on atoms far down the list. A draw from an
+[`AtomicMeasure`](@ref) realizes all atoms before its own, so for `d` above about `0.7`, some
+draws need more memory than there is, and throw an error. The partition form has no such limit.
 """
 struct PitmanYorProcess{T<:Real,B<:Union{Nothing,AbstractMeasure}} <: AbstractProcess
     α::T
@@ -252,27 +234,6 @@ PitmanYorProcess(α::Real, d::Real, base) = PitmanYorProcess(α, d, asmeasure(ba
 PitmanYorProcess(; α = 0.0, d = 0.5, base = nothing) = PitmanYorProcess(α, d, base)
 PitmanYorProcess(nt::NamedTuple{(:α, :d)}) = PitmanYorProcess(nt.α, nt.d, nothing)
 PitmanYorProcess(nt::NamedTuple{(:α, :d, :base)}) = PitmanYorProcess(nt.α, nt.d, nt.base)
-
-Base.:(==)(a::PitmanYorProcess, b::PitmanYorProcess) =
-    a.α == b.α && a.d == b.d && a.base == b.base
-
-function Pretty.tile(proc::PitmanYorProcess{<:Real,Nothing})
-    return Pretty.literal("PitmanYorProcess(α = ") *
-           Pretty.tile(proc.α) *
-           Pretty.literal(", d = ") *
-           Pretty.tile(proc.d) *
-           Pretty.literal(")")
-end
-
-function Pretty.tile(proc::PitmanYorProcess)
-    return Pretty.literal("PitmanYorProcess(α = ") *
-           Pretty.tile(proc.α) *
-           Pretty.literal(", d = ") *
-           Pretty.tile(proc.d) *
-           Pretty.literal(", base = ") *
-           Pretty.tile(proc.base) *
-           Pretty.literal(")")
-end
 
 MeasureBase.paramsof(proc::PitmanYorProcess{<:Real,Nothing}) = (α = proc.α, d = proc.d)
 MeasureBase.paramsof(proc::PitmanYorProcess) = (α = proc.α, d = proc.d, base = proc.base)
@@ -302,10 +263,6 @@ const _RandomMeasureProcess = Union{
 
 MeasureBase.massof(::AbstractProcess) = static(1.0)
 
-function logrising(x, n::Integer)
-    return loggamma(x + n) - loggamma(x)
-end
-
 """
     expected_distinct(proc::AbstractProcess, n::Int) -> Float64
 
@@ -315,17 +272,23 @@ Pitman-Yor process.
 function expected_distinct(proc::AbstractProcess, n::Int)
     n ≥ 0 || throw(DomainError(n, "Sample size n must be non-negative"))
     n == 0 && return 0.0
-    n == 1 && return 1.0
-    α = float(proc.α)
-    d = _proc_discount(proc)
-    if iszero(d)
-        iszero(α) && return 1.0
-        return α * (digamma(α + n) - digamma(α))
-    elseif iszero(α)
-        return exp(loggamma(one(d) + d + (n - 1)) - loggamma(one(d) + d) - loggamma(n))
-    else
-        return (exp(logrising(α + d, n) - logrising(α + 1, n - 1)) - α) / d
+    α, d = Float64(proc.α), Float64(_proc_discount(proc))
+    # After `i` draws, a new cluster has probability `(α + d * clusters) / (α + i)`
+    clusters = 1.0
+    for i in 1:(n - 1)
+        α + i < 100 || return _distinct_after(α, d, clusters, i, n)
+        clusters += (α + d * clusters) / (α + i)
     end
+    return clusters
+end
+
+# From `i` to `n` draws, `α + d * clusters` is multiplied by `Γ(α + n + d) / Γ(α + n) * Γ(α + i) / Γ(α + i + d)`. The
+# difference of `loggamma`s would cancel for a large `α`, so this uses their asymptotic series in `w`.
+function _distinct_after(α, d, clusters, i, n)
+    w, w_end = α + i + (d - 1) / 2, α + n + (d - 1) / 2
+    series(w) = (1 - d^2) / 24 * (inv(w^2) - (7 - 3d^2) / 40 * inv(w^4))
+    growth = log1p((n - i) / w) + (series(w_end) - series(w))
+    return clusters + (α + d * clusters) * (iszero(d) ? growth : expm1(d * growth) / d)
 end
 
 ###############################################################################
@@ -347,42 +310,24 @@ labeled partition with non-empty cluster sizes `counts = (c₁, ..., c_K)`:
 allelic-spectrum multiplicity factors).
 """
 function log_eppf(proc::AbstractProcess, counts)
-    α = float(proc.α)
-    d = _proc_discount(proc)
-    T = promote_type(typeof(α), typeof(d))
-    K = 0
-    n = 0
-    ℓ_clusters = zero(T)
-    for c_raw in counts
-        c = Int(c_raw)
+    α, d = promote(float(proc.α), _proc_discount(proc))
+    first_term = loggamma(1 - d)
+    ℓ = zero(α)
+    K = n = 0
+    for c in counts
         c > 0 || continue
+        # Of the factors `α + i` in the denominator, take one for each cluster, because for a large `α` they nearly cancel
+        # those in the numerator
+        K > 0 && (ℓ += _log_ratio(α + K * d, α + K, K * (d - 1)))
+        c > 1 && (ℓ += loggamma(c - d) - first_term)
         K += 1
         n += c
-        if c ≥ 2
-            if iszero(d)
-                ℓ_clusters += T(loggamma(c))
-            else
-                ℓ_clusters += T(loggamma(c - d) - loggamma(one(T) - d))
-            end
-        end
     end
-    n ≤ 1 && return zero(T)
-
-    ℓ_new = zero(T)
-    if K ≥ 2
-        if iszero(d)
-            iszero(α) && return T(-Inf)
-            ℓ_new = (K - 1) * log(T(α))
-        else
-            for k in 1:(K - 1)
-                ℓ_new += log(T(α) + k * T(d))
-            end
-        end
-    end
-
-    ℓ_denom = T(loggamma(T(α) + n) - loggamma(T(α) + one(T)))
-    return ℓ_new + ℓ_clusters - ℓ_denom
+    return n ≤ 1 ? ℓ : ℓ - _log_rising(α + K, log(α + K), n - K)
 end
+
+"`log(a / b)`, given `a - b`"
+@inline _log_ratio(a, b, a_minus_b) = 2a > b ? log1p(a_minus_b / b) : log(a / b)
 
 function _is_canonical_partition(z::AbstractVector)
     isempty(z) && return true
@@ -409,118 +354,56 @@ function MeasureBase.insupportof(proc::_PartitionProcess, z::AbstractVector)
     return true
 end
 MeasureBase.insupportof(::_PartitionProcess, ::Any) = false
+is_variate(::_PartitionProcess, x) = _is_real_vector(x)
+describe_variate(::_PartitionProcess) = "a vector of cluster labels"
 
 function MeasureBase.logdensity_def(proc::_PartitionProcess, z::AbstractVector)
-    T = float(promote_type(typeof(proc.α), typeof(_proc_discount(proc))))
-    isempty(z) && return zero(T)
-    _is_canonical_partition(z) || return T(-Inf)
-    cv = getcounts(Int[Int(x) for x in z])
-    return log_eppf(proc, cv.prefix)
+    _is_canonical_partition(z) || return promote_type(float(typeof(proc.α)), typeof(_proc_discount(proc)))(-Inf)
+    return log_eppf(proc, getcounts(_as_integers(z)).prefix)
 end
 
 ###############################################################################
 # One-step CRP Conditional Predictive: `proc | counts`
 
-MeasureBase.basemeasure(
-    ::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-) = CountingBase()
+const _NextCluster = MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector}
 
-MeasureBase.massof(
-    ::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-) = static(1.0)
+MeasureBase.basemeasure(::_NextCluster) = CountingBase()
+MeasureBase.massof(::_NextCluster) = static(1.0)
+MeasureBase.testvalue(::Type{T}, d::_NextCluster) where {T} =
+    iszero(sum(d.constraint)) ? NewCat : OldCat(findfirst(>(0), d.constraint.prefix))
 
-MeasureBase.testvalue(
-    ::Type{T},
-    d::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-) where {T} = sum(d.constraint) == 0 ? NewCat : OldCat(findfirst(>(0), d.constraint.prefix))
+# The probabilities are these weights over `α + n`, except that the first draw always makes a new cluster
+_cluster_weight(d::_NextCluster, cat::OldCat) =
+    cat.index ≥ 1 && d.constraint[cat.index] > 0 ? d.constraint[cat.index] - _proc_discount(d.parent) :
+    zero(_proc_discount(d.parent))
+_cluster_weight(d::_NextCluster, ::NewCatType) =
+    d.parent.α + max(num_nonzeros(d.constraint), 1) * _proc_discount(d.parent)
 
-function MeasureBase.insupportof(
-    d::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-    cat::OldCat,
-)
+MeasureBase.insupportof(d::_NextCluster, cat::OldCat) = _cluster_weight(d, cat) > 0
+MeasureBase.insupportof(d::_NextCluster, cat::NewCatType) =
+    iszero(sum(d.constraint)) || _cluster_weight(d, cat) > 0
+MeasureBase.insupportof(::_NextCluster, ::Any) = false
+is_variate(::_NextCluster, x) = x isa ClusterChoice
+describe_variate(::_NextCluster) = "an `OldCat` or `NewCat`"
+
+function MeasureBase.logdensity_def(d::_NextCluster, cat::ClusterChoice)
+    n = sum(d.constraint)
+    w, total = promote(float(_cluster_weight(d, cat)), float(d.parent.α + n))
+    iszero(n) && return cat isa NewCatType ? zero(w) : oftype(w, -Inf)
+    return log(w / total)
+end
+
+function MeasureBase.rand_impl(ctx::GenContext, d::_NextCluster)
     counts = d.constraint
-    sum(counts) == 0 && return false
-    return cat.index ≥ 1 && counts[cat.index] > 0
-end
-
-function MeasureBase.insupportof(
-    d::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-    ::NewCatType,
-)
-    counts = d.constraint
-    sum(counts) == 0 && return true
-    proc = d.parent
-    return (float(proc.α) + num_nonzeros(counts) * _proc_discount(proc)) > 0
-end
-
-MeasureBase.insupportof(
-    ::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-    ::Any,
-) = false
-
-function MeasureBase.logdensity_def(
-    cm::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-    cat::OldCat,
-)
-    proc = cm.parent
-    counts = cm.constraint
-    α = float(proc.α)
-    d = _proc_discount(proc)
-    F = promote_type(typeof(α), typeof(d))
     n = sum(counts)
-    n == 0 && return F(-Inf)
-    cj = cat.index ≥ 1 ? counts[cat.index] : 0
-    cj > 0 || return F(-Inf)
-    return log(F(cj - d)) - log(F(n + α))
-end
-
-function MeasureBase.logdensity_def(
-    cm::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-    ::NewCatType,
-)
-    proc = cm.parent
-    counts = cm.constraint
-    α = float(proc.α)
-    d = _proc_discount(proc)
-    F = promote_type(typeof(α), typeof(d))
-    n = sum(counts)
-    n == 0 && return zero(F)
-    k = num_nonzeros(counts)
-    num = F(α + k * d)
-    num > zero(F) || return F(-Inf)
-    return log(num) - log(F(n + α))
-end
-
-@inline function MeasureBase.rand_impl(
-    ctx::MeasureBase.GenContext,
-    cm::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-)
-    T = MeasureBase.get_precision(ctx)
-    return rand(MeasureBase.get_rng(ctx), T, cm)
-end
-
-function Base.rand(
-    rng::AbstractRNG,
-    ::Type{R},
-    cm::MeasureBase.ConditionalMeasure{<:_PartitionProcess,CountVector},
-) where {R}
-    counts = cm.constraint
-    n = sum(counts)
-    n == 0 && return NewCat
-    proc = cm.parent
-    α = float(proc.α)
-    d = _proc_discount(proc)
-    F = R <: AbstractFloat ? promote_type(R, typeof(α), typeof(d)) : promote_type(Float64, typeof(α), typeof(d))
-    rng isa ConstantRNG && return OldCat(findfirst(>(0), counts.prefix))
-
-    total_weight = F(n) + F(α)
-    r = rand(rng, F) * total_weight
-    cdf = zero(F)
-    @inbounds for (ix, w) in enumerate(counts.prefix)
-        if w > 0
-            cdf += F(w) - F(d)
-            r < cdf && return OldCat(ix)
-        end
+    iszero(n) && return NewCat
+    discount = _proc_discount(d.parent)
+    F = promote_type(get_precision(ctx), typeof(d.parent.α), typeof(discount))
+    left = rand(get_rng(ctx), F) * F(n + d.parent.α)
+    for (i, c) in enumerate(counts.prefix)
+        c > 0 || continue
+        left -= F(c - discount)
+        left < 0 && return OldCat(i)
     end
     return NewCat
 end
@@ -547,7 +430,7 @@ end
 prefix(asgn::InfiniteAssignment) = asgn.samples.cats
 
 function extend!(v::InfiniteAssignment)
-    cat = rand(v.rng, Float64, v.process | v.samples.counts)
+    cat = rand(v.rng, v.process | v.samples.counts)
     n = getcat!(v.samples.counts, cat)
     push!(v.samples, n)
     return v
@@ -560,45 +443,16 @@ function Base.truncate(asgn::InfiniteAssignment, n::Int)
     return Assignment(asgn.samples.cats[1:n])
 end
 
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, proc::_PartitionProcess)
-    T = MeasureBase.get_precision(ctx)
-    return rand(MeasureBase.get_rng(ctx), T, proc)
-end
+MeasureBase.rand_impl(ctx::GenContext, proc::_PartitionProcess) = InfiniteAssignment(get_rng(ctx), proc)
 
-function Base.rand(rng::AbstractRNG, ::Type, proc::_PartitionProcess)
-    return InfiniteAssignment(rng, proc)
-end
+MeasureBase.rand_impl(ctx::GenContext, proc::_RandomMeasureProcess) =
+    AtomicMeasure(_rand_weights(ctx, proc), rand_impl(ctx, iid(proc.base)))
 
-@inline function MeasureBase.rand_impl(
-    ctx::MeasureBase.GenContext,
-    proc::_RandomMeasureProcess,
-)
-    T = MeasureBase.get_precision(ctx)
-    return rand(MeasureBase.get_rng(ctx), T, proc)
-end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, proc::DirichletProcess{<:Real,<:AbstractMeasure}) where {T}
-    FT = T <: AbstractFloat ? T : Float64
-    iszero(proc.α) && return AtomicMeasure(
-        StickSequence(StickCCDF(rng, one(FT), zero(FT), FT[one(FT), zero(FT)])),
-        rand(rng, T, iid(proc.base)),
-    )
-    sticks = rand(rng, FT, StickBreaking(proc.α))
-    atoms = rand(rng, T, iid(proc.base))
-    return AtomicMeasure(sticks, atoms)
-end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, proc::PitmanYorProcess{<:Real,<:AbstractMeasure}) where {T}
-    FT = T <: AbstractFloat ? T : Float64
-    if iszero(proc.α) && iszero(proc.d)
-        return AtomicMeasure(
-            StickSequence(StickCCDF(rng, one(FT), zero(FT), FT[one(FT), zero(FT)])),
-            rand(rng, T, iid(proc.base)),
-        )
-    end
-    sticks = rand(rng, FT, StickBreaking(proc.α, proc.d))
-    atoms = rand(rng, T, iid(proc.base))
-    return AtomicMeasure(sticks, atoms)
+function _rand_weights(ctx, proc)
+    T, α, d = get_precision(ctx), proc.α, _proc_discount(proc)
+    # There's only one atom
+    iszero(α) && iszero(d) && return StickSequence(StickCCDF(get_rng(ctx), one(T), zero(T), T[1, 0]))
+    return rand_impl(ctx, StickBreaking(α, d))
 end
 
 ###############################################################################
@@ -651,33 +505,39 @@ struct MixtureProcess{K,Prior<:AbstractMeasure,Proc<:AbstractMeasure} <: Abstrac
     end
 end
 
-function MixtureProcess(κ, proc::_RandomMeasureProcess)
-    p_no_base = proc isa DirichletProcess ? DirichletProcess(proc.α) : PitmanYorProcess(proc.α, proc.d)
-    return MixtureProcess(κ, proc.base, p_no_base)
+# Without the type parameters, which say nothing new
+function Pretty.tile(d::Union{AtomicMeasure,MixtureProcess,StickBreakingIIDPredictive})
+    fields = [Pretty.literal(repr(getfield(d, i))) for i in 1:fieldcount(typeof(d))]
+    return Pretty.list_layout(fields; prefix = nameof(typeof(d)))
 end
+
+MixtureProcess(κ, proc::_RandomMeasureProcess) = MixtureProcess(κ, proc.base, _partition_process(proc))
+
+_partition_process(proc::DirichletProcess) = DirichletProcess(proc.α)
+_partition_process(proc::PitmanYorProcess) = PitmanYorProcess(proc.α, proc.d)
 
 MeasureBase.massof(::MixtureProcess) = static(1.0)
 
-@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, mp::MixtureProcess)
-    T = MeasureBase.get_precision(ctx)
-    return rand(MeasureBase.get_rng(ctx), T, mp)
-end
-
-function _sample_assignments(rng::AbstractRNG, ::Type{T}, proc::_PartitionProcess) where {T}
-    return rand(rng, T, proc)
-end
-
-function _sample_assignments(rng::AbstractRNG, ::Type{T}, sb::StickBreaking) where {T}
-    sticks = rand(rng, T, sb)
-    return rand(rng, Int, iid(StickBreakingDiscrete(sticks)))
-end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, mp::MixtureProcess) where {T}
-    asgn = _sample_assignments(rng, T, mp.process)
-    thetas = rand(rng, T, iid(mp.prior))
-    κ = mp.κ
-    components = κ.(thetas)
-    obs_measures = components[asgn]
-    samples = InfiniteSampleVector(rng, T, obs_measures)
+function MeasureBase.rand_impl(ctx::GenContext, mp::MixtureProcess)
+    asgn = _sample_assignments(ctx, mp.process)
+    thetas = rand_impl(ctx, iid(mp.prior))
+    components = mp.κ.(thetas)
+    samples = InfiniteSampleVector(get_rng(ctx), get_precision(ctx), components[asgn])
     return InfiniteMixtureSample(asgn, components, samples)
 end
+
+_sample_assignments(ctx, proc) = rand_impl(ctx, proc)
+_sample_assignments(ctx, sb::StickBreaking) = rand_impl(ctx, iid(StickBreakingDiscrete(rand_impl(ctx, sb))))
+
+###############################################################################
+# What nonparametric measures have in common with families
+
+const HasVariateCheck = Union{IID,StickBreaking,StickBreakingIIDPredictive,_PartitionProcess,_NextCluster}
+
+@inline MeasureBase.logdensityof_impl(d::HasVariateCheck, x) = _checked_logdensityof(d, x)
+
+# `rand(rng, T, d)` with a `T` that isn't a floating-point type
+MeasureBase.rand_impl(
+    source::MeasureBase._TypedDraw,
+    d::Union{HasVariateCheck,_RandomMeasureProcess,AtomicMeasure,MixtureProcess},
+) = rand_impl(GenContext{Float64}(source.rng), d)

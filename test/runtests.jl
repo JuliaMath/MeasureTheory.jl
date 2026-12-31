@@ -93,214 +93,6 @@ function draw2(μ)
     return (x, y)
 end
 
-x = randn(10, 3)
-Σ = cholesky(x' * x)
-Λ = cholesky(inv(Σ))
-σ = MeasureTheory.getL(Σ)
-λ = MeasureTheory.getL(Λ)
-
-test_measures = Any[
-    MarkovChain(Normal(), x -> Normal(0.8 * x, 0.5), 1)
-    MarkovChain(Normal(), x -> Normal(0.8 * x, 0.5), 4)
-    MarkovChain(Poisson(2.0), k -> Poisson(k + 1.0), 3)
-    Autoregressive(ctx -> Normal(isempty(ctx) ? 0.0 : 0.5 * sum(ctx) / length(ctx), 0.7), [1.0], 0)
-    Autoregressive(ctx -> Normal(isempty(ctx) ? 0.0 : 0.5 * sum(ctx) / length(ctx), 0.7), [1.0], 1)
-    Autoregressive(ctx -> Normal(isempty(ctx) ? 0.0 : 0.5 * sum(ctx) / length(ctx), 0.7), [1.0], 3)
-    Autoregressive(
-        interpolate_kernels(
-            ctx -> Normal(0.0, 1.0),
-            ctx -> Normal(isempty(ctx) ? 0.0 : last(ctx), 0.5),
-            0.35,
-        ),
-        [0.5],
-        3,
-    )
-    For(3) do j
-        Normal(σ = j)
-    end
-    For(2, 3) do i, j
-        Normal(i, j)
-    end
-    Normal()^3
-    Normal()^(2, 3)
-    3 * Normal()
-    Bernoulli(0.2)
-    Categorical([0.2, 0.5, 0.3])
-    Categorical(logp = [-1.2, -0.4, -0.9])
-    Categorical(4)
-    CompoundNormal(1.2, 0.6, 0.9, 4)
-    CompoundNormal(τ = 0.6, σ = 0.9, n = 3)
-    Beta(2, 3)
-    BetaPrime(2, 3)
-    Binomial(10, 0.3)
-    BetaBinomial(10, 2, 3)
-    Cauchy()
-    Dirichlet(ones(3))
-    Exponential()
-    Gamma()
-    Gamma(2)
-    Gamma(2, 3)
-    Gamma(k = 2, λ = 3)
-    Gamma(μ = 2.0, ϕ = 0.5)
-    Gumbel()
-    Gumbel(μ = 2.0)
-    Gumbel(β = 3.0)
-    Gumbel(2.0, 3.0)
-    HalfNormal(2.0)
-    HalfCauchy(2.0)
-    HalfStudentT(3.0, 2.0)
-    pushfwd(tvtransform(TV.asℝ₊), Normal())
-    pushfwd(tvtransform(TV.as𝕀), Normal())
-    pullbck(tvtransform(TV.asℝ), Normal())
-    pushfwd(tvtransform(TV.UnitSimplex(3)), Normal()^2)
-    Laplace()
-    LKJCholesky(3, 2.0)
-    Multinomial(n = 10, p = [0.2, 0.3, 0.5])
-    NegativeBinomial(5, 0.2)
-    Normal(2, 3)
-    Poisson(3.1)
-    SnedecorF(3, 5)
-    StudentT(ν = 2.1)
-    MvNormal(μ = zeros(3))
-    MvNormal(μ = ones(3), σ = σ)
-    MvNormal(σ = [1.0 0.0; 0.0 1.0; 1.0 1.0])
-    MvNormal(λ = [1.0 0.0 1.0; 0.0 1.0 1.0])
-    MvNormal(Σ = Σ)
-    MvNormal(Λ = Λ)
-    MvNormal(σ = σ)
-    MvNormal(λ = λ)
-    Uniform()
-    Uniform(2, 5)
-    Dirac(0.0) + Normal()
-    contaminate(Normal(), Normal(0.0, 10.0), 0.1)
-    zero_inflate(Normal(), 0.2)
-    zero_inflate(Poisson(3.0), 0.25)
-    MissingAtRandom(Normal(), 0.2)
-    censor(Normal(), -1.0, 1.5)
-    censor(Poisson(3.0), 1, 4)
-    truncated(Normal(), -1.0, 2.0)
-    InverseGamma()
-    InverseGamma(2)
-    InverseGamma(2, 3)
-    InverseGamma(k = 3.0, λ = 2.0)
-    InverseGamma(μ = 2.5, ϕ = 0.4)
-    HalfLaplace(2.0)
-    Beta(μ = 0.3, ν = 10.0)
-    Beta(logitμ = -0.5, ν = 10.0)
-    BetaPrime(μ = 2.0, ν = 5.0)
-    BetaBinomial(n = 10, μ = 0.3, ν = 8.0)
-    BetaBinomial(n = 10, logitμ = -0.4, ν = 8.0)
-    Dirichlet(μ = [0.2, 0.3, 0.5], ν = 10.0)
-    Bernoulli(probitp = 0.4)
-    Multinomial(n = 10, logp = [-0.5, 0.2, 0.8])
-    OrderStatistic(Normal(1.0, 2.0), 7, 3)
-    OrderStatistic(Binomial(6, 0.4), 5, 2)
-    OrderStatistic(censor(Normal(), -0.5, 1.0), 4, 1)
-    Logistic()
-    Logistic(1.0, 2.0)
-    Logistic(μ = -0.5, λ = 1.5)
-    HalfLogistic(2.0)
-    LogNormal()
-    LogNormal(μ = 3.0, ϕ = 0.25)
-    LogNormal(μ_log = 0.5, σ_log = 1.2)
-    LogNormal(μ_log = 0.5, λ_log = 0.8)
-    LogNormal(μ_log = 0.5, τ_log = 0.64)
-    LogitNormal()
-    LogitNormal(μ_logit = 0.4, σ_logit = 0.9)
-    LogitNormal(μ_logit = -0.3, τ_logit = 1.5)
-    Weibull()
-    Weibull(2.5)
-    Weibull(2.5, 1.8)
-    Weibull(k = 2.5, λ = 0.7)
-    ChiSq(4.0)
-    InvChiSq(5.0)
-    Chi(4.0)
-    InverseGaussian()
-    InverseGaussian(2.0)
-    InverseGaussian(2.0, 3.0)
-    InverseGaussian(μ = 2.0, ϕ = 0.4)
-    Pareto()
-    Pareto(2.5)
-    Pareto(2.5, 1.5)
-    Lomax()
-    Lomax(2.5, 1.8)
-    Lomax(k = 2.5, λ = 0.6)
-    SkewNormal()
-    SkewNormal(2.0)
-    SkewNormal(1.0, 1.5, -2.0)
-    SkewNormal(μ = 1.0, λ = 0.8, α = 1.5)
-    Kumaraswamy(2.0, 3.5)
-    LogLogistic()
-    LogLogistic(3.0, 1.5)
-    LogLogistic(k = 3.0, λ = 0.8)
-    Rayleigh()
-    Rayleigh(2.0)
-    Rayleigh(λ = 0.5)
-    Frechet()
-    Frechet(3.5, 1.8)
-    Frechet(3.5, 1.0, 1.8)
-    VonMises()
-    VonMises(2.0)
-    VonMises(0.5, 3.0)
-    Arcsine()
-    Arcsine(-1.0, 3.0)
-    TriangularDist(-1.0, 3.0)
-    TriangularDist(-1.0, 3.0, 0.5)
-    GeneralizedNormal(1.5)
-    GeneralizedNormal(1.0, 2.0, 2.5)
-    HalfGeneralizedNormal(2.5, 1.5)
-    Geometric()
-    Geometric(0.35)
-    Geometric(logitp = -0.4)
-    Geometric(probitp = 0.2)
-    Geometric(μ = 2.5)
-    Geometric(logμ = 0.8)
-    DiscreteUniform(5)
-    DiscreteUniform(-3, 4)
-    Hypergeometric(6, 8, 5)
-    Hypergeometric(N = 14, K = 6, n = 5)
-    Skellam(3.5, 2.0)
-    Skellam(logλ1 = 0.8, logλ2 = 0.4)
-    DiscreteLaplace()
-    DiscreteLaplace(2.0)
-    DiscreteLaplace(λ = 0.6)
-    DiscreteLaplace(p = 0.45)
-    DiscreteLaplace(3, 2.0)
-    MvStudentT(4.0, [0.5, -1.0])
-    MvStudentT(4.0, [0.5, -1.0], σ[1:2, 1:2])
-    MvStudentT(ν = 4.0, μ = [0.5, -1.0], λ = UpperTriangular([1.5 0.3; 0.0 0.8]))
-    MvStudentT(4.0, Σ)
-    MvStudentT(4.0, ones(3), Σ)
-    MvStudentT(ν = 4.0, Λ = Λ)
-    MvStudentT(ν = 4.0, σ = [1.0 0.0; 0.0 1.0; 1.0 -0.5])
-    DirichletMultinomial(10, [2.0, 3.0, 5.0])
-    DirichletMultinomial(10, 3, 2.0)
-    DirichletMultinomial(n = 10, μ = [0.2, 0.3, 0.5], ν = 10.0)
-    Wishart(5.0, Matrix(Σ))
-    Wishart(5.0, Σ)
-    Wishart(ν = 5.0, σ = σ)
-    Wishart(ν = 5.0, λ = UpperTriangular(λ'))
-    InverseWishart(6.0, Matrix(Σ))
-    InverseWishart(6.0, Σ)
-    InverseWishart(ν = 6.0, σ = σ)
-    ScaleFree()
-    ScaledInvChiSq(2, 3)
-    NormalInvChiSq(0, 100, 1, 1)
-]
-
-@testset "testvalue" begin
-    for μ in test_measures
-        @info "testing $μ"
-        test_interface(μ)
-    end
-
-    # @testset "testvalue(::Chain)" begin
-    #     mc = Chain(x -> Normal(μ = x), Normal(μ = 0.0))
-    #     r = testvalue(mc)
-    #     @test logdensity_def(mc, Iterators.take(r, 10)) isa AbstractFloat
-    # end
-end
-
 @testset "Parameterized Measures" begin
     @testset "Binomial" begin
         D = Binomial{(:n, :p)}
@@ -770,6 +562,14 @@ end
     @testset "PowerMeasure" begin
         @test repr(Lebesgue(ℝ)^5) == "Lebesgue(ℝ) ^ 5"
         @test repr(Lebesgue(ℝ)^(3, 2)) == "Lebesgue(ℝ) ^ (3, 2)"
+        @test repr(Sorted(Normal(0.0, 2.0), 3)) == "Sorted(Normal(μ = 0.0, σ = 2.0), 3)"
+        @test repr(convolve(Exponential(), Uniform())) == "Convolution(Exponential(), Uniform())"
+        x = rand(InfiniteIID(Normal()))
+        x[[3, -5, 3]]
+        @test repr(MIME("text/plain"), x) == "a draw from InfiniteIID(Normal()) (known values: 2)"
+        f = rand(InfiniteGaussianProcess(zero, ==))
+        f(0.5)
+        @test repr(MIME("text/plain"), f) == "a draw from InfiniteGaussianProcess(zero, ==) (known values: 1)"
     end
 end
 
@@ -948,105 +748,6 @@ end
 @testset "Normal smf" begin
     @test smf(Normal(0, 1), 0) == 0.5
     @test smf.((Normal(0, 1),), [0, 0]) == [0.5, 0.5]
-end
-
-affinepars_1d = [
-    (;)
-    (μ = randn(),)
-    (σ = randn(),)
-    (λ = randn(),)
-    (μ = randn(), σ = randn())
-    (μ = randn(), λ = randn())
-]
-
-smf_measures =
-    [
-        [Bernoulli(), Bernoulli(rand()), Bernoulli(logitp = randn())]
-        [Beta(0.5 + 2 * rand(), 0.5 + 2 * rand())]
-        [BetaPrime(0.5 + 2 * rand(), 0.5 + 2 * rand())]
-        [
-            Exponential(),
-            Exponential(β = 2.0),
-            Exponential(logβ = 0.5),
-            Exponential(λ = 1.5),
-            Exponential(logλ = -0.3),
-            Uniform(),
-            Uniform(-2.0, 3.0),
-        ]
-        [
-            Gamma(),
-            Gamma(2.0),
-            Gamma(2.0, 1.5),
-            Gamma(k = 2.0, λ = 0.8),
-            Gamma(μ = 3.0, ϕ = 0.5),
-        ]
-        [Gumbel(), Gumbel(μ = -0.5), Gumbel(β = 1.5), Gumbel(μ = 0.5, β = 2.0)]
-        [
-            Normal(σ² = 2.25),
-            Normal(μ = 0.5, σ² = 2.25),
-            Normal(τ = 0.4),
-            Normal(μ = -0.5, τ = 0.4),
-            Normal(μ = 0.5, logσ = 0.3),
-        ]
-        [Poisson(), Poisson(3.5), Poisson(logλ = 0.7)]
-        [
-            Categorical([0.2, 0.5, 0.3]),
-            Categorical([0.0, 0.4, 0.0, 0.6]),
-            Categorical(logp = [-1.2, 0.0, 0.7]),
-            Categorical(logp = [0.538, 0.321, 2.389, -Inf]),
-        ]
-        [Binomial(), Binomial(8, 0.35), Binomial(n = 8, logitp = 0.4), Binomial(n = 8, probitp = -0.3)]
-        [
-            AffinePushfwd((σ = -1.0,), Binomial(6, 0.35)),
-            AffinePushfwd((μ = 0.1, σ = -0.3), Binomial(6, 0.4)),
-            AffinePushfwd((μ = 1.5, λ = -2.0), Poisson(2.5)),
-        ]
-        [BetaBinomial(8, 2.0, 3.0), BetaBinomial(n = 8, μ = 0.35, ν = 6.0), BetaBinomial(n = 8, logitμ = -0.4, ν = 6.0)]
-        [Bernoulli(), Bernoulli(0.35), Bernoulli(logitp = -0.4), Bernoulli(probitp = 0.3)]
-        [Beta(2.0, 3.0), Beta(μ = 0.35, ν = 8.0), Beta(logitμ = -0.4, ν = 8.0)]
-        [BetaPrime(2.0, 4.0), BetaPrime(μ = 1.5, ν = 4.0)]
-        [InverseGamma(), InverseGamma(2.5), InverseGamma(2.5, 1.8), InverseGamma(k = 2.5, λ = 0.8), InverseGamma(μ = 2.0, ϕ = 0.5)]
-        [ScaledInvChiSq(5.0, 1.5), SnedecorF(4.0, 6.0), HalfLaplace(1.5)]
-        [OrderStatistic(Normal(0.5, 1.5), 5, 2), OrderStatistic(Uniform(-1.0, 2.0), 6, 6), OrderStatistic(Categorical([0.2, 0.5, 0.3]), 5, 3)]
-        [Logistic(), Logistic(1.0, 2.0), Logistic(μ = -0.5, λ = 1.5), HalfLogistic(1.5)]
-        [LogNormal(), LogNormal(μ = 3.0, ϕ = 0.25), LogNormal(μ_log = 0.4, σ_log = 0.8)]
-        [LogitNormal(), LogitNormal(μ_logit = 0.3, σ_logit = 0.7)]
-        [Weibull(), Weibull(2.5), Weibull(2.5, 1.5), Weibull(k = 2.5, λ = 0.8)]
-        [ChiSq(4.5), InvChiSq(5.0), Chi(3.5)]
-        [InverseGaussian(), InverseGaussian(2.0, 3.5), InverseGaussian(μ = 2.0, ϕ = 0.3)]
-        [Pareto(), Pareto(2.5, 1.4), Lomax(), Lomax(2.5, 1.6)]
-        [SkewNormal(), SkewNormal(1.8), SkewNormal(0.5, 1.4, -1.5)]
-        [Kumaraswamy(2.0, 3.0), LogLogistic(3.0, 1.5), Rayleigh(1.8), Frechet(3.5, 1.5), Frechet(3.5, 0.5, 1.5)]
-        [Arcsine(), Arcsine(-1.0, 2.0), TriangularDist(-1.0, 2.0), TriangularDist(-1.0, 2.0, 0.2)]
-        [GeneralizedNormal(1.5), GeneralizedNormal(0.5, 1.5, 2.2), HalfGeneralizedNormal(2.2, 1.5)]
-        [Geometric(), Geometric(0.35), Geometric(logitp = -0.4), Geometric(probitp = 0.2), Geometric(μ = 2.5), Geometric(logμ = 0.8)]
-        [DiscreteUniform(6), DiscreteUniform(-3, 4)]
-        [Hypergeometric(6, 8, 5), Hypergeometric(N = 14, K = 6, n = 5)]
-        [DiscreteLaplace(), DiscreteLaplace(2.0), DiscreteLaplace(λ = 0.7), DiscreteLaplace(p = 0.4), DiscreteLaplace(2, 1.5)]
-        Cauchy.(affinepars_1d)
-        Laplace.(affinepars_1d)
-        Normal.(affinepars_1d)
-        StudentT.(merge.(Ref((ν = 1 + 2 * rand(),)), affinepars_1d))
-    ] |> vcat
-
-@testset "smf" begin
-    for μ in smf_measures
-        test_smf(μ)
-    end
-end
-
-@testset "more interface tests" begin
-    for μ in smf_measures
-        test_interface(μ)
-    end
-end
-
-@testset "MeasureBase.proxy always returns AbstractMeasure" begin
-    for μ in vcat(test_measures, smf_measures)
-        if applicable(MeasureBase.proxy, μ)
-            @test MeasureBase.proxy(μ) isa AbstractMeasure
-        end
-    end
 end
 
 @testset "No shadowed external bindings" begin
@@ -1408,8 +1109,10 @@ end
     @test ForwardDiff.derivative(x -> logdensity_def(Exponential(logλ = 2.0), x), 0.0) ≈ -exp(2.0)
     @test logdensityof(Poisson(logλ = -Inf), 0) == 0.0
     @test logdensityof(Poisson(logλ = -Inf), 1) == -Inf
-    @test logdensity_def(Normal(σ² = 1e308), 2e154) ≈ -2.0
-    @test logdensity_def(Normal(τ = 1e-308), 2e154) ≈ -2.0
+    # The split of the density between `logdensity_def` and the base measure isn't fixed, but this difference is
+    for d in (Normal(σ² = 1e308), Normal(τ = 1e-308))
+        @test logdensity_def(d, 2e154) - logdensity_def(d, 0.0) ≈ -2.0
+    end
     @test isfinite(MeasureBase.logdensity_rel_def(Normal(0.0, 1e-200), Normal(0.0, 1e200), 0.0))
     @test MeasureBase.logdensity_rel_def(Normal(1e200, 1e200), Normal(0.0, 1e200), 1e200) ≈ 0.5
 
@@ -1701,7 +1404,7 @@ end
     d_type = @inferred For(Normal, mus, sigs)
     @test d_type isa For{Normal{(:μ, :σ),Tuple{Float64,Float64}},Type{Normal}}
     @test_throws DimensionMismatch For(Normal, [1.0, 2.0], [1.0, 2.0, 3.0])
-    @test_throws ArgumentError For(identity, ())
+    @test_throws ArgumentError For(identity)
 
     fg = @inferred For(i -> Normal(σ = i), (j^2 for j in 1:3))
     @test fg isa For{Normal{(:σ,),Tuple{Int}}}
@@ -1996,8 +1699,8 @@ end
     @test lkj_adapt == LKJCholesky(3, 2.0)
     nic_adapt = MeasureBase.Adapt.adapt(Array{Float32}, NormalInvChiSq(1.0, 2.0, 0.5, 4.0))
     @test nic_adapt == NormalInvChiSq(1.0, 2.0, 0.5, 4.0)
-    s_f32 = MeasureBase.Adapt.adapt(Array{Float32}, Sorted(Dirichlet([1.0, 2.0]), 2))
-    @test eltype(s_f32.μ.α) === Float32 && s_f32.n == 2
+    s_f32 = MeasureBase.Adapt.adapt(Array{Float32}, Sorted(Categorical([0.4, 0.6]), 2))
+    @test eltype(s_f32.μ.p) === Float32 && s_f32.n == 2
 end
 
 function _alloc3_for(f::F, a, b, c) where {F}
@@ -2320,7 +2023,7 @@ end
     @test sum(p_tr) ≈ 1.0 && all(>(0), p_tr)
     tp_cat_lp = asparams(d_cat_lp)
     @test TV.dimension(tp_cat_lp) == 3
-    @test_throws MethodError as(d_cat)
+    @test_throws ArgumentError as(d_cat)
 
     # ForwardDiff.Dual probabilities & logits (auto-normalized without Float64 cast or tight sum-to-1 rejection!)
     g_cat_p = ForwardDiff.gradient(p -> logdensityof(Categorical(p), 2), probs)
@@ -3003,7 +2706,7 @@ end
     @test mean(bp_mn) ≈ 2.5 && mean(bp_ab) ≈ 2.5
     @test var(bp_mn) ≈ var(bp_ab)
     @test logdensityof(bp_mn, 1.7) ≈ logdensityof(bp_ab, 1.7)
-    @test isnan(mean(BetaPrime(2.0, 0.8))) && isnan(var(BetaPrime(2.0, 1.8)))
+    @test mean(BetaPrime(2.0, 0.8)) == Inf && var(BetaPrime(2.0, 1.8)) == Inf
 
     bb_mn = BetaBinomial(n = 12, μ = 0.25, ν = 16.0)
     bb_lmn = BetaBinomial(n = 12, logitμ = StatsFuns.logit(0.25), df = 16.0)
@@ -3302,7 +3005,8 @@ end
     @test std(Chi(1e10)) > 0 && isfinite(std(Chi(1e17)))
     @test std(Weibull(1e8)) > 0 && std(Frechet(1e8)) > 0 && std(LogLogistic(1e8)) > 0
     @test ForwardDiff.derivative(x -> logdensityof(Pareto(2.0, 1.5), x), 1.5) ≈ -3.0 / 1.5
-    @test isnan(MeasureBase.transport_from_std(MeasureBase.StdExponential, Weibull(), 0.0))
+    # The quantile is 0, which isn't in the support, but transports only give points of the support
+    @test insupportof(Weibull(), MeasureBase.transport_from_std(MeasureBase.StdExponential, Weibull(), 0.0))
     vm_f32_draws = [rand(MeasureBase.GenContext{Float32}(Xoshiro(i)), VonMises()) for i in 1:200]
     @test all(x -> x isa Float32 && insupportof(VonMises(), x), vm_f32_draws)
     @test insupportof(VonMises(0.2, 1e18), rand(Xoshiro(1), VonMises(0.2, 1e18)))
@@ -3391,9 +3095,10 @@ end
     # - Geometric: 3-arg invsmf negative Δq, a = ±Inf, extreme upper tail q = 1 - 2*eps(), large y & large μ, link saturation convolve
     g05 = Geometric(0.5)
     @test invsmf(g05, 5, smf(g05, 5, 3)) == 3
-    @test invsmf(g05, Inf, 1.0) == Inf
+    # There isn't that much mass on this side of the starting point
+    @test isnan(invsmf(g05, Inf, 1.0))
     @test invsmf(g05, Inf, -0.25) == 1
-    @test invsmf(Geometric(0.0), -1, 1.5) == Inf
+    @test isnan(invsmf(Geometric(0.0), -1, 1.5))
     @test smf(Geometric(0.99), invsmf(Geometric(0.99), 1 - 2 * eps(Float64))) >= 1 - 2 * eps(Float64)
     @test smf(Geometric(0.99), invsmf(Geometric(0.99), 1 - 2 * eps(Float64)) - 1) < 1 - 2 * eps(Float64)
     @test invsmf(g05, 50, smf(g05, 50, 55)) == 55
@@ -3432,7 +3137,7 @@ end
     @test invsmf(du_big, 10, smf(du_big, 10, 15)) == 15
     hg_zero = Hypergeometric(0, 0, 0)
     @test rand(hg_zero) == 0 && invsmf(hg_zero, 0.5) == 0 && mean(hg_zero) == 0.0
-    @test MeasureBase.logdensity_def(hg1, nothing) isa Float64
+    @test_throws ArgumentError logdensityof(hg1, nothing)
     hg_tail = Hypergeometric(100, 100, 50)
     @test invsmf(hg_tail, 48, 0.0) == 48
     @test smf(hg_tail, 47, 48) > 0.0
@@ -3600,9 +3305,13 @@ end
     @test logdensities(w_a, X3_spd) ≈ [logdensityof(w_a, X_spd), logdensityof(w_a, S2)]
 end
 
+include("interface.jl")
 include("supposition.jl")
+include("known_values.jl")
 include("nonparametrics.jl")
 include("regressions.jl")
+include("numeric_tails.jl")
+include("device_arrays.jl")
 include("properties.jl")
 
 @testset "v0.20 extension decoupling and review regression suite" begin
@@ -3724,10 +3433,12 @@ include("properties.jl")
     @test rand(Xoshiro(5), StickBreaking(1e22) ▷ StickBreakingDiscrete) ≥ 1
 
     sbd_smf = Categorical(rand(Xoshiro(19), StickBreaking(3.0)))
-    test_smf(sbd_smf)
-    k_top = invsmf(sbd_smf, 1.0)
-    _ = smf(sbd_smf, k_top + 50)
-    @test invsmf(sbd_smf, 1.0) == k_top
+    @test all(k -> invsmf(sbd_smf, smf(sbd_smf, k)) == k, 1:12)
+    # Sticks that are made later don't change a quantile
+    @test invsmf(sbd_smf, 1.0) == Inf
+    k_high = invsmf(sbd_smf, 0.999)
+    _ = smf(sbd_smf, k_high + 50)
+    @test invsmf(sbd_smf, 0.999) == k_high
 
     asgn_b = Assignment(3)
     @test_throws BoundsError asgn_b[0]

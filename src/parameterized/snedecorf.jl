@@ -2,7 +2,7 @@
 
 export SnedecorF
 
-@parameterized SnedecorF(ν1, ν2)
+@parameterized SnedecorF(ν1, ν2) <: ScalarFamily
 
 @doc """
     SnedecorF(ν1, ν2)
@@ -22,85 +22,60 @@ Keyword aliases: `df1` / `nu1` → `ν1`, `df2` / `nu2` → `ν2`.
     nu2 => ν2
 ]
 
-@inline function MeasureBase.logdensity_def(d::SnedecorF{(:ν1, :ν2)}, y)
-    ν1, ν2 = d.ν1, d.ν2
-    _y = _pos(y)
-    ν1ν2 = ν1 / ν2
-    p = ν1ν2 * _y
-    log1p_p = p isa Real && isinf(p) ? log(ν1ν2) + log(_y) : log1p(p)
-    return (_xlogy(ν1, ν1ν2) + _xlogy(ν1 - 2, _y) - (ν1 + ν2) * log1p_p) / 2
-end
-
-@inline function MeasureBase.basemeasure(d::SnedecorF{(:ν1, :ν2)})
-    ℓ = -logbeta(d.ν1 / 2, d.ν2 / 2)
-    weightedmeasure(ℓ, LebesgueBase())
-end
-
-MeasureBase.mspace_flatsize(::Type{<:SnedecorF}) = ()
-MeasureBase.mspace_elsize(::SnedecorF) = ()
 MeasureBase.massof(::SnedecorF) = static(1.0)
-
-Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _rand_fdist(rng, T, d.ν1, d.ν2)
-
 MeasureBase.insupportof(::SnedecorF, x) = _ispos_real(x)
+MeasureBase.testvalue(::Type{T}, ::SnedecorF) where {T} = one(T)
 
-function Statistics.mean(d::SnedecorF{(:ν1, :ν2)})
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2)))
-    ν2 = T(d.ν2)
-    return ν2 > 2 ? ν2 / (ν2 - 2) : T(NaN)
+# X * ν1 / ν2 has this distribution
+@inline _odds(d::SnedecorF) = BetaPrime(d.ν1 / 2, d.ν2 / 2)
+valid_params(d::SnedecorF) = _ispos_real(d.ν1) && _ispos_real(d.ν2)
+
+# When both shapes are large the normalizing constant and the kernel
+# almost cancel. Center the kernel at x = 1 and move its value to the base.
+@inline _center_f(d::SnedecorF) = min(_primal_val(d.ν1), _primal_val(d.ν2)) > 4096
+@inline function MeasureBase.basemeasure(d::SnedecorF)
+    a, b = d.ν1 / 2, d.ν2 / 2
+    weight = _center_f(d) ? _log_beta_peak(a, b) : -logbeta(a, b)
+    return weightedmeasure(weight, LebesgueBase())
 end
 
-function Statistics.var(d::SnedecorF{(:ν1, :ν2)})
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2)))
-    ν1, ν2 = T(d.ν1), T(d.ν2)
-    return ν2 > 4 ? 2 * ν2^2 * (ν1 + ν2 - 2) / (ν1 * (ν2 - 2)^2 * (ν2 - 4)) : T(NaN)
-end
-Statistics.std(d::SnedecorF) = sqrt(var(d))
-
-function MeasureBase.smf(d::SnedecorF{(:ν1, :ν2)}, x::Real)
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(x)))
-    isnan(x) && return T(NaN)
-    _primal_val(x) <= 0 && return zero(T)
-    isinf(_primal_val(x)) && return one(T)
-    return convert(T, first(_betaratio_tails(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, x)))
-end
-
-function MeasureBase.csmf(d::SnedecorF{(:ν1, :ν2)}, x::Real)
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(x)))
-    isnan(x) && return T(NaN)
-    _primal_val(x) <= 0 && return one(T)
-    isinf(_primal_val(x)) && return zero(T)
-    return convert(T, last(_betaratio_tails(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, x)))
+function _centered_f_kernel(ν1, ν2, x, c, r)
+    # If p = r / (1+r), u and v are the relative changes in p and 1-p
+    # since x = 1. The terms linear in u and v cancel exactly.
+    u = (x - 1) / (1 + r)
+    v = -c * u
+    if isinf(_primal_val(r))
+        u, v = inv(c), -one(r)
+    end
+    logx = log(x)
+    ratio = log1p(c) - (isinf(_primal_val(r)) ? log(c) + logx : log1p(r))
+    a = 2u < -1 ? u - (ratio + logx) : -LogExpFunctions.log1pmx(u)
+    b = 2v < -1 ? v - ratio : -LogExpFunctions.log1pmx(v)
+    return -(ν1 * a + ν2 * b) / 2 - logx
 end
 
-function MeasureBase.invsmf(d::SnedecorF{(:ν1, :ν2)}, p::Real)
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(p)))
-    (isnan(p) || _primal_val(p) < 0 || _primal_val(p) > 1) && return T(NaN)
-    iszero(_primal_val(p)) && return zero(T)
-    isone(_primal_val(p)) && return T(Inf)
-    y, c = _mt_beta_quantiles(d.ν1 / 2, d.ν2 / 2, p, one(p) - p)
-    return convert(T, _mt_capped((d.ν2 * y) / (d.ν1 * c)))
+@inline function MeasureBase.logdensity_def(d::SnedecorF, x)
+    ν1, ν2 = map(_numtype(d), (d.ν1, d.ν2))
+    _x = _pos(x)
+    c = ν1 / ν2
+    r = c * _x
+    _center_f(d) && return _centered_f_kernel(ν1, ν2, _x, c, r)
+    # log(r / (1 + r)) as -log1p(1 / r) when r is large. Multiplying
+    # rounded differences of logs by a large ν1 would lose the whole density.
+    logx = log(_x)
+    if _primal_val(r) > 1
+        log1p_r = isinf(_primal_val(r)) ? log(c) + logx : log1p(r)
+        return -(ν1 * log1p(inv(r)) + ν2 * log1p_r) / 2 - logx
+    end
+    return (ν1 * log(c) + (ν1 - 2) * logx - (ν1 + ν2) * log1p(r)) / 2
 end
 
-function MeasureBase.invcsmf(d::SnedecorF{(:ν1, :ν2)}, q::Real)
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(q)))
-    (isnan(q) || _primal_val(q) < 0 || _primal_val(q) > 1) && return T(NaN)
-    iszero(_primal_val(q)) && return T(Inf)
-    isone(_primal_val(q)) && return zero(T)
-    y, c = _mt_beta_quantiles(d.ν1 / 2, d.ν2 / 2, one(q) - q, q)
-    return convert(T, _mt_capped((d.ν2 * y) / (d.ν1 * c)))
-end
+Statistics.mean(d::SnedecorF) = fromsource(d, mean(_odds(d)))
+Statistics.var(d::SnedecorF) = std(d)^2
+Statistics.std(d::SnedecorF) = fromsource(d, std(_odds(d)))
 
-MeasureBase.preferred_stdmeasure(::Type{<:SnedecorF}) = MeasureBase.StdLogistic
-
-@inline MeasureBase.transport_to_std(
-    ::Type{MeasureBase.StdLogistic},
-    d::SnedecorF{(:ν1, :ν2)},
-    x,
-) = MeasureBase._nan_outside(d, x, _betaratio_to_stdlogistic(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, x))
-
-@inline MeasureBase.transport_from_std(
-    ::Type{MeasureBase.StdLogistic},
-    d::SnedecorF{(:ν1, :ν2)},
-    l,
-) = _betaratio_from_stdlogistic(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, l)
+MeasureBase.preferred_stdmeasure(::Type{<:SnedecorF}) = StdLogistic
+support_ends(::SnedecorF) = (0, Inf)
+cdfrule(d::SnedecorF) = ImageOf(_odds(d))
+@inline tosource(d::SnedecorF, x) = max(x, zero(x)) * (d.ν1 / d.ν2)
+@inline fromsource(d::SnedecorF, z) = z * (d.ν2 / d.ν1)

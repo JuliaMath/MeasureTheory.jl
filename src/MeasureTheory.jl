@@ -12,7 +12,7 @@ using ConstructionBase
 using SpecialFunctions
 
 import LogExpFunctions
-using LogExpFunctions: logistic
+using LogExpFunctions: logistic, logit, log1mexp
 import ChangesOfVariables
 import InverseFunctions
 import MappedArrays
@@ -33,7 +33,13 @@ using MeasureBase:
     𝒹,
     ∫exp,
     smf,
+    csmf,
+    logsmf,
+    logcsmf,
     invsmf,
+    invcsmf,
+    invlogsmf,
+    invlogcsmf,
     massof,
     mspace_flatsize,
     mspace_elsize,
@@ -43,11 +49,19 @@ using MeasureBase:
     preferred_stdmeasure,
     transport_to_std,
     transport_from_std,
+    stdconvert,
+    batched_rand_impl,
+    get_rng,
+    get_precision,
+    StdMeasure,
+    StdUniform,
+    StdExponential,
+    StdLogistic,
+    StdNormal,
+    _nan_outside,
     BoundedInts,
     CountingBase,
     GenContext,
-    get_rng,
-    get_precision,
     weightedmeasure,
     restrict,
     likelihoodof,
@@ -60,6 +74,7 @@ using MeasureBase:
     logπ,
     log2π,
     invπ,
+    invsqrt2,
     Φ,
     Φinv
 
@@ -81,9 +96,6 @@ using DensityInterface
 
 export as
 
-_xlogx(x::Number) = LogExpFunctions.xlogx(x)
-_xlogx(x) = x * log(x)
-
 _xlogy(x::Number, y::Number) = LogExpFunctions.xlogy(x, y)
 _xlogy(x, y) = x * log(y)
 
@@ -95,39 +107,59 @@ _log1pexp(x) = log(1 + exp(x))
 
 """
     as(μ::AbstractMeasure)
-    as(args...; kwargs...)
 
-Return a `TransformVariables.AbstractTransform` mapping unconstrained Euclidean
-space `ℝ^d` onto the open interior of the support of continuous measure `μ`
-(for example `as(Gamma(2, 3)) == asℝ₊`, `as(Beta(2, 3)) == as𝕀`,
-`as(Dirichlet(3, 1.0)) == TransformVariables.UnitSimplex(3)`,
-`as(LKJCholesky(3, 2.0)) == CorrCholesky(3)`,
-`as(Sorted(Normal(), 4)) == Ordered(asℝ, 4)`).
+A transform from vectors of real numbers to the support of `μ`. Samplers and optimizers need this, because they work with
+vectors that can have any value. `μ` can also be a product or a combination of other measures, and has to be continuous.
+This needs `import TransformVariables as TV`.
 
-Non-measure arguments forward directly to `TransformVariables.as(args...; kwargs...)`.
-Implemented in `MeasureTheoryTransformVariablesExt`; load `TransformVariables`
-(`import TransformVariables as TV`) to activate.
-See [`asparams`](@ref) for transformations into the parameter space of a measure.
+```jldoctest
+julia> import TransformVariables as TV
+
+julia> as(Gamma(2.0, 3.0)), as(Beta(2.0, 3.0))
+(asℝ₊, as𝕀)
+
+julia> t = as(productmeasure((μ = Normal(), σ = HalfNormal())))
+[1:2] NamedTuple of transformations
+  [1:1] :μ → asℝ
+  [2:2] :σ → asℝ₊
+
+julia> TV.transform(t, [0.5, 0.0])
+(μ = 0.5, σ = 1.0)
+```
+
+`as(args...; kwargs...)` with anything else is `TransformVariables.as(args...; kwargs...)`. For the parameters of a
+measure, instead of its variates, see [`asparams`](@ref).
 """
 function as end
 
 include("utils.jl")
+include("variates.jl")
 include("stdtransports.jl")
 include("const.jl")
 include("combinators/for.jl")
 
 include("macros.jl")
+include("combinators/affine-transform.jl")
+include("combinators/subspace-lebesgue.jl")
 include("combinators/affine.jl")
+include("combinators/affine-density.jl")
+include("combinators/affine-cdf.jl")
 include("combinators/convolve.jl")
 include("combinators/weighted.jl")
 include("combinators/transforms.jl")
 include("combinators/chain.jl")
 
 include("distributions.jl")
-include("smart-constructors.jl")
 
 include("scalefree.jl")
 
+include("parameterized/summarized.jl")
+include("parameterized/scatter.jl")
+include("parameterized/scales.jl")
+include("parameterized/probabilities.jl")
+include("parameterized/cdfs.jl")
+include("parameterized/integer-cdfs.jl")
+include("parameterized/incomplete-gamma-beta.jl")
 include("parameterized/normal.jl")
 include("parameterized/studentt.jl")
 include("parameterized/cauchy.jl")
@@ -139,12 +171,17 @@ include("parameterized/dirichlet.jl")
 include("parameterized/gumbel.jl")
 include("parameterized/exponential.jl")
 include("parameterized/mvnormal.jl")
+include("parameterized/mvstudentt.jl")
+include("parameterized/affine-multivariate.jl")
 include("parameterized/inverse-gamma.jl")
 include("parameterized/bernoulli.jl")
 include("parameterized/categorical.jl")
 include("parameterized/poisson.jl")
 include("parameterized/binomial.jl")
 include("parameterized/multinomial.jl")
+include("parameterized/dirichlet-multinomial.jl")
+include("parameterized/weights.jl")
+include("parameterized/count-vectors.jl")
 include("parameterized/lkj-cholesky.jl")
 include("parameterized/negativebinomial.jl")
 include("parameterized/betabinomial.jl")
@@ -178,6 +215,7 @@ include("parameterized/discrete-laplace.jl")
 include("samplers.jl")
 
 include("combinators/ifelse.jl")
+include("combinators/tails.jl")
 include("combinators/decorators.jl")
 include("combinators/sorted.jl")
 include("combinators/orderstatistic.jl")
@@ -186,8 +224,6 @@ include("transforms/corrcholesky.jl")
 include("transforms/ordered.jl")
 include("transforms/psdmatrix.jl")
 
-include("parameterized/mvstudentt.jl")
-include("parameterized/dirichlet-multinomial.jl")
 include("parameterized/wishart.jl")
 
 include("parameterized.jl")
@@ -200,5 +236,6 @@ include("nonparametrics/counts.jl")
 include("nonparametrics/suffstats.jl")
 include("nonparametrics/sticks.jl")
 include("nonparametrics/processes.jl")
+include("equality.jl")
 
 end # module

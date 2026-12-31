@@ -141,9 +141,6 @@ end
 function _cn_draw!(out::AbstractVector{T}, rng::AbstractRNG, μ, τ, σ) where {T<:AbstractFloat}
     n = length(out)
     n == 0 && return out
-    if rng isa ConstantRNG
-        return fill!(out, convert(T, μ))
-    end
     θ = convert(T, μ) + convert(T, τ) * randn(rng, T)
     s = convert(T, σ)
     @inbounds for i in eachindex(out)
@@ -152,11 +149,12 @@ function _cn_draw!(out::AbstractVector{T}, rng::AbstractRNG, μ, τ, σ) where {
     return out
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::CompoundNormal) where {T}
+function MeasureBase.rand_impl(ctx::GenContext, d::CompoundNormal)
+    T = get_precision(ctx)
+    rng = get_rng(ctx)
     _cn_params_ok(d) ||
         throw(DomainError((_cn_μ(d), d.τ, d.σ, d.n), "CompoundNormal requires finite μ, τ > 0, σ > 0, and integer n >= 0"))
-    FT = T <: AbstractFloat ? T : Float64
-    out = Vector{FT}(undef, Int(d.n))
+    out = Vector{T}(undef, Int(d.n))
     return _cn_draw!(out, rng, _cn_μ(d), d.τ, d.σ)
 end
 
@@ -186,17 +184,17 @@ function MeasureBase.batched_rand_impl(
 end
 
 function MeasureBase.testvalue(::Type{T}, d::CompoundNormal) where {T}
-    FT = T <: AbstractFloat ? T : Float64
+    FT = _float_type(T)
     return fill(convert(FT, _cn_μ(d)), _cn_safe_n(d))
 end
 
 Statistics.mean(d::CompoundNormal) = Fill(float(_cn_μ(d)), Int(d.n))
-Statistics.var(d::CompoundNormal) = Fill(float(d.σ^2 + d.τ^2), Int(d.n))
+Statistics.var(d::CompoundNormal) = Fill(float(d.σ)^2 + float(d.τ)^2, Int(d.n))
 Statistics.std(d::CompoundNormal) = Fill(hypot(d.σ, d.τ), Int(d.n))
 function Statistics.cov(d::CompoundNormal)
     n = Int(d.n)
-    d_diag = float(d.σ^2 + d.τ^2)
-    d_off = float(d.τ^2)
+    d_diag = float(d.σ)^2 + float(d.τ)^2
+    d_off = float(d.τ)^2
     T = promote_type(typeof(d_diag), typeof(d_off))
     M = fill(convert(T, d_off), n, n)
     @inbounds for i in 1:n

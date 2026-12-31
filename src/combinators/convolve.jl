@@ -3,43 +3,52 @@ export Convolution, convolve
 """
     Convolution(μ, ν)
 
-Fallback measure representing the distribution of `X + Y` for independent
-`X ~ μ` and `Y ~ ν` (supporting sampling, `testvalue`, `massof`, and moments).
-Prefer calling [`convolve`](@ref)`(μ, ν)`, which simplifies algebraically for
-closed-form families before falling back to `Convolution(μ, ν)`.
+The sum of independent draws from `μ` and `ν`, if there's no formula for its density. You can draw from it, and get its
+mean and variance. Use [`convolve`](@ref) to create one, since it knows many sums that have a formula.
 """
 struct Convolution{M,N} <: AbstractMeasure
     μ::M
     ν::N
 end
 
+Pretty.tile(d::Convolution) = Pretty.list_layout([Pretty.tile(d.μ), Pretty.tile(d.ν)]; prefix = :Convolution)
+
 """
     convolve(μ, ν)
 
-Construct the convolution of measures `μ` and `ν` (the distribution of `X + Y`
-for independent `X ~ μ` and `Y ~ ν`).
+The measure of the sum of two independent draws from `μ` and `ν`. If there's a formula, the result is one of the known
+families, or a shifted measure if one of the two is a `Dirac`. Otherwise, it's a [`Convolution`](@ref), which has no
+density.
 
-Closed-form algebraic simplifications are provided for `Dirac`, `Normal`,
-`MvNormal`, `CompoundNormal` (of matching dimension), `ChiSq`, `Poisson`,
-`Skellam`, common-scale/rate `Gamma` & `Exponential`, common-probability
-`Binomial` & `Bernoulli`, and common-ratio `NegativeBinomial` & `Geometric`;
-other pairs return [`Convolution`](@ref)`(μ, ν)`.
+```jldoctest
+julia> convolve(Normal(1.0, 3.0), Normal(2.0, 4.0))
+Normal(μ = 3.0, σ = 5.0)
+
+julia> convolve(Poisson(2.0), Poisson(3.5))
+Poisson(λ = 5.5,)
+```
+
+There are formulas for sums within these groups: `Normal`; `MvNormal`; `CompoundNormal` of the same length; `ChiSq`;
+`Poisson` and `Skellam`; `Gamma` and `Exponential` with the same scale; `Binomial` and `Bernoulli` with the same
+probability; `NegativeBinomial` and `Geometric` with the same probability.
 """
 convolve(μ, ν) = Convolution(μ, ν)
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::Convolution) where {T}
-    x = rand(rng, T, d.μ)
-    y = rand(rng, T, d.ν)
-    return x + y
-end
-
-Base.:(==)(a::Convolution, b::Convolution) = a.μ == b.μ && a.ν == b.ν
-Base.isequal(a::Convolution, b::Convolution) = isequal(a.μ, b.μ) && isequal(a.ν, b.ν)
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::Convolution)
     T = MeasureBase.get_precision(ctx)
     _convert_realtype(T, rand(ctx, d.μ) + rand(ctx, d.ν))
 end
+
+MeasureBase.logdensity_def(d::Convolution, x) = _throw_no_convolution_density(d)
+MeasureBase.logdensityof_impl(d::Convolution, x) = _throw_no_convolution_density(d)
+MeasureBase.basemeasure(d::Convolution) = _throw_no_convolution_density(d)
+MeasureBase.insupportof(d::Convolution, x) = _throw_no_convolution_density(d)
+@noinline _throw_no_convolution_density(d) = throw(
+    ArgumentError(
+        "a `Convolution` has no density or support here. `convolve` finds one if it knows a closed form, " *
+        "but not for $(nameof(typeof(d.μ))) and $(nameof(typeof(d.ν)))",
+    ),
+)
 
 function MeasureBase.testvalue(::Type{T}, d::Convolution) where {T}
     _convert_realtype(T, testvalue(T, d.μ) + testvalue(T, d.ν))

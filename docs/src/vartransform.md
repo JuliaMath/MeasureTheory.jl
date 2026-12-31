@@ -1,118 +1,169 @@
 ```@meta
 CurrentModule = MeasureTheory
-DocTestSetup = :(using MeasureTheory; import TransformVariables as TV; using TransformVariables: transform, asℝ, asℝ₊, as𝕀)
 ```
 
-# Variate & Parameter Transforms
+# Transforms
 
-`MeasureTheory.jl` supports two complementary families of differentiable bijections:
+Samplers and optimizers want to move freely through ``\mathbb{R}^n``. But a probability has to stay between 0 and 1, a standard deviation has to be positive, and a covariance matrix has to be positive definite. This page is about functions that get you from one to the other. There are two kinds:
 
-1. **Measure-to-measure probability transports** via `transport_to` (from `MeasureBase.jl`), mapping draws of a source measure (such as `StdNormal`, `StdUniform`, `StdLogistic`, or `StdExponential`) directly to draws of a target measure.
-2. **Unconstrained Euclidean space bijections** via [`TransformVariables.jl`](https://github.com/tpapp/TransformVariables.jl) (`as`, [`asparams`](@ref), and [`tvtransform`](@ref)), mapping $\mathbb{R}^d$ onto constrained variate supports or parameter spaces with log-Jacobian tracking for HMC, NUTS, ADVI, and Laplace approximations.
+- [`transport_to`](@ref) maps one measure to another. A standard normal draw becomes a draw from your prior.
+- [`as`](@ref) only looks at the set of possible values, and maps ``\mathbb{R}^n`` onto it. This uses [TransformVariables.jl](https://github.com/tpapp/TransformVariables.jl).
 
----
+To run the whole page, install the additional packages with `add ChangesOfVariables InverseFunctions ForwardDiff TransformVariables` at the Julia package prompt.
 
-## 1. Measure-to-Measure Transport (`transport_to`)
+Our example is a prior for two parameters, a probability and a scale.
 
-Given continuous measures $\mu$ and $\nu$ with known finite positive total mass and matching degrees of freedom (`getdof`), `f = transport_to(ν, μ)` constructs a map $f$ such that the pushforward `pushfwd(f, μ)` matches $\nu$ (up to normalization). Instead of integrating $\int L(y)\,d\nu(y)$ directly, algorithms such as nested sampling (which works over `StdUniform()^d`) or whitened MCMC (which works over `StdNormal()^d` or `StdLogistic()^d`) can sample $x \sim \mu$ and evaluate $L(f(x))$.
+```jldoctest transforms
+julia> using MeasureTheory
 
-Transport maps support:
-- `inverse(f)` via `InverseFunctions.inverse`
-- `y, ladj = ChangesOfVariables.with_logabsdet_jacobian(f, x)`
-- Batched application via `transports(f, X)`
-- Passing standard measure types (`StdNormal`, `StdUniform`, `StdLogistic`, `StdExponential`) directly as source or target, including structured targets such as [`For`](@ref), [`MvNormal`](@ref), [`CompoundNormal`](@ref), [`Dirichlet`](@ref), [`LKJCholesky`](@ref), [`NormalInvChiSq`](@ref), and [`Sorted`](@ref).
-
-```jldoctest
-julia> target = For(1:3) do j
-           Normal(j, 2.0)
-       end;
-
-julia> f = transport_to(target, StdNormal);
-
-julia> z = [0.0, 0.5, -1.0];
-
-julia> y = f(z)
-3-element Vector{Float64}:
- 1.0
- 3.0
- 1.0
-
-julia> inverse(f)(y) ≈ z
-true
+julia> prior = productmeasure((p = Beta(2.0, 2.0), σ = Exponential(5.0)));
 ```
 
----
+## From one measure to another
 
-## 2. Variate Support Bijections (`as`)
+`transport_to(ν, μ)` is a function that turns draws from `μ` into draws from `ν`. Here, it takes two standard normal values, and returns values for `p` and `σ`:
 
-Loading `TransformVariables` via `import TransformVariables as TV` (or selective imports such as `using TransformVariables: transform, asℝ, asℝ₊, as𝕀`, avoiding export collisions on `as` and `inverse`) activates `MeasureTheoryTransformVariablesExt`. Calling [`as`](@ref)`(μ)` returns a `TransformVariables.AbstractTransform` mapping unconstrained $\mathbb{R}^d$ diffeomorphically onto the open interior of `μ`'s support (differing from closed/half-closed supports such as $[0, 1]$ or $[0, \infty)$ only on a Lebesgue-null boundary):
+```jldoctest transforms
+julia> f = transport_to(prior, StdNormal()^2);
 
-| Measure `μ` | Transform `as(μ)` | Unconstrained Dimension |
+julia> f([0.0, 0.0])
+(p = 0.5, σ = 3.4657359027997265)
+
+julia> f([1.0, -1.0])
+(p = 0.7478680396182573, σ = 0.8637688951172493)
+```
+
+Zero is the median of a standard normal. In this example each coordinate uses an increasing transport, so the first result has the medians of both parameters. A transport preserves the distribution of draws. It can also reverse their order, as happens when a positive draw is mapped to its reciprocal.
+
+The function has an inverse, and knows its log-Jacobian:
+
+```jldoctest transforms
+julia> using InverseFunctions, ChangesOfVariables
+
+julia> inverse(f)((p = 0.3, σ = 2.0))
+2-element Vector{Float64}:
+ -0.7857738315244843
+ -0.44079707962943687
+
+julia> with_logabsdet_jacobian(f, [0.0, 0.0])
+((p = 0.5, σ = 3.4657359027997265), 0.05924291847653551)
+```
+
+What is this good for? Suppose you want to sample from a posterior. You could tell your sampler about the prior, about the bounds of `p` and `σ`, and about their very different scales. Or you let it work with standard normals, and use `f` inside of the likelihood:
+
+```jldoctest transforms
+julia> data = (heads = [true, true, false], sizes = [1.2, 0.3, 2.6]);
+
+julia> model(θ) = productmeasure((heads = Bernoulli(θ.p)^3, sizes = HalfNormal(θ.σ)^3));
+
+julia> ℓ = likelihoodof(model, data);
+
+julia> logposterior(z) = logdensityof(StdNormal()^2, z) + logdensityof(ℓ, f(z));
+
+julia> logposterior([0.0, 0.0])
+-8.668558618631403
+
+julia> using ForwardDiff
+
+julia> ForwardDiff.gradient(logposterior, [0.0, 0.0])
+2-element Vector{Float64}:
+  0.5319230405352435
+ -2.6588410207446618
+```
+
+Now every `z` is valid, and all directions have the same scale. Nested sampling needs the same thing with `StdUniform()^2` in place of `StdNormal()^2`. `StdLogistic` and `StdExponential` are there too.
+
+Targets can be scalar measures, products, powers, and [`For`](@ref), and also [`MvNormal`](@ref), [`MvStudentT`](@ref), [`CompoundNormal`](@ref), [`Dirichlet`](@ref), [`LKJCholesky`](@ref), [`NormalInvChiSq`](@ref) and [`Sorted`](@ref). They need to be continuous. To transform many points at once, use `transports(f, Z)` with a matrix `Z` that has one point in each column.
+
+## From real numbers to possible values
+
+If you load TransformVariables, `as(μ)` maps ``\mathbb{R}^n`` to the values that are possible under `μ`:
+
+```jldoctest transforms
+julia> import TransformVariables as TV
+
+julia> t = as(prior)
+[1:2] NamedTuple of transformations
+  [1:1] :p → as𝕀
+  [2:2] :σ → asℝ₊
+
+julia> TV.transform(t, [0.0, 0.0])
+(p = 0.5, σ = 1.0)
+
+julia> TV.inverse(t, (p = 0.3, σ = 2.0))
+2-element Vector{Float64}:
+ -0.8472978603872036
+  0.6931471805599453
+```
+
+We use `import` here, because both packages export a function called `as`.
+
+To sample from `prior` with a method for ``\mathbb{R}^n``, the log-density needs a correction for how the transform stretches the space. TransformVariables does this for you:
+
+```jldoctest transforms
+julia> TV.transform_logdensity(t, logdensityof(prior), [0.0, 0.0])
+-2.7902671654458264
+```
+
+Which transform you get depends on the measure:
+
+| Measure | Transform | Dimension |
 |:---|:---|:---|
-| `Normal(...)`, `StudentT(...)`, `Laplace(...)`, `Lebesgue()` | `asℝ` | `1` |
-| `Gamma(...)`, `Exponential(...)`, `HalfNormal(...)`, `ScaleFree()` | `asℝ₊` | `1` |
-| `Beta(...)`, `Uniform()` | `as𝕀` | `1` |
-| `Uniform(a, b)`, `truncated(μ, lo, hi)` | `as(Real, eff_lo, eff_hi)` | `1` |
-| `Dirichlet(k, α)` | `TV.UnitSimplex(k)` | `k - 1` |
-| `LKJCholesky(k, η)` | [`CorrCholesky`](@ref)`(k)` | `k * (k - 1) ÷ 2` |
-| `Wishart(ν, S)`, `InverseWishart(ν, Ψ)` | [`PSDMatrix`](@ref)`(p)` | `p * (p + 1) ÷ 2` |
-| `Sorted(μ, n)` | [`Ordered`](@ref)`(as(μ), n)` | `n` |
-| `Dirac(c)` | [`asConst`](@ref)`(c)` | `0` |
-| `For(...)`, `μ^dims`, `ProductMeasure(...)` | Array / Tuple / NamedTuple transform | Sum of component dimensions |
+| `Normal`, `StudentT`, `Laplace`, `Lebesgue()`, … | `asℝ` | 1 |
+| `Gamma`, `Exponential`, `HalfNormal`, … | `asℝ₊` | 1 |
+| `Beta`, `Uniform()` | `as𝕀` | 1 |
+| `Uniform(a, b)`, `truncated(μ, a, b)` | `as(Real, a, b)` | 1 |
+| Full-rank `MvNormal` or `MvStudentT` on all of ℝⁿ | array of `asℝ` | ``n`` |
+| `Dirichlet` with length `k` | `UnitSimplex(k)` | ``k - 1`` |
+| `Sorted(μ, n)` | [`Ordered`](@ref)`(as(μ), n)` | ``n`` |
+| `LKJCholesky(k, η)` | [`CorrCholesky`](@ref)`(k)` | ``k (k - 1) / 2`` |
+| `Wishart`, `InverseWishart` with size `p` | [`PSDMatrix`](@ref)`(p)` | ``p (p + 1) / 2`` |
+| `Dirac(x)` | [`asConst`](@ref)`(x)` | 0 |
+| `μ^n`, `For`, `productmeasure`, `markov_chain` | one transform for each value | the sum |
 
-```jldoctest
-julia> import TransformVariables as TV
+A tall factor in `MvNormal` or `MvStudentT` restricts the draws to a lower-dimensional affine subspace. For this case, apply the affine map to the coordinates of the standard variate as in [More outputs than inputs](@ref). For affine measures, `as(d)` requires an invertible map.
 
-julia> t = as(productmeasure((p = Dirichlet(3, 2.0), σ = HalfNormal(1.0), x = Sorted(Normal(), 3))));
+## Transforms for parameters
 
-julia> TV.dimension(t)
-6
+`as(μ)` is about the values of `μ`. [`asparams`](@ref) is about its parameters. That's useful for fitting a measure to data without a prior:
 
-julia> val = TV.transform(t, zeros(6));
+```jldoctest transforms
+julia> t = asparams(Gamma{(:k, :σ)})
+[1:2] NamedTuple of transformations
+  [1:1] :k → asℝ₊
+  [2:2] :σ → asℝ₊
 
-julia> sum(val.p) ≈ 1.0 && val.σ > 0 && issorted(val.x)
-true
+julia> Gamma(TV.transform(t, [0.0, 1.0]))
+Gamma(k = 1.0, σ = 2.71828)
 ```
 
----
+This works for types like the one above, and also for measures. A parameter that can't change continuously, like the number of trials of a binomial distribution, keeps its value:
 
-## 3. Parameter Space Bijections (`asparams`)
+```jldoctest transforms
+julia> t = asparams(Binomial(10, 0.4));
 
-While `as(μ)` maps into the *variate* space of `μ`, [`asparams`](@ref) constructs a `TransformVariables` bijection into the *parameter* space of a `ParameterizedMeasure` type (e.g. `asparams(Normal{(:μ, :σ)})`) or an instance (`asparams(d)`). Discrete or fixed parameters (such as trial counts `n` in `Binomial`, or dimension `k` in `LKJCholesky`) are pinned automatically when calling `asparams(d)` on an instance, or manually via a `constraints` `NamedTuple` (using [`asConst`](@ref)):
-
-```jldoctest
-julia> import TransformVariables as TV
-
-julia> t_norm = asparams(Normal{(:μ, :σ)});
-
-julia> TV.transform(t_norm, [1.5, 0.0])
-(μ = 1.5, σ = 1.0)
-
-julia> t_binom = asparams(Binomial{(:n, :p)}, (n = 10,));
-
-julia> TV.dimension(t_binom)
-1
-
-julia> Binomial(TV.transform(t_binom, [0.0]))
+julia> Binomial(TV.transform(t, [0.0]))
 Binomial(n = 10, p = 0.5)
 ```
 
----
+You can also fix parameters yourself, with a named tuple as the second argument:
 
-## 4. Pushing & Pulling Measures Through `TransformVariables` (`tvtransform`)
+```jldoctest transforms
+julia> t = asparams(Gamma{(:k, :σ)}, (k = 2.0,));
 
-To push a measure forward (`pushfwd` / `⋄`) or pull a measure back (`pullbck` / `⊙`) through a `TransformVariables` transform with automatic domain checks and log-Jacobian corrections, wrap the transform with [`tvtransform`](@ref):
+julia> TV.transform(t, [1.0])
+(k = 2.0, σ = 2.718281828459045)
+```
 
-```jldoctest
-julia> import TransformVariables as TV
+## A measure made from a transform
 
-julia> f = tvtransform(TV.asℝ₊); # x ↦ exp(x)
+To use a transform from TransformVariables with [`pushfwd`](@ref), wrap it with [`tvtransform`](@ref). This gives us another way to write a log-normal distribution:
 
-julia> lognormal = pushfwd(f, Normal(0.0, 1.0));
+```jldoctest transforms
+julia> positive = tvtransform(TV.asℝ₊);
 
-julia> insupportof(lognormal, -1.0)
-false
+julia> d = pushfwd(positive, Normal(0.0, 0.5));
 
-julia> logdensityof(lognormal, 2.0) ≈ logdensityof(Normal(0.0, 1.0), log(2.0)) - log(2.0)
+julia> densityof(d, 2.0) ≈ densityof(LogNormal(μ_log = 0.0, σ_log = 0.5), 2.0)
 true
 ```

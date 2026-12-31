@@ -13,13 +13,9 @@ export MemoizedSequence, InfiniteIID, InfiniteGaussianProcess, MemoizedGPRealiza
 
 """
     MarkovChain(initial::AbstractMeasure, transition, n::Integer)
-    markov_chain(initial::AbstractMeasure, transition, n::Integer)
-    markov_chain(transition, initial::AbstractMeasure, n::Integer)
 
-First-order Markov trajectory measure of length `n >= 1`:
-`x[1] ~ initial` and `x[t] ~ transition(x[t - 1])` for `t = 2:n`.
-The `(transition, initial, n)` overload supports `do`-block syntax:
-`markov_chain(initial, n) do x ... end`.
+The measure of a sequence of `n` values. The first one is drawn from `initial`, and each later one from
+`transition(x)`, where `x` is the value before it. See [`markov_chain`](@ref).
 """
 struct MarkovChain{I<:AbstractMeasure,K} <: AbstractMeasure
     initial::I
@@ -33,25 +29,27 @@ struct MarkovChain{I<:AbstractMeasure,K} <: AbstractMeasure
 end
 
 """
-    markov_chain(initial::AbstractMeasure, transition, n::Integer)
     markov_chain(transition, initial::AbstractMeasure, n::Integer)
+    markov_chain(initial::AbstractMeasure, transition, n::Integer)
 
-Construct a [`MarkovChain`](@ref) measure of length `n >= 1`. Supports `do`-block
-syntax via `markov_chain(initial, n) do x ... end`.
+A [`MarkovChain`](@ref) with `n` values. The first one is drawn from `initial`, and each later one from
+`transition(x)`, where `x` is the value before it.
+
+```jldoctest
+julia> walk = markov_chain(Normal(0.0, 1.0), 3) do x
+           Normal(x, 0.5)
+       end;
+
+julia> logdensityof(walk, [0.2, 0.9, 0.7])
+-2.4505212384941277
+```
 """
 markov_chain(initial::AbstractMeasure, transition, n::Integer) =
     MarkovChain(initial, transition, n)
 markov_chain(transition, initial::AbstractMeasure, n::Integer) =
     MarkovChain(initial, transition, n)
-markov_chain(initial::AbstractMeasure, transition::AbstractMeasure, n::Integer) =
-    MarkovChain(initial, transition, n)
-
-Base.:(==)(a::MarkovChain, b::MarkovChain) =
-    a.initial == b.initial && a.transition == b.transition && a.n == b.n
-Base.isequal(a::MarkovChain, b::MarkovChain) =
-    isequal(a.initial, b.initial) && isequal(a.transition, b.transition) && a.n == b.n
-Base.hash(mc::MarkovChain, h::UInt) =
-    hash(mc.n, hash(mc.transition, hash(mc.initial, hash(:MarkovChain, h))))
+markov_chain(::AbstractMeasure, ::AbstractMeasure, ::Integer) =
+    throw(ArgumentError("The transition of a Markov chain has to be a function that returns a measure, like `x -> Normal(x, 1.0)`"))
 
 MeasureBase.Adapt.adapt_structure(to, mc::MarkovChain) =
     MarkovChain(
@@ -61,12 +59,11 @@ MeasureBase.Adapt.adapt_structure(to, mc::MarkovChain) =
     )
 
 @inline _call_mc_step(k, x) = k(x)
-@inline _call_mc_step_ld(k, a, b) = DensityInterface.logdensityof(k(a), b)
+@inline _mc_step_logd(k, a, b) = DensityInterface.logdensityof(k(a), b)
 
 @inline function _mc_same_scalar_shape(::Type{I}, ::Type{K}) where {I,K}
     MeasureBase.mspace_ndims(I) === 0 || return false
-    TVT = Core.Compiler.return_type(testvalue, Tuple{Type{Float64},I})
-    M2 = Core.Compiler.return_type(_call_mc_step, Tuple{K,TVT})
+    M2 = _inferred_type(_call_mc_step, K, _inferred_type(testvalue, Type{Float64}, I))
     return isconcretetype(M2) && MeasureBase.mspace_ndims(M2) === 0
 end
 
@@ -86,16 +83,16 @@ end
 @inline _step_rootmeasure(k, x) = MeasureBase.rootmeasure(k(x))
 
 @inline _steps_normalized(::Type{K}, ::Type{X}) where {K,X} =
-    Core.Compiler.return_type(_step_massof, Tuple{K,X}) === typeof(static(1.0))
+    _inferred_type(_step_massof, K, X) === typeof(static(1.0))
 @inline _steps_rootmeasure(::Type{K}, ::Type{X}) where {K,X} =
-    _instance(Core.Compiler.return_type(_step_rootmeasure, Tuple{K,X}))
+    _instance(_inferred_type(_step_rootmeasure, K, X))
 @inline _instance(::Type{T}) where {T} = Base.issingletontype(T) ? T.instance : nothing
 
 # The types of the states, or `Any` if they keep changing
 @inline function _mc_statetype(::Type{I}, ::Type{K}) where {I,K}
-    X0 = Core.Compiler.return_type(testvalue, Tuple{Type{Float64},I})
-    X1 = Union{X0,Core.Compiler.return_type(_step_testvalue, Tuple{K,X0})}
-    X2 = Union{X1,Core.Compiler.return_type(_step_testvalue, Tuple{K,X1})}
+    X0 = _inferred_type(testvalue, Type{Float64}, I)
+    X1 = Union{X0,_inferred_type(_step_testvalue, K, X0)}
+    X2 = Union{X1,_inferred_type(_step_testvalue, K, X1)}
     return X2 === X1 ? X1 : Any
 end
 @inline _steptypes(mc::MarkovChain{I}) where {I} =
@@ -152,30 +149,23 @@ function MeasureBase.insupportof(mc::MarkovChain, xs::AbstractVector)
 end
 MeasureBase.insupportof(::MarkovChain, _) = false
 
-@inline function _mc_promoted_ld_type(mc::MarkovChain, ::Type{EX}) where {EX}
-    TVT = typeof(testvalue(mc.initial))
-    AX = (EX <: Number && isconcretetype(EX)) ? EX : TVT
-    R0 = Base.promote_op(DensityInterface.logdensityof, typeof(mc.initial), AX)
-    R1 = Base.promote_op(_call_mc_step_ld, typeof(mc.transition), AX, AX)
-    if R0 !== Union{} && R0 <: Real && isconcretetype(R0)
-        if R1 !== Union{} && R1 <: Real && isconcretetype(R1)
-            return float(promote_type(R0, R1))
-        end
-        return float(R0)
-    end
-    return (EX <: Number && isconcretetype(EX)) ? float(EX) : Float64
+# The type of the values that a measure of type `M` is evaluated at, for the data `xs`
+@inline _value_type(::Type{M}, xs) where {M} =
+    eltype(xs) <: Number && isconcretetype(eltype(xs)) ? eltype(xs) : _inferred_type(testvalue, Type{Float64}, M)
+
+@inline function _mc_logdtype(mc::MarkovChain{I,K}, xs) where {I,K}
+    X = _value_type(I, xs)
+    R0 = _inferred_type(DensityInterface.logdensityof, I, X)
+    R1 = _inferred_type(_mc_step_logd, K, X, X)
+    return promote_type(_logdtype(R0, xs), _logdtype(R1, xs))
 end
 
 function _mc_logdensity(mc::MarkovChain, xs::AbstractVector)
-    R = _mc_promoted_ld_type(mc, eltype(xs))
-    if length(xs) != mc.n
-        return oftype(zero(R), -Inf)
-    end
+    length(xs) == mc.n || MeasureBase._throw_size_mismatch()
     i0 = firstindex(xs)
     prev = @inbounds xs[i0]
     ℓ0 = DensityInterface.logdensityof(mc.initial, prev)
-    RT0 = (R !== Union{} && R <: Real && isconcretetype(R)) ? promote_type(typeof(ℓ0), R) : typeof(ℓ0)
-    ℓ::Any = convert(RT0, ℓ0)
+    ℓ::Any = convert(promote_type(typeof(ℓ0), _mc_logdtype(mc, xs)), ℓ0)
     _primal_val(ℓ) > -Inf || return ℓ
     for off in 1:(mc.n - 1)
         cur = @inbounds xs[i0 + off]
@@ -189,9 +179,9 @@ function _mc_logdensity(mc::MarkovChain, xs::AbstractVector)
 end
 
 MeasureBase.logdensity_def(mc::MarkovChain, xs::AbstractVector) = _mc_logdensity(mc, xs)
-MeasureBase.logdensity_def(::MarkovChain, x) = _neg_inf(x)
+MeasureBase.logdensity_def(::MarkovChain, x) = MeasureBase._throw_size_mismatch()
 MeasureBase.logdensityof_impl(mc::MarkovChain, xs::AbstractVector) = _mc_logdensity(mc, xs)
-MeasureBase.logdensityof_impl(::MarkovChain, x) = _neg_inf(x)
+MeasureBase.logdensityof_impl(::MarkovChain, x) = MeasureBase._throw_size_mismatch()
 
 function _widen_push_at!(xs::Vector{T}, idx::Int, val::V, n::Int) where {T,V}
     NT = val isa T ? T : promote_type(T, V)
@@ -220,11 +210,6 @@ end
     return xs
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, mc::MarkovChain) where {T}
-    FT = T <: AbstractFloat ? T : Float64
-    return MeasureBase.rand_impl(MeasureBase.GenContext{FT}(rng), mc)
-end
-
 function MeasureBase.testvalue(::Type{T}, mc::MarkovChain) where {T}
     v1 = MeasureBase.testvalue(T, mc.initial)
     out = Vector{typeof(v1)}(undef, mc.n)
@@ -250,11 +235,9 @@ end
 
 """
     Autoregressive(kernel, prefix::AbstractVector, n::Integer)
-    autoregressive(kernel, prefix::AbstractVector, n::Integer)
 
-Autoregressive sequence measure generating `n >= 0` draws `x₁, ..., x_n` where
-each `x_t ~ kernel(vcat(prefix, x_{1:t-1}))`, with exact chain-rule log-density
-`∑_{t=1}^n logdensityof(kernel(vcat(prefix, x_{1:t-1})), x_t)`.
+The measure of a sequence of `n` values, where each one is drawn from `kernel(history)`. The history has all values
+before it, and starts with those in `prefix`. See [`autoregressive`](@ref).
 """
 struct Autoregressive{K,P<:AbstractVector} <: AbstractMeasure
     kernel::K
@@ -270,18 +253,20 @@ end
 """
     autoregressive(kernel, prefix::AbstractVector, n::Integer)
 
-Construct an [`Autoregressive`](@ref) sequence measure generating `n` steps
-conditioned on `prefix`.
+An [`Autoregressive`](@ref) measure with `n` values, where each one is drawn from `kernel(history)`. The history has
+all values before it, and starts with those in `prefix`, which aren't part of the result.
+
+```jldoctest
+julia> d = autoregressive([1.0, 2.0], 3) do history
+           Normal(2 * history[end] - history[end-1], 0.5)
+       end;
+
+julia> logdensityof(d, [3.2, 4.1, 5.3])
+-1.1173740579341844
+```
 """
 autoregressive(kernel, prefix::AbstractVector, n::Integer) =
     Autoregressive(kernel, prefix, n)
-
-Base.:(==)(a::Autoregressive, b::Autoregressive) =
-    a.kernel == b.kernel && a.prefix == b.prefix && a.n == b.n
-Base.isequal(a::Autoregressive, b::Autoregressive) =
-    isequal(a.kernel, b.kernel) && isequal(a.prefix, b.prefix) && a.n == b.n
-Base.hash(ar::Autoregressive, h::UInt) =
-    hash(ar.n, hash(ar.prefix, hash(ar.kernel, hash(:Autoregressive, h))))
 
 MeasureBase.Adapt.adapt_structure(to, ar::Autoregressive) =
     Autoregressive(
@@ -293,7 +278,7 @@ MeasureBase.Adapt.adapt_structure(to, ar::Autoregressive) =
 @inline _call_ar_first(k, p) = k(collect(p))
 
 @inline function _ar_same_scalar_shape(::Type{K}, ::Type{P}) where {K,P}
-    M1 = Core.Compiler.return_type(_call_ar_first, Tuple{K,P})
+    M1 = _inferred_type(_call_ar_first, K, P)
     return isconcretetype(M1) && MeasureBase.mspace_ndims(M1) === 0
 end
 
@@ -309,8 +294,8 @@ end
 @inline _ar_contexttype(::Type{T}) where {T} =
     SubArray{T,1,Vector{T},Tuple{UnitRange{Int}},true}
 @inline function _ar_steptypes(::Type{K}, ::Type{T}) where {K,T}
-    T1 = promote_type(T, Core.Compiler.return_type(_step_testvalue, Tuple{K,_ar_contexttype(T)}))
-    T2 = promote_type(T1, Core.Compiler.return_type(_step_testvalue, Tuple{K,_ar_contexttype(T1)}))
+    T1 = promote_type(T, _inferred_type(_step_testvalue, K, _ar_contexttype(T)))
+    T2 = promote_type(T1, _inferred_type(_step_testvalue, K, _ar_contexttype(T1)))
     return (K, T2 === T1 ? Union{_ar_contexttype(T),_ar_contexttype(T1)} : SubArray)
 end
 @inline _steptypes(ar::Autoregressive) = _ar_steptypes(Core.Typeof(ar.kernel), eltype(ar.prefix))
@@ -342,7 +327,7 @@ end
 
 function MeasureBase.localmeasure(ar::Autoregressive, xs::AbstractVector)
     (length(xs) == ar.n && MeasureBase.rootmeasure(ar) isa MeasureBase.OpaqueRoot) || return ar
-    ctx = vcat(ar.prefix, xs)
+    ctx = _ar_context(ar, xs)
     return productmeasure([
         MeasureBase.localmeasure(_step(ar, ctx, t), xs[begin + t - 1]) for t in 1:(ar.n)
     ])
@@ -350,63 +335,41 @@ end
 
 function MeasureBase.insupportof(ar::Autoregressive, xs::AbstractVector)
     length(xs) == ar.n || return false
-    ar.n == 0 && return true
-    plen = length(ar.prefix)
-    ET = promote_type(eltype(ar.prefix), eltype(xs))
-    ctx = Vector{ET}(undef, plen + ar.n)
-    !isempty(ar.prefix) && copyto!(ctx, 1, ar.prefix, firstindex(ar.prefix), plen)
-    for (off, x) in enumerate(xs)
-        cur_len = plen + off - 1
-        MeasureBase.insupportof(ar.kernel(@view(ctx[1:cur_len])), x) || return false
-        ctx[cur_len + 1] = x
-    end
-    return true
+    ctx = _ar_context(ar, xs)
+    return all(((t, x),) -> MeasureBase.insupportof(_step(ar, ctx, t), x), enumerate(xs))
 end
 MeasureBase.insupportof(::Autoregressive, _) = false
 
-function _ar_empty_zero(ar::Autoregressive, xs::AbstractVector)
-    d1 = ar.kernel(collect(ar.prefix))
-    TVT = typeof(testvalue(d1))
-    EX = eltype(xs)
-    AX = (EX <: Number && isconcretetype(EX)) ? promote_type(TVT, EX) : TVT
-    R = Base.promote_op(DensityInterface.logdensityof, typeof(d1), AX)
-    if R !== Union{} && R <: Real && isconcretetype(R)
-        return zero(float(R))
-    end
-    NT = MeasureBase._logd_numtype(xs)
-    return (NT <: Number && isconcretetype(NT)) ? zero(float(NT)) : 0.0
+# The log-density of an empty sequence, of the type that the first step would give
+function _ar_empty_logdensity(ar::Autoregressive, xs::AbstractVector)
+    D = typeof(ar.kernel(collect(ar.prefix)))
+    return zero(_logdtype(_inferred_type(DensityInterface.logdensityof, D, _value_type(D, xs)), xs))
+end
+
+# The prefix and the variate, one after the other
+@inline function _ar_context(ar::Autoregressive, xs::AbstractVector)
+    ET = promote_type(eltype(ar.prefix), eltype(xs))
+    isempty(ar.prefix) && xs isa Vector{ET} && return xs
+    return convert(Vector{ET}, vcat(ar.prefix, xs))
 end
 
 function _ar_logdensity(ar::Autoregressive, xs::AbstractVector)
-    z = _ar_empty_zero(ar, xs)
-    if length(xs) != ar.n
-        return oftype(z, -Inf)
-    end
-    ar.n == 0 && return z
-    plen = length(ar.prefix)
-    ET = promote_type(eltype(ar.prefix), eltype(xs))
-    ctx = Vector{ET}(undef, plen + ar.n)
-    !isempty(ar.prefix) && copyto!(ctx, 1, ar.prefix, firstindex(ar.prefix), plen)
-    i0 = firstindex(xs)
-    x1 = @inbounds xs[i0]
-    ℓ1 = DensityInterface.logdensityof(ar.kernel(@view(ctx[1:plen])), x1)
-    RT0 = promote_type(typeof(z), typeof(ℓ1))
-    ℓ::Any = convert(RT0, ℓ1)
-    ctx[plen + 1] = x1
-    for off in 2:ar.n
-        (isnan(ℓ) || (isinf(ℓ) && signbit(ℓ))) && return ℓ
-        xt = @inbounds xs[i0 + off - 1]
-        cur_len = plen + off - 1
-        ℓ = MeasureBase._add_logdensities(ℓ, DensityInterface.logdensityof(ar.kernel(@view(ctx[1:cur_len])), xt))
-        ctx[cur_len + 1] = xt
+    length(xs) == ar.n || MeasureBase._throw_size_mismatch()
+    ar.n == 0 && return _ar_empty_logdensity(ar, xs)
+    ctx = _ar_context(ar, xs)
+    ℓ = DensityInterface.logdensityof(_step(ar, ctx, 1), first(xs))
+    for t in 2:ar.n
+        # Later steps can't change -Inf or NaN, and their kernels may not accept such a context
+        _primal_val(ℓ) > -Inf || return ℓ
+        ℓ = MeasureBase._add_logdensities(ℓ, DensityInterface.logdensityof(_step(ar, ctx, t), xs[begin + t - 1]))
     end
     return ℓ
 end
 
 MeasureBase.logdensity_def(ar::Autoregressive, xs::AbstractVector) = _ar_logdensity(ar, xs)
-MeasureBase.logdensity_def(::Autoregressive, x) = _neg_inf(x)
+MeasureBase.logdensity_def(::Autoregressive, x) = MeasureBase._throw_size_mismatch()
 MeasureBase.logdensityof_impl(ar::Autoregressive, xs::AbstractVector) = _ar_logdensity(ar, xs)
-MeasureBase.logdensityof_impl(::Autoregressive, x) = _neg_inf(x)
+MeasureBase.logdensityof_impl(::Autoregressive, x) = MeasureBase._throw_size_mismatch()
 
 @inline function MeasureBase.rand_impl(ctx_gen::MeasureBase.GenContext, ar::Autoregressive)
     if ar.n == 0
@@ -438,11 +401,6 @@ MeasureBase.logdensityof_impl(::Autoregressive, x) = _neg_inf(x)
     return out
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, ar::Autoregressive) where {T}
-    FT = T <: AbstractFloat ? T : Float64
-    return MeasureBase.rand_impl(MeasureBase.GenContext{FT}(rng), ar)
-end
-
 function MeasureBase.testvalue(::Type{T}, ar::Autoregressive) where {T}
     FT = T <: AbstractFloat ? T : Float64
     return MeasureBase.rand_impl(MeasureBase.GenContext{FT}(ConstantRNG()), ar)
@@ -458,53 +416,45 @@ end
 """
     interpolate_kernels(k1, k2, λ)
 
-Construct the convexly interpolated transition kernel
-`ctx -> λ * k1(ctx) + (1 - λ) * k2(ctx)` using `MeasureBase.SuperpositionMeasure`,
-where `λ` is either a constant weight in `[0, 1]` (including `ForwardDiff.Dual`)
-or a context-dependent callable `λ(ctx) -> weight`.
+A function that maps `x` to the mixture of `k1(x)` with weight `λ`, and `k2(x)` with weight `1 - λ`. The weight is a
+number from 0 to 1, or a function of `x`.
+
+```jldoctest
+julia> k = interpolate_kernels(x -> Normal(x, 1.0), x -> Normal(0.0, 1.0), 0.75);
+
+julia> densityof(k(2.0), 1.0)
+0.24197072451914342
+```
 """
 function interpolate_kernels(k1, k2, λ::Real)
-    (zero(λ) <= λ <= one(λ)) ||
-        throw(DomainError(λ, "interpolation weight λ must be in [0, 1]"))
+    _check_interpolation_weight(λ)
     if !_is_ad_dual(λ)
         iszero(λ) && return ctx -> MeasureBase.asmeasure(k2(ctx))
         isone(λ) && return ctx -> MeasureBase.asmeasure(k1(ctx))
     end
-    w1 = _safe_logweight(λ)
-    w2 = _safe_log1mweight(λ)
-    return ctx -> MeasureBase.superpose((
-        weightedmeasure(w1, MeasureBase.asmeasure(k1(ctx))),
-        weightedmeasure(w2, MeasureBase.asmeasure(k2(ctx))),
-    ))
+    logw1, logw2 = _safe_logweight(λ), _safe_log1mweight(λ)
+    return ctx -> _interpolate(k1(ctx), k2(ctx), logw1, logw2)
 end
-
 function interpolate_kernels(k1, k2, λ_fn)
     return ctx -> begin
         w = λ_fn(ctx)
-        (zero(w) <= w <= one(w)) ||
-            throw(DomainError(w, "context weight λ(ctx) must be in [0, 1]"))
-        if !_is_ad_dual(w) && iszero(w)
-            return MeasureBase.asmeasure(k2(ctx))
-        elseif !_is_ad_dual(w) && isone(w)
-            return MeasureBase.asmeasure(k1(ctx))
+        _check_interpolation_weight(w)
+        if !_is_ad_dual(w)
+            iszero(w) && return MeasureBase.asmeasure(k2(ctx))
+            isone(w) && return MeasureBase.asmeasure(k1(ctx))
         end
-        MeasureBase.superpose((
-            weightedmeasure(_safe_logweight(w), MeasureBase.asmeasure(k1(ctx))),
-            weightedmeasure(_safe_log1mweight(w), MeasureBase.asmeasure(k2(ctx))),
-        ))
+        return _interpolate(k1(ctx), k2(ctx), _safe_logweight(w), _safe_log1mweight(w))
     end
 end
-
-###############################################################################
-# 3. Projective infinite stochastic measures (`InfiniteIID`, `InfiniteGaussianProcess`)
+_interpolate(μ, ν, logw1, logw2) =
+    MeasureBase.superpose((_weighted_component(logw1, μ), _weighted_component(logw2, ν)))
+_check_interpolation_weight(λ) =
+    zero(λ) <= λ <= one(λ) || throw(DomainError(λ, "the interpolation weight must be in [0, 1]"))
 
 """
     MemoizedSequence
 
-Lazily sampled, extensionally consistent realization of an [`InfiniteIID`](@ref)
-measure. Indexing `seq[i]` draws coordinate `i` on first access and caches it so
-repeated queries (`seq[10^9] == seq[10^9]`, or slice queries `seq[indices]`)
-always return the same value.
+A draw from [`InfiniteIID`](@ref). `x[i]` is drawn when you first ask for it, and stays the same from then on.
 """
 mutable struct MemoizedSequence{M<:AbstractMeasure,C<:MeasureBase.GenContext,V}
     const base::M
@@ -512,25 +462,19 @@ mutable struct MemoizedSequence{M<:AbstractMeasure,C<:MeasureBase.GenContext,V}
     const cache::Dict{Int,V}
 end
 
+Base.show(io::IO, x::MemoizedSequence) = print(io, "a draw from ", InfiniteIID(x.base), " (known values: ", length(x.cache), ")")
+
 """
     InfiniteIID(base::AbstractMeasure)
 
-Projective product measure `base^(⊗ ℤ)` specified by Kolmogorov's extension
-theorem through its finite-dimensional projections [`project_finite`](@ref).
-Sampling returns a persistent lazy [`MemoizedSequence`](@ref). Global
-`logdensityof` is intentionally refused because distinct i.i.d. infinite
-product measures are mutually singular (`P ⊥ Q`) by Kakutani's theorem and
-`ℝ^ℤ` admits no σ-finite translation-invariant Lebesgue/Counting reference
-measure; evaluate densities on finite projections
-`project_finite(μ, indices).measure` instead.
+An independent value from `base` for every integer. A draw is a [`MemoizedSequence`](@ref), which you can index with
+any integer.
+
+There's no density for infinitely many values. Use [`project_finite`](@ref) to get the measure of some of them.
 """
 struct InfiniteIID{M<:AbstractMeasure} <: AbstractMeasure
     base::M
 end
-
-Base.:(==)(a::InfiniteIID, b::InfiniteIID) = a.base == b.base
-Base.isequal(a::InfiniteIID, b::InfiniteIID) = isequal(a.base, b.base)
-Base.hash(d::InfiniteIID, h::UInt) = hash(d.base, hash(:InfiniteIID, h))
 
 MeasureBase.Adapt.adapt_structure(to, d::InfiniteIID) =
     InfiniteIID(MeasureBase.Adapt.adapt(to, d.base))
@@ -567,11 +511,6 @@ end
 @inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, inf::InfiniteIID) =
     _make_memoized_sequence(ctx, inf)
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, inf::InfiniteIID) where {T}
-    FT = T <: AbstractFloat ? T : Float64
-    return _make_memoized_sequence(MeasureBase.GenContext{FT}(rng), inf)
-end
-
 MeasureBase.testvalue(::Type{T}, inf::InfiniteIID) where {T} =
     _make_memoized_sequence(MeasureBase.GenContext{T <: AbstractFloat ? T : Float64}(ConstantRNG()), inf)
 
@@ -590,12 +529,14 @@ end
 """
     InfiniteGaussianProcess(mean_fn, kernel_fn; jitter::Real = 1e-10)
 
-Projective Gaussian process specified by its consistent finite-dimensional
-`MvNormal` marginals ([`project_finite`](@ref)) at any finite index vector
-(stabilized by diagonal `jitter` when `jitter > 0`).
-Sampling returns an extensionally consistent callable / indexable
-[`MemoizedGPRealization`](@ref) that conditions each newly queried location on
-all previously realized locations.
+A Gaussian process, which is a measure on functions of a real number. `mean_fn(x)` is the mean at `x`, and
+`kernel_fn(x, y)` is the covariance of the values at `x` and `y`. A draw is a [`MemoizedGPRealization`](@ref), which
+you can call like a function.
+
+There's no density for a whole function. Use [`project_finite`](@ref) to get the measure of its values at given points.
+
+`jitter` is added to the variances, because rounding errors could otherwise make a covariance matrix unusable when some
+points are close to each other.
 """
 struct InfiniteGaussianProcess{MF,KF,TJ<:Real} <: AbstractMeasure
     mean_fn::MF
@@ -608,15 +549,6 @@ struct InfiniteGaussianProcess{MF,KF,TJ<:Real} <: AbstractMeasure
         return new{MF,KF,TJ}(mean_fn, kernel_fn, jitter)
     end
 end
-
-Base.:(==)(a::InfiniteGaussianProcess, b::InfiniteGaussianProcess) =
-    a.mean_fn == b.mean_fn && a.kernel_fn == b.kernel_fn && a.jitter == b.jitter
-Base.isequal(a::InfiniteGaussianProcess, b::InfiniteGaussianProcess) =
-    isequal(a.mean_fn, b.mean_fn) &&
-    isequal(a.kernel_fn, b.kernel_fn) &&
-    isequal(a.jitter, b.jitter)
-Base.hash(gp::InfiniteGaussianProcess, h::UInt) =
-    hash(gp.jitter, hash(gp.kernel_fn, hash(gp.mean_fn, hash(:InfiniteGaussianProcess, h))))
 
 MeasureBase.Adapt.adapt_structure(to, gp::InfiniteGaussianProcess) =
     InfiniteGaussianProcess(
@@ -645,86 +577,66 @@ end
 """
     MemoizedGPRealization
 
-Callable and indexable lazy realization of an [`InfiniteGaussianProcess`](@ref).
-Evaluating `f(x)` or `f[xs]` draws from the Gaussian conditional given all
-previously queried locations (stabilized by diagonal `jitter` when `jitter > 0`)
-and caches `(x, f(x))` for extensional consistency.
+A draw from an [`InfiniteGaussianProcess`](@ref). `f(x)` is drawn when you first ask for it, given all the values that
+you've already seen, and stays the same from then on. `f[xs]` does this for several points.
 """
-mutable struct MemoizedGPRealization{GP<:InfiniteGaussianProcess,RNG<:AbstractRNG,T<:AbstractFloat} <: Function
-    const gp::GP
-    const rng::RNG
-    const xs::Vector{T}
-    const fs::Vector{T}
+struct MemoizedGPRealization{GP<:InfiniteGaussianProcess,RNG<:AbstractRNG,T<:AbstractFloat} <: Function
+    gp::GP
+    rng::RNG
+    xs::Vector{T}
+    fs::Vector{T}
+    # `fs = mean + L * zs`, where `L * L'` is the covariance, and `rows` has the rows of `L`
+    zs::Vector{T}
+    rows::Vector{Vector{T}}
 end
+
+Base.show(io::IO, f::MemoizedGPRealization) = print(io, "a draw from ", f.gp, " (known values: ", length(f.xs), ")")
+Base.show(io::IO, ::MIME"text/plain", f::MemoizedGPRealization) = show(io, f)
 
 MeasureBase.insupportof(::InfiniteGaussianProcess, r::MemoizedGPRealization) =
     all(isfinite, r.xs) && all(isfinite, r.fs)
 MeasureBase.insupportof(::InfiniteGaussianProcess, _) = false
 
-function _gp_stabilized_cholesky!(K_nn::Matrix{T}, base_jit::T, scale::T) where {T<:AbstractFloat}
-    n = size(K_nn, 1)
-    jit = max(base_jit, scale * T(16) * eps(T))
-    @inbounds for i in 1:n
-        K_nn[i, i] += jit
-    end
-    chol = cholesky(Symmetric(K_nn); check = false)
-    LinearAlgebra.issuccess(chol) && return chol
-    extra = max(jit, scale * T(16) * eps(T))
-    for _ in 1:8
-        extra *= T(10)
-        @inbounds for i in 1:n
-            K_nn[i, i] += extra
-        end
-        chol = cholesky(Symmetric(K_nn); check = false)
-        LinearAlgebra.issuccess(chol) && return chol
-    end
-    return cholesky(Symmetric(K_nn))
+# The jitter has to be large enough to change a covariance of type `T`
+_gp_jitter(gp::InfiniteGaussianProcess, ::Type{T}) where {T} =
+    iszero(gp.jitter) ? zero(T) : max(convert(T, gp.jitter), 16 * eps(T))
+
+function _gp_variance(gp::InfiniteGaussianProcess, x, ::Type{T}) where {T}
+    v = convert(T, gp.kernel_fn(x, x))
+    isfinite(v) && v >= zero(v) ||
+        throw(DomainError(v, "GP kernel variance k(x, x) must be finite and nonnegative"))
+    return v
 end
 
 function _eval_gp_at!(r::MemoizedGPRealization{GP,RNG,T}, x_raw::Real)::T where {GP,RNG,T}
     isfinite(x_raw) || throw(DomainError(x_raw, "GP query coordinate must be finite"))
-    x0 = convert(T, x_raw)
-    x = iszero(x0) ? zero(T) : x0
-    @inbounds for k in eachindex(r.xs)
-        r.xs[k] == x && return r.fs[k]
+    x = _canonical_gp_coord(convert(T, x_raw))
+    k = findfirst(==(x), r.xs)
+    k === nothing || return r.fs[k]
+
+    mean = convert(T, r.gp.mean_fn(x))
+    isfinite(mean) || throw(DomainError(mean, "GP mean must be finite"))
+    var = _gp_variance(r.gp, x, T)
+
+    # One more row of the Cholesky factor
+    row = Vector{T}(undef, length(r.xs) + 1)
+    for (i, xi) in enumerate(r.xs)
+        Lᵢ = r.rows[i]
+        explained = dot(@view(Lᵢ[1:(i - 1)]), @view(row[1:(i - 1)]))
+        row[i] = (convert(T, r.gp.kernel_fn(xi, x)) - explained) / Lᵢ[i]
     end
-    m_x = convert(T, r.gp.mean_fn(x))
-    k_xx = convert(T, r.gp.kernel_fn(x, x)) + convert(T, r.gp.jitter)
-    (isfinite(m_x) && isfinite(k_xx) && k_xx >= -sqrt(eps(T))) ||
-        throw(DomainError(k_xx, "GP kernel variance k(x, x) must be finite and nonnegative"))
-    z_draw = r.rng isa ConstantRNG ? zero(T) : randn(r.rng, T)
-    if isempty(r.xs)
-        val = m_x + sqrt(max(zero(T), k_xx)) * z_draw
-        push!(r.xs, x)
-        push!(r.fs, val)
-        return val
-    end
-    n = length(r.xs)
-    K_nn = Matrix{T}(undef, n, n)
-    k_nx = Vector{T}(undef, n)
-    m_n = Vector{T}(undef, n)
-    scale = max(one(T), abs(k_xx))
-    @inbounds for i in 1:n
-        xi = r.xs[i]
-        m_n[i] = convert(T, r.gp.mean_fn(xi))
-        k_nx[i] = convert(T, r.gp.kernel_fn(xi, x))
-        kii = convert(T, r.gp.kernel_fn(xi, xi))
-        K_nn[i, i] = kii
-        scale = max(scale, abs(kii))
-        for j in 1:(i - 1)
-            v = convert(T, r.gp.kernel_fn(xi, r.xs[j]))
-            K_nn[i, j] = v
-            K_nn[j, i] = v
-        end
-    end
-    chol = _gp_stabilized_cholesky!(K_nn, convert(T, r.gp.jitter), scale)
-    α = chol \ (r.fs .- m_n)
-    cond_mean = m_x + dot(k_nx, α)
-    cond_var = max(zero(T), k_xx - dot(k_nx, chol \ k_nx))
-    val = cond_mean + sqrt(cond_var) * z_draw
+    known = @view row[1:(end - 1)]
+    # Rounding can leave a variance of zero or less, but later rows divide by its root
+    unexplained = max(var + _gp_jitter(r.gp, T) - sum(abs2, known), 16 * length(row) * eps(T) * max(one(T), var))
+    row[end] = sqrt(unexplained)
+
+    z = r.rng isa ConstantRNG ? zero(T) : randn(r.rng, T)
+    f = mean + dot(known, r.zs) + row[end] * z
     push!(r.xs, x)
-    push!(r.fs, val)
-    return val
+    push!(r.fs, f)
+    push!(r.zs, z)
+    push!(r.rows, row)
+    return f
 end
 
 (r::MemoizedGPRealization)(x::Real) = _eval_gp_at!(r, x)
@@ -736,28 +648,34 @@ function _make_gp_realization(ctx::MeasureBase.GenContext, gp::InfiniteGaussianP
     rng = MeasureBase.get_rng(ctx)
     T = MeasureBase.get_precision(ctx)
     sub_rng = rng isa ConstantRNG ? ConstantRNG() : Random.Xoshiro(rand(rng, UInt64))
-    return MemoizedGPRealization(gp, sub_rng, T[], T[])
+    return MemoizedGPRealization(gp, sub_rng, T[], T[], T[], Vector{T}[])
 end
 
 @inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, gp::InfiniteGaussianProcess) =
     _make_gp_realization(ctx, gp)
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, gp::InfiniteGaussianProcess) where {T}
-    FT = T <: AbstractFloat ? T : Float64
-    return _make_gp_realization(MeasureBase.GenContext{FT}(rng), gp)
-end
-
 MeasureBase.testvalue(::Type{T}, gp::InfiniteGaussianProcess) where {T} =
     _make_gp_realization(MeasureBase.GenContext{T <: AbstractFloat ? T : Float64}(ConstantRNG()), gp)
 
 """
-    project_finite(inf::InfiniteIID, indices::AbstractVector{<:Integer})
-    project_finite(gp::InfiniteGaussianProcess, indices::AbstractVector{<:Real})
+    project_finite(μ::InfiniteIID, indices::AbstractVector{<:Integer})
+    project_finite(μ::InfiniteGaussianProcess, indices::AbstractVector{<:Real})
 
-Project a projective infinite stochastic measure onto the finite ordered set of
-distinct coordinates in `indices`, returning `(; distinct_indices, measure, slot_map)`
-where `slot_map[t]` gives the coordinate slot in `measure` corresponding to `indices[t]`
-(preserving deterministic sharing when indices repeat, e.g. `[1, 37, 1]`).
+The measure of the values at the given indices, as a named tuple with these fields:
+
+- `distinct_indices`: the indices without repetitions
+- `measure`: the measure of the values at `distinct_indices`
+- `slot_map`: the position in `distinct_indices` for each element of `indices`
+
+```jldoctest
+julia> p = project_finite(InfiniteIID(Normal()), [1, 37, 1]);
+
+julia> p.measure
+Normal() ^ 2
+
+julia> p.slot_map == [1, 2, 1]
+true
+```
 """
 function project_finite(inf::InfiniteIID, indices::AbstractVector{<:Integer})
     distinct = Int[]
@@ -777,6 +695,10 @@ end
 
 @inline _canonical_gp_coord(x::AbstractFloat) = iszero(x) ? zero(x) : x
 @inline _canonical_gp_coord(x::Real) = x
+
+# The jitter only counts if it carries derivatives: its precision says nothing about the process
+_gp_eltype(gp::InfiniteGaussianProcess, Ts::Type...) =
+    float(promote_type(Ts..., _is_ad_dual_type(typeof(gp.jitter)) ? typeof(gp.jitter) : Union{}))
 
 function project_finite(gp::InfiniteGaussianProcess, indices::AbstractVector{<:Real})
     IX = float(eltype(indices))
@@ -814,7 +736,7 @@ function project_finite(gp::InfiniteGaussianProcess, indices::AbstractVector{<:R
     end
     k = length(distinct)
     if k == 0
-        T0 = float(promote_type(IX, typeof(gp.jitter)))
+        T0 = _gp_eltype(gp, IX)
         return (;
             distinct_indices = distinct,
             measure = MvNormal((μ = T0[], Σ = cholesky(Symmetric(zeros(T0, 0, 0))))),
@@ -823,15 +745,12 @@ function project_finite(gp::InfiniteGaussianProcess, indices::AbstractVector{<:R
     end
     m1 = gp.mean_fn(distinct[1])
     k11 = gp.kernel_fn(distinct[1], distinct[1])
-    T = float(promote_type(IX, typeof(m1), typeof(k11), typeof(gp.jitter)))
+    T = _gp_eltype(gp, IX, typeof(m1), typeof(k11))
     μ = T[convert(T, gp.mean_fn(x)) for x in distinct]
     Σ = Matrix{T}(undef, k, k)
-    jit = convert(T, gp.jitter)
+    jit = _gp_jitter(gp, T)
     @inbounds for i in 1:k
-        kii = convert(T, gp.kernel_fn(distinct[i], distinct[i]))
-        (isfinite(kii) && kii >= zero(kii)) ||
-            throw(DomainError(kii, "GP kernel diagonal k(x, x) must be finite and nonnegative"))
-        Σ[i, i] = kii + jit
+        Σ[i, i] = _gp_variance(gp, distinct[i], T) + jit
         for j in 1:(i - 1)
             v = convert(T, gp.kernel_fn(distinct[i], distinct[j]))
             Σ[i, j] = v
