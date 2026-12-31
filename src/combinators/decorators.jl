@@ -358,7 +358,7 @@ MeasureBase.logdensity_def(d::CensoredMeasure, x) =
     MeasureBase.logdensity_def(_censor_superposition(d, typeof(x)), x)
 MeasureBase.batched_logdensity_def(d::CensoredMeasure, X::AbstractArray) =
     MeasureBase.batched_logdensity_def(_censor_superposition(d, eltype(X)), X)
-MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _checked_logdensityof(d, x)
+@inline MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _checked_logdensityof(d, x)
 @inline is_variate(d::CensoredMeasure, x) = _fits_space(d, x)
 describe_variate(d::CensoredMeasure) = _describe_space(d)
 

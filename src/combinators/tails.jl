@@ -99,8 +99,15 @@ function _right_tail(μ::AbstractMeasure, x::Real)
 end
 _right_tail(μ::Union{_Mixture,WeightedMeasure,Dirac}, x::Real) = exp(_log_right_tail(μ, x))
 
-# `P(X ≥ x)`
-function _log_right_tail_with_atom(μ::AbstractMeasure, x::Real)
+# `P(X ≥ k) = P(X > k - 1)` on the integers. This takes just one tail
+# evaluation. At the smallest machine integer, subtraction would wrap.
+@inline function _log_right_tail_with_atom(d::MeasureFamily, k::Base.BitInteger)
+    cdfrule(d) isa IntegerTails && k > typemin(typeof(k)) && return _log_right_tail(d, k - 1)
+    return _log_tail_plus_atom(d, k)
+end
+
+@inline _log_right_tail_with_atom(μ::AbstractMeasure, x::Real) = _log_tail_plus_atom(μ, x)
+function _log_tail_plus_atom(μ, x)
     ℓ = _log_right_tail(μ, x)
     _has_atoms(μ) || return ℓ
     ℓ_atom = _atom_logmass(μ, x)

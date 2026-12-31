@@ -71,6 +71,20 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         @test invlogsmf(d, logsmf(d, 1)) == invlogcsmf(r, logcsmf(r, 1)) == 1
     end
 
+    @testset "Censoring at an integer includes the atom there" begin
+        for d in (Poisson(2.0), Binomial(8, 0.4), DiscreteLaplace(), Categorical([1., 2., 3., 4.]))
+            for k in (1, 3, 0x03, Int8(2))
+                @test logdensityof(censor(d, -1, k), k) ≈ logcsmf(d, Int(k) - 1)
+            end
+        end
+        for k in (0x00, typemin(Int8))
+            d = DiscreteLaplace()
+            @test logdensityof(censor(d, -200, k), k) ≈ logcsmf(d, Int(k) - 1)
+        end
+        censored(t) = logdensityof(censor(Poisson(t), 0, 4), 4)
+        @test ForwardDiff.derivative(censored, 2.) ≈ densityof(Poisson(2.), 3) / csmf(Poisson(2.), 3)
+    end
+
     @testset "Derivatives at the ends of the support" begin
         # The endpoint is fixed as the distribution changes.
         for (family, θ, a, b) in (
