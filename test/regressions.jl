@@ -543,6 +543,24 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         end
     end
 
+    @testset "Autoregressive history widens only when necessary" begin
+        # Float32 draws fit in the existing Float64 history. Quadrupling
+        # the length should give linear allocation growth, even with a prefix.
+        function draw_bytes(n)
+            d = autoregressive(h -> Normal(0.5 * last(h), 1.0), [0.0], n)
+            rng = Xoshiro(284)
+            rand(rng, Float32, d)
+            return @allocated rand(rng, Float32, d)
+        end
+        @test draw_bytes(512) ≤ 8 * draw_bytes(128)
+
+        # This history does need to widen after the first integer draw.
+        d = autoregressive(Int[], 3) do h
+            isempty(h) ? Dirac(1) : Dirac(last(h) + 0.25)
+        end
+        @test rand(Xoshiro(284), d) == [1.0, 1.25, 1.5]
+    end
+
     @testset "Autoregressive calls its kernel once per step" begin
         calls = Ref(0)
         kernel(c) = (calls[] += 1; Normal(isempty(c) ? 0.0f0 : last(c), 1.0f0))

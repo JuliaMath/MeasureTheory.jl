@@ -390,13 +390,7 @@ MeasureBase.logdensityof_impl(::Autoregressive, x) = MeasureBase._throw_size_mis
         cur_len = plen + t - 1
         xt = MeasureBase.rand_impl(ctx_gen, ar.kernel(@view(ctx[1:cur_len])))
         out = _widen_push_at!(out, t, xt, ar.n)
-        if !(xt isa eltype(ctx))
-            NCT = promote_type(eltype(ctx), typeof(xt))
-            new_ctx = Vector{NCT}(undef, plen + ar.n)
-            copyto!(new_ctx, 1, ctx, 1, cur_len)
-            ctx = new_ctx
-        end
-        ctx[cur_len + 1] = xt
+        ctx = _widen_push_at!(ctx, cur_len + 1, xt, plen + ar.n)
     end
     return out
 end
