@@ -1,6 +1,7 @@
 # Pure-Julia special-function Stieltjes measure functions, quantiles, and StdLogistic transports
 # Differentiable w.r.t. both variates and shape parameters via MeasureTheoryForwardDiffExt + MeasureBase._gamma_cdf_dshape / _beta_cdf_dshape.
 
+# `MeasureBase._dualtag` does the same, but only knows about `ForwardDiff` if `Distributions` is loaded too
 @inline _mt_dualtag() = Nothing
 @inline _mt_dualtag(::Real, rest::Real...) = _mt_dualtag(rest...)
 
@@ -57,7 +58,14 @@ end
         return (T(NaN), T(NaN))
     iszero(p) && return (zero(T), one(T))
     isone(p) && return (one(T), zero(T))
-    x, y = SpecialFunctions.beta_inc_inv(Float64(α), Float64(β), Float64(p))
+    a, b, pf = Float64(α), Float64(β), Float64(p)
+    # Near zero, the CDF is `x^a / (a * B(a, b))` to first order, and `beta_inc_inv` stops at about 1e-156
+    logx = (log(pf) + logbeta(a, b) + log(a)) / a
+    if logx < log(eps(Float64) / (1 + b))
+        x = exp(logx)
+        return (T(x), T(1 - x))
+    end
+    x, y = SpecialFunctions.beta_inc_inv(a, b, pf)
     return (T(x), T(y))
 end
 
@@ -198,19 +206,11 @@ end
 
 # 5. BetaRatio ((b / a) * y / (1 - y) for y ~ Beta(α, β)): BetaPrime (a = b = 1) and SnedecorF (α = ν1/2, β = ν2/2, a = ν1, b = ν2)
 @inline function _betaratio_tails(α, β, a, b, x)
+    # `y = r / (1 + r)` and `1 - y`, without overflow
     r = (a * x) / b
-    if _primal_val(r) <= 1
-        inv1pr = inv(one(r) + r)
-        y = r * inv1pr
-        c = inv1pr
-        return _mt_beta_tails(α, β, y, c)
-    else
-        t = inv(r)
-        inv1pt = inv(one(t) + t)
-        y = inv1pt
-        c = t * inv1pt
-        return _mt_beta_tails(α, β, y, c)
-    end
+    y = _primal_val(r) <= 1 ? r / (1 + r) : inv(1 + inv(r))
+    c = _primal_val(r) <= 1 ? inv(1 + r) : inv(r) / (1 + inv(r))
+    return _mt_beta_tails(α, β, y, c)
 end
 
 @inline function _betaratio_to_stdlogistic(α, β, a, b, x)
@@ -366,78 +366,47 @@ function _dirichlet_stick_params(α::AbstractVector)
     return (αs, βs)
 end
 
-function _dirichlet_to_stdlogistic_vec(α::AbstractVector, x::AbstractVector)
+# These work on columns of `x`, and `sticks` has the parameters of the `Beta` for each stick
+function _dirichlet_to_stdlogistic!(l::AbstractVector{T}, α, sticks, x::AbstractVector) where {T}
     K = length(α)
-    dof = max(K - 1, 0)
-    T = float(promote_type(eltype(α), eltype(x)))
-    dof == 0 && return (x ∈ MeasureBase.StdSimplex(K) ? T[] : T[])
-    if !(x ∈ MeasureBase.StdSimplex(K)) || !all(_ispos_real ∘ _primal_val, α)
-        return fill(T(NaN), dof)
+    x ∈ MeasureBase.StdSimplex(K) && all(_ispos_real ∘ _primal_val, α) || return fill!(l, T(NaN))
+    αs, βs = sticks
+    rest = zero(T)
+    @inbounds for i in (K - 1):-1:1
+        rest += T(x[i + 1])
+        s = rest + T(x[i])
+        z = _primal_iszero(s) ? zero(T) : clamp(T(x[i]) / s, zero(T), one(T))
+        c = _primal_iszero(s) ? one(T) : clamp(rest / s, zero(T), one(T))
+        l[i] = _mt_logit_of_tails(_mt_beta_tails(αs[i], βs[i], z, c)...)
     end
-    αs, βs = _dirichlet_stick_params(α)
-    S = Vector{T}(undef, K)
-    acc = zero(T)
-    @inbounds for i in K:-1:1
-        acc += T(x[i])
-        S[i] = acc
-    end
-    out = Vector{T}(undef, dof)
-    @inbounds for i in 1:dof
-        si = S[i]
-        zi = iszero(_primal_val(si)) ? zero(T) : clamp(T(x[i]) / si, zero(T), one(T))
-        ci = iszero(_primal_val(si)) ? one(T) : clamp(S[i + 1] / si, zero(T), one(T))
-        p, q = _mt_beta_tails(αs[i], βs[i], zi, ci)
-        out[i] = _mt_logit_of_tails(p, q)
-    end
-    return out
+    return l
 end
 
-function _dirichlet_from_stdlogistic_vec(α::AbstractVector, l::AbstractVector)
-    K = length(α)
-    dof = max(K - 1, 0)
-    T = float(promote_type(eltype(α), eltype(l)))
-    K == 0 && return T[]
-    K == 1 && return T[one(T)]
-    if any(isnan, l) || !all(_ispos_real ∘ _primal_val, α)
-        return fill(T(NaN), K)
+function _dirichlet_from_stdlogistic!(x::AbstractVector{T}, α, sticks, l::AbstractVector) where {T}
+    any(isnan, l) || !all(_ispos_real ∘ _primal_val, α) && return fill!(x, T(NaN))
+    αs, βs = sticks
+    rest = one(T)
+    @inbounds for i in eachindex(l)
+        z, c = _mt_beta_quantiles(αs[i], βs[i], logistic(T(l[i])), logistic(-T(l[i])))
+        x[i] = rest * z
+        rest *= c
     end
-    αs, βs = _dirichlet_stick_params(α)
-    out = Vector{T}(undef, K)
-    rem = one(T)
-    @inbounds for i in 1:dof
-        li = T(l[i])
-        zi, ri = _mt_beta_quantiles(αs[i], βs[i], logistic(li), logistic(-li))
-        out[i] = rem * zi
-        rem *= ri
-    end
-    @inbounds out[K] = rem
-    return out
+    isempty(x) || (x[end] = rest)
+    return x
 end
 
-function _dirichlet_batched_to_stdlogistic(α::AbstractVector, X::AbstractArray)
-    X isa AbstractVector && return _dirichlet_to_stdlogistic_vec(α, X)
-    K = length(α)
-    dof = max(K - 1, 0)
+# `X` has points of dimension `length(α)` in its columns, and the result has one dimension less
+_dirichlet_to_stdlogistic(α::AbstractVector, X::AbstractArray) =
+    _map_dirichlet_columns(_dirichlet_to_stdlogistic!, α, X, max(length(α) - 1, 0))
+_dirichlet_from_stdlogistic(α::AbstractVector, L::AbstractArray) =
+    _map_dirichlet_columns(_dirichlet_from_stdlogistic!, α, L, length(α))
+
+function _map_dirichlet_columns(f!::F, α, X::AbstractArray, n::Int) where {F}
     T = float(promote_type(eltype(α), eltype(X)))
-    trail = Base.tail(size(X))
-    Xc = reshape(X, K, :)
-    out = Array{T}(undef, dof, size(Xc, 2))
-    @inbounds for j in axes(Xc, 2)
-        out[:, j] .= _dirichlet_to_stdlogistic_vec(α, @view(Xc[:, j]))
+    out = Array{T}(undef, n, Base.tail(size(X))...)
+    sticks = _dirichlet_stick_params(α)
+    for j in CartesianIndices(Base.tail(size(X)))
+        f!(@view(out[:, j]), α, sticks, @view(X[:, j]))
     end
-    return reshape(out, dof, trail...)
-end
-
-function _dirichlet_batched_from_stdlogistic(α::AbstractVector, L::AbstractArray)
-    L isa AbstractVector && return _dirichlet_from_stdlogistic_vec(α, L)
-    K = length(α)
-    dof = max(K - 1, 0)
-    T = float(promote_type(eltype(α), eltype(L)))
-    trail = Base.tail(size(L))
-    Lc = reshape(L, dof, :)
-    out = Array{T}(undef, K, size(Lc, 2))
-    @inbounds for j in axes(Lc, 2)
-        out[:, j] .= _dirichlet_from_stdlogistic_vec(α, @view(Lc[:, j]))
-    end
-    return reshape(out, K, trail...)
+    return out
 end

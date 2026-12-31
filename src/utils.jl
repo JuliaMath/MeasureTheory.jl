@@ -40,17 +40,7 @@ end
     _mydot(Base.tail(a), Base.tail(b), s + mydot(first(a), first(b)))
 end
 
-@generated function mydot(a::SVector{N,Ta}, b::SVector{N,Tb}) where {N,Ta,Tb}
-    z = zero(float(Base.promote_eltype(Ta, Tb)))
-    quote
-        $(Expr(:meta, :inline))
-        result = $z
-        @inbounds Base.Cartesian.@nexprs $N i -> begin
-            result += a[i] * b[i]
-        end
-        return result
-    end
-end
+@inline mydot(a::SVector{N}, b::SVector{N}) where {N} = dot(a, b)
 
 in𝕀(x) = x isa Real && static(0.0) ≤ x ≤ static(1.0)
 inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
@@ -121,9 +111,7 @@ function _eltype(::Type{Base.Generator{I,F}}) where {I,F}
     Core.Compiler.return_type(_call_gen, Tuple{F,_eltype(I)})
 end
 
-function _eltype(::Type{Z}) where {Z<:Iterators.Zip}
-    map(_eltype, Z.types[1].types)
-end
+_eltype(::Type{Iterators.Zip{I}}) where {I<:Tuple} = Tuple{map(_eltype, fieldtypes(I))...}
 
 # Adapted from https://github.com/JuliaArrays/MappedArrays.jl/blob/46bf47f3388d011419fe43404214c1b7a44a49cc/src/MappedArrays.jl#L229
 function func_string(f, types)
@@ -223,6 +211,10 @@ import StatsFuns
     R = Base.promote_op(rootmeasure, M)
     return Base.issingletontype(R) ? R.instance : rootmeasure(m)
 end
+
+# Log of the mass of the atom at `x`, or `-Inf` if there's none
+@inline _atom_logmass(μ::AbstractMeasure, x) =
+    _has_atoms(μ) ? MeasureBase.logdensity_rel(μ, Dirac(x), x) : oftype(float(x), -Inf)
 
 @inline _has_atoms(m) = !(MeasureBase._atom_free(_root(m)) == true)
 

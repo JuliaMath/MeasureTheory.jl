@@ -309,11 +309,11 @@ const COMBINATORS = [
     "truncated" => (truncated(N, -1.0, 2.0), true, Normal()),
     "truncated on one side" => (truncated(N, 0.0, Inf), true, Normal()),
     "weighted truncated" => (0.7 * truncated(N, -1.0, 2.0), true, Normal()),
-    "censor" => (censor(N, -1.0, 2.0), false, nothing),
-    "censor, Gamma" => (censor(Gamma(2.0, 1.0), 0.5, 2.0), false, nothing),
-    "censor, Poisson" => (censor(Poisson(3.0), 1, 6), false, nothing),
-    "censor, Binomial" => (censor(Binomial(5, 0.3), 1, 3), false, nothing),
-    "scaled censor" => (AffinePushfwd((σ = 0.7,), censor(N, -1.0, 2.0)), false, nothing),
+    "censor" => (censor(N, -1.0, 2.0), true, nothing),
+    "censor, Gamma" => (censor(Gamma(2.0, 1.0), 0.5, 2.0), true, nothing),
+    "censor, Poisson" => (censor(Poisson(3.0), 1, 6), true, nothing),
+    "censor, Binomial" => (censor(Binomial(5, 0.3), 1, 3), true, nothing),
+    "scaled censor" => (AffinePushfwd((σ = 0.7,), censor(N, -1.0, 2.0)), true, nothing),
     "affine" => (AffinePushfwd((μ = 1.0, σ = -2.0), Normal()), true, Normal()),
     "affine, Gamma" => (AffinePushfwd((μ = 1.0, σ = 2.0), Gamma(2.0, 1.0)), true, Normal()),
     "affine, Poisson" => (AffinePushfwd((μ = 1.0, σ = 2.0), Poisson(3.0)), true, nothing),
@@ -418,9 +418,11 @@ MeasureBase.insupportof(::CountedBase, x) = x isa Real
             massof(μ) isa Real && massof(μ) == 1 && testvalue(μ) isa Real || continue
             # This has to normalize its weights
             μ isa Categorical{(:logp,)} && continue
+            # Before Julia 1.11, `SpecialFunctions.besselix` allocates
+            bessel = VERSION < v"1.11" && μ isa Union{VonMises,Skellam}
             @testset "$μ" begin
                 @test allocations(draw, μ, Xoshiro(1)) == 0
-                @test allocations(logdensityof, μ, rand(Xoshiro(1), μ)) == 0
+                bessel || @test allocations(logdensityof, μ, rand(Xoshiro(1), μ)) == 0
             end
         end
     end

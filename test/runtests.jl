@@ -1689,8 +1689,8 @@ end
     @test lkj_adapt == LKJCholesky(3, 2.0)
     nic_adapt = MeasureBase.Adapt.adapt(Array{Float32}, NormalInvChiSq(1.0, 2.0, 0.5, 4.0))
     @test nic_adapt == NormalInvChiSq(1.0, 2.0, 0.5, 4.0)
-    s_f32 = MeasureBase.Adapt.adapt(Array{Float32}, Sorted(Dirichlet([1.0, 2.0]), 2))
-    @test eltype(s_f32.μ.α) === Float32 && s_f32.n == 2
+    s_f32 = MeasureBase.Adapt.adapt(Array{Float32}, Sorted(Categorical([0.4, 0.6]), 2))
+    @test eltype(s_f32.μ.p) === Float32 && s_f32.n == 2
 end
 
 function _alloc3_for(f::F, a, b, c) where {F}

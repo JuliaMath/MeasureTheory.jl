@@ -25,6 +25,10 @@ using MeasureBase:
     ParameterizedMeasure,
     PowerMeasure,
     ProductMeasure,
+    StdExponential,
+    StdLogistic,
+    StdNormal,
+    StdUniform,
     asmeasure,
     insupportof,
     logdensity_def,
@@ -51,7 +55,6 @@ using MeasureTheory:
     AffinePushfwd,
     Arcsine,
     Autoregressive,
-    MarkovChain,
     Bernoulli,
     Beta,
     BetaBinomial,
@@ -456,61 +459,6 @@ end
 _in_tv_codomain(t::CorrCholeskyTransform, y) = MeasureTheory._is_valid_corr_cholesky(y, t.n)
 _tv_default_varsize(f::TVTransform{CorrCholeskyTransform}) = (f.t.n, f.t.n)
 
-@inline function MeasureBase.basemeasure(
-    ν::MeasureBase.PushforwardMeasure{
-        <:TVTransform{CorrCholeskyTransform},
-        <:TVInverse{CorrCholeskyTransform},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M}
-    k = ν.f.t.n
-    return MeasureBase.OpaqueRoot(MeasureTheory._CorrCholeskyTag(), (k, k), TV.dimension(ν.f.t))
-end
-
-@inline MeasureBase._pushfwd_root(
-    ::MeasureBase.PushforwardMeasure{
-        <:TVTransform{CorrCholeskyTransform},
-        <:TVInverse{CorrCholeskyTransform},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M} = static(true)
-
-@inline function MeasureBase._pushfwd_style(
-    style::MeasureBase.AdaptRootMeasure,
-    f::TVInverse{CorrCholeskyTransform},
-    μ,
-)
-    r = MeasureBase._pushfwd_root(μ)
-    r isa MeasureBase._LocalRootMeasure && return MeasureBase._LocalRootMeasure()
-    k = f.t.n
-    expected = MeasureBase.OpaqueRoot(MeasureTheory._CorrCholeskyTag(), (k, k), TV.dimension(f.t))
-    MeasureBase._equal_roots(rootmeasure(μ), expected) && return style
-    r isa MeasureBase._NoAmbientVolume && return MeasureBase._style_for_root(style, r)
-    return MeasureBase.PushfwdRootMeasure()
-end
-
-@inline function MeasureBase.basemeasure(
-    μ::MeasureBase.PushforwardMeasure{
-        <:TVInverse{CorrCholeskyTransform},
-        <:TVTransform{CorrCholeskyTransform},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M}
-    return LebesgueBase()^TV.dimension(μ.f.t)
-end
-
-@inline MeasureBase._pushfwd_root(
-    ::MeasureBase.PushforwardMeasure{
-        <:TVInverse{CorrCholeskyTransform},
-        <:TVTransform{CorrCholeskyTransform},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M} = static(false)
-
 ###############################################################################
 # 5. OrderedTransform (`Ordered(transformation, dim)` / `Ordered(dim)`)
 
@@ -539,8 +487,6 @@ TV.dimension(t::OrderedTransform) = t.dim
 addlogjac(ℓ, Δℓ) = ℓ + Δℓ
 addlogjac(::TV.NoLogJac, Δℓ) = TV.NoLogJac()
 
-const OrderedΔx = -8.0
-
 function _in_tv_codomain(t::OrderedTransform, y)
     y isa AbstractVector && length(y) == t.dim || return false
     for i in eachindex(y)
@@ -550,11 +496,11 @@ function _in_tv_codomain(t::OrderedTransform, y)
     return true
 end
 
-function TV.transform_with(flag::TV.LogJacFlag, t::OrderedTransform, x_in, index::T) where {T}
+function TV.transform_with(flag::TV.LogJacFlag, t::OrderedTransform, x, index::T) where {T}
     transformation, len = (t.transformation, t.dim)
-    FT = float(eltype(x_in))
+    FT = float(eltype(x))
     if len == 0
-        return (similar(x_in, FT, 0), TV.logjac_zero(flag, FT), index)
+        return (similar(x, FT, 0), TV.logjac_zero(flag, FT), index)
     end
 
     (lo_raw, hi_raw) = bounds(transformation)
@@ -563,13 +509,8 @@ function TV.transform_with(flag::TV.LogJacFlag, t::OrderedTransform, x_in, index
     hi = hi_raw isa Real && !(hi_raw isa AbstractFloat) ? FT(hi_raw) :
          (hi_raw isa Float64 && FT === Float32 ? FT(hi_raw) : hi_raw)
 
-    Δx = oftype(zero(FT), OrderedΔx)
-    f_shift = Base.Fix2(+, Δx)
-    Tx = typeof(zero(eltype(x_in)) + Δx)
-    x = MappedArrays.ReadonlyMappedArray{Tx,ndims(x_in),typeof(x_in),typeof(f_shift)}(f_shift, x_in)
-
     (y1, ℓ, _) = TV.transform_with(flag, TV.as(Real, lo, hi), x, index)
-    y = similar(x_in, typeof(y1), len)
+    y = similar(x, typeof(y1), len)
     @inbounds y[1] = y1
     index += 1
 
@@ -594,13 +535,12 @@ function TV.inverse_at!(x::AbstractVector, index, t::OrderedTransform, y::Abstra
     length(y) == t.dim || throw(DimensionMismatch("expected length $(t.dim), got $(length(y))"))
     t.dim == 0 && return index
     (lo, hi) = bounds(t.transformation)
-    Δx = convert(eltype(x), OrderedΔx)
 
-    @inbounds x[index] = TV.inverse(TV.as(Real, lo, hi), y[1]) - Δx
+    @inbounds x[index] = TV.inverse(TV.as(Real, lo, hi), y[1])
     index += 1
 
     @inbounds for i in 2:length(y)
-        x[index] = TV.inverse(TV.as(Real, y[i - 1], hi), y[i]) - Δx
+        x[index] = TV.inverse(TV.as(Real, y[i - 1], hi), y[i])
         index += 1
     end
     return index
@@ -691,61 +631,6 @@ function TV.inverse_at!(x::AbstractVector, index, t::PSDMatrixTransform, C::Chol
     return _psd_inverse_from_lower!(x, index, p, MeasureTheory.getL(C))
 end
 
-@inline function MeasureBase.basemeasure(
-    ν::MeasureBase.PushforwardMeasure{
-        <:TVTransform{PSDMatrixTransform},
-        <:TVInverse{PSDMatrixTransform},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M}
-    p = ν.f.t.dim_mat
-    return MeasureBase.OpaqueRoot(MeasureTheory._SPDMatricesTag(), (p, p), TV.dimension(ν.f.t))
-end
-
-@inline MeasureBase._pushfwd_root(
-    ::MeasureBase.PushforwardMeasure{
-        <:TVTransform{PSDMatrixTransform},
-        <:TVInverse{PSDMatrixTransform},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M} = static(true)
-
-@inline function MeasureBase._pushfwd_style(
-    style::MeasureBase.AdaptRootMeasure,
-    f::TVInverse{PSDMatrixTransform},
-    μ,
-)
-    r = MeasureBase._pushfwd_root(μ)
-    r isa MeasureBase._LocalRootMeasure && return MeasureBase._LocalRootMeasure()
-    p = f.t.dim_mat
-    expected = MeasureBase.OpaqueRoot(MeasureTheory._SPDMatricesTag(), (p, p), TV.dimension(f.t))
-    MeasureBase._equal_roots(rootmeasure(μ), expected) && return style
-    r isa MeasureBase._NoAmbientVolume && return MeasureBase._style_for_root(style, r)
-    return MeasureBase.PushfwdRootMeasure()
-end
-
-@inline function MeasureBase.basemeasure(
-    μ::MeasureBase.PushforwardMeasure{
-        <:TVInverse{PSDMatrixTransform},
-        <:TVTransform{PSDMatrixTransform},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M}
-    return LebesgueBase()^TV.dimension(μ.f.t)
-end
-
-@inline MeasureBase._pushfwd_root(
-    ::MeasureBase.PushforwardMeasure{
-        <:TVInverse{PSDMatrixTransform},
-        <:TVTransform{PSDMatrixTransform},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M} = static(false)
-
 ###############################################################################
 # 7. PushforwardMeasure integration for TVTransform / TVInverse
 
@@ -791,59 +676,44 @@ end
     )
 end
 
-@inline function MeasureBase.basemeasure(
-    ν::MeasureBase.PushforwardMeasure{
-        <:TVTransform{<:TV.UnitSimplex},
-        <:TVInverse{<:TV.UnitSimplex},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M}
-    return Lebesgue(MeasureBase.StdSimplex(ν.f.t.n))
-end
+# Transforms with an image that isn't an open subset of ℝⁿ. Their densities refer to the same root
+# measure as the densities of the measures on that image, like `Wishart` for positive definite matrices.
+const _RootedTransform = Union{CorrCholeskyTransform,PSDMatrixTransform,TV.UnitSimplex}
 
-@inline MeasureBase._pushfwd_root(
-    ::MeasureBase.PushforwardMeasure{
-        <:TVTransform{<:TV.UnitSimplex},
-        <:TVInverse{<:TV.UnitSimplex},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M} = static(true)
+_image_root(t::TV.UnitSimplex) = Lebesgue(MeasureBase.StdSimplex(t.n))
+_image_root(t::CorrCholeskyTransform) =
+    MeasureBase.OpaqueRoot(MeasureTheory._CorrCholeskyTag(), (t.n, t.n), TV.dimension(t))
+_image_root(t::PSDMatrixTransform) =
+    MeasureBase.OpaqueRoot(MeasureTheory._SPDMatricesTag(), (t.dim_mat, t.dim_mat), TV.dimension(t))
+
+const _RootedPushfwd{M} = MeasureBase.PushforwardMeasure{
+    <:TVTransform{<:_RootedTransform},
+    <:TVInverse{<:_RootedTransform},
+    M,
+    MeasureBase.AdaptRootMeasure,
+}
+const _RootedPullback{M} = MeasureBase.PushforwardMeasure{
+    <:TVInverse{<:_RootedTransform},
+    <:TVTransform{<:_RootedTransform},
+    M,
+    MeasureBase.AdaptRootMeasure,
+}
+@inline MeasureBase.basemeasure(ν::_RootedPushfwd) = _image_root(ν.f.t)
+@inline MeasureBase.basemeasure(μ::_RootedPullback) = LebesgueBase()^TV.dimension(μ.f.t)
+@inline MeasureBase._pushfwd_root(::_RootedPushfwd) = static(true)
+@inline MeasureBase._pushfwd_root(::_RootedPullback) = static(false)
 
 @inline function MeasureBase._pushfwd_style(
     style::MeasureBase.AdaptRootMeasure,
-    f::TVInverse{<:TV.UnitSimplex},
+    f::TVInverse{<:_RootedTransform},
     μ,
 )
     r = MeasureBase._pushfwd_root(μ)
-    r isa MeasureBase._NoAmbientVolume && return MeasureBase._style_for_root(style, r)
     r isa MeasureBase._LocalRootMeasure && return MeasureBase._LocalRootMeasure()
-    expected = Lebesgue(MeasureBase.StdSimplex(f.t.n))
-    return MeasureBase._equal_roots(rootmeasure(μ), expected) ?
-           style :
-           MeasureBase.PushfwdRootMeasure()
+    MeasureBase._equal_roots(rootmeasure(μ), _image_root(f.t)) && return style
+    r isa MeasureBase._NoAmbientVolume && return MeasureBase._style_for_root(style, r)
+    return MeasureBase.PushfwdRootMeasure()
 end
-
-@inline function MeasureBase.basemeasure(
-    μ::MeasureBase.PushforwardMeasure{
-        <:TVInverse{<:TV.UnitSimplex},
-        <:TVTransform{<:TV.UnitSimplex},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M}
-    return LebesgueBase()^TV.dimension(μ.f.t)
-end
-
-@inline MeasureBase._pushfwd_root(
-    ::MeasureBase.PushforwardMeasure{
-        <:TVInverse{<:TV.UnitSimplex},
-        <:TVTransform{<:TV.UnitSimplex},
-        M,
-        MeasureBase.AdaptRootMeasure,
-    },
-) where {M} = static(false)
 
 const _TVPushfwdPair{M,S} = Union{
     MeasureBase.PushforwardMeasure{<:TVTransform,<:TVInverse,M,S},
@@ -961,8 +831,45 @@ end
 ###############################################################################
 # 8. `as(μ)` Variate Support Transforms
 
-MeasureTheory.as(::Half) = asℝ₊
-MeasureTheory.as(::Lebesgue) = asℝ
+const _OnReals = Union{
+    Cauchy,
+    GeneralizedNormal,
+    Gumbel,
+    Laplace,
+    Lebesgue,
+    Logistic,
+    Normal,
+    SkewNormal,
+    StdLogistic,
+    StdNormal,
+    StudentT,
+}
+const _OnPositiveReals = Union{
+    BetaPrime,
+    Chi,
+    ChiSq,
+    Exponential,
+    Frechet,
+    Gamma,
+    Half,
+    InvChiSq,
+    InverseGamma,
+    InverseGaussian,
+    LogLogistic,
+    LogNormal,
+    Lomax,
+    Rayleigh,
+    ScaleFree,
+    ScaledInvChiSq,
+    SnedecorF,
+    StdExponential,
+    Weibull,
+}
+const _OnUnitInterval = Union{Arcsine{()},Beta,Kumaraswamy,LogitNormal,StdUniform,Uniform{()}}
+
+MeasureTheory.as(::_OnReals) = asℝ
+MeasureTheory.as(::_OnPositiveReals) = asℝ₊
+MeasureTheory.as(::_OnUnitInterval) = as𝕀
 MeasureTheory.as(d::Lebesgue{<:MeasureBase.IntervalSets.AbstractInterval}) =
     _intersect_scalar_bounds(asℝ, minimum(d.domain), maximum(d.domain))
 MeasureTheory.as(μ::AbstractWeightedMeasure) = as(μ.base)
@@ -992,14 +899,16 @@ function MeasureTheory.as(
     return _intersect_scalar_bounds(as(d.base), lo, hi)
 end
 
-function MeasureTheory.as(ν::MeasureBase.PushforwardMeasure{<:TVTransform,<:TVInverse})
-    t_inner = as(ν.origin)
-    if t_inner isa TV.Identity ||
-       (t_inner isa TV.ArrayTransformation && t_inner.inner_transformation isa TV.Identity)
-        return ν.f.t
-    elseif ν.f.t isa TV.ScalarTransform && t_inner isa TV.ScalarTransform
-        return TV.CompositeScalarTransform((ν.f.t, t_inner))
-    end
+_is_euclidean(::TV.AbstractTransform) = false
+_is_euclidean(::TV.Identity) = true
+_is_euclidean(t::TV.ArrayTransformation) = _is_euclidean(t.inner_transformation)
+
+MeasureTheory.as(ν::MeasureBase.PushforwardMeasure{<:TVTransform,<:TVInverse}) = _as_pushfwd(ν.f.t, as(ν.origin))
+MeasureTheory.as(ν::MeasureBase.PushforwardMeasure{<:TV.CallableTransform}) = _as_pushfwd(ν.f.x, as(ν.origin))
+function _as_pushfwd(t, t_inner)
+    _is_euclidean(t_inner) && return t
+    t isa TV.ScalarTransform && t_inner isa TV.ScalarTransform &&
+        return TV.CompositeScalarTransform((t, t_inner))
     throw(ArgumentError("as not implemented for PushforwardMeasure with inner transform $(typeof(t_inner))"))
 end
 
@@ -1009,69 +918,22 @@ function MeasureTheory.as(μ::MeasureBase.PushforwardMeasure{<:TVInverse,<:TVTra
     throw(ArgumentError("as not implemented for Pullback with target transform $(typeof(as(μ.origin)))"))
 end
 
-function MeasureTheory.as(ν::MeasureBase.PushforwardMeasure{<:TV.CallableTransform})
-    t_inner = as(ν.origin)
-    if t_inner isa TV.Identity ||
-       (t_inner isa TV.ArrayTransformation && t_inner.inner_transformation isa TV.Identity)
-        return ν.f.x
-    elseif ν.f.x isa TV.ScalarTransform && t_inner isa TV.ScalarTransform
-        return TV.CompositeScalarTransform((ν.f.x, t_inner))
-    end
-    throw(ArgumentError("as not implemented for PushforwardMeasure with inner transform $(typeof(t_inner))"))
-end
-
 MeasureTheory.as(ν::MeasureBase.PushforwardMeasure) = ν.f ∘ as(ν.origin)
 
-function _affine_shift_scale_bounds(t_parent::TV.ScalarTransform, f::MeasureTheory.AffineTransform{N}) where {N}
-    (lo, hi) = bounds(t_parent)
-    if :σ in N
-        c = f.σ
-        MeasureTheory._isfinite_real(c) && !iszero(c) ||
-            throw(ArgumentError("as(::AffinePushfwd) requires finite non-zero scalar scale σ"))
-        a, b = _scale_bound(c, lo), _scale_bound(c, hi)
-        lo, hi = c > 0 ? (a, b) : (b, a)
-    elseif :λ in N
-        lam = f.λ
-        MeasureTheory._isfinite_real(lam) && !iszero(lam) ||
-            throw(ArgumentError("as(::AffinePushfwd) requires finite non-zero scalar inverse-scale λ"))
-        c = inv(lam)
-        a, b = _scale_bound(c, lo), _scale_bound(c, hi)
-        lo, hi = c > 0 ? (a, b) : (b, a)
-    end
-    if :μ in N
-        MeasureTheory._isfinite_real(f.μ) ||
-            throw(ArgumentError("as(::AffinePushfwd) requires finite scalar shift μ"))
-        lo, hi = _shift_bound(f.μ, lo), _shift_bound(f.μ, hi)
-    end
-    return _make_scalar_transform(lo, hi)
+function _affine_shift_scale_bounds(t::TV.ScalarTransform, f::MeasureTheory.AffineTransform)
+    c, μ = MeasureTheory._scale(f, true), MeasureTheory._shift(f, false)
+    MeasureTheory._isfinite_real(c) && !iszero(c) && MeasureTheory._isfinite_real(μ) ||
+        throw(ArgumentError("as(::AffinePushfwd) requires a finite shift and a finite non-zero scale"))
+    ends = map(b -> _shift_bound(μ, _scale_bound(c, b)), bounds(t))
+    return _make_scalar_transform((c > 0 ? ends : reverse(ends))...)
 end
 
-function MeasureTheory.as(d::AffinePushfwd{N}) where {N}
-    sz = size(d)
-    if sz === ()
-        return _affine_shift_scale_bounds(as(parent(d)), getfield(d, :f))
-    end
-    f = getfield(d, :f)
-    if length(sz) == 1
-        m = only(sz)
-        ps = size(parent(d))
-        if ps !== () && only(ps) == m && MeasureTheory.rank(f) == m
-            tp = as(parent(d))
-            if tp isa TV.ArrayTransformation && tp.inner_transformation isa TV.Identity
-                return TV.as(Array, asℝ, m)
-            end
-        elseif ps === ()
-            tp = as(parent(d))
-            tp isa TV.Identity && return TV.as(Array, asℝ, m)
-        end
-        throw(ArgumentError("TransformVariables.as requires a full-rank Euclidean AffinePushfwd, got size $sz over $(typeof(parent(d)))"))
-    end
-    tp = as(parent(d))
-    if tp isa TV.Identity ||
-       (tp isa TV.ArrayTransformation && tp.inner_transformation isa TV.Identity)
-        return TV.as(Array, asℝ, sz...)
-    end
-    throw(ArgumentError("TransformVariables.as not implemented for AffinePushfwd of size $sz over $(typeof(parent(d)))"))
+function MeasureTheory.as(d::AffinePushfwd)
+    f, t, sz = getfield(d, :f), as(parent(d)), size(d)
+    sz === () && return _affine_shift_scale_bounds(t, f)
+    invertible = size(f) === () || (size(f, 1) == size(f, 2) == MeasureTheory.rank(f))
+    sz isa Dims && invertible && _is_euclidean(t) && return TV.as(Array, asℝ, sz...)
+    throw(ArgumentError("TransformVariables.as requires a full-rank Euclidean AffinePushfwd, got size $sz over $(typeof(parent(d)))"))
 end
 
 function MeasureTheory.as(d::PowerMeasure)
@@ -1082,46 +944,18 @@ function MeasureTheory.as(d::ProductMeasure{<:AbstractArray{<:Dirac}})
     return asConst(testvalue.(marginals(d)))
 end
 
-function MeasureTheory.as(d::ProductMeasure{A}) where {A<:AbstractArray}
-    m = marginals(d)
-    isempty(m) && return TV.as(Array, asℝ, size(m)...)
-    ts = map(as, m)
-    t1 = first(ts)
-    all(==(t1), ts) ||
-        throw(ArgumentError("as(::ProductMeasure) over an array requires identical marginal transforms"))
-    return TV.as(Array, t1, size(ts)...)
-end
-
-function MeasureTheory.as(d::ProductMeasure{A}) where {A<:MappedArrays.ReadonlyMappedArray}
-    m = marginals(d)
-    isempty(m) && return TV.as(Array, asℝ, size(m)...)
-    t1 = as(first(m))
-    all(mi -> as(mi) == t1, m) ||
-        throw(ArgumentError("as(::ProductMeasure) over a mapped array requires identical marginal transforms"))
-    return TV.as(Array, t1, size(m)...)
-end
-
-MeasureTheory.as(d::ProductMeasure{T}) where {T<:Tuple} = TV.as(map(as, d.marginals))
+MeasureTheory.as(d::ProductMeasure{<:Tuple}) = TV.as(map(as, marginals(d)))
 MeasureTheory.as(d::ProductMeasure{<:NamedTuple}) = TV.as(map(as, marginals(d)))
 
-function MeasureTheory.as(d::ProductMeasure{<:Base.Generator})
-    ms = collect(marginals(d))
-    isempty(ms) && return TV.as(Array, asℝ, 0)
-    t1 = as(first(ms))
-    all(mi -> as(mi) == t1, ms) ||
-        throw(ArgumentError("as(::ProductMeasure) over a generator requires identical marginal transforms"))
-    return TV.as(Array, t1, size(ms)...)
-end
-
-function MeasureTheory.as(d::For)
-    ms = collect(marginals(d))
-    sz = Base.IteratorSize(typeof(marginals(d))) isa Union{Base.HasShape,Base.HasLength} ?
-         size(marginals(d)) : size(ms)
-    isempty(ms) && return TV.as(Array, asℝ, sz...)
-    t1 = as(first(ms))
-    all(mi -> as(mi) == t1, ms) ||
-        throw(ArgumentError("as(::For) requires identical marginal transforms across indices"))
-    return TV.as(Array, t1, sz...)
+# Products over arrays and other iterators
+function MeasureTheory.as(d::Union{ProductMeasure,For})
+    ms = marginals(d)
+    dims = MeasureTheory._iterator_dims(ms)
+    isempty(ms) && return TV.as(Array, asℝ, dims...)
+    t = as(first(ms))
+    all(m -> as(m) == t, ms) ||
+        throw(ArgumentError("`as` for a product over an array or an iterator requires identical transforms of its marginals"))
+    return TV.as(Array, t, dims...)
 end
 
 # The transform of every step, or `nothing` if the types don't show that it's always the same
@@ -1143,33 +977,12 @@ function MeasureTheory.as(ar::Autoregressive)
     return TrajectoryTransform(ar, t1, as(ar.kernel(vcat(ctx, [testvalue(d1)]))))
 end
 
-MeasureTheory.as(::Arcsine{()}) = as𝕀
 MeasureTheory.as(d::Arcsine{(:a, :b)}) = TV.as(Real, d.a, d.b)
-MeasureTheory.as(::Beta) = as𝕀
-MeasureTheory.as(::BetaPrime) = asℝ₊
-MeasureTheory.as(::Cauchy) = asℝ
-MeasureTheory.as(::Chi) = asℝ₊
-MeasureTheory.as(::ChiSq) = asℝ₊
 MeasureTheory.as(d::CompoundNormal) = TV.as(Array, asℝ, Int(d.n))
 MeasureTheory.as(μ::Dirichlet) = TV.UnitSimplex(MeasureTheory._dirichlet_len(μ))
-MeasureTheory.as(::Exponential) = asℝ₊
-MeasureTheory.as(::Frechet) = asℝ₊
 MeasureTheory.as(d::Frechet{(:k, :μ, :σ)}) = TV.as(Real, d.μ, TV.∞)
-MeasureTheory.as(::Gamma) = asℝ₊
-MeasureTheory.as(::GeneralizedNormal) = asℝ
-MeasureTheory.as(::Gumbel) = asℝ
-MeasureTheory.as(::InvChiSq) = asℝ₊
-MeasureTheory.as(::InverseGamma) = asℝ₊
-MeasureTheory.as(::InverseGaussian) = asℝ₊
 MeasureTheory.as(d::InverseWishart) = PSDMatrix(MeasureTheory._invwishart_dim(d))
-MeasureTheory.as(::Kumaraswamy) = as𝕀
 MeasureTheory.as(d::LKJCholesky) = CorrCholesky(d.k)
-MeasureTheory.as(::Laplace) = asℝ
-MeasureTheory.as(::LogLogistic) = asℝ₊
-MeasureTheory.as(::LogNormal) = asℝ₊
-MeasureTheory.as(::Logistic) = asℝ
-MeasureTheory.as(::LogitNormal) = as𝕀
-MeasureTheory.as(::Lomax) = asℝ₊
 
 MeasureTheory.as(d::MvNormal{(:μ,)}) = TV.as(Array, length(d.μ))
 MeasureTheory.as(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky} = TV.as(Array, size(d.Σ, 1))
@@ -1196,19 +1009,11 @@ function MeasureTheory.as(d::MvStudentT)
     throw(ArgumentError("TransformVariables.as requires a full-dimensional full-rank MvStudentT"))
 end
 
-MeasureTheory.as(::Normal) = asℝ
 MeasureTheory.as(::NormalInvChiSq) = TV.as((μ = asℝ, σ = asℝ₊))
 MeasureTheory.as(::Pareto{()}) = TV.as(Real, 1.0, TV.∞)
 MeasureTheory.as(::Pareto{(:k,)}) = TV.as(Real, 1.0, TV.∞)
 MeasureTheory.as(d::Pareto{(:k, :a)}) = TV.as(Real, d.a, TV.∞)
-MeasureTheory.as(::Rayleigh) = asℝ₊
-MeasureTheory.as(::ScaleFree) = asℝ₊
-MeasureTheory.as(::ScaledInvChiSq) = asℝ₊
-MeasureTheory.as(::SkewNormal) = asℝ
-MeasureTheory.as(::SnedecorF) = asℝ₊
-MeasureTheory.as(::StudentT) = asℝ
 MeasureTheory.as(d::TriangularDist) = TV.as(Real, d.a, d.b)
-MeasureTheory.as(::Uniform{()}) = as𝕀
 function MeasureTheory.as(d::Uniform{(:a, :b)})
     d.a < d.b || throw(ArgumentError("Uniform(a, b) requires a < b for TransformVariables.as, got ($(d.a), $(d.b))"))
     return TV.as(Real, d.a, d.b)
@@ -1216,7 +1021,6 @@ end
 MeasureTheory.as(::VonMises{()}) = TV.as(Real, -π, π)
 MeasureTheory.as(::VonMises{(:κ,)}) = TV.as(Real, -π, π)
 MeasureTheory.as(d::VonMises{(:μ, :κ)}) = TV.as(Real, d.μ - π, d.μ + π)
-MeasureTheory.as(::Weibull) = asℝ₊
 MeasureTheory.as(d::Wishart) = PSDMatrix(MeasureTheory._wishart_dim(d))
 
 ###############################################################################
@@ -1229,21 +1033,16 @@ end
 MeasureTheory.asparams(μ, s::Symbol) = asparams(μ, static(s))
 MeasureTheory.asparams(M::Type{A}) where {A<:AbstractMeasure} = asparams(M, NamedTuple())
 
-function MeasureTheory.asparams(::Type{M}, constraints::NamedTuple{N}) where {N,M<:ParameterizedMeasure}
-    thekeys = Tuple(k for k in paramnames(M) if k ∉ N)
-    t1 = NamedTuple{thekeys}(Tuple(asparams(M, StaticSymbol(k)) for k in thekeys))
-    t2 = NamedTuple{N}(map(asConst, values(constraints)))
-    C = constructorof(M)
-    ordered_transforms = NamedTuple{paramnames(M)}(merge(t1, t2))
-    return TV.as(ordered_transforms)
-end
+MeasureTheory.asparams(::Type{M}, constraints::NamedTuple) where {M<:ParameterizedMeasure} =
+    _asparams(M, paramnames(M), constraints)
+MeasureTheory.asparams(μ::M, constraints::NamedTuple = NamedTuple()) where {M<:ParameterizedMeasure} =
+    _asparams(μ, paramnames(M), constraints)
 
-function MeasureTheory.asparams(μ::M, constraints::NamedTuple{N} = NamedTuple()) where {N,M<:ParameterizedMeasure}
-    thekeys = Tuple(k for k in paramnames(M) if k ∉ N)
-    t1 = NamedTuple{thekeys}(Tuple(asparams(μ, StaticSymbol(k)) for k in thekeys))
-    t2 = NamedTuple{N}(map(asConst, values(constraints)))
-    ordered_transforms = NamedTuple{paramnames(M)}(merge(t1, t2))
-    return TV.as(ordered_transforms)
+# Constants for the constrained parameters, and the transforms for the others
+function _asparams(μ, names::Tuple, constraints::NamedTuple)
+    free = Tuple(k for k in names if k ∉ keys(constraints))
+    ts = NamedTuple{free}(Tuple(asparams(μ, StaticSymbol(k)) for k in free))
+    return TV.as(NamedTuple{names}(merge(ts, map(asConst, constraints))))
 end
 
 MeasureTheory.asparams(d::AffinePushfwd, ::StaticSymbol{:μ}) =
@@ -1262,26 +1061,13 @@ MeasureTheory.asparams(::Type{<:AffinePushfwd{N,M}}, s::StaticSymbol) where {N,M
 
 function MeasureTheory.asparams(
     ::Type{A},
-    constraints::NamedTuple{Nc} = NamedTuple(),
-) where {N,M,A<:AffinePushfwd{N,M},Nc}
+    constraints::NamedTuple = NamedTuple(),
+) where {N,M,A<:AffinePushfwd{N,M}}
     pkeys = applicable(paramnames, M) ? paramnames(M) : ()
-    allkeys = Tuple(unique((N..., pkeys...)))
-    thekeys = Tuple(k for k in allkeys if k ∉ Nc)
-    t1 = NamedTuple{thekeys}(Tuple(asparams(A, StaticSymbol(k)) for k in thekeys))
-    t2 = NamedTuple{Nc}(map(asConst, values(constraints)))
-    return TV.as(NamedTuple{allkeys}(merge(t1, t2)))
+    return _asparams(A, Tuple(unique((N..., pkeys...))), constraints)
 end
-
-function MeasureTheory.asparams(
-    d::AffinePushfwd{N},
-    constraints::NamedTuple{Nc} = NamedTuple(),
-) where {N,Nc}
-    allkeys = propertynames(MeasureBase.paramsof(d))
-    thekeys = Tuple(k for k in allkeys if k ∉ Nc)
-    t1 = NamedTuple{thekeys}(Tuple(asparams(d, StaticSymbol(k)) for k in thekeys))
-    t2 = NamedTuple{Nc}(map(asConst, values(constraints)))
-    return TV.as(NamedTuple{allkeys}(merge(t1, t2)))
-end
+MeasureTheory.asparams(d::AffinePushfwd, constraints::NamedTuple = NamedTuple()) =
+    _asparams(d, propertynames(MeasureBase.paramsof(d)), constraints)
 
 # Constrained endpoint support for Uniform(a, b) when one endpoint is pinned via `constraints`
 function MeasureTheory.asparams(

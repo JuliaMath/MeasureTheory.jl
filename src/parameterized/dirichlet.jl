@@ -190,7 +190,7 @@ MeasureBase.preferred_stdmeasure(::Type{<:Dirichlet}) = MeasureBase.StdLogistic
     x::AbstractVector,
 )
     length(x) == _dirichlet_len(d) || MeasureBase._throw_size_mismatch()
-    return _dirichlet_to_stdlogistic_vec(_dirichlet_alpha(d), x)
+    return _dirichlet_to_stdlogistic(_dirichlet_alpha(d), x)
 end
 
 @inline function MeasureBase.transport_from_std(
@@ -199,7 +199,7 @@ end
     l::AbstractVector,
 )
     length(l) == MeasureBase.getdof(d) || MeasureBase._throw_std_length_mismatch()
-    return _dirichlet_from_stdlogistic_vec(_dirichlet_alpha(d), l)
+    return _dirichlet_from_stdlogistic(_dirichlet_alpha(d), l)
 end
 
 @inline function MeasureBase.batched_transport_to_std(
@@ -208,7 +208,7 @@ end
     X::AbstractArray,
 ) where {S<:MeasureBase.StdMeasure}
     ndims(X) >= 1 && size(X, 1) == _dirichlet_len(d) || MeasureBase._throw_size_mismatch()
-    L = _dirichlet_batched_to_stdlogistic(_dirichlet_alpha(d), X)
+    L = _dirichlet_to_stdlogistic(_dirichlet_alpha(d), X)
     return S === MeasureBase.StdLogistic ? L :
            MeasureBase.stdconvert(S, MeasureBase.StdLogistic, L)
 end
@@ -222,5 +222,5 @@ end
         MeasureBase._throw_std_length_mismatch()
     L = S === MeasureBase.StdLogistic ? Z :
         MeasureBase.stdconvert(MeasureBase.StdLogistic, S, Z)
-    return _dirichlet_batched_from_stdlogistic(_dirichlet_alpha(d), L)
+    return _dirichlet_from_stdlogistic(_dirichlet_alpha(d), L)
 end

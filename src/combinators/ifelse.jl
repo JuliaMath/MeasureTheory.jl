@@ -49,13 +49,8 @@ end
 
 @useproxy IfElseMeasure
 
-@inline function Base.rand(rng::AbstractRNG, ::Type{T}, m::IfElseMeasure) where {T}
-    rand(rng, T, m.b) ? rand(rng, T, m.t) : rand(rng, T, m.f)
-end
-
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, m::IfElseMeasure)
-    T = MeasureBase.get_precision(ctx)
-    _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, m))
+    MeasureBase.rand_impl(ctx, m.b) ? MeasureBase.rand_impl(ctx, m.t) : MeasureBase.rand_impl(ctx, m.f)
 end
 
 IfElse.ifelse(b::Bernoulli, t::AbstractMeasure, f::AbstractMeasure) = IfElseMeasure(b, t, f)

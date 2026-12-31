@@ -18,6 +18,8 @@ struct Sorted{M} <: AbstractMeasure
     function Sorted{M}(μ::M, n::Integer) where {M}
         (!(n isa Bool) && n >= 0) ||
             throw(ArgumentError("Sorted requires a non-negative integer length n, got $n"))
+        MeasureBase.mspace_elsize(μ) === () ||
+            throw(ArgumentError("Sorted requires a scalar measure, got $(nameof(typeof(μ)))"))
         return new{M}(μ, Int(n))
     end
 end
@@ -43,15 +45,10 @@ end
 function MeasureBase.logdensity_def(s::Sorted, x::AbstractVector)
     logdensity_def(s.μ^s.n, x) + loggamma(s.n + 1) - _sorted_tie_logfact(x)
 end
-MeasureBase.logdensity_def(::Sorted, x) = _neg_inf(x)
+MeasureBase.logdensity_def(::Sorted, x) = MeasureBase._throw_size_mismatch()
 MeasureBase.basemeasure(s::Sorted) = basemeasure(s.μ)^s.n
 
-@inline function MeasureBase.massof(s::Sorted)
-    m = massof(s.μ)
-    m === static(1.0) && return static(1.0)
-    m isa MeasureBase.UnknownMass && return s.n == 0 ? 1.0 : MeasureBase.UnknownMass()
-    return m^s.n
-end
+MeasureBase.massof(s::Sorted) = massof(s.μ^s.n)
 
 function MeasureBase.insupportof(s::Sorted, x)
     x isa AbstractVector && length(x) == s.n && issorted(x) && all(insupportof(s.μ), x)
