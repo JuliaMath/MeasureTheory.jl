@@ -39,6 +39,8 @@ end
 "`log P(X ≤ x)` for `X ~ Beta(α, β)` and `y = 1 - x`. It takes few terms if `x` isn't close to the mean."
 function _log_beta_lower(α_, β_, x_, y_)
     α, β, x, y, _ = _widened(α_, β_, x_, y_)
+    # Only the shapes can vary here. Moving endpoints use _beta_endpoint.
+    _primal_iszero(x) && return oftype(x, -Inf)
     return _log_beta_term(α, β, x, y) + log(_beta_fraction(α, β, x, y))
 end
 

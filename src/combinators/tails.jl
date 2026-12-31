@@ -12,7 +12,19 @@ const _Mixture = MeasureBase.SuperpositionMeasure
     q = _primal_val(p) > 0.5 ? MeasureBase.csmf(μ, x) : MeasureBase.NoSMF()
     return promote(float(p), q isa MeasureBase.NoSMF ? one(p) - p : float(q))
 end
-@inline _tails(μ::Union{_Mixture,Dirac}, x) = map(exp, _log_tails(μ, x))
+@inline _tails(μ::Dirac, x) = map(exp, _log_tails(μ, x))
+# A component can have zero probability and a nonzero derivative. Add the
+# probabilities directly and keep the log sums for tails that underflow.
+@inline _tails(μ::_Mixture, x) = mapreduce(c -> _component_tails(c, x), _add_tails, μ.components)
+@inline _add_tails(a, b) = map(+, a, b)
+@inline _component_tails(w::WeightedMeasure, x) = exp(w.logweight) .* _component_tails(w.base, x)
+@inline _component_tails(c::_Mixture, x) = _tails(c, x)
+@inline function _component_tails(c::MeasureFamily, x)
+    t = _tails(c, x)
+    t isa MeasureBase.NoSMF && _throw_needs_smf(c)
+    return t
+end
+@inline _component_tails(c, x) = promote(exp(_log_left_tail(c, x)), exp(_log_right_tail(c, x)))
 # Some families compute both at once
 @inline _tails(d::MeasureFamily, x) = _tails(cdfrule(d), d, x)
 @inline _tails(r::AnyTails, d, x) = _between_ends(z -> tails(d, z), r, d, x, (0, 1), (1, 0))
@@ -23,7 +35,8 @@ end
     t isa MeasureBase.NoSMF && return t
     return _log_tails(t, (() -> MeasureBase.logsmf(μ, x), () -> MeasureBase.logcsmf(μ, x)))
 end
-@inline _log_tails(μ::Union{_Mixture,Dirac}, x) = promote(_log_left_tail(μ, x), _log_right_tail(μ, x))
+@inline _log_tails(μ::Dirac, x) = promote(_log_left_tail(μ, x), _log_right_tail(μ, x))
+@inline _log_tails(μ::_Mixture, x) = _log_tails(_tails(μ, x), (() -> _log_left_tail(μ, x), () -> _log_right_tail(μ, x)))
 
 # From the tails themselves. The logs of very small ones come from `rare`, a tuple of functions.
 @inline function _log_tails((p, q)::Tuple{Any,Any}, rare)
@@ -103,7 +116,8 @@ function _right_tail(μ::AbstractMeasure, x::Real)
     p = float(MeasureBase.asnonstatic(m) - s)
     return x == Inf ? zero(p) : max(p, zero(p))
 end
-_right_tail(μ::Union{_Mixture,WeightedMeasure,Dirac}, x::Real) = exp(_log_right_tail(μ, x))
+_right_tail(μ::Union{_Mixture,WeightedMeasure}, x::Real) = last(_component_tails(μ, x))
+_right_tail(μ::Dirac, x::Real) = exp(_log_right_tail(μ, x))
 
 # `P(X ≥ k) = P(X > k - 1)` on the integers. This takes just one tail
 # evaluation. At the smallest machine integer, subtraction would wrap.

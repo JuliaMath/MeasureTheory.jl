@@ -4,7 +4,7 @@ module NumericTails
 using Test
 using Random: Xoshiro
 using MeasureTheory
-using MeasureBase: smf, csmf, logsmf, logcsmf, invsmf, invcsmf
+using MeasureBase: smf, csmf, logsmf, logcsmf, invsmf, invcsmf, invlogcsmf
 using MeasureBase: logdensityof, densityof, insupportof, logdensities, logdensity_rel
 using ForwardDiff
 using MeasureTheory.SpecialFunctions: erfc, loggamma
@@ -82,7 +82,7 @@ using MeasureTheory.SpecialFunctions: erfc, loggamma
     @testset "Inverse Gaussian far beyond the mean" begin
         # x / μ overflows, and subtracting the normal tails loses over 1000 bits.
         setprecision(BigFloat, 1536) do
-            for (μ, x) in ((1e-10, 1e299), (1e-20, 1e290))
+            for (μ, x) in ((1e-10, 1e299), (1e-10, 1e300), (1e-20, 1e290))
                 λ = 1e-320
                 d = InverseGaussian(μ, λ)
                 m, l, t = BigFloat.((μ, λ, x))
@@ -91,11 +91,20 @@ using MeasureTheory.SpecialFunctions: erfc, loggamma
                 q = (erfc(a) - exp(2l / m) * erfc(b)) / 2
                 @test csmf(d, x) ≈ Float64(q) atol = 2nextfloat(0.0)
                 @test logcsmf(d, x) ≈ log(q) rtol = 2e-14
+                @test invlogcsmf(d, Float64(log(q))) ≈ x rtol = 2e-12
                 logpdf = log(s / (sqrt(big(π)) * t)) - a^2
                 @test logdensityof(d, x) ≈ logpdf rtol = 2e-14
                 dx = ForwardDiff.derivative(z -> logcsmf(d, z), x)
                 @test dx ≈ -exp(logpdf) / q rtol = 2e-11
             end
+        end
+        # Subtracting the log density and log tail can lose the Newton slope.
+        for (μ, λ, x) in ((1e-20, 1e-320, 1e297), (1e-10, 1e-304, 1e299), (1.0, 1.0, 1e17))
+            d = InverseGaussian(μ, λ)
+            lq = logcsmf(d, x)
+            @test invlogcsmf(d, lq) ≈ x rtol = 2e-12
+            slope = ForwardDiff.derivative(t -> logcsmf(d, t), x)
+            @test slope * ForwardDiff.derivative(l -> invlogcsmf(d, l), lq) ≈ 1 rtol = 2e-12
         end
         # Even if x / μ fits, the scaled tail difference can underflow.
         @test logcsmf(InverseGaussian(1e-10, 1e-240), 1e297) ≈ -5e76 rtol = 2e-14

@@ -14,7 +14,8 @@ const _Dual = ForwardDiff.Dual
 @inline _all_zero_partials(::Real) = true
 @inline _all_zero_partials(d::Dual) =
     _all_zero_partials(ForwardDiff.value(d)) &&
-    iszero(ForwardDiff.partials(d))
+    all(_zero_with_partials, Tuple(ForwardDiff.partials(d)))
+@inline _zero_with_partials(x) = MeasureTheory._primal_iszero(x) && _all_zero_partials(x)
 
 # Outer-most dual tag selection (preserves inner nested tags cleanly without creating Dual{TAG, Dual{TAG, ...}})
 @inline MeasureTheory._mt_dualtag(::Dual{T}, rest::Real...) where {T} =
@@ -147,7 +148,7 @@ function MeasureTheory._beta_endpoint(repair::F, α, β, x::Dual) where {F}
     isfinite(a) && isfinite(b) && a > 0 && b > 0 || return (T(NaN), T(NaN))
     n = ForwardDiff.order(T)
     p = zero(T)
-    if iszero(x)
+    if _all_zero_partials(x)
         return repair === MeasureTheory._repaired_logs ? (T(-Inf), p) : (p, one(p))
     elseif a ≤ n
         term = x^α * exp(-MeasureTheory.logbeta(α, β))

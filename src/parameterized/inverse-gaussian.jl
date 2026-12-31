@@ -100,7 +100,9 @@ function _invgauss_guess(d, l)
     logt = h + log(φ * sqrt(invπ))
     # For small t, simplify 2μ exp(2logt) / φ before φ can round to zero.
     logt ≤ 1 && return exp(log(λ) + logtwo - logπ + 2h)
-    return μ * (2 * max(logt - 1.5 * log(logt), 1.0) / φ)
+    t = max(logt - 1.5 * log(logt), 1.0)
+    # The quantile can be finite even when its ratio to μ overflows.
+    return 2 * (μ < 1 ? (μ * t) / φ : μ * (t / φ))
 end
 
 # (erfcx(a) - erfcx(b)) / (b - a) for large a, including the limit at b = a.
@@ -134,13 +136,25 @@ end
 
 # Avoid exp(log(p)) for ordinary tails. The derivative of log(p) with
 # respect to λ can overflow even when the derivative of p is finite.
-@inline function _invgauss_pair(logscale, factor)
+@inline function _invgauss_pair(logscale, factor, _)
     p = exp(logscale) * factor
     return (p, one(p) - p)
 end
-@inline function _invgauss_logpair(logscale, factor)
+@inline function _invgauss_logpair(logscale, factor, _)
     l = logscale + log(factor)
     return (l, _log1mexp_neg(l))
+end
+
+# For y = log(x), the logit slope is x f(x) / (F S). Cancel the common
+# exponential in x f(x) = exp(logscale) k / √π and one tail before dividing.
+# The slope is unchanged when the two log-tails are reversed.
+@inline function _invgauss_logslope(logscale, factor, k)
+    lp, lq = _invgauss_logpair(logscale, factor, k)
+    return (lp, k / (sqrt(oftype(k, π)) * factor * exp(lq)), lq)
+end
+@inline function _logit_and_slope(d::InverseGaussian, y, ::typeof(exp))
+    lF, slope, lS = _invgauss_tails(_invgauss_logslope, _invgauss_mu_lambda(d)..., exp(y))
+    return (lF - lS, slope)
 end
 
 # At enormous x / μ the two arguments m ± s round to their midpoint, and
@@ -150,13 +164,13 @@ end
     T = typeof(x)
     m = sqrt(λ) * T(invsqrt2) * sqrt(x) / μ
     z = m^2
-    isinf(z) && return reverse(pair(T(-Inf), one(T)))
+    isinf(z) && return reverse(pair(T(-Inf), one(T), T(Inf)))
     c = 2 / sqrt(T(π))
     slope = _primal_val(m) > 50 ? _erfcx_asymptotic_slope(m, m, c) : c - 2m * SpecialFunctions.erfcx(m)
-    pair === _invgauss_pair && return reverse(pair(-z, s * slope))
+    pair === _invgauss_pair && return reverse(pair(-z, s * slope, s))
     # log(λ) has an infinite slope for subnormal λ, including in inactive dual components.
     logs = log(sqrt(λ)) - (log(x) + T(logtwo)) / 2
-    return reverse(pair(logs - z, slope))
+    return reverse(pair(logs - z, slope, one(T)))
 end
 
 # With u = √(λ / x) (x / μ - 1) and v = √(λ / x) (x / μ + 1), the CDF is Φ(u) + exp(2λ/μ) Φ(-v), and the second term is
@@ -172,9 +186,9 @@ function _invgauss_tails(pair::F, μ_, λ_, x_) where {F}
     # For small s the upper tail can be tiny even to the left of the mean.
     # There a ≥ -1/2, so the scaled difference is safe on both sides.
     if _primal_val(r) ≤ 1 && _primal_val(s) > 0.5
-        return pair(logexp, SpecialFunctions.erfcx(-a) + SpecialFunctions.erfcx(b))
+        return pair(logexp, SpecialFunctions.erfcx(-a) + SpecialFunctions.erfcx(b), 2s)
     else
-        return reverse(pair(logexp, _erfcx_difference(a, b, 2 * s)))
+        return reverse(pair(logexp, _erfcx_difference(a, b, 2s), 2s))
     end
 end
 

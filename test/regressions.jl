@@ -664,6 +664,7 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         @test ForwardDiff.derivative(p -> logsmf(Binomial(5, p), 0), 0.0) ≈ -5
         @test ForwardDiff.derivative(p -> logcsmf(Binomial(5, p), 4), 1.0) ≈ 5
         # The probability of zero successes is (1 - p)^r.
+        @test ForwardDiff.derivative(r -> csmf(NegativeBinomial(r, 0.0), 0), 2.0) == 0
         @test ForwardDiff.hessian(t -> smf(NegativeBinomial(t[1], t[2]), 0), [0.4, 0.0]) ≈ [0.0 -1.0; -1.0 -0.24]
         # Equal probabilities can still have different derivatives.
         @test ForwardDiff.derivative(p -> mean(convolve(Binomial(3, p), Binomial(2, 0.3))), 0.3) ≈ 3
@@ -671,6 +672,19 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
     end
 
     @testset "Order statistics of mixtures" begin
+        # The chance of no successes is ((1-p)^5 + (1-p)^3) / 2. It
+        # equals one at zero, but its derivative there is -4.
+        for build in (identity, collect)
+            counts(p) = mixture((0.5, 0.5), build((Binomial(5, p), Binomial(3, p))))
+            single(p) = csmf(OrderStatistic(counts(p), 1, 1), 0)
+            both(p) = smf(OrderStatistic(counts(p), 2, 2), 0)
+            @test ForwardDiff.derivative(single, 0.0) ≈ 4
+            @test ForwardDiff.derivative(both, 0.0) ≈ -8
+            @test ForwardDiff.derivative(t -> ForwardDiff.derivative(both, t), 0.0) ≈ 58
+        end
+        # One empty component can also change the derivative of a nonempty tail.
+        mixed(p) = mixture((0.5, 0.5), (Binomial(5, p), Binomial(3, 0.5)))
+        @test ForwardDiff.derivative(p -> logcsmf(OrderStatistic(mixed(p), 1, 1), 0), 0.0) ≈ 2.5 / (7/16)
         parts = (Dists.Normal(0.0, 1.0), Dists.Normal(1.0, 2.0))
         F(x) = 0.3 * Dists.cdf(parts[1], x) + 0.7 * Dists.cdf(parts[2], x)
         f(x) = 0.3 * Dists.pdf(parts[1], x) + 0.7 * Dists.pdf(parts[2], x)
