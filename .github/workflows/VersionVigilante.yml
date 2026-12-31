@@ -19,23 +19,44 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1'
-      - name: Compare Project.toml version against base branch
+      - name: Check the package version
         id: versionvigilante_main
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: julia --startup-file=no {0}
         run: |
-          julia -e '
-            using TOML
-            head_ver = VersionNumber(TOML.parsefile("Project.toml")["version"])
-            base_toml = read(`git show origin/$(ENV["BASE_REF"]):Project.toml`, String)
-            base_ver = VersionNumber(TOML.parse(base_toml)["version"])
-            status = head_ver > base_ver ? "success" : "failure"
-            open(ENV["GITHUB_OUTPUT"], "a") do io
-                println(io, "compare_versions=", status)
-            end
-            println("Base version: ", base_ver, " -> Head version: ", head_ver, " (", status, ")")
-            head_ver > base_ver || exit(1)
-          '
+          using Downloads, TOML
+
+          function version_ok(head, base, base_sha)
+              head == base || return head > base
+
+              # Compare the tested merge with its base, including both sides of moves.
+              changed = read(`git diff --name-only --no-renames -z $base_sha HEAD --`, String)
+              paths = split(changed, "\0"; keepempty = false)
+              if !isempty(paths) && all(p -> p == "README.md" || startswith(p, "docs/"), paths)
+                  println("Only the README and documentation changed.")
+                  return true
+              end
+
+              # Multiple PRs may contribute to the same release before registration.
+              url = "https://raw.githubusercontent.com/JuliaRegistries/General/master/M/MeasureTheory/Versions.toml"
+              versions = TOML.parsefile(Downloads.download(url; timeout = 30))
+              latest = maximum(VersionNumber, keys(versions))
+              println("Latest MeasureTheory version in General: ", latest)
+              return head > latest
+          end
+
+          base_sha = ENV["BASE_SHA"]
+          base_toml = read(`git show $base_sha:Project.toml`, String)
+          base_ver = VersionNumber(TOML.parse(base_toml)["version"])
+          head_ver = VersionNumber(TOML.parsefile("Project.toml")["version"])
+          ok = version_ok(head_ver, base_ver, base_sha)
+          status = ok ? "success" : "failure"
+          open(ENV["GITHUB_OUTPUT"], "a") do io
+              println(io, "compare_versions=", status)
+          end
+          println("Base version: ", base_ver, " -> Head version: ", head_ver, " (", status, ")")
+          ok || exit(1)
       - name: ✅ Un-Labeller (if success)
         if: always() && steps.versionvigilante_main.outputs.compare_versions == 'success' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
