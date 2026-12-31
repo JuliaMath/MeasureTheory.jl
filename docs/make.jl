@@ -15,12 +15,14 @@ pages = [
     ],
     "Tutorials & Theory" => [
         "Example: A Rain Gauge" => "rain-gauge.md",
+        "Faster Log-Densities" => "staging.md",
         "Affine Transformations" => "affine.md",
         "Variate & Parameter Transforms" => "vartransform.md",
         "Adding a New Measure" => "adding.md",
     ],
     "API Reference" => [
         "MeasureTheory" => "api_measuretheory.md",
+        "Symbolic" => "api_symbolic.md",
         "MeasureBase" => "api_measurebase.md",
         "Index" => "api_index.md",
     ],

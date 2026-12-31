@@ -62,6 +62,11 @@ function StageEnv(;
     return StageEnv(stages, default_stage, Dict{Variable,Any}(dims))
 end
 
+"""
+    stageof(senv::StageEnv, v::Variable) -> Stage
+
+When `v` becomes known.
+"""
 stageof(senv::StageEnv, v::Variable) = get(senv.stages, v, senv.default_stage)
 
 """

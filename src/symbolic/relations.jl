@@ -165,6 +165,10 @@ is_atomic(_) = false
 is_atomic(::DiracTerm) = true
 is_atomic(m::Union{Dist,CountingTerm}) = root_measure(m) isa CountingTerm
 
+"""
+How two measures relate: `REL_EQUIVALENT`, `REL_DOMINATED`, `REL_SINGULAR` or `REL_UNKNOWN`. See
+[`reference_relation`](@ref).
+"""
 @enum RefRelation begin
     REL_EQUIVALENT
     REL_DOMINATED

@@ -11,8 +11,14 @@ using LogExpFunctions: logistic, log1pexp, logaddexp, xlogy, xlog1py
 using SpecialFunctions: logbeta, loggamma
 using Base.ScopedValues: ScopedValue, with
 
+"Supertype of all symbolic terms. Terms are immutable, and `isequal` compares them as expressions."
 abstract type SymTerm end
 
+"""
+What a term stands for: `SORT_POINT` (a number, an array or another value), `SORT_MAP` (a function),
+`SORT_MEASURE`, `SORT_KERNEL` (a function that gives a measure) or `SORT_QUERY` (a question about a
+measure, such as its mass).
+"""
 @enum SymSort begin
     SORT_POINT
     SORT_MAP
@@ -21,9 +27,20 @@ abstract type SymTerm end
     SORT_QUERY
 end
 
+"""
+    sortof(term) -> SymSort
+
+What `term` stands for. See [`SymSort`](@ref).
+"""
 sortof(::Any) = SORT_POINT
 
-# Open extension hooks for downstream modules (e.g. `MeasureTheory.Symbolic`)
+"""
+    tosym(x)
+
+`x` as a term, if it depends on a variable or if there is a term for values of its type.
+Otherwise `x` itself, which is then a constant. A downstream module adds a method for each type
+that it represents by terms.
+"""
 tosym(x::SymTerm) = x
 tosym(x) = x
 
@@ -71,7 +88,9 @@ function variable(name::Symbol = :x)::Variable
     return Variable(id, name)
 end
 
+"The number that identifies a [`Variable`](@ref)"
 @inline var_id(v::Variable)::UInt64 = getfield(v, :id)
+"The name that a [`Variable`](@ref) is shown with. Other variables may have the same name."
 @inline var_name(v::Variable)::Symbol = getfield(v, :name)
 
 Base.isequal(a::Variable, b::Variable) = var_id(a) == var_id(b)
@@ -221,6 +240,12 @@ end
 ###############################################################################
 # Core expression nodes: `SymCall`, `GetIndex`, `GetField`, `TupleTerm`, `NamedTupleTerm`, `IfTerm`
 
+"""
+    SymCall(f, args::Vector)
+
+The call `f(args...)`. Arithmetic on terms makes these, and so do common functions such as `exp` or
+`dot`. For any other function, write the `SymCall` yourself.
+"""
 struct SymCall <: SymTerm
     op::Any
     args::Vector{Any}
@@ -237,6 +262,11 @@ function Base.show(io::IO, c::SymCall)
     print(io, ")")
 end
 
+"""
+    GetIndex(array, indices::Vector)
+
+An element of an array. Also written `array[indices...]`.
+"""
 struct GetIndex <: SymTerm
     arr::Any
     indices::Vector{Any}
@@ -252,6 +282,12 @@ function Base.show(io::IO, g::GetIndex)
     print(io, "]")
 end
 
+"""
+    GetField(object, name::Symbol)
+    symfield(object, name::Symbol)
+
+The field `object.name`.
+"""
 struct GetField <: SymTerm
     obj::Any
     field::Symbol
@@ -259,10 +295,15 @@ struct GetField <: SymTerm
     GetField(obj, field::Symbol) = new(tosym(obj), field)
 end
 
-symfield(obj, field::Symbol) = GetField(obj, field)
+@doc (@doc GetField) symfield(obj, field::Symbol) = GetField(obj, field)
 sortof(::GetField) = SORT_POINT
 Base.show(io::IO, g::GetField) = print(io, g.obj, ".", g.field)
 
+"""
+    TupleTerm(elements::Vector)
+
+A tuple with symbolic elements. A tuple that has terms in it becomes one of these.
+"""
 struct TupleTerm <: SymTerm
     elems::Vector{Any}
 
@@ -278,6 +319,11 @@ function Base.show(io::IO, t::TupleTerm)
     print(io, ")")
 end
 
+"""
+    NamedTupleTerm(names::Tuple{Vararg{Symbol}}, values::Vector)
+
+A `NamedTuple` with symbolic values. A `NamedTuple` that has terms in it becomes one of these.
+"""
 struct NamedTupleTerm <: SymTerm
     names::Tuple{Vararg{Symbol}}
     vals::Vector{Any}
@@ -301,6 +347,11 @@ function Base.show(io::IO, nt::NamedTupleTerm)
     print(io, ")")
 end
 
+"""
+    IfTerm(condition, yes, no)
+
+`condition ? yes : no`. Only the branch that is taken is evaluated.
+"""
 struct IfTerm <: SymTerm
     cond::Any
     then_branch::Any
@@ -362,6 +413,7 @@ trace_call(f, args...) = with(() -> f(args...), _TRACING => true)
 Run library code `f()` with the usual structural `==`, even inside a [`trace_call`](@ref).
 """
 untraced(f) = is_tracing() ? with(f, _TRACING => false) : f()
+"Whether we are inside a [`trace_call`](@ref), where `==` on terms may throw"
 is_tracing() = _TRACING[]
 
 _structural_eq(same::Bool, a, b) =
@@ -404,14 +456,16 @@ for fn in (:exp, :log, :log1p, :expm1, :sqrt, :inv, :abs, :abs2, :max, :min)
     end
 end
 
-# Symbolic predicate builders (keep `==` as structural equality on `SymTerm`!)
-symeq(a, b) = SymCall(==, Any[a, b])
-symgt(a, b) = SymCall(>, Any[a, b])
-symge(a, b) = SymCall(>=, Any[a, b])
-symlt(a, b) = SymCall(<, Any[a, b])
-symle(a, b) = SymCall(<=, Any[a, b])
-symand(a, b) = SymCall(&, Any[a, b])
-symin(a, b) = SymCall(Base.in, Any[a, b])
+# Conditions on values. The operators can't mean this, since `==` compares terms as expressions
+for (name, op) in
+    ((:symeq, :(==)), (:symgt, :>), (:symge, :>=), (:symlt, :<), (:symle, :<=), (:symand, :&), (:symin, :in))
+    doc = """
+        $name(a, b)
+
+    The condition `a $op b` as a term, for the values that `a` and `b` will have.
+    """
+    @eval @doc $doc $name(a, b) = SymCall($op, Any[a, b])
+end
 
 LogExpFunctions.logistic(a::SymTerm) = SymCall(logistic, Any[a])
 LogExpFunctions.log1pexp(a::SymTerm) = SymCall(log1pexp, Any[a])
@@ -449,6 +503,11 @@ Base.getindex(a::Array, i::SymTerm, j::SymTerm) = GetIndex(a, Any[i, j])
 Base.getindex(a::Array, i::SymTerm, j::Union{Real,Colon}) = GetIndex(a, Any[i, j])
 Base.getindex(a::Array, i::Union{Real,Colon}, j::SymTerm) = GetIndex(a, Any[i, j])
 Base.view(a::SymTerm, idx...) = SymCall(Base.view, Any[a, idx...])
+"""
+    symview(array, indices...)
+
+The term `view(array, indices...)`, also for an array that isn't symbolic.
+"""
 symview(a, idx...) = SymCall(Base.view, Any[a, idx...])
 Base.adjoint(a::SymTerm) = SymCall(adjoint, Any[a])
 

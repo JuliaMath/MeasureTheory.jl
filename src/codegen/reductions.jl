@@ -14,12 +14,23 @@ struct Reduction <: SymTerm
 end
 
 # Constructors that take `(domain, @λ i -> body)` or `(i::Variable, domain, body)`
-for (name, monoid) in (
-    (:Sum, SumMonoid), (:Prod, ProdMonoid), (:Maximum, MaxMonoid), (:Minimum, MinMonoid),
-    (:LogSumExp, LogSumExpMonoid), (:AllTrue, AllTrueMonoid), (:SumLog, SumLogMonoid),
-    (:WelfordSummary, WelfordMonoid),
+for (name, monoid, meaning) in (
+    (:Sum, SumMonoid, "The sum of `body`"),
+    (:Prod, ProdMonoid, "The product of `body`"),
+    (:Maximum, MaxMonoid, "The largest value of `body`"),
+    (:Minimum, MinMonoid, "The smallest value of `body`"),
+    (:LogSumExp, LogSumExpMonoid, "The logarithm of the sum of `exp(body)`"),
+    (:AllTrue, AllTrueMonoid, "Whether `body` is true"),
+    (:SumLog, SumLogMonoid, "The sum of `log(body)`"),
+    (:WelfordSummary, WelfordMonoid, "The number, mean and squared deviations of the values of `body`"),
 )
-    @eval $name(domain, fn) = Reduction($monoid(), domain, fn)
+    doc = """
+        $name(domain, @λ i -> body)
+        $name(i::Variable, domain, body)
+
+    $meaning for all `i ∈ domain`. This is a [`Reduction`](@ref).
+    """
+    @eval @doc $doc $name(domain, fn) = Reduction($monoid(), domain, fn)
     @eval $name(i::Variable, domain, body) = Reduction($monoid(), domain, Lambda(i, body))
     @eval reduction_name(::$monoid) = $(string(name))
 end
@@ -31,7 +42,7 @@ Base.show(io::IO, r::Reduction) = print(io, reduction_name(r.monoid), "(", r.dom
     GuardedReduction(monoids::Tuple, domain, guard, body)
 
 Several reductions of the tuple `body(i)` in one pass that stops at the first `i` for which
-`guard(i)` is false. See [`reduce_guarded`](@ref).
+`guard(i)` is false. See `reduce_guarded`.
 """
 struct GuardedReduction <: SymTerm
     monoids::Tuple{Vararg{AbstractMonoid}}

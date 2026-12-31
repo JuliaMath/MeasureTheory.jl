@@ -20,17 +20,39 @@ end
 ###############################################################################
 # Measures
 
+"The measure that is zero everywhere"
 struct ZeroMeasure <: AbstractMeasureSymTerm end
 TI.isexpr(::ZeroMeasure) = false
 
+"""
+    LebesgueTerm(domain = ℝ)
+
+Lebesgue measure on `domain`.
+"""
 @term LebesgueTerm(domain)
 LebesgueTerm() = LebesgueTerm(MeasureBase.ℝ)
 
+"""
+    CountingTerm(domain = ℤ)
+
+Counting measure on `domain`: each of its elements has mass one.
+"""
 @term CountingTerm(domain)
 CountingTerm() = CountingTerm(MeasureBase.ℤ)
 
+"""
+    DiracTerm(atom)
+
+The probability measure with all its mass at `atom`.
+"""
 @term DiracTerm(atom)
 
+"""
+    KwArg(name::Symbol, value)
+    kw(name::Symbol, value)
+
+A keyword argument of a [`Dist`](@ref).
+"""
 @term KwArg(key, val)
 const kw = KwArg
 SymbolicCodegen.sortof(::KwArg) = SORT_POINT
@@ -86,8 +108,19 @@ The measure `exp(ℓ(x)) * base(dx)`, for a function or number `ℓ`.
 """
 @term LogWeight(logpotential, base)
 
+"""
+    RestrictTerm(predicate, base)
+
+The part of `base` where `predicate(x)` is true.
+"""
 @term RestrictTerm(predicate, base)
 
+"""
+    Superpose(components...)
+    Superpose(components::Vector)
+
+The sum of measures.
+"""
 struct Superpose <: AbstractMeasureSymTerm
     components::Vector{Any}
     Superpose(cs::AbstractVector) = new(Any[tosym(c) for c in cs])
@@ -189,10 +222,35 @@ A Markov chain `x[1] ~ init`, `x[k + 1] ~ kernel(t, x[k])` for the `k`-th elemen
 ###############################################################################
 # Questions about measures
 
+"""
+    Mass(measure)
+
+The total mass of `measure`.
+"""
 @term Mass(measure)
+
+"""
+    LogMass(measure)
+
+The logarithm of the total mass of `measure`.
+"""
 @term LogMass(measure)
+
+"""
+    NormalizeAndMass(measure)
+
+Both [`Normalize`](@ref)`(measure)` and [`Mass`](@ref)`(measure)`, as a tuple. This is what
+`normalize_and_mass` gives for a term.
+"""
 @term NormalizeAndMass(measure)
 SymbolicCodegen.sortof(::Union{Mass,LogMass,NormalizeAndMass}) = SORT_QUERY
+
+"""
+    Normalize(measure)
+
+`measure` divided by its mass, which must be positive and finite. Also written
+`normalize_measure(measure)`.
+"""
 @term Normalize(measure)
 
 """
@@ -229,8 +287,28 @@ Conditioned(measure, target, obs) = Conditioned(measure, target, obs, :auto)
 @term LogDensityRel(target, base, point)
 SymbolicCodegen.sortof(::Union{LogDensity,LogDensityRel}) = SORT_POINT
 
+"""
+    marginal(measure, coords)
+
+The distribution of some coordinates of `measure`, as a [`Marginal`](@ref). Use [`simplify`](@ref)
+to find out which distribution it is.
+"""
 marginal(μ, coords) = Marginal(μ, coords)
+
+"""
+    condition_measure(measure, target, obs, reference = :auto)
+
+The measure of the other coordinates when coordinate `target` is `obs`, as a
+[`Conditioned`](@ref). For a joint distribution of parameters and data, `obs` is the data, and
+the result is the posterior, before it is normalized.
+"""
 condition_measure(μ, target, obs, reference = :auto) = Conditioned(μ, target, obs, reference)
+
+"""
+    normalize_measure(measure)
+
+`measure` divided by its mass, as a [`Normalize`](@ref).
+"""
 normalize_measure(μ) = Normalize(μ)
 MeasureTheory.normalize_and_mass(μ::SymTerm) = NormalizeAndMass(μ)
 
