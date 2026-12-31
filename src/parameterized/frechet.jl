@@ -77,8 +77,8 @@ end
 MeasureBase.preferred_stdmeasure(::Type{<:Frechet}) = StdExponential
 support_ends(d::Frechet) = (locationof(d), Inf)
 cdfrule(::Frechet) = ReversedImageOf(StdExponential())
-@inline tosource(d::Frechet, x) = exp(logtosource(d, x))
+@inline tosource(d::Frechet, x) = _frechet_ratio(d, x)^-shapeof(d)
 @inline fromsource(d::Frechet, z) = fromlogsource(d, log(z))
-@inline logtosource(d::Frechet, x) =
-    -shapeof(d) * log(unscaled(scaleof(d), max(x - locationof(d), zero(x - locationof(d)))))
+@inline logtosource(d::Frechet, x) = -shapeof(d) * log(_frechet_ratio(d, x))
+@inline _frechet_ratio(d, x) = unscaled(scaleof(d), max(x - locationof(d), zero(x - locationof(d))))
 @inline fromlogsource(d::Frechet, lz) = locationof(d) + scaled(scaleof(d), exp(-lz / shapeof(d)))

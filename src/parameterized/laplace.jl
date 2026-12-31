@@ -55,6 +55,9 @@ cdfrule(::Laplace{()}) = Folded()
 end
 @inline foldedlogtail(::Laplace{()}, a, Q) = -a
 @inline fromfolded(::Laplace{()}, P, Q) = P < Q ? -log1p(-P) : -log(Q)
+# These need only one of the tails, also close to the median
+@inline _upto(::Laplace{()}, x) = x < zero(x) ? exp(x) / 2 : one(x) - exp(-x) / 2
+@inline _from_both(::Laplace{()}, p, q) = p < q ? log(2 * p) : -log(2 * q)
 
 @half Laplace
 HalfLaplace(σ) = HalfLaplace((σ = σ,))

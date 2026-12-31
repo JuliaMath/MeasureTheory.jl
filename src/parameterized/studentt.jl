@@ -74,7 +74,7 @@ _loggamma_halfstep(ν::Union{Float16,Float32}) = oftype(ν, _loggamma_halfstep(F
 function MeasureBase.rand_impl(ctx::GenContext, d::StudentT{(:ν,)})
     T = get_precision(ctx)
     _check_params(d)
-    return _into_support(d, _rand_tdist(get_rng(ctx), T, d.ν))
+    return _between_support_ends(d, _rand_tdist(get_rng(ctx), T, d.ν))
 end
 
 function standard_moments(d::StudentT)
@@ -116,12 +116,12 @@ end
         P = 2 * exp(_tdist_lognorm(ν)) * a
         return (P, one(P) - P)
     end
-    if _is_far_out(ν, a)
-        Q = 2 * exp(_tdist_logtail(ν, a))
-        return (one(Q) - Q, Q)
+    if !_is_far_out(ν, a)
+        Q, P = _mt_beta_tails(ν / 2, oftype(ν, 0.5), inv(1 + a2 / ν), inv(1 + ν / a2))
+        _is_lost(Q) || return (P, Q)
     end
-    Q, P = _incbeta_tails(ν / 2, oftype(ν, 0.5), inv(1 + a2 / ν), inv(1 + ν / a2))
-    return (P, Q)
+    Q = 2 * exp(_tdist_logtail(ν, a))
+    return (one(Q) - Q, Q)
 end
 
 # The derivative of a small `Q` can underflow, but not that of its log

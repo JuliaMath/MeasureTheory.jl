@@ -80,7 +80,7 @@ function MeasureBase.rand_impl(ctx::GenContext, d::GeneralizedNormal{(:β,)})
     # `|x|^β` is `Gamma(k)`, which is `Gamma(1 + k)` times a uniform number to the power `1 / k`. That one can underflow, but
     # here it's taken to the power `k` anyway.
     x = (2 * rand(rng) - 1) * _rand_gamma(rng, Float64, 1 + k)^k
-    return _into_support(d, convert(get_precision(ctx), x))
+    return _between_support_ends(d, convert(get_precision(ctx), x))
 end
 
 function standard_moments(d::GeneralizedNormal)
@@ -100,7 +100,8 @@ cdfrule(::GeneralizedNormal{(:β,)}) = Folded()
     P = a / SpecialFunctions.gamma(1 + inv(d.β))
     return (P, one(P) - P)
 end
-@inline foldedlogtail(d::GeneralizedNormal{(:β,)}, a, Q) = last(logtails(Gamma(inv(d.β)), a^d.β))
+@inline foldedlogtail(d::GeneralizedNormal{(:β,)}, a, Q) =
+    _is_lost(Q) ? last(logtails(Gamma(inv(d.β)), a^d.β)) : log(Q)
 @inline function fromfolded(d::GeneralizedNormal{(:β,)}, P, Q)
     z = fromtails(Gamma(inv(d.β)), P, Q)
     return _is_flat(z) ? P * SpecialFunctions.gamma(1 + inv(d.β)) : z^inv(d.β)

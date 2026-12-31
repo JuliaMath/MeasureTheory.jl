@@ -74,6 +74,7 @@ using MeasureBase:
     logπ,
     log2π,
     invπ,
+    invsqrt2,
     Φ,
     Φinv
 
