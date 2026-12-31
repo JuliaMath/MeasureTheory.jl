@@ -72,11 +72,11 @@ julia> ForwardDiff.gradient(logdensityof(ℓ), [0.6, 3.0])
   0.13247863247863312
 ```
 
-The [rain gauge page](https://juliamath.github.io/MeasureTheory.jl/stable/rain-gauge/) in the docs goes on to fit this model, add a prior, and use the result.
+The [rain gauge page](https://juliamath.github.io/MeasureTheory.jl/dev/rain-gauge/) in the docs goes on to fit this model, add a prior, and use the result.
 
 ## Closed forms when they exist
 
-With a [conjugate prior](https://juliamath.github.io/MeasureTheory.jl/stable/conjugate/), `|` gives the exact posterior, and `▷` gives the predictive distribution:
+With a [conjugate prior](https://juliamath.github.io/MeasureTheory.jl/dev/conjugate/), `|` gives the exact posterior, and `▷` gives the predictive distribution:
 
 ```julia-repl
 julia> prior = NormalInvChiSq(μ = 0.0, σ² = 1.0, κ = 1.0, ν = 2.0);
@@ -90,11 +90,11 @@ StudentT(ν = 5.0, μ = 1.0, σ = 1.04163)
 
 ## What else is there?
 
-- [Distributions](https://juliamath.github.io/MeasureTheory.jl/stable/distributions/), many with a choice of parameters: `Normal` takes a standard deviation `σ`, a precision `τ`, `logσ` and others
-- [Ways to combine them](https://juliamath.github.io/MeasureTheory.jl/stable/combinators/): products, mixtures, truncation, order statistics, convolutions
-- [Processes](https://juliamath.github.io/MeasureTheory.jl/stable/processes/), including Markov chains and autoregressive sequences
-- [Bayesian nonparametrics](https://juliamath.github.io/MeasureTheory.jl/stable/nonparametrics/), such as Dirichlet and Pitman-Yor processes
-- [Transforms](https://juliamath.github.io/MeasureTheory.jl/stable/vartransform/) between measures, and between parameters and unconstrained space
+- [Distributions](https://juliamath.github.io/MeasureTheory.jl/dev/distributions/), many with a choice of parameters: `Normal` takes a standard deviation `σ`, a precision `τ`, `logσ` and others
+- [Ways to combine them](https://juliamath.github.io/MeasureTheory.jl/dev/combinators/): products, mixtures, truncation, order statistics, convolutions
+- [Processes](https://juliamath.github.io/MeasureTheory.jl/dev/processes/), including Markov chains and autoregressive sequences
+- [Bayesian nonparametrics](https://juliamath.github.io/MeasureTheory.jl/dev/nonparametrics/), such as Dirichlet and Pitman-Yor processes
+- [Transforms](https://juliamath.github.io/MeasureTheory.jl/dev/vartransform/) between measures, and between parameters and unconstrained space
 - [Faster log-densities](docs/src/staging.md) on this branch. Fit a growth model, reuse summaries across evaluations, and check the result against the original model.
 
 ## Why measures?
@@ -110,7 +110,7 @@ pkg> add https://github.com/JuliaSymbolics/Metatheory.jl#ale/3.0
 pkg> add https://github.com/JuliaMath/MeasureTheory.jl#cas
 ```
 
-The gradient example also needs `add ForwardDiff`. See [the manual](https://juliamath.github.io/MeasureTheory.jl/stable/) for the other optional packages and [the upgrade guide](https://juliamath.github.io/MeasureTheory.jl/stable/#Upgrading-from-0.19) for changes since 0.19.
+The gradient example also needs `add ForwardDiff`. See [the manual](https://juliamath.github.io/MeasureTheory.jl/dev/) for the other optional packages and [the upgrade guide](https://juliamath.github.io/MeasureTheory.jl/dev/#Upgrading-from-0.19) for changes since 0.19.
 
 ## Getting help
 
