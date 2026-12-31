@@ -82,88 +82,31 @@ _iterator_dims(itr, ::Base.HasShape) = size(itr)
 _iterator_dims(itr, ::Base.HasLength) = (length(itr),)
 _iterator_dims(itr, ::Base.IteratorSize) = (count(Returns(true), itr),)
 
-@inline _for_apply_f_offset(f::F, inds::Tuple{A}, oinds::Tuple{Int}, k::Int) where {F,A} =
-    f(@inbounds inds[1][oinds[1] + k])
-@inline _for_apply_f_offset(
-    f::F,
-    inds::Tuple{A,B},
-    oinds::Tuple{Int,Int},
-    k::Int,
-) where {F,A,B} = f(@inbounds(inds[1][oinds[1] + k]), @inbounds(inds[2][oinds[2] + k]))
-@inline _for_apply_f_offset(f::F, inds::Tuple, oinds::Tuple, k::Int) where {F} =
-    f(ntuple(j -> @inbounds(inds[j][oinds[j] + k]), Val(length(inds)))...)
+# `ℓ(m, x)` for one step, as a number that isn't static
+@inline _step_logd(ℓ::F, m, x) where {F} = MeasureBase._dynamic_logd(ℓ(m, x), x)
 
-@inline _for_apply_f_cart(
-    f::F,
-    inds::Tuple{A},
-    coffs::Tuple{CartesianIndex},
-    ci,
-) where {F,A} = f(@inbounds inds[1][ci + coffs[1]])
-@inline _for_apply_f_cart(
-    f::F,
-    inds::Tuple{A,B},
-    coffs::Tuple{CartesianIndex,CartesianIndex},
-    ci,
-) where {F,A,B} = f(@inbounds(inds[1][ci + coffs[1]]), @inbounds(inds[2][ci + coffs[2]]))
-@inline _for_apply_f_cart(f::F, inds::Tuple, coffs::Tuple, ci) where {F} =
-    f(ntuple(j -> @inbounds(inds[j][ci + coffs[j]]), Val(length(inds)))...)
-
-@inline _for_sample_ld(f_ld::FL, f::F, x1, args...) where {FL,F} =
-    MeasureBase._dynamic_logd(f_ld(f(args...), x1), x1)
-
-@inline function _for_empty_scalar_ld(f_ld::FL, d::For{T,F,I}, x::AbstractArray) where {FL,T,F,I}
-    R = Core.Compiler.return_type(
-        _for_sample_ld,
-        Base.tuple_type_cons(
-            FL,
-            Base.tuple_type_cons(F, Base.tuple_type_cons(eltype(x), _for_ind_eltypes(I))),
-        ),
-    )
-    return (R !== Union{} && R <: Number && isconcretetype(R)) ? zero(R) :
-           zero(MeasureBase._logd_numtype(x))
+# The type of a sum without any terms
+@inline function _empty_logd(ℓ::F, mar, x) where {F}
+    R = Core.Compiler.return_type(_step_logd, Tuple{F,eltype(mar),eltype(x)})
+    return R !== Union{} && R <: Number && isconcretetype(R) ? zero(R) : zero(MeasureBase._logd_numtype(x))
 end
 
-@inline function _for_host_scalar_ld(f_ld::FL, d::_ForArrays, x::AbstractArray) where {FL}
-    ind1 = first(d.inds)
-    (ndims(x) == ndims(ind1) && size(x) == size(ind1)) || MeasureBase._throw_size_mismatch()
-    isempty(x) && return _for_empty_scalar_ld(f_ld, d, x)
-    if IndexStyle(x) === IndexLinear() && all(a -> IndexStyle(a) === IndexLinear(), d.inds)
-        ox = firstindex(x) - 1
-        oinds = map(a -> firstindex(a) - 1, d.inds)
-        x1 = @inbounds x[ox + 1]
-        m1 = _for_apply_f_offset(d.f, d.inds, oinds, 1)
-        acc = MeasureBase._dynamic_logd(f_ld(m1, x1), x1)
-        @inbounds for k in 2:length(x)
-            mk = _for_apply_f_offset(d.f, d.inds, oinds, k)
-            xk = x[ox + k]
-            acc = MeasureBase._add_logdensities(acc, MeasureBase._dynamic_logd(f_ld(mk, xk), xk))
-        end
-        return acc
-    end
-    it_x = CartesianIndices(x)
-    it_i = CartesianIndices(ind1)
-    yx = iterate(it_x)
-    yi = iterate(it_i)
-    (yx === nothing || yi === nothing) && return _for_empty_scalar_ld(f_ld, d, x)
-    cx1, sx = yx
-    ci1, si = yi
-    coffs = map(a -> first(CartesianIndices(a)) - ci1, d.inds)
-    x1 = @inbounds x[cx1]
-    acc = MeasureBase._dynamic_logd(f_ld(_for_apply_f_cart(d.f, d.inds, coffs, ci1), x1), x1)
-    while true
-        yx = iterate(it_x, sx)
-        yi = iterate(it_i, si)
-        (yx === nothing || yi === nothing) && break
-        cx, sx = yx
-        ci, si = yi
-        xk = @inbounds x[cx]
-        acc = MeasureBase._add_logdensities(
-            acc,
-            MeasureBase._dynamic_logd(f_ld(_for_apply_f_cart(d.f, d.inds, coffs, ci), xk), xk),
-        )
-    end
-    return acc
+# A density of zero wins against an infinite one. That's rare, so only look for it if the sum isn't a number. The loop
+# for that isn't inlined, because the usual one would be slower with it.
+@inline function _sum_logd(ℓ::F, mar, x) where {F}
+    total = _sum_logd(+, ℓ, mar, x)
+    return isnan(total) ? _sum_logd_with_infinities(ℓ, mar, x) : total
 end
+@noinline _sum_logd_with_infinities(ℓ::F, mar, x) where {F} = _sum_logd(MeasureBase._add_logdensities, ℓ, mar, x)
+@inline function _sum_logd(add::A, ℓ::F, mar::AbstractArray, x::AbstractArray) where {A,F}
+    IndexStyle(mar, x) isa IndexLinear || return mapreduce(((m, xi),) -> _step_logd(ℓ, m, xi), add, zip(mar, x))
+    total = @inbounds _step_logd(ℓ, mar[begin], x[begin])
+    @inbounds for i in 1:(length(x) - 1)
+        total = add(total, _step_logd(ℓ, mar[begin + i], x[begin + i]))
+    end
+    return total
+end
+_sum_logd(add, ℓ, mar, x) = mapreduce(((m, xi),) -> _step_logd(ℓ, m, xi), add, zip(mar, x))
 
 @inline _can_fast_scalar_for(::Type{T}, inds::Tuple, x::AbstractArray) where {T} =
     _is_host_scalar_for(T, inds) && MeasureBase._is_host_array(x)
@@ -173,14 +116,13 @@ end
     all(MeasureBase._is_host_array, inds)
 
 @inline function _for_logdensity(f_ld::FL, d::_ForArrays{T}, x::AbstractArray) where {FL,T}
-    _can_fast_scalar_for(T, d.inds, x) && return _for_host_scalar_ld(f_ld, d, x)
-    return f_ld(_product(d), x)
+    _can_fast_scalar_for(T, d.inds, x) || return f_ld(_product(d), x)
+    return _for_logdensity(f_ld, marginals(d), x)
 end
-function _for_logdensity(f_ld::FL, d::For, x::AbstractArray) where {FL}
-    mar = marginals(d)
+_for_logdensity(f_ld::FL, d::For, x::AbstractArray) where {FL} = _for_logdensity(f_ld, marginals(d), x)
+@inline function _for_logdensity(f_ld::FL, mar, x::AbstractArray) where {FL}
     size(x) == _iterator_dims(mar) || MeasureBase._throw_size_mismatch()
-    isempty(x) && return zero(MeasureBase._logd_numtype(x))
-    return mapreduce(((m, xj),) -> f_ld(m, xj), MeasureBase._add_logdensities, zip(mar, x))
+    return isempty(x) ? _empty_logd(f_ld, mar, x) : _sum_logd(f_ld, mar, x)
 end
 _for_logdensity(f_ld, ::For, x) = MeasureBase._throw_size_mismatch()
 
@@ -295,6 +237,9 @@ end
 ###############################################################################
 # Base measures
 
+# A `For` can be a root measure too
+MeasureBase._root_kind(d::For) = MeasureBase._common_root_kind(marginals(d))
+
 @inline function _for_type_depth(::Type{T}) where {T}
     B = Core.Compiler.return_type(basemeasure, Tuple{T})
     (B === T || B === Union{} || !isconcretetype(B)) && return static(0)
@@ -304,8 +249,7 @@ end
 @inline function MeasureBase.basemeasure_depth(d::For{T}) where {T}
     B = Core.Compiler.return_type(basemeasure, Tuple{T})
     isconcretetype(B) && return _for_type_depth(T)
-    any(isempty, d.inds) && return _for_type_depth(T)
-    basemeasure_depth(d.f(map(first, d.inds)...))
+    return maximum(basemeasure_depth, marginals(d); init = static(0))
 end
 
 @inline function MeasureBase.basemeasure(d::For{T}) where {T}
@@ -314,7 +258,7 @@ end
 end
 
 @inline function _for_basemeasure(d::For{T}, ::Type{B}) where {T,B}
-    B === T && return d
+    B === T && isconcretetype(T) && return d
     return _for_basemeasure(d, B, static(isconcretetype(B) && Base.issingletontype(B)))
 end
 
