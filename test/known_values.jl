@@ -215,6 +215,23 @@ end
     @test invcsmf(Gamma(0.5f0), 1.0f-40) ≈ 89.27963f0
 end
 
+@testset "Derivatives at a median of ±0.0: $d" for d in
+                                                  (Laplace(), Cauchy(), StudentT(3.0), GeneralizedNormal(1.5), Logistic(), Normal())
+    D = ForwardDiff.derivative
+    f = densityof(d, 0.0)
+    for x in (0.0, -0.0)
+        @test D(x -> smf(d, x), x) ≈ f
+        @test D(x -> csmf(d, x), x) ≈ -f
+        @test D(x -> logsmf(d, x), x) ≈ 2 * f
+        for a in (-1.0, 1.0)
+            @test D(x -> smf(d, a, x), x) ≈ f
+            @test D(x -> smf(d, x, a), x) ≈ -f
+        end
+    end
+    @test D(p -> invsmf(d, p), 0.5) ≈ inv(f)
+    @test D(p -> smf(d, invsmf(d, p)), 0.5) ≈ 1
+end
+
 @testset "Quantiles of intervals reach the mass of the interval" begin
     # Rounding can make the two tails at a point add up to slightly more or less than one
     d = Categorical(logp = [-306.908, -306.908])

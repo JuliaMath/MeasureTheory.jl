@@ -608,7 +608,8 @@ function quantile_guess(d::StickBreakingPredictive, l)
     sb = d.sb
     m = length(sb.dα_dβ)
     # The log of the probability of passing the sticks after the first `m`
-    ℓ = min(-_log1pexp(l) - _log_passed(d, m), zero(l))
+    log_above = level_logupper(l)
+    ℓ = min(log_above - _log_passed(d, m), zero(log_above))
     iszero(sb.d) && return m + ℓ / _stick_log_pass(sb.α)
     # It's about `-(1 - d) / d * log(1 + n / a)`
     a = sb.α / sb.d + m + 1

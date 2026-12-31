@@ -95,28 +95,29 @@ function _sum_above(d, k)
     return acc / total
 end
 
-_first_reached(::typeof(_lower), reached::R, d::Categorical, l) where {R} = _scan_up(reached, d)
-_first_reached(::typeof(_upper), reached::R, d::Categorical, l) where {R} = _scan_down(reached, d)
-_first_reached(::typeof(_loglower), reached::R, d::Categorical, l) where {R} = _scan_up(reached ∘ log, d)
-_first_reached(::typeof(_logupper), reached::R, d::Categorical, l) where {R} = _scan_down(reached ∘ log, d)
+@inline _first_reached(d::Categorical, l::Union{LowerLevel,LogLowerLevel}) = _scan_up(d, l)
+@inline _first_reached(d::Categorical, l::Union{UpperLevel,LogUpperLevel}) = _scan_down(d, l)
 
-function _scan_up(reached::R, d) where {R}
+@inline _to_tail(::Union{LowerLevel,UpperLevel}, p) = p
+@inline _to_tail(::Union{LogLowerLevel,LogUpperLevel}, p) = log(p)
+
+function _scan_up(d, l)
     total = _total(d)
     acc = zero(total)
     for k in 1:_category_count(d)
         acc += _relative_weight(d, k)
-        reached(acc / total) && return k
+        is_reached(l, _to_tail(l, acc / total)) && return k
     end
     # Because of rounding, the sum can be below the total
     return last(support_ends(d))
 end
 
-function _scan_down(reached::R, d) where {R}
+function _scan_down(d, l)
     total = _total(d)
     acc = zero(total)
     for k in _category_count(d):-1:1
         acc += _relative_weight(d, k)
-        reached(acc / total) || return k
+        is_reached(l, _to_tail(l, acc / total)) || return k
     end
     return first(support_ends(d))
 end

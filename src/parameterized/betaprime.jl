@@ -43,7 +43,7 @@ Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` / `betaPrime` → `β`,
 MeasureBase.massof(::BetaPrime) = static(1.0)
 MeasureBase.insupportof(::BetaPrime, x) = _ispos_real(x)
 MeasureBase.testvalue(::Type{T}, ::BetaPrime) where {T} = one(T)
-valid_params(d::BetaPrime) = all(_ispos_real, _betaprime_ab(d))
+valid_params(d::BetaPrime) = _both(_ispos_real, _betaprime_ab(d))
 
 @inline MeasureBase.basemeasure(d::BetaPrime) = weightedmeasure(-logbeta(_betaprime_ab(d)...), LebesgueBase())
 
@@ -58,7 +58,7 @@ function MeasureBase.rand_impl(ctx::GenContext, d::BetaPrime)
     T = get_precision(ctx)
     _check_params(d)
     (α, β) = _betaprime_ab(d)
-    return _into_support(d, _rand_gamma_ratio(get_rng(ctx), T, α, β))
+    return _between_support_ends(d, _rand_gamma_ratio(get_rng(ctx), T, α, β))
 end
 
 function Statistics.mean(d::BetaPrime)

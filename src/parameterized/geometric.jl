@@ -62,7 +62,10 @@ Statistics.std(d::Geometric) = sqrt(var(d))
 
 support_ends(::Geometric) = (0, Inf)
 cdfrule(::Geometric) = IntegerTails()
-@inline tails(d::Geometric, k) = (lS = _geom_logcsmf(d, k); (-expm1(lS), exp(lS)))
-@inline logtails(d::Geometric, k) = (lS = _geom_logcsmf(d, k); (log1mexp(lS), lS))
-@inline _geom_logcsmf(d, k) = (float(k) + 1) * logprob(probof(d))
-@inline quantile_guess(d::Geometric, l) = -_log1pexp(l) / _primal_val(logprob(probof(d))) - 1
+@inline tails(d::Geometric, k) = (_lower(d, k), _upper(d, k))
+@inline logtails(d::Geometric, k) = (_loglower(d, k), _logupper(d, k))
+@inline _lower(d::Geometric, k) = -expm1(_logupper(d, k))
+@inline _upper(d::Geometric, k) = exp(_logupper(d, k))
+@inline _loglower(d::Geometric, k) = log1mexp(_logupper(d, k))
+@inline _logupper(d::Geometric, k) = (float(k) + 1) * logprob(probof(d))
+@inline quantile_guess(d::Geometric, l) = level_logupper(l) / _primal_val(logprob(probof(d))) - 1

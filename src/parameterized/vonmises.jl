@@ -114,7 +114,7 @@ MeasureBase.rand_impl(ctx::GenContext, d::VonMises) = rand_impl(ctx, sampler(d, 
 
 function MeasureBase.rand_impl(ctx::GenContext, s::VonMisesSampler)
     μ = Float64(_primal_val(first(_vonmises_mk(s.d))))
-    return _into_support(s.d, convert(get_precision(ctx), μ + _rand_vonmises_angle(get_rng(ctx), s.κ, s.r)))
+    return _between_support_ends(s.d, convert(get_precision(ctx), μ + _rand_vonmises_angle(get_rng(ctx), s.κ, s.r)))
 end
 
 function _rand_vonmises_angle(rng::AbstractRNG, κ, r)

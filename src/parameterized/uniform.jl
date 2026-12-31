@@ -42,6 +42,8 @@ cdfrule(::Uniform) = FromTails()
     (a, b) = support_ends(d)
     return ((x - a) / (b - a), (b - x) / (b - a))
 end
+@inline _loglower(d::Uniform, x) = _log_of_tail(_lower, _upper, d, x)
+@inline _logupper(d::Uniform, x) = _log_of_tail(_upper, _lower, d, x)
 @inline function fromtails(d::Uniform, p, q)
     (a, b) = support_ends(d)
     return p < q ? a + p * (b - a) : b - q * (b - a)

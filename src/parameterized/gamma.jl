@@ -105,5 +105,5 @@ cdfrule(::Gamma{(:k,)}) = FromTails()
 function MeasureBase.rand_impl(ctx::GenContext, d::Gamma{(:k,)})
     T = get_precision(ctx)
     _check_params(d)
-    return _into_support(d, _rand_gamma(get_rng(ctx), T, d.k))
+    return _between_support_ends(d, _rand_gamma(get_rng(ctx), T, d.k))
 end

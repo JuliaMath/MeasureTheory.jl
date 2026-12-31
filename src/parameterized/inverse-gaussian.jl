@@ -33,7 +33,7 @@ MeasureBase.insupportof(::InverseGaussian, x) = _ispos_real(x)
 @inline _invgauss_mu_lambda(d::InverseGaussian{(:μ,)}) = (d.μ, one(d.μ))
 @inline _invgauss_mu_lambda(d::InverseGaussian{(:μ, :λ)}) = (d.μ, d.λ)
 @inline _invgauss_mu_lambda(d::InverseGaussian{(:μ, :ϕ)}) = (d.μ, inv(d.ϕ))
-valid_params(d::InverseGaussian) = all(_ispos_real, _invgauss_mu_lambda(d))
+valid_params(d::InverseGaussian) = _both(_ispos_real, _invgauss_mu_lambda(d))
 
 MeasureBase.basemeasure(::Union{InverseGaussian{()},InverseGaussian{(:μ,)}}) = LebesgueBase()
 MeasureBase.basemeasure(d::InverseGaussian{(:μ, :λ)}) = weightedmeasure(log(d.λ) / 2, LebesgueBase())
@@ -58,10 +58,9 @@ function MeasureBase.rand_impl(ctx::GenContext, d::InverseGaussian)
     v = z^2
     w = (μw * v) / (2 * λw)
     r = one(W) + w + (w > sqrt(floatmax(W)) / 2 ? w + one(W) : sqrt(w * (w + 2)))
-    y = μw / r
-    u = rand(rng, W)
-    draw = u <= r / (one(W) + r) ? y : (μw * r)
-    return _into_support(d, convert(T, draw))
+    # The smaller root `μ / r` has probability `r / (1 + r)`
+    draw = ifelse(rand(rng, W) * (one(W) + r) ≤ r, μw / r, μw * r)
+    return _between_support_ends(d, convert(T, draw))
 end
 
 function MeasureBase.testvalue(::Type{T}, d::InverseGaussian) where {T}
@@ -86,10 +85,14 @@ cdfrule(::InverseGaussian) = FromTails()
 function _invgauss_guess(d, l)
     μ, λ = map(p -> Float64(_primal_val(p)), _invgauss_mu_lambda(d))
     φ = λ / μ
-    # For a large `φ`, `X` is close to log-normal
-    φ > 2 && return μ * exp(stdconvert(StdNormal, StdLogistic, l) / sqrt(φ) - inv(2φ))
-    # For a small `φ`, `λ / X` is close to the square of a normal variate, except for `X` much larger than `μ`
-    x = λ / invlogsmf(StdNormal(), -_log1pexp(-l) - logtwo)^2
+    # `X` is close to log-normal, but not far out
+    if φ > 0.5
+        z = stdconvert(StdNormal, StdLogistic, l)
+        z^2 < 2.25 * φ && return μ * exp(z / sqrt(φ) - inv(2φ))
+    end
+    # `λ / X` is close to the square of a normal variate, except for `X` much larger than `μ`
+    p = logistic(l) / 2
+    x = λ / (_is_tiny(p) ? invlogsmf(StdNormal(), -_log1pexp(-l) - logtwo) : Φinv(p))^2
     x < μ && return x
     # There, `P(X > x)` is about `φ exp(φ - t) / (√(π t) (1 + 2t))` with `t = λ x / 2μ²`
     logt = φ + log(φ * sqrt(invπ)) + _log1pexp(l)

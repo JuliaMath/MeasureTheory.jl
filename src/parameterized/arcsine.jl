@@ -20,7 +20,7 @@ MeasureBase.massof(::Arcsine) = static(1.0)
 
 support_ends(::Arcsine{()}) = (false, true)
 support_ends(d::Arcsine) = (d.a, d.b)
-valid_params(d::Arcsine) = all(_isfinite_real, support_ends(d)) && <(support_ends(d)...)
+valid_params(d::Arcsine) = _both(_isfinite_real, support_ends(d)) && <(support_ends(d)...)
 
 @inline function MeasureBase.insupportof(d::Arcsine, x)
     (a, b) = support_ends(d)
@@ -50,11 +50,11 @@ Statistics.std(d::Arcsine) = sqrt(var(d))
 
 MeasureBase.preferred_stdmeasure(::Type{<:Arcsine}) = StdUniform
 cdfrule(::Arcsine) = FromTails()
-@inline function tails(d::Arcsine, x)
-    (a, b) = support_ends(d)
-    sa, sb = sqrt(x - a), sqrt(b - x)
-    return (2 * (invπ * atan(sa, sb)), 2 * (invπ * atan(sb, sa)))
-end
+@inline tails(d::Arcsine, x) = (_lower(d, x), _upper(d, x))
+@inline _lower(d::Arcsine, x) = ((a, b) = support_ends(d); 2 * (invπ * atan(sqrt(x - a), sqrt(b - x))))
+@inline _upper(d::Arcsine, x) = ((a, b) = support_ends(d); 2 * (invπ * atan(sqrt(b - x), sqrt(x - a))))
+@inline _loglower(d::Arcsine, x) = _log_of_tail(_lower, _upper, d, x)
+@inline _logupper(d::Arcsine, x) = _log_of_tail(_upper, _lower, d, x)
 @inline function fromtails(d::Arcsine, p, q)
     (a, b) = support_ends(d)
     return p < q ? a + (b - a) * sinpi(p / 2)^2 : b - (b - a) * sinpi(q / 2)^2

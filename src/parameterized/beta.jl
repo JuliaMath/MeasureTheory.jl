@@ -61,7 +61,7 @@ MeasureBase.massof(::Beta) = static(1.0)
 MeasureBase.insupportof(::Beta, x) = in𝕀(x)
 MeasureBase.insupportof(::Beta) = in𝕀
 
-valid_params(d::Beta) = all(_ispos_real, _beta_ab(d))
+valid_params(d::Beta) = _both(_ispos_real, _beta_ab(d))
 support_ends(::Beta) = (0, 1)
 
 # Beta() is Uniform()

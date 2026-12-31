@@ -36,7 +36,7 @@ Pareto(k) = Pareto((k = k,))
 @inline _pareto_ka(::Pareto{()}) = (1, true)
 @inline _pareto_ka(d::Pareto{(:k,)}) = (d.k, true)
 @inline _pareto_ka(d::Pareto{(:k, :a)}) = (d.k, d.a)
-valid_params(d::Pareto) = all(_ispos_real, _pareto_ka(d))
+valid_params(d::Pareto) = _both(_ispos_real, _pareto_ka(d))
 
 MeasureBase.massof(::Pareto) = static(1.0)
 MeasureBase.insupportof(d::Pareto, x) = _isfinite_real(x) && x ≥ last(_pareto_ka(d))
@@ -73,8 +73,8 @@ cdfrule(::Pareto) = ImageOf(StdExponential())
 @inline function tosource(d::Pareto, x)
     (k, a) = _pareto_ka(d)
     r = (max(x, a) - a) / a
-    # `log1p` is accurate close to `a`
-    return k * (r < 1 ? log1p(r) : log(x) - log(oftype(r, a)))
+    # `log1p` is accurate close to `a`, but `r` can overflow
+    return k * (isfinite(r) ? log1p(r) : log(x) - log(oftype(r, a)))
 end
 @inline function fromsource(d::Pareto, z)
     (k, a) = _pareto_ka(d)

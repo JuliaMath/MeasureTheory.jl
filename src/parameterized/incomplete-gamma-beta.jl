@@ -42,7 +42,7 @@ end
 "`log P(X ≤ x)` for `X ~ Beta(α, β)` and `y = 1 - x`. It takes few terms if `x` isn't close to the mean."
 function _log_beta_lower(α_, β_, x_, y_)
     α, β, x, y, _ = _widened(α_, β_, x_, y_)
-    return α * _log_of_part(x, y) - log(α) - logbeta(α, β) + β * _log_of_part(y, x) + log(_beta_fraction(α, β, x))
+    return α * _log_of_part(x, y) + β * _log_of_part(y, x) - logbeta(α, β) + log(_beta_fraction(α, β, x, y))
 end
 
 "`log P(X > x)`, in the same way"
@@ -51,31 +51,32 @@ _log_beta_upper(α, β, x, y) = _log_beta_lower(β, α, y, x)
 # `log(x)`, with the precision of the smaller one of `x` and `y = 1 - x`
 @inline _log_of_part(x, y) = x < y ? log(x) : log1p(-y)
 
-# The continued fraction of the incomplete beta function, by Lentz's method (DLMF 8.17.22)
-function _beta_fraction(α, β, x)
-    c = one(x)
-    h = d = inv(1 - (α + β) / (α + 1) * x)
+# The continued fraction of the incomplete beta function, in the form of Didonato and Morris (1992, algorithm 708). None of
+# its denominators cancels, even if `α` is huge and `x` is close to 1.
+function _beta_fraction(α, β, x, y)
+    λ = α > β ? (α + β) * y - β : α - (α + β) * x
+    # Lentz's method
+    c = h = (1 + λ) / (1 + inv(α))
+    d = zero(h)
     for n in 1:_MAX_TERMS
-        # These products could overflow, but not their factors
-        a = n / (α + 2n - 1) * ((β - n) / (α + 2n)) * x
-        d = inv(1 + a * d)
-        c = 1 + a / c
-        h *= c * d
-        a = -(α + n) / (α + 2n) * ((α + β + n) / (α + 2n + 1)) * x
-        d = inv(1 + a * d)
-        c = 1 + a / c
+        s = α + 2n - 1
+        w = n * (β - n) * x
+        a = (1 + (n - 1) / α) * ((1 + (n - 1) / α + β / α) * x) * (α / s)^2 * w
+        b = n + w / s + (1 + n / α) / (1 + (2n + 1) / α) * (1 + λ + n * (1 + y))
+        d = inv(b + a * d)
+        c = b + a / c
         step = c * d
         h *= step
         abs(_primal_val(step) - 1) < 2eps(typeof(_primal_val(step))) && break
     end
-    return h
+    return inv(h)
 end
 
 ###############################################################################
 # The functions of SpecialFunctions, except where they fail
 
 # For smaller probabilities, the incomplete beta function can be 0 or lose digits
-@inline _is_lost(p) = _is_tiny(p) || _primal_val(p) < 1e-200
+@inline _is_lost(p) = (T = typeof(_primal_val(p)); _primal_val(p) < max(floatmin(T), T(1e-200)))
 # For smaller levels, their inverses can be far off, throw an error, or take a minute
 const _LOWEST_LEVEL = 1e-100
 # A dual number with the value 0 can be larger than 0
@@ -90,15 +91,13 @@ const _LOWEST_LEVEL = 1e-100
     _repaired_logs(_mt_beta_tails(α, β, x, y)..., _log_beta_lower, _log_beta_upper, α, β, x, y)
 
 @inline function _repaired(F, S, loglower::L, logupper::U, args...) where {L,U}
-    _is_lost(F) && return (oftype(F, exp(loglower(args...))), S)
-    _is_lost(S) && return (F, oftype(S, exp(logupper(args...))))
-    return (F, S)
+    _is_lost(min(F, S)) || return (F, S)
+    return F < S ? (oftype(F, exp(loglower(args...))), S) : (F, oftype(S, exp(logupper(args...))))
 end
 
 @inline function _repaired_logs(F, S, loglower::L, logupper::U, args...) where {L,U}
-    _is_lost(F) && return (loglower(args...), log1p(-F))
-    _is_lost(S) && return (log1p(-S), logupper(args...))
-    return _logs_of_tails(F, S)
+    _is_lost(min(F, S)) || return _logs_of_tails(F, S)
+    return F < S ? (loglower(args...), log1p(-F)) : (log1p(-S), logupper(args...))
 end
 
 "The `x` with `P(X ≤ x) = p` and `P(X > x) = q` for `X ~ Gamma(k)`"
@@ -134,14 +133,25 @@ end
 "`(x, 1 - x)` for the `x` with `P(X ≤ x) = p` and `P(X > x) = q` for `X ~ Beta(α, β)`"
 @inline function _incbeta_fromtails(α, β, p, q)
     T = float(promote_type(typeof(α), typeof(β), typeof(p), typeof(q)))
-    x = _beta_near_quantile(α, β, p)
-    isnan(x) || return (T(x), T(one(x) - x))
-    y = _beta_near_quantile(β, α, q)
-    isnan(y) || return (T(one(y) - y), T(y))
+    if _may_be_near(α, p)
+        x = _beta_near_quantile(α, β, p)
+        isnan(x) || return (T(x), T(one(x) - x))
+    end
+    if _may_be_near(β, q)
+        y = _beta_near_quantile(β, α, q)
+        isnan(y) || return (T(one(y) - y), T(y))
+    end
     _is_too_low(min(p, q)) || return _mt_beta_quantiles(α, β, p, q)
     x, y = p < q ? _mt_beta_quantiles(α, β, _LOWEST_LEVEL, 1.0) : _mt_beta_quantiles(α, β, 1.0, _LOWEST_LEVEL)
     # From the odds `x / y`, both `x` and `y` are accurate
     return map(T, _from_odds(_solve_farther(BetaPrime(α, β), p, q, x / y)))
+end
+
+# Whether the leading term could be small enough in `_beta_near_quantile`. This is cheaper to find out than the beta
+# function there, because `α B(α, β)` is at least `Γ(α + 1) / (α + β)^α`, and `Γ(α + 1) > exp(-0.13)`.
+@inline function _may_be_near(α_, p_)
+    α, p = Float64(_primal_val(α_)), Float64(_primal_val(p_))
+    return log(p) < α * (log(1e-3) + (α < 1 ? log(α) : 0.0)) + 0.13
 end
 
 # NaN if `x` isn't small enough
@@ -152,7 +162,7 @@ function _beta_near_quantile(α_, β_, p_)
     _primal_val(x0 * (α + β + 1)) < 1e-3 * min(1, _primal_val(α)) || return oftype(x0, NaN)
     # Each step gains about three digits
     for _ in 1:6
-        x = x0 * exp(-(β * log1p(-x) + log(_beta_fraction(α, β, x))) / α)
+        x = x0 * exp(-(β * log1p(-x) + log(α * _beta_fraction(α, β, x, 1 - x))) / α)
     end
     return x
 end
