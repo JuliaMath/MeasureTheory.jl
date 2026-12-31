@@ -13,6 +13,8 @@ struct Convolution{M,N} <: AbstractMeasure
     ν::N
 end
 
+Pretty.tile(d::Convolution) = Pretty.list_layout([Pretty.tile(d.μ), Pretty.tile(d.ν)]; prefix = :Convolution)
+
 """
     convolve(μ, ν)
 

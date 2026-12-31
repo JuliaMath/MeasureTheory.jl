@@ -562,6 +562,8 @@ end
     @testset "PowerMeasure" begin
         @test repr(Lebesgue(ℝ)^5) == "Lebesgue(ℝ) ^ 5"
         @test repr(Lebesgue(ℝ)^(3, 2)) == "Lebesgue(ℝ) ^ (3, 2)"
+        @test repr(Sorted(Normal(0.0, 2.0), 3)) == "Sorted(Normal(μ = 0.0, σ = 2.0), 3)"
+        @test repr(convolve(Exponential(), Uniform())) == "Convolution(Exponential(), Uniform())"
     end
 end
 

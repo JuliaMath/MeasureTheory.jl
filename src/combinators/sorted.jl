@@ -23,6 +23,9 @@ struct Sorted{M} <: AbstractMeasure
         return new{M}(μ, Int(n))
     end
 end
+
+Pretty.tile(d::Sorted) = Pretty.list_layout([Pretty.tile(d.μ), Pretty.tile(d.n)]; prefix = :Sorted)
+
 Sorted(μ::M, n::Integer) where {M} = Sorted{M}(μ, n)
 
 @inline function _sorted_tie_logfact(x::AbstractVector)
