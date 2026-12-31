@@ -27,6 +27,23 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         end
         d = reflect(affine((μ = 1.0, σ = 1.0), Binomial(3, 0.5)))
         @test smf(d, -1.0) == 1
+        for s in (1., -1.)
+            m = affine((μ = 5., σ = 0.1s), coin)
+            d = affine((μ = -5s, σ = s), m)
+            x = d.f(m.f(1))
+            @test smf(d, x) == smf(d, -1., x) == 1
+            @test invsmf(d, 1.) == x
+            @test invcsmf(d, 0.) == x
+        end
+        for a in (1e-200, 1e200)
+            d = affine((σ = a,), affine((σ = a,), Normal(0., inv(a))))
+            @test smf(d, a) ≈ smf(Normal(), 1.)
+            @test invsmf(d, 0.84) ≈ a * invsmf(Normal(), 0.84)
+        end
+        s = nextfloat(0.)
+        d = ScaledInvChiSq(0.3, s)
+        @test isfinite(logdensityof(d, s))
+        @test rand(Xoshiro(123), d) ≥ 0
     end
 
     @testset "A vector can play more than one role" begin
@@ -46,6 +63,12 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         @test invlogsmf(d, -1005.) == 1
         @test invlogcsmf(d, -1005.) == 3
         @test invlogsmf(d, -999.) == invlogcsmf(d, -999.) == 2
+        d, r = Categorical([1., 1e-25]), Categorical([1e-25, 1.])
+        @test logsmf(d, 1) ≈ -1e-25
+        @test logcsmf(r, 1) ≈ -1e-25
+        @test invlogsmf(d, -1e-30) == 2
+        @test invlogcsmf(r, -1e-30) == 1
+        @test invlogsmf(d, logsmf(d, 1)) == invlogcsmf(r, logcsmf(r, 1)) == 1
     end
 
     @testset "Derivatives at the ends of the support" begin

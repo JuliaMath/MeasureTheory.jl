@@ -80,10 +80,12 @@ end
 @inline _upper(d::Categorical, k) = _sum_above(d, k)
 @inline function _loglower(d::Categorical, k)
     p = _lower(d, k)
+    p > 0.5 && return log1p(-_upper(d, k))
     return _is_tiny(p) ? _log_category_sum(d, 1:trunc(Int, k)) : log(p)
 end
 @inline function _logupper(d::Categorical, k)
     p = _upper(d, k)
+    p > 0.5 && return log1p(-_lower(d, k))
     return _is_tiny(p) ? _log_category_sum(d, _category_count(d):-1:(trunc(Int, k) + 1)) : log(p)
 end
 
@@ -118,8 +120,10 @@ function _sum_above(d, k)
     return acc / total
 end
 
-@inline _first_reached(d::Categorical, l::Union{LowerLevel,LogLowerLevel}) = _scan_up(d, l)
-@inline _first_reached(d::Categorical, l::Union{UpperLevel,LogUpperLevel}) = _scan_down(d, l)
+# Scan the smaller tail for a log level. Compare on the same scale as
+# the forward calculation to preserve ties at jumps.
+@inline _use_complement(::Union{LowerLevel,UpperLevel}) = false
+@inline _use_complement(l::Union{LogLowerLevel,LogUpperLevel}) = l.y > log(0.5)
 
 @inline _needs_log_scan(d, l) = false
 @inline _needs_log_scan(d, l::Union{LogLowerLevel,LogUpperLevel}) =
@@ -128,27 +132,30 @@ end
 @inline _to_tail(::Union{LowerLevel,UpperLevel}, p) = p
 @inline _to_tail(::Union{LogLowerLevel,LogUpperLevel}, p) = log(p)
 
-function _scan_up(d, l)
-    total = _total(d)
-    logarithmic = _needs_log_scan(d, l)
-    acc = logarithmic ? oftype(total, -Inf) : zero(total)
-    for k in 1:_category_count(d)
-        acc = logarithmic ? _add_category_logprob(d, acc, k) : acc + _relative_weight(d, k)
-        is_reached(l, logarithmic ? acc : _to_tail(l, acc / total)) && return k
-    end
-    # Because of rounding, the sum can be below the total
-    return last(support_ends(d))
+@inline function _first_reached(d::Categorical, l)
+    complement = _use_complement(l)
+    up = (l isa Union{LowerLevel,LogLowerLevel}) != complement
+    n = _category_count(d)
+    return up ? _scan_categories(d, l, 1:n, complement) : _scan_categories(d, l, n:-1:1, complement)
 end
 
-function _scan_down(d, l)
+function _scan_categories(d, l, ks, complement)
     total = _total(d)
     logarithmic = _needs_log_scan(d, l)
     acc = logarithmic ? oftype(total, -Inf) : zero(total)
-    for k in _category_count(d):-1:1
-        acc = logarithmic ? _add_category_logprob(d, acc, k) : acc + _relative_weight(d, k)
-        is_reached(l, logarithmic ? acc : _to_tail(l, acc / total)) || return k
+    for k in ks
+        if logarithmic
+            acc = _add_category_logprob(d, acc, k)
+            y = acc
+        else
+            acc += _relative_weight(d, k)
+            y = complement ? log1p(-min(acc, total) / total) : _to_tail(l, acc / total)
+        end
+        # Scanning down, the sum includes k, so it is the tail at k - 1.
+        is_reached(l, y) == (step(ks) > 0) && return k
     end
-    return first(support_ends(d))
+    # Rounding can leave the sum below the total.
+    return step(ks) > 0 ? last(support_ends(d)) : first(support_ends(d))
 end
 
 quantile_guess(d::Categorical, l) = _category_count(d) / 2

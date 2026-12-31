@@ -454,7 +454,7 @@ end
 # clamping. A clamped quantile of the parent can be on the wrong side of a gap.
 @inline function _cdf_proxy(f, d::CensoredMeasure)
     _has_atoms(d.parent) || return nothing
-    return censor(affine(f, d.parent), minmax(f(d.lo), f(d.hi))...)
+    return censor(_cdf_image(f, d.parent), minmax(f(d.lo), f(d.hi))...)
 end
 
 # Clamping is increasing, so the quantiles are the clamped quantiles of the parent
