@@ -23,6 +23,7 @@ end
 "`dot` and elements of `X * β` as sums. See [`desugar`](@ref)."
 const LINEAR_OP_THEORY = @theory u v a i begin
     dot(u, v) => _canonical(desugar(dot(representative(_egraph, u), representative(_egraph, v))))
+    adjoint(u) * v => _canonical(desugar(representative(_egraph, u)' * representative(_egraph, v)))
     GetIndex(a, i) => _canonical(desugar(GetIndex(representative(_egraph, a), Any[representative(_egraph, i)])))
 end
 

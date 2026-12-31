@@ -352,6 +352,35 @@ using Random
     end
 end
 
+@testset "ways to write a linear predictor" begin
+    n, X, y, β, σ = map(variable, (:n, :X, :y, :β, :σ))
+    senv = StageEnv(conditioned = [n, X, y], eval_vars = [β, σ])
+    rng = Random.Xoshiro(5)
+    data = (n = 20, X = randn(rng, 20, 2), y = randn(rng, 20))
+    predictors = [
+        (X, i, β) -> dot(X[i, :], β), (X, i, β) -> dot(view(X, i, :), β), (X, i, β) -> dot(β, X[i, :]),
+        (X, i, β) -> X[i, :]' * β, (X, i, β) -> X[i, 1] * β[1] + X[i, 2] * β[2],
+    ]
+    for η in predictors
+        model(n, X, β, σ) = For(i -> Normal(η(X, i, β), σ), 1:n)
+        plan = compile_measure_logdensity(model(n, X, β, σ), y, senv)
+        @test !any(s -> s.stage == STAGE_EVAL, plan.schedules)
+        @test bind_stages!(StagedRunner(plan); data...)(β = [0.3, -0.2], σ = 0.8) ≈
+              logdensityof(model(data.n, data.X, [0.3, -0.2], 0.8), data.y)
+        @test_throws Exception bind_stages!(StagedRunner(plan); data...)(β = [0.3], σ = 0.8)
+    end
+end
+
+@testset "plans say what they are" begin
+    n, x, μ, σ = map(variable, (:n, :x, :μ, :σ))
+    plan = compile_measure_logdensity(Normal(μ, σ)^n, x, StageEnv(conditioned = [n, x], eval_vars = [μ, σ]))
+    @test repr(plan) == "StagedPlan(no loops per evaluation)"
+    @test repr(StagedRunner(plan)) == "StagedRunner(StagedPlan(no loops per evaluation))"
+    @test repr(bind_stages!(StagedRunner(plan); n = 2, x = [0.1, 0.2])) == "BoundStagedCallable(; μ, σ)"
+    unoptimized = compile_measure_logdensity(Normal(μ, σ)^n, x, StageEnv(conditioned = [n, x], eval_vars = [μ, σ]); optimize = false)
+    @test repr(unoptimized) == "StagedPlan(not optimized)"
+end
+
 # These belong in `test/runtests.jl`
 include("soundness_tests.jl")
 include("properties.jl")

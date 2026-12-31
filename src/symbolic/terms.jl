@@ -276,9 +276,18 @@ branch the wrong way.
 """
 lift_function(f::SymTerm, names...) = f
 function lift_function(f, names::Symbol...)
-    hidden_variable(f) === nothing && return OpaqueMap(f)
     vars = Variable[variable(name) for name in names]
+    hidden_variable(f) === nothing && !_shows_variable(f, vars) && return OpaqueMap(f)
     return Lambda(vars, trace_call(f, vars...))
+end
+# A function that refers to a variable as a global doesn't hold it, but has it in its result
+function _shows_variable(f, vars)
+    body = try
+        tosym(trace_call(f, vars...))
+    catch
+        return false
+    end
+    return !(freevars(body) ⊆ vars)
 end
 
 function SymbolicCodegen.tosym(d::MeasureBase.ParameterizedMeasure{N}) where {N}

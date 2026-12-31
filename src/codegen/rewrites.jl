@@ -57,20 +57,29 @@ _call(op, args...) = _fold(SymCall(op, collect(Any, args)))
 """
     desugar(term)
 
-`dot(u, v)`, or an element of `X * β` or of a broadcast over it, as a [`Sum`](@ref), so that
-the sum over `j` can be exchanged with a sum over the rows. Returns `nothing` for other terms.
+`dot(u, v)`, `X[i, :]' * β`, or an element of `X * β` or of a broadcast over it, as a
+[`Sum`](@ref), so that the sum over `j` can be exchanged with a sum over the rows. Returns
+`nothing` for other terms.
 """
 desugar(_) = nothing
-desugar(t::SymCall) = t.op === dot ? _dot_as_sum(t.args...) : nothing
+desugar(t::SymCall) = _desugar_call(t.op, t.args...)
 desugar(t::GetIndex) = length(t.indices) == 1 ? _element(t.arr, t.indices[1]) : nothing
+_desugar_call(_, _...) = nothing
+_desugar_call(::typeof(dot), u, v) = _row(u) === nothing && _row(v) !== nothing ? _dot_as_sum(v, u) : _dot_as_sum(u, v)
+_desugar_call(::typeof(*), u::SymCall, v) = u.op === adjoint && _row(only(u.args)) !== nothing ? _dot_as_sum(only(u.args), v) : nothing
 
-_dot_as_sum(u, v) = _row_times(_row(u)..., v)
-_dot_as_sum(u, v::SymCall) = _is_row(v) && !_is_row(u) ? _dot_as_sum(v, u) : _row_times(_row(u)..., v)
+_dot_as_sum(u, v) = _row_times(_elements(_row(u), u)..., v)
+
+# `(X, i)` for `X[i, :]` or a view of it
+_row(_) = nothing
+_row(u::GetIndex) = _row(u.arr, u.indices...)
+_row(u::SymCall) = u.op === view ? _row(u.args...) : nothing
+_row(X, i, ::Colon) = (X, i)
+_row(_, _, _...) = nothing
 
 # The domain of a vector, and its elements as a function
-_is_row(u) = u isa SymCall && u.op === view && length(u.args) == 3 && u.args[3] isa Colon
-_row(u) = _is_row(u) ? (SymCall(axes, Any[u.args[1], 2]), j -> GetIndex(u.args[1], Any[u.args[2], j])) :
-          (SymCall(eachindex, Any[u]), j -> GetIndex(u, Any[j]))
+_elements((X, i)::Tuple, _) = SymCall(axes, Any[X, 2]), j -> GetIndex(X, Any[i, j])
+_elements(::Nothing, u) = SymCall(eachindex, Any[u]), j -> GetIndex(u, Any[j])
 
 function _row_times(axis, element, v)
     j = variable(:j)
@@ -198,6 +207,7 @@ function _separate_call(::typeof(-), args, _, scope)
 end
 
 function _separate_call(::typeof(*), args, t, scope)
+    desugar(t) === nothing || return _separate_desugared(t, scope)
     products = foldl((as, bs) -> _times(as, bs), Any[separate(a, scope) for a in args])
     return something(products, _atom(t))
 end
