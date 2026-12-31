@@ -82,20 +82,27 @@ using MeasureTheory.SpecialFunctions: erfc, loggamma
     @testset "Inverse Gaussian far beyond the mean" begin
         # x / μ overflows, and subtracting the normal tails loses over 1000 bits.
         setprecision(BigFloat, 1536) do
-            for (μ, x) in ((1e-10, 1e299), (1e-10, 1e300), (1e-20, 1e290))
+            for (μ, x) in ((1e-10, 1e299), (1e-10, 1e300), (1e-20, 1e289), (1e-20, 1e290))
                 λ = 1e-320
                 d = InverseGaussian(μ, λ)
                 m, l, t = BigFloat.((μ, λ, x))
                 s = sqrt(l / (2t))
                 a, b = s * (t / m - 1), s * (t / m + 1)
-                q = (erfc(a) - exp(2l / m) * erfc(b)) / 2
-                @test csmf(d, x) ≈ Float64(q) atol = 2nextfloat(0.0)
-                @test logcsmf(d, x) ≈ log(q) rtol = 2e-14
-                @test invlogcsmf(d, Float64(log(q))) ≈ x rtol = 2e-12
+                # The last probability has binary exponent -7213395945, outside
+                # MPFR's range on Windows. Its log was computed with the same
+                # 1536-bit erfc formula on Linux, from the exact Float64 inputs.
+                logq = if x == 1e290
+                    BigFloat("-4999945061.453505963793265078981166567500907631")
+                else
+                    log((erfc(a) - exp(2l / m) * erfc(b)) / 2)
+                end
+                @test csmf(d, x) ≈ Float64(exp(logq)) atol = 2nextfloat(0.0)
+                @test logcsmf(d, x) ≈ logq rtol = 2e-14
+                @test invlogcsmf(d, Float64(logq)) ≈ x rtol = 2e-12
                 logpdf = log(s / (sqrt(big(π)) * t)) - a^2
                 @test logdensityof(d, x) ≈ logpdf rtol = 2e-14
                 dx = ForwardDiff.derivative(z -> logcsmf(d, z), x)
-                @test dx ≈ -exp(logpdf) / q rtol = 2e-11
+                @test dx ≈ -exp(logpdf - logq) rtol = 2e-11
             end
         end
         # Subtracting the log density and log tail can lose the Newton slope.
