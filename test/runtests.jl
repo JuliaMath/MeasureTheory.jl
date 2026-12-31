@@ -2410,6 +2410,16 @@ end
     @test cov(cn_conv) ≈ cov(cn) + cov(cn_b)
 end
 
+struct UntypedMeasure <: AbstractMeasure
+    parent::Any
+end
+MeasureBase.basemeasure(u::UntypedMeasure) = basemeasure(u.parent)
+MeasureBase.logdensity_def(u::UntypedMeasure, x) = MeasureBase.logdensity_def(u.parent, x)
+MeasureBase.insupportof(u::UntypedMeasure, x) = MeasureBase.insupportof(u.parent, x)
+MeasureBase.mspace_flatsize(::Type{UntypedMeasure}) = ()
+MeasureBase.logsmf(u::UntypedMeasure, x) = MeasureBase.logsmf(u.parent, x)
+MeasureBase.logcsmf(u::UntypedMeasure, x) = MeasureBase.logcsmf(u.parent, x)
+
 @testset "Censored densities: values, derivatives in the bounds, and allocations" begin
     parents = (Normal(0.3, 1.2), Exponential(0.8), Poisson(2.5), Laplace(0.0, 1.0), Uniform(0.0, 2.0), zero_inflate(Normal(0.3, 1.2), 0.2))
     for μ in parents, (lo, hi) in ((-1.0, 1.0), (0.0, 3.0), (-Inf, 1.0), (0.0, Inf))
@@ -2428,6 +2438,23 @@ end
         end
     end
 
+    # The type of the density doesn't depend on which part holds the point
+    @test all(x -> logdensityof(censor(Normal(0.3, 1.2), 0, 1.0), x) isa Float64, Float32[-1, 0, 0.5, 1, 2])
+    nested = censor(censor(Normal(0.3, 1.2), -2.0, 2.0), -1.0, 1.0)
+    for x in (-1.0, 0.3, 1.0), sign in (1.0, -1.0)
+        ℓ = logdensityof(nested, ForwardDiff.Dual(x, sign))
+        @test ℓ isa ForwardDiff.Dual && ForwardDiff.value(ℓ) == logdensityof(nested, x)
+    end
+
+    # Also if the type of the parent's density can't be inferred
+    for x in (-1.0, 0.0, 0.5), sign in (1.0, -1.0)
+        want = logdensityof(censor(Normal(0.3, 1.2), x, 3.0), x)
+        c = censor(UntypedMeasure(Normal(0.3, 1.2)), ForwardDiff.Dual(x, sign), 3.0)
+        @test Base.promote_op(logdensityof, typeof(c), Float64) === Any
+        @test ForwardDiff.value(logdensityof(c, x)) == want
+        @test ForwardDiff.value(logdensityof(c^2, [x, x])) == 2want
+    end
+
     # At a bound, the density is a tail mass, whose derivative follows from the parent's density
     μ = Normal(0.3, 1.2)
     hazard(lo) = exp(logdensityof(μ, lo) - MeasureBase.logsmf(μ, lo))
@@ -2436,10 +2463,11 @@ end
           -exp(logdensityof(μ, 1.3) - MeasureBase.logcsmf(μ, 1.3))
     @test ForwardDiff.derivative(lo -> logdensityof(censor(μ, lo, 1.7)^2, [0.4, 1.0]), 0.4) ≈ hazard(0.4)
 
-    ld_mean(m) = logdensityof(censor(Normal(m, 1.2), 0.1, 1.5), 0.4)
+    # Julia 1.10 doesn't inline `logdensityof` here and boxes its arguments, so call the method itself
+    ld_mean(m) = MeasureBase.logdensityof_impl(censor(Normal(m, 1.2), 0.1, 1.5), 0.4)
     slope(m) = ForwardDiff.derivative(ld_mean, m)
-    slope(0.3)
-    @test (@allocated slope(0.3)) == 0
+    allocs(f::F, m) where {F} = (f(m); @allocated f(m))
+    @test allocs(slope, 0.3) == 0
 end
 
 @testset "Markov chain and Categorical densities match their definitions" begin

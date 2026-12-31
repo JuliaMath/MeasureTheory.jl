@@ -505,22 +505,33 @@ _censor_superposition_logd(d::CensoredMeasure, x) =
     return oftype(float(x), -Inf)
 end
 
+# The type of the superposition's density at an `X`, promoted if it varies between points,
+# or `Real` if it can't be inferred
+@inline function _censor_logdtype(d::CensoredMeasure, ::Type{X}) where {X}
+    R = _promote_union(Base.promote_op(_censor_superposition_logd, typeof(d), X))
+    return isconcretetype(R) || R === Union{} ? R : Real
+end
+@inline _promote_union(::Type{T}) where {T} =
+    T isa Union ? promote_type(_promote_union(T.a), _promote_union(T.b)) : T
+
+@inline _censor_convert(::Type{R}, ℓ, d::CensoredMeasure, x) where {R} = convert(R, ℓ)
+@inline _censor_convert(::Type{Real}, ℓ, d::CensoredMeasure, x) =
+    convert(promote_type(typeof(ℓ), typeof(x), typeof(d.lo), typeof(d.hi)), ℓ)
+
 @inline function MeasureBase.logdensityof_impl(d::CensoredMeasure, x::Real)
-    R = Base.promote_op(_censor_superposition_logd, typeof(d), typeof(x))
-    (isconcretetype(R) && R <: Real) || return _censor_superposition_logd(d, x)
-    return convert(
-        R,
-        _censor_logd(d, x, () -> _censor_lower_logmass(d.parent, d.lo), () -> _censor_upper_logmass(d.parent, d.hi)),
-    )
+    R = _censor_logdtype(d, typeof(x))
+    (R !== Union{} && R <: Real) || return _censor_superposition_logd(d, x)
+    ℓ = _censor_logd(d, x, () -> _censor_lower_logmass(d.parent, d.lo), () -> _censor_upper_logmass(d.parent, d.hi))
+    return _censor_convert(R, ℓ, d, x)
 end
 
 function MeasureBase.batched_logdensityof_impl(d::CensoredMeasure, X::AbstractArray{<:Real})
-    R = Base.promote_op(_censor_superposition_logd, typeof(d), eltype(X))
-    (MeasureBase._is_host_array(X) && isconcretetype(R) && R <: Real) ||
+    R = _censor_logdtype(d, eltype(X))
+    (MeasureBase._is_host_array(X) && R !== Union{} && R <: Real) ||
         return MeasureBase.batched_logdensityof_impl(_censor_superposition(d), X)
     log_lo = _censor_lower_logmass(d.parent, d.lo)
     log_hi = _censor_upper_logmass(d.parent, d.hi)
-    return map(x -> convert(R, _censor_logd(d, x, () -> log_lo, () -> log_hi)), X)
+    return map(x -> _censor_convert(R, _censor_logd(d, x, () -> log_lo, () -> log_hi), d, x), X)
 end
 
 @inline function _clamp_lower(x::Real, lo::Real)
