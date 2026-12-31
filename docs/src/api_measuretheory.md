@@ -68,9 +68,10 @@ Pages = [
 ```@autodocs
 Modules = [MeasureTheory]
 Pages = [
-    "smart-constructors.jl",
     "combinators/for.jl",
     "combinators/affine.jl",
+    "combinators/affine-transform.jl",
+    "combinators/subspace-lebesgue.jl",
     "combinators/convolve.jl",
     "combinators/weighted.jl",
     "combinators/ifelse.jl",

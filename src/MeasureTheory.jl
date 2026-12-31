@@ -138,14 +138,17 @@ include("const.jl")
 include("combinators/for.jl")
 
 include("macros.jl")
+include("combinators/affine-transform.jl")
+include("combinators/subspace-lebesgue.jl")
 include("combinators/affine.jl")
+include("combinators/affine-density.jl")
+include("combinators/affine-cdf.jl")
 include("combinators/convolve.jl")
 include("combinators/weighted.jl")
 include("combinators/transforms.jl")
 include("combinators/chain.jl")
 
 include("distributions.jl")
-include("smart-constructors.jl")
 
 include("scalefree.jl")
 
