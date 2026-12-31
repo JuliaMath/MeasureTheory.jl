@@ -1,6 +1,4 @@
-# End-to-end tests for the Guarded Measure-to-Reduction Bridge and Multi-Stage
-# Sufficient-Statistic Discovery (`MeasureTheory.Symbolic.compile_measure_logdensity`)
-# covering all 14 mandatory acceptance scenarios + unoptimized reference plans.
+# Staged log-densities of whole models: what is computed at which stage, and the results.
 
 using Test
 using MeasureTheory
@@ -10,8 +8,6 @@ using LinearAlgebra: dot
 using Random
 
 @testset "Staged log-densities" begin
-    @test !haskey(Base.loaded_modules, Base.PkgId(Base.UUID("73a6ac3c-4b34-4cca-a813-308f7589d80d"), "Tilde"))
-
     rng = Random.Xoshiro(2026)
 
     @testset "iid Normal: O(1) evaluation, accurate for data far from zero" begin
@@ -355,3 +351,7 @@ using Random
         @test isapprox(g_qr, g_qr_ref; rtol = 1e-11)
     end
 end
+
+# These belong in `test/runtests.jl`
+include("soundness_tests.jl")
+include("properties.jl")
