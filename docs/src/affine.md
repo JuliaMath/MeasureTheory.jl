@@ -40,7 +40,9 @@ In `StudentT(ν = 1.0, μ = 3.0, σ = 4.0)`, the parameters `μ` and `σ` aren't
 The scale can also be written as its inverse, `λ`. Then the function is `z / λ + μ`:
 
 ```jldoctest affine
-julia> logdensityof(Normal(μ = 1.0, σ = 0.25), 1.3) ≈ logdensityof(Normal(μ = 1.0, λ = 4.0), 1.3)
+julia> by_scale, by_inverse = Normal(μ = 1.0, σ = 0.25), Normal(μ = 1.0, λ = 4.0);
+
+julia> logdensityof(by_scale, 1.3) ≈ logdensityof(by_inverse, 1.3)
 true
 ```
 

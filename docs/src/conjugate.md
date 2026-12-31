@@ -99,7 +99,8 @@ Is that a coincidence, or does the afternoon have a rate of its own? To compare 
 ```jldoctest conjugate
 julia> function evidence(prior, xs; λ = 1.0)
            s = suffstat(iid(Poisson()), xs)
-           return logdensityof(prior, λ) + logdensityof(iid(Poisson(λ)), s) - logdensityof(prior | s, λ)
+           joint = logdensityof(prior, λ) + logdensityof(iid(Poisson(λ)), s)
+           return joint - logdensityof(prior | s, λ)
        end;
 
 julia> evidence(prior, calls) ≈ evidence(prior, calls; λ = 5.0)

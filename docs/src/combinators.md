@@ -271,7 +271,7 @@ julia> NormalInvChiSq(μ = 0.0, σ² = 2.5, κ = 1.0, ν = 4.0) ▷ Normal
 StudentT(ν = 4.0, μ = 0.0, σ = 2.23607)
 ```
 
-These conjugate pairs have closed forms, and so do `Dirichlet ▷ Categorical` and `StickBreaking ▷ StickBreakingDiscrete`. For other pairs you can still draw values, but there's no density. The opposite direction, from data back to the parameter, is described in [Conjugate updates](@ref).
+These conjugate pairs have closed forms, and so do `Dirichlet ▷ Categorical` and `StickBreaking ▷ StickBreakingDiscrete`. For other pairs you can still draw values, but there's no density. The opposite direction, from data back to the parameter, is described in [Conjugate Updates](@ref).
 
 ## Weights and total mass
 

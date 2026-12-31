@@ -95,9 +95,6 @@ using DensityInterface
 
 export as
 
-_xlogx(x::Number) = LogExpFunctions.xlogx(x)
-_xlogx(x) = x * log(x)
-
 _xlogy(x::Number, y::Number) = LogExpFunctions.xlogy(x, y)
 _xlogy(x, y) = x * log(y)
 
@@ -109,19 +106,28 @@ _log1pexp(x) = log(1 + exp(x))
 
 """
     as(μ::AbstractMeasure)
-    as(args...; kwargs...)
 
-Return a `TransformVariables.AbstractTransform` mapping unconstrained Euclidean
-space `ℝ^d` onto the open interior of the support of continuous measure `μ`
-(for example `as(Gamma(2, 3)) == asℝ₊`, `as(Beta(2, 3)) == as𝕀`,
-`as(Dirichlet(3, 1.0)) == TransformVariables.UnitSimplex(3)`,
-`as(LKJCholesky(3, 2.0)) == CorrCholesky(3)`,
-`as(Sorted(Normal(), 4)) == Ordered(asℝ, 4)`).
+A transform from vectors of real numbers to the support of `μ`. Samplers and optimizers need this, because they work with
+vectors that can have any value. `μ` can also be a product or a combination of other measures, and has to be continuous.
+This needs `import TransformVariables as TV`.
 
-Non-measure arguments forward directly to `TransformVariables.as(args...; kwargs...)`.
-Implemented in `MeasureTheoryTransformVariablesExt`; load `TransformVariables`
-(`import TransformVariables as TV`) to activate.
-See [`asparams`](@ref) for transformations into the parameter space of a measure.
+```jldoctest
+julia> import TransformVariables as TV
+
+julia> as(Gamma(2.0, 3.0)), as(Beta(2.0, 3.0))
+(asℝ₊, as𝕀)
+
+julia> t = as(productmeasure((μ = Normal(), σ = HalfNormal())))
+[1:2] NamedTuple of transformations
+  [1:1] :μ → asℝ
+  [2:2] :σ → asℝ₊
+
+julia> TV.transform(t, [0.5, 0.0])
+(μ = 0.5, σ = 1.0)
+```
+
+`as(args...; kwargs...)` with anything else is `TransformVariables.as(args...; kwargs...)`. For the parameters of a
+measure, instead of its variates, see [`asparams`](@ref).
 """
 function as end
 

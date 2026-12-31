@@ -105,8 +105,12 @@ using MeasureTheory: scaleof, scaled, unscaled, logscale
 
 @kwstruct Gompertz(η, λ)
 
-MeasureBase.basemeasure(d::Gompertz) = weightedmeasure(log(d.η) - logscale(scaleof(d)), LebesgueBase())
-MeasureBase.logdensity_def(d::Gompertz, x) = (z = unscaled(scaleof(d), x); z - d.η * expm1(z))
+MeasureBase.basemeasure(d::Gompertz) =
+    weightedmeasure(log(d.η) - logscale(scaleof(d)), LebesgueBase())
+function MeasureBase.logdensity_def(d::Gompertz, x)
+    z = unscaled(scaleof(d), x)
+    return z - d.η * expm1(z)
+end
 MeasureTheory.tosource(d::Gompertz, x) = d.η * expm1(unscaled(scaleof(d), max(x, 0)))
 MeasureTheory.fromsource(d::Gompertz, z) = scaled(scaleof(d), log1p(z / d.η))
 
@@ -144,8 +148,8 @@ MeasureTheory.@delegate Erlang
 julia> e = Erlang(3, 0.5)
 Erlang(n = 3, λ = 0.5)
 
-julia> logdensityof(e, 4.0), smf(e, 4.0), mean(e), var(e)
-(-2.0, 0.3233235838169365, 6.0, 12.0)
+julia> logdensityof(e, 5.0), smf(e, 5.0), mean(e), var(e)
+(-2.0537128973715806, 0.4561868841166705, 6.0, 12.0)
 ```
 
 ## Optional methods
@@ -180,7 +184,7 @@ These tests can't know which distribution you had in mind, so also compare `logd
 ```jldoctest gompertz
 julia> using ForwardDiff: derivative
 
-julia> derivative(x -> smf(d, x), 3.0) ≈ exp(logdensityof(d, 3.0))
+julia> derivative(x -> smf(d, x), 3.0) ≈ densityof(d, 3.0)
 true
 ```
 
