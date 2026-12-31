@@ -416,7 +416,7 @@ function compile_staged(
     define = LazyFunction(Any[_inputs(definition, senv), _parameters(definition, senv)], definition)
     optimize ||
         return StagedPlan(definition, senv, StagePlan[], definition, _schedules(STAGE_EVAL => definition), define, define)
-    term, guards = split_guards(fold_scalar_constants(inline_lets(beta_reduce(_capture_literals(tosym(expr))))))
+    term, guards = split_guards(scalar_broadcasts(fold_scalar_constants(inline_lets(beta_reduce(_capture_literals(tosym(expr)))))))
     # The stages of the variables, and of the summaries as they get names
     known = StageEnv(copy(senv.stages), senv.default_stage, senv.dims)
     is_known(stage) = t -> expr_stage(t, known) <= stage
