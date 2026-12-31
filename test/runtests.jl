@@ -19,6 +19,25 @@ using ForwardDiff
 using InfiniteArrays
 # using JET
 
+@testset "Parameter names" begin
+    # θ is a scale by any convention, and β is too for InverseGamma
+    @test Gamma(k = 2.0, θ = 3.0) == Gamma(α = 2.0, theta = 3.0) == Gamma(k = 2.0, σ = 3.0)
+    @test InverseGamma(α = 2.0, β = 3.0) == InverseGamma(α = 2.0, θ = 3.0) == InverseGamma(k = 2.0, σ = 3.0)
+
+    # For Gamma, β is a rate in some books and a scale in others
+    @test_throws ArgumentError Gamma(α = 2.0, β = 0.5)
+    @test_throws "λ for a rate or σ for a scale" Gamma(α = 2.0, β = 0.5)
+    @test_throws "λ for a rate or σ for a scale" Gamma(shape = 2.0, beta = 0.5)
+
+    # Names that a measure doesn't have
+    @test_throws ArgumentError Normal(μ = 1.0, sgima = 2.0)
+    @test_throws "Normal doesn't accept the parameters (sgima, μ)" Normal(μ = 1.0, sgima = 2.0)
+    @test_throws "(μ, σ²)" Normal(μ = 1.0, sgima = 2.0)
+    @test_throws "Poisson doesn't accept the parameters (rate_)" Poisson(rate_ = 2.0)
+    @test_throws "(μ, σ², κ, ν)" NormalInvChiSq(μ = 1.0)
+    @test_throws "Normal doesn't accept the parameters (foo)" HalfNormal(foo = 1.0)
+end
+
 @testset "Code quality (Aqua.jl)" begin
     Aqua.test_all(MeasureTheory, ambiguities = false)
     ext_fd = Base.get_extension(MeasureTheory, :MeasureTheoryForwardDiffExt)
@@ -3292,7 +3311,7 @@ end
 
 @testset "Batch C: Discrete univariate distributions" begin
     # 1. Geometric: matches NegativeBinomial(1, p), supports (μ,) and (logμ,), and omits ambiguous λ
-    @test_throws MethodError Geometric(λ = 2.0)
+    @test_throws ArgumentError Geometric(λ = 2.0)
     for k in 0:8
         @test logdensityof(Geometric(0.35), k) ≈ logdensityof(NegativeBinomial(1, 0.35), k)
         @test logdensityof(Geometric(logitp = 0.6), k) ≈ logdensityof(Geometric(logμ = 0.6), k)

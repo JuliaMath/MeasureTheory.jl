@@ -185,6 +185,7 @@ end
     data50 = vectors(between(-50.0, 50.0), 0, 20)
     units = vectors(between(0.001, 0.999), 0, 20)
     cats = vectors(Data.Integers(1, 4), 0, 20)
+    bits, counts = vectors(Data.Integers(0, 1), 0, 20), vectors(Data.Integers(0, 30), 0, 20)
     same(a::T, b::T) where {T} = all(fieldnames(T)) do f
         x, y = getfield(a, f), getfield(b, f)
         x isa CountVector ? (n = max(length(x.prefix), length(y.prefix)) + 1; x[1:n] == y[1:n]) : isapprox(x, y; rtol = 1e-7, atol = 1e-6)
@@ -194,6 +195,10 @@ end
         ("Normal", normals, data50, between(-50.0, 50.0)),
         ("Beta(α)", map(α -> Beta(α = α), shape), units, between(0.001, 0.999)),
         ("Beta(β)", map(β -> Beta(β = β), shape), units, between(0.001, 0.999)),
+        ("Bernoulli(p)", map(Bernoulli, between(0.001, 0.999)), bits, Data.Integers(0, 1)),
+        ("Bernoulli(logitp)", map(x -> Bernoulli(logitp = x), between(-9.0, 9.0)), bits, Data.Integers(0, 1)),
+        ("Poisson(λ)", map(Poisson, positive(0.1, 20.0)), counts, Data.Integers(0, 30)),
+        ("Poisson(logλ)", map(x -> Poisson(logλ = x), between(-3.0, 3.0)), counts, Data.Integers(0, 30)),
         ("Categorical(p)", map(Categorical, simplex), cats, Data.Integers(1, 4)),
         ("Categorical(logp)", map(p -> Categorical(logp = log.(p) .+ 3), simplex), cats, Data.Integers(1, 4)),
         ("StickBreakingPredictive", map(α -> StickBreaking(α) ▷ StickBreakingDiscrete, positive(0.1, 20.0)), cats, Data.Integers(1, 9)),
@@ -226,8 +231,33 @@ bayes(post, prior, lik, a, b) = approx(logdensityof(post, a) - logdensityof(post
     (logdensityof(prior, a) + lik(a)) - (logdensityof(prior, b) + lik(b)); rtol = 1e-6, atol = 1e-6)
 loglik(d, x) = sum(v -> logdensityof(d, v), x; init = 0.0)
 
+"Does the predictive density of `v` equal lik(θ) × p(θ) / p(θ | v), which holds for every θ?"
+predicts(pred, k, p, v, θ) = approx(logdensityof(pred, v),
+    logdensityof(k(θ), v) + logdensityof(p, θ) - logdensityof(p | suffstat(iid(k(θ)), [v]), θ); rtol = 1e-6, atol = 1e-6)
+
 @testset "Conjugate updates satisfy Bayes' rule" begin
     pair = vectors(positive(0.1, 10.0), 2)
+    check("iid is the sum of the log-densities for any element type", probability, positive(0.1, 200.0), vectors(Data.Integers(0, 200), 1, 30), Data.Integers(1, 2000),
+        Data.SampledFrom((Any, Union{Missing,Int}, Real, Int16, Float16, Float32, Float64))) do p, λ, x, m, T
+        all(((Bernoulli(p), x .% 2), (Poisson(λ), x))) do (d, x)
+            # Repeating the data gives large sums
+            xs = repeat(convert(Vector{T}, x), m)
+            approx(logdensityof(iid(d), xs), sum(v -> logdensityof(d, v), xs); rtol = 1e-9) &&
+                approx(logdensityof(iid(d), suffstat(iid(d), xs)), m * sum(v -> logdensityof(d, v), x); rtol = 1e-9)
+        end
+    end
+    check("Beta prior on Bernoulli", shape, shape, vectors(Data.Integers(0, 1), 0, 12), vectors(between(0.01, 0.99), 2), Data.Integers(0, 1)) do α, β, x, (a, b), v
+        all((Beta(α, β), Beta(μ = α / (α + β), ν = α + β), Beta(α = α), Beta(β = β))) do prior
+            post = prior | suffstat(iid(Bernoulli()), x)
+            bayes(post, prior, p -> loglik(Bernoulli(p), x), a, b) && predicts(post ▷ Bernoulli, Bernoulli, post, v, a)
+        end
+    end
+    check("Gamma prior on Poisson", shape, scale, vectors(Data.Integers(0, 30), 0, 12), pair, Data.Integers(0, 30)) do k, r, x, (a, b), v
+        all((Gamma(k = k, λ = r), Gamma(k = k, σ = inv(r)), Gamma(k = k, logλ = log(r)), Gamma(μ = k / r, ϕ = inv(k)))) do prior
+            post = prior | suffstat(iid(Poisson()), x)
+            bayes(post, prior, λ -> loglik(Poisson(λ), x), a, b) && predicts(post ▷ Poisson, Poisson, post, v, a)
+        end
+    end
     check("Gamma prior on Beta(α), Beta(β)", shape, scale, vectors(between(0.01, 0.99), 0, 12), pair) do k, r, x, (a, b)
         all((Gamma(k = k, λ = r), Gamma(k = k, σ = inv(r)))) do g
             bayes(g | suffstat(iid(Beta(α = 1.0)), x), g, t -> loglik(Beta(α = t), x), a, b) &&
