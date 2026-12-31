@@ -5,6 +5,14 @@ import TransformVariables as TV
 
 midpoint_integral(f, a, b, n) = sum(f, range(a + (b - a) / 2n; step = (b - a) / n, length = n)) * (b - a) / n
 
+"A vector whose first index is -9. Reading anything outside of it is an error, even with `@inbounds`."
+struct Shifted{T} <: AbstractVector{T}
+    x::Vector{T}
+end
+Base.size(s::Shifted) = size(s.x)
+Base.axes(s::Shifted) = (Base.IdentityUnitRange((1:length(s.x)) .- 10),)
+Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) || throw(BoundsError(s, i)); s.x[i + 10])
+
 @testset "Regressions" begin
     @testset "OrderStatistic of a discrete measure has correct derivatives" begin
         # P(max of n draws is 1) = 1 - (1 - p)^n
@@ -416,6 +424,34 @@ midpoint_integral(f, a, b, n) = sum(f, range(a + (b - a) / 2n; step = (b - a) / 
         @test_throws LinearAlgebra.SingularException insupportof(singular, [1.0, 2.0])
     end
 
+    @testset "A scale without an inverse gives no density, and no error" begin
+        for σ in (0.0, NaN, Inf, -Inf), par in ((σ = σ,), (μ = 0.5, σ = σ), (λ = σ,)), x in (0.0, 0.3)
+            for d in (Normal(), Gamma(0.5), StudentT(3.0), zero_inflate(Gamma(2.0), 0.3), Poisson(2.0))
+                @test logdensityof(affine(par, d), x) == -Inf
+                @test logdensities(affine(par, d), [x, x]) == [-Inf, -Inf]
+            end
+            for d in (Normal()^2, zero_inflate(Gamma(2.0), 0.3)^2, MvNormal(σ = [2.0 0.3; -0.4 1.5]))
+                @test logdensityof(affine(par, d), [x, x]) == -Inf
+            end
+        end
+        for family in (Normal, Laplace, Cauchy, Logistic, Gumbel, (μ, σ) -> StudentT(3.0, μ, σ), (μ, σ) -> SkewNormal(μ, σ, 1.0)), σ in (0.0, NaN, Inf)
+            @test logdensityof(family(0.0, σ), 0.3) == -Inf
+        end
+    end
+
+    @testset "Arrays whose indices don't start at 1" begin
+        x = [0.1, 0.2, 0.3]
+        for d in (Normal()^3, For(i -> Normal(i, 1.0), 3), markov_chain(Normal(), x -> Normal(x, 1.0), 3), Sorted(Normal(), 3),
+                StickBreaking(2.0, 0.1), StickBreaking(2.0) | CountVector([1, 2, 2]), iid(Normal(1.0, 2.0)))
+            @test logdensityof(d, Shifted(x)) ≈ logdensityof(d, x)
+        end
+        @test logdensityof(Sorted(Poisson(2.0), 3), Shifted([1, 1, 2])) ≈ logdensityof(Sorted(Poisson(2.0), 3), [1, 1, 2])
+        # Not all measures take them, but then it's an error
+        for d in (Dirichlet([1.0, 2.0, 3.0]), MvNormal(μ = x), Multinomial(n = 3, p = [0.2, 0.3, 0.5]), CompoundNormal(1.0, 1.0, 1.0, 3))
+            @test_throws Exception logdensityof(d, Shifted(x))
+        end
+    end
+
     @testset "Order statistics of discrete measures, far in the tail" begin
         # The parent's probabilities are about 1e-305 here, and their squares underflow
         for (d, ks) in ((Poisson(3.0), 205:216), (DiscreteLaplace(0, 1.0), 690:720), (DiscreteLaplace(0, 1.0), -720:-690)), k in ks
@@ -428,6 +464,26 @@ midpoint_integral(f, a, b, n) = sum(f, range(a + (b - a) / 2n; step = (b - a) / 
                 @test logdensityof(OrderStatistic(d, n, r), k) ≈ log((tail + pmf(k))^n - tail^n) rtol = 1e-10
             end
         end
+    end
+
+    @testset "Order statistics of mixtures" begin
+        parts = (Dists.Normal(0.0, 1.0), Dists.Normal(1.0, 2.0))
+        F(x) = 0.3 * Dists.cdf(parts[1], x) + 0.7 * Dists.cdf(parts[2], x)
+        f(x) = 0.3 * Dists.pdf(parts[1], x) + 0.7 * Dists.pdf(parts[2], x)
+        for μ in (mixture((0.3, 0.7), (Normal(), Normal(1.0, 2.0))), mixture([0.3, 0.7], [Normal(0.0, 1.0), Normal(1.0, 2.0)])), x in (-3.0, 0.2, 4.0)
+            d = OrderStatistic(μ, 4, 2)
+            @test densityof(d, x) ≈ 12 * f(x) * F(x) * (1 - F(x))^2
+            @test smf(d, x) ≈ Dists.cdf(Dists.Beta(2, 3), F(x))
+            @test csmf(d, x) ≈ Dists.ccdf(Dists.Beta(2, 3), F(x))
+        end
+        # A dry day has probability 0.4. The minimum of three days is dry unless all of them are wet.
+        rain = zero_inflate(Gamma(2.0), 0.4)
+        @test densityof(OrderStatistic(rain, 3, 1), 0.0) ≈ 1 - 0.6^3
+        @test densityof(OrderStatistic(rain, 3, 3), 0.0) ≈ 0.4^3
+        @test densityof(OrderStatistic(rain, 3, 1), 1.5) ≈ 3 * 0.6 * densityof(Gamma(2.0), 1.5) * (0.6 * csmf(Gamma(2.0), 1.5))^2
+        @test densityof(censor(rain, 1.0, 3.0), 1.0) ≈ 0.4 + 0.6 * smf(Gamma(2.0), 1.0)
+        @test densityof(censor(rain, 1.0, 3.0), 3.0) ≈ 0.6 * csmf(Gamma(2.0), 3.0)
+        @test densityof(censor(rain, -1.0, 0.0), 0.0) ≈ 1
     end
 
     @testset "Transforms for parameters" begin
@@ -445,6 +501,45 @@ midpoint_integral(f, a, b, n) = sum(f, range(a + (b - a) / 2n; step = (b - a) / 
         @test TV.dimension(t) == 5
         @test TV.transform(t, TV.inverse(t, (μ = [1.0, 2.0], Σ = S))).Σ ≈ S
         @test asparams(Normal{(:μ, :logσ)}, :logσ) == TV.asℝ
+
+        # A matrix keeps its form, so there's one number for each entry that can change
+        for (σ, free) in ((LowerTriangular([1.0 0.0; 2.0 3.0]), 3), (UpperTriangular([1.0 2.0; 0.0 3.0]), 3),
+                (Diagonal([1.0, 3.0]), 2), (Symmetric([1.0 2.0; 2.0 3.0]), 3), ([1.0 2.0; 4.0 3.0], 4))
+            t = asparams(MvNormal(σ = σ))
+            @test TV.dimension(t) == free
+            θ = TV.transform(t, TV.inverse(t, (σ = σ,)))
+            @test θ.σ == σ && typeof(θ.σ) == typeof(σ)
+        end
+        for d in (Normal(1.0, 2.0), Normal{(:μ, :σ)}, affine((σ = 2.0,), Gamma(3.0)), HalfNormal(2.0))
+            @test_throws "sgima" asparams(d, (sgima = 1.0,))
+        end
+        # The parameters of an affine measure go before those of its parent
+        @test paramsof(affine((μ = 1.0, σ = 2.0), Normal(5.0, 3.0))) == (μ = 1.0, σ = 2.0)
+    end
+
+    @testset "Transforms onto the values of a measure" begin
+        for d in (MvStudentT(ν = 4.0, σ = [2.0 0.3; -0.4 1.5]), MvStudentT(ν = 4.0, Σ = [2.0 0.3; 0.3 1.5]),
+                MvNormal(μ = [1.0, 2.0]), MvNormal(λ = [2.0 0.3; -0.4 1.5]), MvNormal(Λ = cholesky([2.0 0.3; 0.3 1.5])))
+            @test as(d) == TV.as(Array, TV.asℝ, 2)
+        end
+        for σ in ([1.0 2.0; 2.0 4.0], reshape([1.0, 2.0], 2, 1))
+            @test_throws ArgumentError as(MvNormal(σ = σ))
+            @test_throws ArgumentError as(MvStudentT(ν = 4.0, σ = σ))
+        end
+        # An invertible function maps an interval to an interval
+        @test as(pushfwd(exp, Normal())) == TV.asℝ₊
+        @test as(pushfwd(exp, Exponential())) == TV.as(Real, 1.0, TV.∞)
+        @test as(pushfwd(inv, Pareto(2.0))) == TV.as𝕀
+        @test as(pushfwd(-, Exponential())) == TV.as(Real, -TV.∞, 0.0)
+        @test as(affine((μ = 1.0, σ = -2.0), Exponential())) == TV.as(Real, -TV.∞, 1.0)
+        @test as(affine((σ = 2.0,), Uniform())) == TV.as(Real, 0.0, 2.0)
+        @test as(truncated(Normal(), 0.0, Inf)) == TV.asℝ₊
+        @test as(truncated(Normal(), -Inf, Inf)) == TV.asℝ
+        for d in (pushfwd(abs, Normal()), pushfwd(inv, Normal()), pushfwd(reverse, Normal()^2),
+                affine((σ = 0.0,), Normal()), affine((σ = Inf,), Normal()), affine((σ = [1.0 0.0; 1.0 1.0],), Exponential()^2),
+                censor(Normal(), 0.0, 1.0), Poisson(2.0), Uniform(1.0, 1.0))
+            @test_throws ArgumentError as(d)
+        end
     end
 
     @testset "Unbound type parameters" begin

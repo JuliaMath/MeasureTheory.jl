@@ -241,9 +241,9 @@ end
 
 # Points next to an atom that have no other atom in between
 before(k::Integer) = k - 1
-before(x) = prevfloat(x)
+before(x) = x - 1e-9 * (1 + abs(x))
 after(k::Integer) = k + 1
-after(x) = nextfloat(x)
+after(x) = x + 1e-9 * (1 + abs(x))
 
 """
 Laws for both tails of measures with atoms. A quantile is the first atom that reaches a level, so it can be checked

@@ -322,6 +322,12 @@ const COMBINATORS = [
     "affine, Gamma" => (AffinePushfwd((μ = 1.0, σ = 2.0), Gamma(2.0, 1.0)), true, Normal()),
     "affine, Poisson" => (AffinePushfwd((μ = 1.0, σ = 2.0), Poisson(3.0)), true, nothing),
     "affine, vector" => (AffinePushfwd((μ = [1.0, 2.0], σ = LowerTriangular([1.0 0.0; 0.5 2.0])), Normal()^2), false, Normal()^2),
+    "affine, nested" => (AffinePushfwd((μ = 0.7,), AffinePushfwd((σ = 0.1,), Gamma(2.0))), true, Normal()),
+    "affine, nested, discrete" => (AffinePushfwd((μ = 0.7,), AffinePushfwd((σ = 0.1,), Poisson(3.0))), true, nothing),
+    "affine, dense" => (AffinePushfwd((σ = [2.0 0.3; -0.4 1.5],), MvNormal(σ = [1.0 0.2; 0.5 2.0])), false, Normal()^2),
+    "affine, vectors of counts" => (AffinePushfwd((σ = [0.1 0.2; 0.3 0.1],), Poisson(2.0)^2), false, nothing),
+    "affine, vector mixture" => (AffinePushfwd((σ = 2.0,), mixture((0.3, 0.7), (Normal()^2, Normal(1.0, 2.0)^2))), false, nothing),
+    "affine, zero_inflate" => (AffinePushfwd((σ = 2.0,), zero_inflate(Gamma(2.0), 0.3)), false, nothing),
     "half" => (HalfNormal(2.0), true, Normal()),
     "tvtransform" => (pushfwd(tvtransform(TV.asℝ₊), Normal()), false, Normal()),
     "power" => (N^3, false, Normal()^3),
@@ -329,12 +335,18 @@ const COMBINATORS = [
     "For" => (For(j -> Normal(j, 2.0), 1:3), false, Normal()^3),
     "For over an array" => (For(m -> Normal(m, 1.0), [1.0, 2.0]), false, Normal()^2),
     "For, two indices" => (For((i, j) -> Normal(i + j, 0.5), 2, 3), false, Normal()^(2, 3)),
+    "For, not inferred" => (For(j -> Ref{Any}(Normal(j, 2.0))[], 1:3), false, nothing),
+    "For, different types" => (For(j -> j == 1 ? Normal() : Gamma(2.0), 1:3), false, nothing),
     "For, discrete" => (For(j -> Poisson(j), 1:3), false, nothing),
     "Sorted" => (Sorted(N, 3), false, Normal()^3),
+    "Sorted, for a decreasing transport" => (Sorted(InverseGamma(3.0), 3), false, Normal()^3),
     "Sorted, discrete" => (Sorted(Poisson(2.0), 3), false, nothing),
     "OrderStatistic" => (OrderStatistic(N, 5, 2), true, Normal()),
+    "OrderStatistic of a decreasing transport" => (OrderStatistic(Gumbel(1.0, 2.0), 5, 2), true, Normal()),
+    "OrderStatistic of a negative scale" => (OrderStatistic(AffinePushfwd((σ = -2.0,), Gamma(2.0)), 5, 4), true, Normal()),
     "OrderStatistic, discrete" => (OrderStatistic(Poisson(3.0), 5, 2), true, nothing),
     "MarkovChain" => (markov_chain(Normal(), x -> Normal(0.9x, 1.0), 4), false, nothing),
+    "MarkovChain, not inferred" => (markov_chain(Normal(), x -> Ref{Any}(Normal(0.9x, 1.0))[], 4), false, nothing),
     "MarkovChain, discrete" => (markov_chain(Categorical([0.4, 0.6]), i -> Categorical([0.1 * i, 1 - 0.1 * i]), 4), false, nothing),
     "Autoregressive" => (autoregressive(xs -> Normal(0.5 * last(xs), 1.0), [0.3], 4), false, nothing),
     "StickBreakingPredictive" => (StickBreaking(2.0) ▷ Categorical, false, nothing),
@@ -452,6 +464,9 @@ MeasureBase.insupportof(::CountedBase, x) = x isa Real
         test_interface(μ)
         has_invsmf && has_real_quantiles(μ) && test_smf(μ)
         source === nothing || test_transport(μ, source)
+        # A `MarkovChain` whose kernel isn't inferred can't say what its root measure is before it sees a value
+        x, root = rand(Xoshiro(1), μ), rootmeasure(μ)
+        root isa MeasureBase.OpaqueRoot || @test logdensity_rel(μ, root, x) ≈ logdensityof(μ, x)
     end
     @testset "Scalar measures don't allocate" begin
         for μ in [MEASURES; SCALAR_MEASURES]

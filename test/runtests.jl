@@ -2023,7 +2023,7 @@ end
     @test sum(p_tr) ≈ 1.0 && all(>(0), p_tr)
     tp_cat_lp = asparams(d_cat_lp)
     @test TV.dimension(tp_cat_lp) == 3
-    @test_throws MethodError as(d_cat)
+    @test_throws ArgumentError as(d_cat)
 
     # ForwardDiff.Dual probabilities & logits (auto-normalized without Float64 cast or tight sum-to-1 rejection!)
     g_cat_p = ForwardDiff.gradient(p -> logdensityof(Categorical(p), 2), probs)

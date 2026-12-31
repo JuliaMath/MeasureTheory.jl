@@ -231,6 +231,17 @@ end
 covers!(:Sorted, :OrderStatistic)
 const ranks = map((n, t) -> (n, 1 + floor(Int, t * n)), Data.Integers(1, 30), between(0.0, 0.999))
 factorial_log(n) = sum(log, 1:n; init = 0.0)
+# MeasureBase's transport to `Normal()` can increase or decrease, so these have both kinds
+const lines = Data.SampledFrom((
+    Normal(1.0, 2.0), Normal(0.0, -1.0), Logistic(), Gumbel(1.0, 2.0), affine((μ = 1.0, σ = -2.0), Gumbel()), Frechet(2.0, 3.0),
+    Exponential(), affine((σ = -1.0,), Exponential()), Gamma(2.0), InverseGamma(2.0), InvChiSq(3.0), Weibull(2.0, 3.0), Beta(2.0, 3.0),
+    truncated(Normal(), -1.0, 2.0), OrderStatistic(Gumbel(), 3, 1),
+))
+"Do single draws, draws in Float32 and draws of a power have the right distribution? `levels(xs)` should be uniform."
+function draws_are_right(levels, d, s)
+    rng = Xoshiro(s)
+    return all(looks_uniform ∘ levels, ([rand(rng, d) for _ in 1:DRAWS], [rand(rng, Float32, d) for _ in 1:DRAWS], rand(rng, d^DRAWS)))
+end
 
 @testset "Sorted" begin
     check("density is n! times the product on ordered vectors", normals, vectors(reals, 0, 6)) do d, x
@@ -242,8 +253,17 @@ factorial_log(n) = sum(log, 1:n; init = 0.0)
     check("discrete Sorted sums to one, counting ties", probability, Data.Integers(0, 6)) do p, n
         approx(sum(k -> densityof(Sorted(Bernoulli(p), n), vcat(zeros(Int, n - k), ones(Int, k))), 0:n), 1.0)
     end
-    check("transport from iid Normal", normals, Data.Integers(1, 6), coords) do d, n, z
+    check("transport from iid Normal", lines, Data.Integers(1, 6), coords) do d, n, z
         transport_laws(Sorted(d, n), Normal()^n, 0.6 .* z[1:n]; rtol = 1e-3, atol = 1e-3)
+    end
+    check("transports of batches", lines, Data.Integers(1, 6), seed) do d, n, s
+        to, from = transport_to(StdUniform()^n, Sorted(d, n)), transport_to(Sorted(d, n), StdUniform()^n)
+        X = rand(Xoshiro(s), Sorted(d, n)^4)
+        U = to.(X)
+        issorted(from(U[1])) && approx(to.(from.(U)), U; rtol = 1e-6) && approx(U, map(x -> to(collect(x)), X))
+    end
+    check("each element of a draw is an order statistic", lines, Data.Integers(1, 5), seed; examples = min(EXAMPLES, 10)) do d, n, s
+        all(r -> draws_are_right(X -> [smf(OrderStatistic(d, n, r), x[r]) for x in X], Sorted(d, n), s), 1:n)
     end
     check("draws are sorted", normals, Data.Integers(0, 8), seed) do d, n, s
         x = rand(Xoshiro(s), Sorted(d, n))
@@ -252,6 +272,7 @@ factorial_log(n) = sum(log, 1:n; init = 0.0)
 end
 
 @testset "OrderStatistic" begin
+    counting = Data.SampledFrom((Poisson(3.0), Binomial(10, 0.3), Geometric(0.3), DiscreteLaplace(1, 2.0), Categorical([0.2, 0.5, 0.3])))
     check("of Uniform is Beta(r, n - r + 1)", ranks, level) do (n, r), x
         o, b = OrderStatistic(Uniform(0.0, 1.0), n, r), Beta(r, n - r + 1)
         approx(logdensityof(o, x), logdensityof(b, x)) && approx(smf(o, x), smf(b, x))
@@ -269,7 +290,20 @@ end
     check("averaging over ranks recovers the parent", Data.Integers(1, 15), normals, reals) do n, d, x
         approx(sum(r -> densityof(OrderStatistic(d, n, r), x), 1:n), n * densityof(d, x); rtol = 1e-6)
     end
-    check("transport from Normal", ranks, normals, zscore) do (n, r), d, z
+    check("draws have the right distribution", ranks, lines, seed; examples = min(EXAMPLES, 20)) do (n, r), d, s
+        o = OrderStatistic(d, n, r)
+        draws_are_right(X -> [smf(o, x) for x in X], o, s)
+    end
+    check("discrete: draws have the right distribution", ranks, counting, seed; examples = min(EXAMPLES, 10)) do (n, r), d, s
+        o = OrderStatistic(d, n, r)
+        draws_are_right(X -> discrete_levels(o, X, Xoshiro(s)), o, s)
+    end
+    check("the transport to StdUniform is the CDF", ranks, lines, level) do (n, r), d, u
+        o = OrderStatistic(d, n, r)
+        x = invsmf(o, u)
+        approx(transport_to(StdUniform(), o, x), smf(o, x); rtol = 1e-9) && approx(transport_to(o, StdUniform(), u), x; rtol = 1e-6)
+    end
+    check("transport from Normal", ranks, lines, zscore) do (n, r), d, z
         o = OrderStatistic(d, n, r)
         f = transport_to(o, Normal())
         y, ladj = COV.with_logabsdet_jacobian(f, z)
@@ -322,7 +356,6 @@ end
         y = f(ForwardDiff.Dual(p, 1.0))
         approx(f(p), log(P); rtol = 1e-6) && approx(ForwardDiff.value(y), f(p)) && approx(only(ForwardDiff.partials(y)), g; rtol = 1e-6)
     end
-    counting = Data.SampledFrom((Poisson(3.0), Binomial(10, 0.3), Geometric(0.3), DiscreteLaplace(1, 2.0), Categorical([0.2, 0.5, 0.3])))
     discrete_tail_laws("discrete: ", map(((n, r), d) -> (OrderStatistic(d, n, r),), ranks, counting))
     parents = (Normal(0.5, 1.5), Gamma(2.0, 1.0), Beta(2.0, 3.0), Cauchy(), HalfNormal(1.0), Categorical([0.2, 0.5, 0.3]),
         Poisson(3.0), NegativeBinomial(2.0, 0.3), Geometric(0.4), BetaBinomial(5, 1.0, 2.0), DiscreteLaplace(1, 2.0))
@@ -368,7 +401,7 @@ signed_scale = map((s, σ) -> s ? σ : -σ, Data.Booleans(), scale)
         y = σ * k + μ
         F = sum(j -> densityof(Poisson(λ), j), σ > 0 ? (0:k) : (k:200))
         approx(smf(a, y), F) && approx(densityof(a, y), densityof(Poisson(λ), k)) &&
-            approx(smf(a, y) - smf(a, prevfloat(y)), densityof(a, y))
+            approx(smf(a, y) - smf(a, before(y)), densityof(a, y))
     end
     check("affine: mass between two points of a censored measure, and its inverse", with_atoms, location, signed_scale, reals, Data.Integers(0, 2), level) do (d, lo, hi, _), μ, σ, z, at, u
         f, c = AffineTransform((; μ, σ)), censor(d, lo, hi)
@@ -442,6 +475,56 @@ signed_scale = map((s, σ) -> s ? σ : -σ, Data.Booleans(), scale)
         μ = pushfwd(Categorical, Dirichlet(α))
         rand(Xoshiro(s), μ) isa Categorical && rand(Xoshiro(s), Dirichlet(α) ▷ Categorical) isa Integer
     end
+    # An affine map can act on the result of a combinator, or on what goes into it. Each of these gets a function `A` of
+    # measures, and the function `f` of their points.
+    @noinline uninferred(x) = Ref{Any}(x)[]
+    through = Data.SampledFrom((
+        (A, f) -> mixture((0.3, 0.7), (A(Normal()), A(Exponential()))),
+        (A, f) -> mixture((0.3, 0.7), (A(Normal()^2), A(Normal(1.0, 2.0)^2))),
+        (A, f) -> contaminate(A(Gamma(2.0)), Dirac(f(0.0)), 0.3),
+        (A, f) -> contaminate(A(Poisson(3.0)), Dirac(f(0)), 0.3),
+        (A, f) -> contaminate(A(Normal()^2), Dirac(f([0.5, 1.0])), 0.3),
+        (A, f) -> censor(A(Normal(0.5, 1.5)), minmax(f(-1.0), f(2.0))...),
+        (A, f) -> 2.0 * censor(A(Poisson(3.0)), minmax(f(1.0), f(5.0))...),
+        (A, f) -> OrderStatistic(censor(A(Normal()), minmax(f(-1.0), f(0.5))...), 3, f(1.0) > f(0.0) ? 1 : 3),
+        (A, f) -> contaminate(A(Gamma(2.0)), Dirac(f(0.0)), 0.3)^3,
+        (A, f) -> productmeasure((A(Normal()), A(Gamma(2.0)), A(Poisson(2.0)))),
+        (A, f) -> productmeasure([A(Normal()), A(Gamma(2.0)), A(Geometric(0.3))]),
+        (A, f) -> For(x -> A(Normal(x, 1.0)), [0.1, 0.2, 0.3]),
+        (A, f) -> For(x -> uninferred(A(Normal(x, 1.0))), [0.1, 0.2, 0.3]),
+        (A, f) -> For(x -> contaminate(A(Gamma(x)), Dirac(f(0.0)), 0.3), [1.1, 2.2, 3.3]),
+        (A, f) -> For(i -> i == 1 ? A(Normal()) : A(Gamma(2.0)), 3),
+        (A, f) -> markov_chain(y -> uninferred(A(Normal(inverse(f)(y), 1.0))), A(Normal()), 3),
+        (A, f) -> markov_chain(y -> contaminate(A(Normal(inverse(f)(y), 1.0)), Dirac(f(0.0)), 0.3), A(Normal()), 4),
+        (A, f) -> autoregressive(ys -> uninferred(A(Normal(isempty(ys) ? 0.0 : inverse(f)(last(ys)), 1.0))), Float64[], 3),
+        (A, f) -> A(Dirac(2.0)),
+        (A, f) -> A(MvNormal(σ = [2.0 0.3; -0.4 1.5])),
+        (A, f) -> A(MvNormal(σ = [2.0 0.3; -0.4 1.5; 0.5 0.5])),
+    ))
+    affine_params = map((μ, σ, form) -> form == 1 ? (; σ) : form == 2 ? (; μ) : form == 3 ? (; μ, σ) : (; μ, λ = inv(σ)), location, signed_scale, Data.Integers(1, 4))
+    check("affine maps go through combinators", through, affine_params, seed) do combine, par, s
+        f = AffineTransform(par)
+        outside, inside = affine(f, combine(identity, identity)), combine(d -> affine(f, d), f)
+        y = f(rand(Xoshiro(s), combine(identity, identity)))
+        ℓ = logdensityof(inside, y)
+        ℓ > -Inf && approx(logdensityof(outside, y), ℓ; atol = 1e-6) && insupportof(outside, y) &&
+            logdensityof(outside, rand(Xoshiro(s), outside)) > -Inf
+    end
+    check("affine maps of a posterior", affine_params, seed) do par, s
+        f, prior = AffineTransform(par), zero_inflate(Normal(), 0.3)
+        z = rand(Xoshiro(s), prior)
+        ℓ = MB.logfuncdensity(x -> -abs2(x - 1))
+        approx(logdensityof(affine(f, mintegrate(ℓ, prior)), f(z)), logdensityof(affine(f, prior), f(z)) - abs2(z - 1))
+    end
+    check("affine maps of affine maps", through, affine_params, affine_params, seed) do combine, p, q, s
+        f, g, d = AffineTransform(p), AffineTransform(q), combine(identity, identity)
+        both = affine((μ = f(g(0.0)), σ = f(g(1.0)) - f(g(0.0))), d)
+        nested = affine(f, affine(g, d))
+        y = f(g(rand(Xoshiro(s), d)))
+        # `f` and `g` map a `Dirac` right away, and `both` rounds differently
+        d isa Dirac && return nested == Dirac(y)
+        approx(logdensityof(nested, y), logdensityof(both, y); atol = 1e-6) && logdensityof(nested, rand(Xoshiro(s), nested)) > -Inf
+    end
     check("affine: change of variables, vector", factor, coords, coords) do L, m, z
         k = size(L, 1)
         μ, x = m[1:k], z[1:k]
@@ -450,6 +533,77 @@ signed_scale = map((s, σ) -> s ? σ : -σ, Data.Booleans(), scale)
         r = logdensityof(d, x) - logdet(L)
         all(a -> approx(logdensityof(a, y), r; rtol = 1e-6, atol = 1e-6), (affine((μ = μ, σ = L), d), affine((μ = μ, λ = inv(L)), d))) &&
             transport_laws(affine((μ = μ, σ = L), d), logistic_std^k, x)
+    end
+    # Measures on vectors with three coordinates
+    without_atoms = Data.SampledFrom((
+        MvNormal(σ = [2.0 0.3 0.1; -0.4 1.5 0.2; 0.3 0.0 0.8]),
+        2.0 * MvStudentT(ν = 3.0, σ = [2.0 0.3 0.1; -0.4 1.5 0.2; 0.3 0.0 0.8]),
+        mixture((0.3, 0.7), (Normal()^3, MvNormal(σ = [2.0 0.3 0.1; -0.4 1.5 0.2; 0.3 0.0 0.8]))),
+        For(x -> uninferred(Normal(x, 1.0)), [0.1, 0.2, 0.3]),
+        For(i -> i == 1 ? Normal() : StudentT(3.0), 3),
+        markov_chain(x -> uninferred(Normal(x, 1.0)), Normal(), 3),
+        autoregressive(xs -> Normal(isempty(xs) ? 0.0 : last(xs), 1.0), Float64[], 3),
+        Sorted(Normal(), 3),
+    ))
+    with_only_atoms = Data.SampledFrom((
+        Poisson(2.0)^3, productmeasure([Poisson(2.0), Geometric(0.3), Binomial(5, 0.4)]), For(i -> Poisson(i), 3),
+        markov_chain(k -> Poisson(k + 1.0), Poisson(2.0), 3), zero_inflate(Poisson(2.0), 0.3)^3,
+    ))
+    dense = map(u -> tril_factor(3, u) * tril_factor(3, reverse(u))', vectors(between(-0.8, 0.8), 6))
+    # The same linear map, as different types of arrays and parameters
+    square_maps = map((A, form) -> (
+            form == 1 ? (σ = A,) : form == 2 ? (λ = inv(A),) : form == 3 ? (σ = lu(A),) : form == 4 ? (σ = LowerTriangular(A),) :
+            form == 5 ? (λ = UpperTriangular(A),) : form == 6 ? (σ = Tridiagonal(A),) : (σ = Diagonal(A),)
+        ), dense, Data.Integers(1, 7))
+    linear(par) = haskey(par, :σ) ? Matrix(par.σ) : inv(Matrix(par.λ))
+    check("affine: matrices and measures without atoms", without_atoms, square_maps, vectors(reals, 3), seed) do d, par, μ, s
+        A, x = linear(par), rand(Xoshiro(s), d)
+        cond(A) < 1e4 || return true
+        a = affine((; μ, par...), d)
+        r = logdensityof(d, x) - logabsdet(A)[1]
+        y = A * x + μ
+        # `Sorted` has its edge at ties
+        d isa Sorted && minimum(diff(x)) < 1e-6 && return true
+        approx(logdensityof(a, y), r; atol = 1e-6) && approx(logdensityof(affine(par, d), A * x), r; atol = 1e-6) &&
+            approx(logdensities(a, eachcol([y y]))[2], r; atol = 1e-6)
+    end
+    check("affine: matrices and measures with only atoms", with_only_atoms, square_maps, vectors(reals, 3), seed) do d, par, μ, s
+        A, x = linear(par), rand(Xoshiro(s), d)
+        cond(A) < 1e4 || return true
+        a = affine((; μ, par...), d)
+        ys = rand(Xoshiro(s), a^3)
+        approx(logdensityof(a, A * x + μ), logdensityof(d, x)) && insupportof(a, A * x + μ) && !insupportof(a, A * (x .+ 0.1) + μ) &&
+            all(y -> logdensityof(a, y) > -Inf, ys) && all(>(-Inf), logdensities(a, ys))
+    end
+    check("affine: diagonal matrices and measures with atoms", vectors(signed_scale, 3), vectors(reals, 3), seed) do σ, μ, s
+        d = productmeasure([zero_inflate(Normal(), 0.5), Poisson(2.0), Gamma(2.0)])
+        x = rand(Xoshiro(s), d)
+        y = σ .* x .+ μ
+        r = logdensityof(productmeasure([affine((μ = μ[i], σ = σ[i]), marginals(d)[i]) for i in 1:3]), y)
+        approx(logdensityof(affine((; μ, σ = Diagonal(σ)), d), y), r) && approx(logdensityof(affine((; μ, λ = inv(Diagonal(σ))), d), y), r) &&
+            approx(logdensityof(affine((; μ,), d), x + μ), logdensityof(d, x))
+    end
+    @testset "affine: a line where only one coordinate has an atom has no volume" begin
+        d = affine((σ = [2.0 0.3; -0.4 1.5],), zero_inflate(Normal(), 0.5)^2)
+        @test logdensityof(d, [2.0, -0.4] .* 0.7 .+ [0.3, 1.5] .* 0.2) > -Inf
+        @test logdensityof(d, [0.0, 0.0]) ≈ 2 * log(0.5)
+        @test_throws ArgumentError logdensityof(d, [2.0, -0.4] .* 0.7)
+        @test affine((σ = [2.0 0.3; -0.4 1.5],), Dirac([1.0, 2.0])) == Dirac([2.0 0.3; -0.4 1.5] * [1.0, 2.0])
+        # It isn't known how a scale changes the reference measure of the simplex
+        @test_throws ArgumentError logdensityof(affine((σ = 2.0,), Dirichlet([1.0, 2.0])), [0.6, 1.4])
+        @test_throws ArgumentError logdensityof(affine((σ = 0.0,), Normal()), 0.0)
+    end
+    check("affine: tall matrices compose", dense, vectors(reals, 4), seed) do A, μ, s
+        E = [1.0 0.2 0.3; 0.4 1.0 -0.2; 0.1 0.5 1.0; -0.3 0.2 0.6]
+        cond(A) < 1e4 || return true
+        d = Normal()^3
+        once = affine((; μ, σ = E * A), d)
+        y = rand(Xoshiro(s), once)
+        G = [A; 0.1 0.2 0.3]                   # from the plane in four dimensions to another one
+        B = [2.0 0.0 0.1 0.3; 0.2 1.0 0.0 0.0; 0.0 0.4 1.5 0.0; 0.3 0.1 0.0 1.0]
+        z = rand(Xoshiro(s), d)
+        approx(logdensityof(affine((; μ, σ = E), affine((σ = A,), d)), y), logdensityof(once, y); atol = 1e-6) &&
+            approx(logdensityof(affine((; μ, σ = B), affine((σ = G,), d)), B * G * z + μ), logdensityof(affine((; μ, σ = B * G), d), B * G * z + μ); atol = 1e-6)
     end
     check("subspace embeddings: basis-invariant relative density", factor, coords, coords) do L, m, z
         k = size(L, 1)
