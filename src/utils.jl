@@ -63,8 +63,17 @@ _drop_first_dim(X::AbstractArray) = reshape(X, Base.tail(size(X)))
 @inline _isnonneg_int(x) = _isnonneg_real(x) && isinteger(_primal_val(x))
 @inline _is_int(x) = !(x isa Bool) && _isfinite_real(x) && isinteger(_primal_val(x))
 
-# `abs(x - y)`, exact and without wrapping for machine integers
-@inline _absdiff(x, y) = abs(x - y)
+# Center in integer arithmetic before rounding: two nearby integers can be
+# identical after conversion. With opposite signs the subtraction can overflow,
+# but there's no cancellation. Otherwise subtract the smaller from the larger.
+@inline _centered(x, μ) = x - μ
+@inline function _centered(x::Integer, μ::Integer)
+    signbit(x) != signbit(μ) && return float(x) - float(μ)
+    return x < μ ? -float(μ - x) : float(x - μ)
+end
+
+# `abs(x - y)`, exact for two signed integers of the same type
+@inline _absdiff(x, y) = abs(_centered(x, y))
 @inline _absdiff(x::T, y::T) where {T<:Base.BitSigned} =
     ifelse(x < y, unsigned(y) - unsigned(x), unsigned(x) - unsigned(y))
 

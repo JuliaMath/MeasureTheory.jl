@@ -63,7 +63,7 @@ MeasureBase.proxy(d::AffineNormal) = affine(paramsof(d), Normal())
 MeasureBase.basemeasure(::Normal{()}) = LebesgueBase()
 
 @inline function MeasureBase.logdensity_def(d::Normal, x)
-    z = unscaled(scaleof(d), x - locationof(d))
+    z = tosource(d, x)
     return muladd(z, z, log2π) / (-2)
 end
 
@@ -71,25 +71,26 @@ standard_moments(::Normal) = (0, 1, 1)
 standard_folded_mean(::Normal) = sqrt(2 / π)
 
 function MeasureBase.logdensity_rel_def(p::Normal, q::Normal, x)
-    μp = mean(p)
+    μp = locationof(p)
     σp = std(p)
-    μq = mean(q)
+    μq = locationof(q)
     σq = std(q)
 
     # The result is (((x - μq) / σq)^2 - ((x - μp) / σp)^2) / 2 + log(abs(σq / σp)). The difference of squares is written
     # as a product, to avoid cancellation.
+    zp = _centered(x, μp) / σp
+    zq = _centered(x, μq) / σq
     if σp === σq
-        return (((x - μq) / σp) + ((x - μp) / σp)) * ((μp - μq) / σp) / 2
+        return (zq + zp) * (_centered(μp, μq) / σp) / 2
     else
-        zp = (x - μp) / σp
-        zq = (x - μq) / σq
         return ((zq + zp) * (zq - zp)) / 2 + (log(abs(σq)) - log(abs(σp)))
     end
 end
 
 MeasureBase.preferred_stdmeasure(::Type{<:Normal}) = StdNormal
 cdfrule(::Normal) = ImageOf(StdNormal())
-@inline tosource(d::Normal, x) = unscaled(scaleof(d), x - locationof(d))
+@inline _source_input(::Normal, x::Integer) = x
+@inline tosource(d::Normal, x) = unscaled(scaleof(d), _centered(x, locationof(d)))
 @inline fromsource(d::Normal, z) = locationof(d) + scaled(scaleof(d), z)
 
 @half Normal
