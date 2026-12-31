@@ -48,5 +48,6 @@ export analyze_egraph_stages, extract_workload_optimal
 export is_finite_domain, domain_length_expr, fold_scalar_constants
 export scoped_cse_and_licm, emit_julia_expr
 export StagePlan, StagedPlan, compile_staged, BoundStagedCallable, StagedRunner, bind_stages!
+export is_optimized, prepared_bindings, parameter_names, has_summaries, prepared_values, preparation_counts
 
 end # module SymbolicCodegen
