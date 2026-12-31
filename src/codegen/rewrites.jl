@@ -573,5 +573,4 @@ The number of elements in a domain, as a term.
 domain_length_expr(D) = length(D)
 domain_length_expr(D::SymCall) = _domain_length(D.op, D.args, D)
 _domain_length(_, _, D) = length(D)
-_domain_length(::Colon, args, D) = length(args) == 2 && _is(args[1], 1) ? args[2] : length(D)
 _domain_length(::typeof(eachindex), args, _) = length(tosym(args[1]))

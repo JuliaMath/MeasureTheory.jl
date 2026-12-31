@@ -66,11 +66,18 @@ SymbolicCodegen.runtime(t::Union{Marginal,Disintegrate,Conditioned}) =
 @inline _member(::Type{F}, pars::NamedTuple, args...) where {F} = F(args...; pars...)
 _zero_measure() = MeasureBase.weightedmeasure(-Inf, MeasureBase.LebesgueBase())
 
+# Use the same conversions when simplifying and materializing. Combining integer
+# weights before converting to floating point can wrap a positive mass to zero.
+@inline _float_weight(w) = float(MeasureBase.asnonstatic(w))
+_float_weight(w::SymTerm) = _call(float, w)
+# These queries already produce log values. Keep evidence in its canonical form.
+_float_weight(w::Union{LogDensity,LogDensityRel,LogMass}) = w
+
 @inline _scaled(c, μ) = c >= 0 || isnan(c) ? _weighted(c, μ) :
     throw(ArgumentError("The factor of a measure can't be negative, got $c"))
-@inline _weighted(w::Number, μ) = MeasureBase.weightedmeasure(log(float(MeasureBase.asnonstatic(w))), μ)
+@inline _weighted(w::Number, μ) = MeasureBase.weightedmeasure(log(_float_weight(w)), μ)
 @inline _weighted(w, μ) = MeasureBase.mintegrate(w, μ)
-@inline _logweighted(ℓ::Number, μ) = MeasureBase.weightedmeasure(float(MeasureBase.asnonstatic(ℓ)), μ)
+@inline _logweighted(ℓ::Number, μ) = MeasureBase.weightedmeasure(_float_weight(ℓ), μ)
 @inline _logweighted(ℓ, μ) = MeasureBase.mintegrate_exp(ℓ, μ)
 
 _logmass(μ) = _log_or_unknown(MeasureBase.massof(μ))

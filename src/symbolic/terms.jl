@@ -395,13 +395,14 @@ end
 hidden_variable(x) = _find_variable(x, Base.IdSet{Any}())
 _find_variable(::Union{Number,AbstractArray{<:Number},Type,Module}, _) = nothing
 _find_variable(t::SymTerm, _) = (vs = freevars(t); isempty(vs) ? nothing : first(vs))
-_find_variable(xs::Array, seen) = _first_variable((xs[k] for k in eachindex(xs) if isassigned(xs, k)), seen)
 _find_variable(xs::Array{<:Number}, _) = nothing
 function _find_variable(x, seen)
     x in seen && return nothing     # a recursive closure holds itself
     push!(seen, x)
-    return _first_variable((getfield(x, k) for k in 1:nfields(x) if isdefined(x, k)), seen)
+    return _first_variable(_contents(x), seen)
 end
+_contents(x) = (getfield(x, k) for k in 1:nfields(x) if isdefined(x, k))
+_contents(xs::Array) = (xs[k] for k in eachindex(xs) if isassigned(xs, k))
 function _first_variable(xs, seen)
     for x in xs
         v = _find_variable(x, seen)

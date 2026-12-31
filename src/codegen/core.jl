@@ -157,9 +157,10 @@ macro λ(ex)
         throw(ArgumentError("@λ parameter list must be a symbol or tuple of symbols, got `$lhs`"))
     end
 
+    allunique(syms) || throw(ArgumentError("@λ parameters must have distinct names, got `$lhs`"))
     lets = Expr[:($(esc(s)) = $variable($(QuoteNode(s)))) for s in syms]
-    vars_vec = Expr(:vect, [esc(s) for s in syms]...)
-    return Expr(:let, Expr(:block, lets...), :($Lambda($vars_vec, $(esc(rhs)))))
+    vars = Expr(:tuple, map(esc, syms)...)
+    return Expr(:let, Expr(:block, lets...), :($Lambda($vars, $(esc(rhs)))))
 end
 
 """
@@ -370,7 +371,7 @@ sortof(t::IfTerm) = sortof(t.then_branch)
 _same_field(a, b) = typeof(a) === typeof(b) && isequal(a, b)
 _same_field(a::SymTerm, b::SymTerm) = isequal(a, b)
 _same_field(a::AbstractVector, b::AbstractVector) =
-    length(a) == length(b) && all(((x, y),) -> _same_field(x, y), zip(a, b))
+    typeof(a) === typeof(b) && length(a) == length(b) && all(((x, y),) -> _same_field(x, y), zip(a, b))
 
 _hash_field(x, h::UInt) = hash(x, h)
 _hash_field(xs::Vector{<:Any}, h::UInt) = foldl((acc, x) -> _hash_field(x, acc), xs; init = hash(length(xs), h))

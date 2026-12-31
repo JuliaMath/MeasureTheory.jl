@@ -23,13 +23,13 @@ _if(name, theories, value, otherwise) = name in theories ? something(value(), So
 simplify_node(m::Scale, theories) = _if(:cone_weight, theories, () -> _scale(m.factor, m.base), m)
 _scale(c, base) = _is(c, 1) ? base : _is(c, 0) ? ZeroMeasure() : Scale(c, base)
 _scale(c, base::ZeroMeasure) = base
-_scale(c, base::Scale) = _scale(_times(Linear(), c, base.factor), base.base)
+_scale(c, base::Scale) = _scale(_times(Linear(), _float_weight(c), _float_weight(base.factor)), base.base)
 
 simplify_node(m::LogWeight, theories) = _if(:cone_weight, theories, () -> _logweight(m.logpotential, m.base), m)
 _logweight(ℓ, base) = _is(ℓ, 0) ? base : _is(ℓ, Inf) ? Scale(Inf, base) : _is(ℓ, -Inf) ? ZeroMeasure() : LogWeight(ℓ, base)
 _logweight(ℓ::Lambda, base) = isdisjoint(ℓ.vars, freevars(ℓ.body)) ? _logweight(ℓ.body, base) : LogWeight(ℓ, base)
 _logweight(ℓ::Real, base::LogWeight) = is_function(base.logpotential) ? LogWeight(ℓ, base) :
-    _logweight(_times(Logarithmic(), ℓ, base.logpotential), base.base)
+    _logweight(_times(Logarithmic(), _float_weight(ℓ), _float_weight(base.logpotential)), base.base)
 
 simplify_node(m::Normalize, theories) = _normalized(m.measure, m)
 _normalized(m, t) = is_probability(m) === true ? m : t
@@ -194,7 +194,7 @@ function _mass_without(m::IndexedProduct, coords)
     end
     mass = total_mass(Linear(), m.kernel.body)
     _is(mass, 1) && return 1
-    n = foldl(*, _dims(dims); init = 1)
+    n = _element_count(dims)
     return isdisjoint(m.kernel.vars, freevars(mass)) ? mass^(n - length(coords)) : nothing
 end
 

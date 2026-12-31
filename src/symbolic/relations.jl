@@ -40,9 +40,20 @@ is_valid_parameter(_, ::Val{:p}, x::Real) = 0 <= x <= 1
 is_valid_parameter(_, ::Val{:n}, x::Real) = MeasureTheory._isnonneg_int(x)
 is_valid_parameter(_, ::Union{Val{:μ},Val{:logσ},Val{:logλ},Val{:logβ},Val{:logitp},Val{:a},Val{:b}}, x::Real) = isfinite(x)
 is_valid_parameter(::Type{Beta}, ::Val{:μ}, x::Real) = 0 < x < 1
-is_valid_parameter(::Type{Dirichlet}, ::Val{:α}, x::AbstractArray{<:Real}) = all(>(0), x)
+is_valid_parameter(::Type{Dirichlet}, ::Val{:α}, x::AbstractArray{<:Real}) = all(MeasureTheory._ispos_real, x)
+is_valid_parameter(::Type{Poisson}, ::Val{:λ}, x::Real) = MeasureTheory._isnonneg_real(x)
+is_valid_parameter(::Type{NegativeBinomial}, ::Val{:p}, x::Real) = 0 <= x < 1
 
-are_valid(d::Dist) = all(a -> is_valid_parameter(d.ctor, Val(a.key), a.val), d.kwargs)
+function are_valid(d::Dist)
+    # Finite endpoints need not define an interval. Check their order when both are known.
+    if d.ctor === Uniform
+        p = parameters(d)
+        if get(p, :a, nothing) isa Real && get(p, :b, nothing) isa Real
+            return MeasureTheory.valid_params(Uniform(p.a, p.b))
+        end
+    end
+    return all(a -> is_valid_parameter(d.ctor, Val(a.key), a.val), d.kwargs)
+end
 
 ###############################################################################
 # Mass
@@ -77,7 +88,7 @@ total_mass(scale, m::Weight) = is_function(m.potential) ? _unknown(scale, m) :
 total_mass(scale, m::LogWeight) = is_function(m.logpotential) ? _unknown(scale, m) :
     _times(scale, _exp(scale, m.logpotential), total_mass(scale, m.base))
 total_mass(scale, m::Union{Product,NamedProduct}) = _total_mass(scale, m.factors)
-total_mass(scale, m::Power) = _repeated(scale, total_mass(scale, m.base), foldl(*, _dims(m.dims)))
+total_mass(scale, m::Power) = _repeated(scale, total_mass(scale, m.base), m.dims)
 function total_mass(scale, m::IndexedProduct)
     sets, k = _index_sets(m), m.kernel
     k isa Lambda && length(k.vars) == length(sets) || return _unknown(scale, m)
@@ -85,7 +96,7 @@ function total_mass(scale, m::IndexedProduct)
     dims === nothing && return _unknown(scale, m)
     mass = total_mass(scale, k.body)
     if isdisjoint(k.vars, freevars(mass))
-        return _repeated(scale, mass, foldl(*, _dims(dims); init = 1))
+        return _repeated(scale, mass, dims)
     end
     all(d -> d isa AbstractArray, sets) || return _unknown(scale, m)
     return _total_mass(scale, Any[_factor(m, i) for i in 1:length(first(sets))])
@@ -104,11 +115,19 @@ _total_mass(scale, factors) = foldl((a, f) -> _times(scale, a, total_mass(scale,
 
 _one(::Linear) = 1
 _one(::Logarithmic) = 0.0
-_number(::Linear, x) = x
+_number(::Linear, x) = _float_weight(x)
 _number(::Logarithmic, x) = x isa Real && x < 0 ? NaN : log(x)
 _exp(::Linear, ℓ) = exp(ℓ)
-_exp(::Logarithmic, ℓ) = ℓ
-_repeated(scale, mass, n) = isequal(mass, _one(scale)) ? mass : _repeat(scale, mass, n)
+_exp(::Logarithmic, ℓ) = _float_weight(ℓ)
+_element_count(dims) = foldl(*, _dims(dims); init = 1)
+function _repeated(scale, mass, dims)
+    isequal(mass, _one(scale)) && return mass
+    n = _element_count(dims)
+    # An empty product has mass one even if the log mass of a factor is infinite.
+    _is(n, 0) && return _one(scale)
+    result = _repeat(scale, mass, n)
+    return n isa SymTerm ? IfTerm(symeq(n, 0), _one(scale), result) : result
+end
 _repeat(::Linear, mass, n) = mass^n
 _repeat(::Logarithmic, mass, n) = n * mass
 # A part of mass zero makes the whole zero, even if another part is infinite

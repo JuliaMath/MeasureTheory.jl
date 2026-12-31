@@ -65,10 +65,14 @@ using Random
         proj_13 = simplify(marginal(ip1, (1, 3)))
         @test proj_13 == Product(Normal(μ[1], σ), Normal(μ[3], σ))
 
-        # IID IndexedProduct (`i` not free in body) simplifies to `Power(Normal(0, σ), n)`
+        # The endpoint of a symbolic range need not be the number of elements.
         m0 = variable(:m0)
         ip_iid = IndexedProduct(1:n, @λ i -> Normal(m0, σ))
-        @test simplify(ip_iid) == Power(Normal(m0, σ), n)
+        iid = simplify(ip_iid)
+        @test iid == Power(Normal(m0, σ), length(1:n))
+        for stop in (-2, 2.5, 3)
+            @test eval_scalar(iid.dims; n = stop) == length(1:stop)
+        end
     end
 
     @testset "What a marginal leaves out counts with its mass" begin
