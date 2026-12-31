@@ -612,6 +612,9 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
                 StickBreaking(2.0, 0.1), StickBreaking(2.0) | CountVector([1, 2, 2]), iid(Normal(1.0, 2.0)))
             @test logdensityof(d, Shifted(x)) ≈ logdensityof(d, x)
         end
+        for xs in (x, [0.1], Float64[]), d in (Normal(), censor(Normal(), 0., 0.25))
+            @test logdensities(d, Shifted(xs)) ≈ logdensities(d, xs)
+        end
         @test logdensityof(Sorted(Poisson(2.0), 3), Shifted([1, 1, 2])) ≈ logdensityof(Sorted(Poisson(2.0), 3), [1, 1, 2])
         # Not all measures take them, but then it's an error
         for d in (Dirichlet([1.0, 2.0, 3.0]), MvNormal(μ = x), Multinomial(n = 3, p = [0.2, 0.3, 0.5]), CompoundNormal(1.0, 1.0, 1.0, 3))
