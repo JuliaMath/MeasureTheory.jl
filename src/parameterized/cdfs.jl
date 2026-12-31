@@ -12,7 +12,7 @@ unless it has its own.
 | `ImageOf(μ)` | `d` is the image of `μ` under an increasing function | [`fromsource`](@ref), `tosource` |
 | `ReversedImageOf(μ)` | the same, with a decreasing function | `fromsource`, `tosource` |
 | `Folded()` | `d` is symmetric about zero, and we know the probability of being within a distance of zero | [`foldedtails`](@ref), `fromfolded` |
-| `FromTails()` | we know the probabilities below and above `x` | [`tails`](@ref), and [`fromtails`](@ref) or [`fromlogit`](@ref) |
+| `FromTails()` | we know the probabilities below and above `x` | [`tails`](@ref), and [`fromtails`](@ref) or [`fromlogit`](@ref tologit) |
 | `IntegerTails()` | the same, for a measure on the integers | `tails` |
 | `nothing` | the family has its own methods, or none | |
 
