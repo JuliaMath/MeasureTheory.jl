@@ -47,13 +47,12 @@ From here, you can pass `logdensityof(posterior)` to an optimizer or a sampler.
 
 ## Installation
 
-MeasureTheory 0.20 requires Julia 1.10 or later. In the Julia REPL, press `]` and run
+The experimental `cas` branch requires Julia 1.13 or later and the unreleased Metatheory 3. For an isolated environment, start Julia with `julia --project=.` in an empty directory, press `]` and run
 
 ```
-pkg> add https://github.com/JuliaMath/MeasureTheory.jl#main
+pkg> add https://github.com/JuliaSymbolics/Metatheory.jl#ale/3.0
+pkg> add https://github.com/JuliaMath/MeasureTheory.jl#cas
 ```
-
-Once 0.20 is registered, use `add MeasureTheory@0.20` to install that release.
 
 Examples that use additional packages require those packages in your environment. For example, run `add ForwardDiff` to follow [the rain gauge example](@ref "Example: A Rain Gauge"). See [Working with other packages](@ref) for the available extensions.
 
