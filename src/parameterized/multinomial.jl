@@ -4,50 +4,45 @@ export Multinomial
 
 @parameterized Multinomial(n, p)
 
-basemeasure(d::Multinomial) = CountingBase()
+@doc """
+    Multinomial(n, p)
+    Multinomial(; n, p)
+    Multinomial(; n, logp)
 
-@inline function insupport(d::Multinomial{(:n, :p)}, x)
-    length(x) == length(d.p) || return false
-    all(isinteger, x) || return false
-    sum(x) == d.n || return false
-    return true
-end
+Multinomial distribution over `k`-element non-negative integer count vectors
+`x` summing to integer `n ≥ 0`, given `n` independent trials with a vector `p` of
+category weights, or a vector `logp` of log-weights. Like in [`Categorical`](@ref),
+they don't need to be normalized, and they are added up once, when the measure is made.
+""" Multinomial
 
 @kwstruct Multinomial(n, p)
+@kwstruct Multinomial(n, logp)
 
-@inline function logdensity_def(d::Multinomial{(:n, :p)}, x)
-    p = d.p
-    s = 0.0
-    for j in eachindex(x)
-        s += xlogy(x[j], p[j])
-    end
-    return s
+Multinomial(par::NamedTuple{(:n, :p),<:Tuple{Any,AbstractVector}}) =
+    _from_params(Multinomial, (n = par.n, p = with_total(par.p)))
+Multinomial(par::NamedTuple{(:n, :logp),<:Tuple{Any,AbstractVector}}) =
+    _from_params(Multinomial, (n = par.n, logp = with_logtotal(par.logp)))
+
+MeasureBase.mspace_ndims(::Type{<:Multinomial}) = 1
+MeasureBase.mspace_flatsize(d::Multinomial) = (_category_count(d),)
+MeasureBase.mspace_elsize(d::Multinomial) = (_category_count(d),)
+MeasureBase.massof(::Multinomial) = static(1.0)
+MeasureBase.basemeasure(d::Multinomial) = Counting()^_category_count(d)
+
+@inline _trials(d::Multinomial) = Static.dynamic(d.n)
+# Without categories, the only possible number of trials is 0
+valid_params(d::Multinomial) =
+    _isnonneg_int(_trials(d)) && (valid_weights(d) || (iszero(_category_count(d)) && iszero(_trials(d))))
+
+@inline function _count_density(d::Multinomial)
+    totals = _totals(d)
+    logterm(w, x) = (k = _nonneg(x); _mul_logp(k, _category_logprob(d, w, totals)) - loggamma(k + 1))
+    return (loggamma(_trials(d) + 1), logterm, parent(_weights(d)))
 end
 
-function Base.rand(rng::AbstractRNG, T::Type, μ::Multinomial)
-    rand(rng, Dists.Multinomial(μ.n, μ.p))
+function _count_sampler(d::Multinomial)
+    n, total = _to_int(_trials(d)), Float64(_primal_val(_total(d)))
+    return (rng, x) -> _rand_multinomial!(i -> Float64(_primal_val(_relative_weight(d, i))), rng, x, n, total)
 end
 
-proxy(d::Multinomial{(:p,)}) = Dists.Multinomial(d.n, d.p)
-
-# Based on
-# https://github.com/JuliaMath/Combinatorics.jl/blob/c2114a71ccfc93052efb9a9379e62b81b9388ef8/src/factorials.jl#L99
-function logmultinomial(k)
-    s = 0
-    result = 1
-    @inbounds for i in k
-        s += i
-        (Δresult, _) = logabsbinomial(s, i)
-        result += Δresult
-    end
-    result
-end
-
-function testvalue(d::Multinomial{(:n, :p)})
-    n = d.n
-    l = length(d.p)
-    q, r = divrem(n, l)
-    x = fill(q, l)
-    x[1] += r
-    return x
-end
+@inline _likeliest_category(d::Multinomial) = argmax(parent(_weights(d)))

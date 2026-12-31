@@ -2,41 +2,128 @@
 
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://JuliaMath.github.io/MeasureTheory.jl/stable)
 [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://JuliaMath.github.io/MeasureTheory.jl/dev)
-[![Build Status](https://github.com/JuliaMath/MeasureTheory.jl/workflows/CI/badge.svg)](https://github.com/JuliaMath/MeasureTheory.jl/actions)
-[![Coverage](https://codecov.io/gh/JuliaMath/MeasureTheory.jl/branch/master/graph/badge.svg)](https://codecov.io/gh/JuliaMath/MeasureTheory.jl)
+[![Build Status](https://github.com/JuliaMath/MeasureTheory.jl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JuliaMath/MeasureTheory.jl/actions/workflows/ci.yml?query=branch%3Amain)
+[![Coverage](https://codecov.io/gh/JuliaMath/MeasureTheory.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/JuliaMath/MeasureTheory.jl)
 [![DOI](https://proceedings.juliacon.org/papers/10.21105/jcon.00092/status.svg)](https://doi.org/10.21105/jcon.00092)
 
-`MeasureTheory.jl` is a package for building and reasoning about measures.
+Build statistical models in Julia by combining small pieces, then evaluate, simulate, and differentiate them.
 
-## Why?
+## An example that grows
 
+Suppose 60% of days are dry, and the rain on a wet day follows a gamma distribution:
 
-Probabilistic programming and statistical computing are vibrant areas in the development of the Julia programming language, but the underlying infrastructure dramatically predates recent developments. The goal of MeasureTheory.jl is to provide Julia with the right vocabulary and tools for these tasks. In this package we introduce a well-chosen foundational primitives centered around the notion of measure, density and conditional probability with powerful combinators and transforms intended to power and unify work on probabilistic programming and statistical computing within Julia. Check out our [JuliaCon 2021 article](https://doi.org/10.21105/jcon.00092) detailing our ideas for and with this package.
+```julia-repl
+julia> using MeasureTheory
 
-## Getting started
-
-To install `MeasureTheory.jl`, open the Julia Pkg REPL (by typing `]` in the standard REPL) and run
-
-```julia
-pkg> add MeasureTheory
+julia> rain = zero_inflate(Gamma(k = 2, σ = 3.0), 0.6);
 ```
 
-To get an idea of the possibilities offered by this package, go to the [documentation](https://JuliaMath.github.io/MeasureTheory.jl/stable).
+Our rain gauge overflows at 10 mm, so on very wet days it just reads 10:
 
+```julia-repl
+julia> gauge = rain |> censor(0, 10);
+```
 
+Readings of exactly 0 or 10 now have a positive probability, and anything in between has a density. The same function handles both:
 
-## Coordination and support
+```julia-repl
+julia> densityof(gauge, 0)
+0.6
 
-For interaction and shorter usage questions, there is the dedicated channel [#measuretheory on Julia's Zulip chat julialang.zulipchat.com](https://julialang.zulipchat.com/#narrow/stream/259730-measuretheory.2Ejl) and the #measuretheory channel on the [Julia language Slack chat](https://julialang.org/slack/) and for broader discussions [Julia's discourse forum](https://discourse.julialang.org).
+julia> densityof(gauge, 10)
+0.061834921801904155
 
-Development takes place on Github with [Github's issue ticker](https://github.com/JuliaMath/MeasureTheory.jl/issues) for bug reports and coordination.
+julia> densityof(gauge, 4.2)
+0.046031433269099864
+```
 
-We adhere to the [community standards set forward by the Julia community.](https://julialang.org/community/standards/)
+A week of independent readings is a power of that measure:
 
-## Support
+```julia-repl
+julia> week = [0.0, 4.2, 0.0, 10.0, 0.0, 1.3, 0.0];
 
-[<img src=https://user-images.githubusercontent.com/1184449/140397787-9b7e3eb7-49cd-4c63-8f3c-e5cdc41e393d.png width="49%">](https://informativeprior.com/) [<img src=https://planting.space/sponsor/PlantingSpace-sponsor-3.png width=49%>](https://planting.space)
+julia> logdensityof(gauge^7, week)
+-11.189504653475293
+```
+
+If the gauge also fails on 10% of days, that's one more piece:
+
+```julia-repl
+julia> reading = gauge |> missing_at_random(0.1);
+
+julia> logdensityof(reading^7, [0.0, 4.2, missing, 10.0, 0.0, 1.3, 0.0])
+-13.613427216650306
+
+julia> simulated = rand(reading^7);
+```
+
+To fit the model, make it a function of its parameters. Together with the data, that gives a likelihood. Install ForwardDiff to differentiate its log-density.
+
+```julia-repl
+julia> model((p, σ)) = (zero_inflate(Gamma(k = 2, σ = σ), p) |> censor(0, 10))^7;
+
+julia> ℓ = likelihoodof(model, week);
+
+julia> using ForwardDiff
+
+julia> ForwardDiff.gradient(logdensityof(ℓ), [0.6, 3.0])
+2-element Vector{Float64}:
+ -0.8333333333333333
+  0.13247863247863312
+```
+
+The [rain gauge page](https://juliamath.github.io/MeasureTheory.jl/stable/rain-gauge/) in the docs goes on to fit this model, add a prior, and use the result.
+
+## Closed forms when they exist
+
+With a [conjugate prior](https://juliamath.github.io/MeasureTheory.jl/stable/conjugate/), `|` gives the exact posterior, and `▷` gives the predictive distribution:
+
+```julia-repl
+julia> prior = NormalInvChiSq(μ = 0.0, σ² = 1.0, κ = 1.0, ν = 2.0);
+
+julia> post = prior | suffstat(iid(Normal()), [1.2, 0.7, 2.1])
+NormalInvChiSq(μ = 1.0, σ² = 0.868, κ = 4.0, ν = 5.0)
+
+julia> post ▷ Normal
+StudentT(ν = 5.0, μ = 1.0, σ = 1.04163)
+```
+
+## What else is there?
+
+- [Distributions](https://juliamath.github.io/MeasureTheory.jl/stable/distributions/), many with a choice of parameters: `Normal` takes a standard deviation `σ`, a precision `τ`, `logσ` and others
+- [Ways to combine them](https://juliamath.github.io/MeasureTheory.jl/stable/combinators/): products, mixtures, truncation, order statistics, convolutions
+- [Processes](https://juliamath.github.io/MeasureTheory.jl/stable/processes/), including Markov chains and autoregressive sequences
+- [Bayesian nonparametrics](https://juliamath.github.io/MeasureTheory.jl/stable/nonparametrics/), such as Dirichlet and Pitman-Yor processes
+- [Transforms](https://juliamath.github.io/MeasureTheory.jl/stable/vartransform/) between measures, and between parameters and unconstrained space
+
+## Why measures?
+
+Real models are full of things that a single normalized density can't describe: improper priors, unnormalized posteriors, and values that are sometimes continuous and sometimes stuck at a point, like the gauge above. All of these are measures, so one small set of tools covers them. Our [JuliaCon paper](https://doi.org/10.21105/jcon.00092) explains the ideas.
+
+## Installation
+
+MeasureTheory 0.20 requires Julia 1.10 or later. In the Julia REPL, press `]` and run
+
+```
+pkg> add MeasureTheory@0.20
+```
+
+To try 0.20 before registration, use `add https://github.com/JuliaMath/MeasureTheory.jl#release-0.20` instead.
+
+The gradient example also needs `add ForwardDiff`. See [the manual](https://juliamath.github.io/MeasureTheory.jl/stable/) for the other optional packages and [the upgrade guide](https://juliamath.github.io/MeasureTheory.jl/stable/#Upgrading-from-0.19) for changes since 0.19.
+
+## Getting help
+
+Ask questions in [#measuretheory on Zulip](https://julialang.zulipchat.com/#narrow/stream/259730-measuretheory.2Ejl), in `#measuretheory` on the [Julia Slack](https://julialang.org/slack/), or on [Discourse](https://discourse.julialang.org). Please report bugs in the [issue tracker](https://github.com/JuliaMath/MeasureTheory.jl/issues). We follow the [Julia community standards](https://julialang.org/community/standards/).
+
+## Citing
+
+If you use MeasureTheory in your research, please cite [the paper](https://doi.org/10.21105/jcon.00092). [`CITATION.bib`](CITATION.bib) has the BibTeX entry.
+
+## Acknowledgments
+
+Early development of MeasureTheory was supported by [Informative Prior](https://informativeprior.com/) and [PlantingSpace](https://planting.space).
 
 ## Stargazers over time
 
-[![Stargazers over time](https://starchart.cc/JuliaMath/MeasureTheory.jl.svg)](https://starchart.cc/JuliaMath/MeasureTheory.jl)
+[![Stargazers over time](https://api.star-history.com/svg?repos=JuliaMath/MeasureTheory.jl&type=Date)](https://star-history.com/#JuliaMath/MeasureTheory.jl&Date)

@@ -1,5 +1,5 @@
 # MeasureBase API
 
 ```@autodocs
-Modules = [MeasureBase]
+Modules = [MeasureBase, MeasureBase.MeasureOperators, MeasureBase.Interface]
 ```

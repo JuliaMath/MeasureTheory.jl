@@ -1,210 +1,109 @@
-using StatsFuns
+# Normal distribution
+
 export Normal, HalfNormal
 
-# The `@parameterized` macro below does three things:
-# 1. Defines the `Normal` struct 
-#
-#    struct Normal{N, T} <: (ParameterizedMeasure){N}
-#        par::MeasureTheory.NamedTuple{N, T}
-#    end
-#
-#    (Note that this is the same form required by the `@kwstruct` in the
-#    KeywordCalls package.)  
-#
-# 2. Sets the base measure
-#
-#    basemeasure(::Normal) = (1 / sqrt2π) * Lebesgue(ℝ)
-#
-#    This just means that (log-)densities will be defined relative to this.
-#    Including the `(1 / sqrt2π)` in the base measure allows us to avoid
-#    carrying around the normalization constant.
-#   
-# 3. Sets up a method for a call with two unnamed arguments,
-#
-#    Normal(μ, σ) = Normal((μ=μ, σ=σ))
-#
-@parameterized Normal()
+@parameterized Normal(μ, σ) <: ScalarFamily
 
-massof(::Normal) = static(1.0)
+@doc """
+    Normal()
+    Normal(μ, σ)
+    Normal(; kwargs...)
 
-for N in AFFINEPARS
-    @eval begin
-        proxy(d::Normal{$N,T}) where {T} = affine(params(d), Normal())
-        @useproxy Normal{$N,T} where {T}
-    end
-end
+Univariate normal (Gaussian) distribution on `ℝ` supporting parameter-free
+standard normal `Normal()` as well as multiple location/scale/variance/precision
+parameterizations:
 
-insupport(d::Normal, x) = True()
+- `Normal()`: standard normal (`μ = 0, σ = 1`)
+- `(μ, σ)`, `(μ,)`, `(σ,)`: location `μ` and standard deviation `σ > 0`
+- `(μ, λ)`, `(λ,)`: location `μ` and precision factor `λ = 1/σ > 0`
+- `(μ, σ²)`, `(σ²,)`: location `μ` and variance `σ² > 0`
+- `(μ, τ)`, `(τ,)`: location `μ` and precision `τ = 1/σ² > 0`
+- `(μ, logσ)`: location `μ` and log standard deviation `logσ ∈ ℝ`
 
-insupport(d::Normal) = Returns(True())
+Keyword aliases: `mean` / `mu` → `μ`, `std` / `sigma` → `σ`, `var` / `ϕ` → `σ²`.
+""" Normal
 
-@inline logdensity_def(d::Normal{()}, x) = -muladd(x, x, log2π) / 2;
-@inline basemeasure(::Normal{()}) = LebesgueBase()
-
+# A parameter-free normal has a faster density than one with default parameters
+@kwstruct Normal()
 @kwstruct Normal(μ)
 @kwstruct Normal(σ)
 @kwstruct Normal(μ, σ)
 @kwstruct Normal(λ)
 @kwstruct Normal(μ, λ)
+@kwstruct Normal(σ²)
+@kwstruct Normal(μ, σ²)
+@kwstruct Normal(τ)
+@kwstruct Normal(μ, τ)
+@kwstruct Normal(μ, logσ)
 
-params(::Type{N}) where {N<:Normal} = ()
-
-Normal(μ::M, σ::S) where {M,S} = Normal((μ = μ, σ = σ))::Normal{(:μ, :σ),Tuple{M,S}}
-
-# Normal(nt::NamedTuple{N,Tuple{Vararg{AbstractArray}}}) where {N} = MvNormal(nt)
-
-# `@kwalias` defines some alias names, giving users flexibility in the names
-# they use. For example, σ² is standard notation for the variance parameter, but
-# it's a lot to type. Some users might prefer to just use `var` and have us do
-# the conversion (at compile time).
+# Aliases for names that are hard to type, or common elsewhere. They're converted at compile time.
 @kwalias Normal [
     mean  => μ
     mu    => μ
     std   => σ
     sigma => σ
     var   => σ²
-    ϕ     => σ²
+    ϕ    => σ²
 ]
 
-# It's often useful to be able to map into the parameter space for a given
-# measure. We (currently, at least) do this *independently* per parameter. This
-# allows us to do things like, e.g.
-#
-# julia> transform(asparams(Normal(2,3)))(randn(2))
-# (μ = -0.6778046205440658, σ = 3.7357686957861898)
-#
-# julia> transform(asparams(Normal(μ=-3,logσ=2)))(randn(2))
-# (μ = 0.3995295982002209, logσ = -1.3902312393777492)
-# 
-# Or using types:
-# julia> transform(asparams(Normal{(:μ,:σ²)}))(randn(2))
-# (μ = -0.4548087051528626, σ² = 11.920775478312793)
-#
-# And of course, you can apply `Normal` to any one of the above.
+MeasureBase.paramsof(::Type{N}) where {N<:Normal} = ()
 
-# Rather than try to reimplement everything in Distributions, measures can have
-# a `proxy` method. This just delegates some methods to the corresponding
-# Distributions.jl methods. For example,
-#
-#     julia> entropy(Normal(2,4))
-#     2.805232894324563
-#
-proxy(d::Normal{()}) = Dists.Normal()
+MeasureBase.massof(::Normal) = static(1.0)
+MeasureBase.insupportof(::Normal, x) = _isfinite_real(x)
+MeasureBase.insupportof(::Normal) = _isfinite_real
+MeasureBase._symmetric_about_zero(::Union{Normal{()},Normal{(:σ²,)},Normal{(:τ,)}}) = True()
+MeasureBase._symmetric_about_zero(d::Normal) = static(iszero(d.μ))
+valid_params(d::Normal) = _isfinite_real(locationof(d)) && valid_scale(scaleof(d))
 
-###############################################################################
-# Some distributions have a "standard" version that takes no parameters
-@kwstruct Normal()
+const AffineNormal = Union{(Normal{N} for N in AFFINEPARS)...}
+MeasureBase.proxy(d::AffineNormal) = affine(paramsof(d), Normal())
+@delegate AffineNormal
 
-# Instead of setting default values, the `@kwstruct` call above makes a
-# parameter-free instance available. The log-density for this is very efficient.
+@inline MeasureBase.basemeasure(d::Normal) = weightedmeasure(-logscale(scaleof(d)), LebesgueBase())
+MeasureBase.basemeasure(::Normal{()}) = LebesgueBase()
 
-Base.rand(rng::Random.AbstractRNG, ::Type{T}, ::Normal{()}) where {T} = randn(rng, T)
-Base.rand(rng::Random.AbstractRNG, ::Type{T}, μ::Normal) where {T} = rand(rng, T, proxy(μ))
+@inline function MeasureBase.logdensity_def(d::Normal, x)
+    z = tosource(d, x)
+    return muladd(z, z, log2π) / (-2)
+end
 
-###############################################################################
-# `μ` and `σ` parameterizations are so common, we have a macro to make them easy
-# to build. Note that `μ` and `σ` are *not* always mean and standard deviation,
-# but instead should be considered "location" and "scale" parameters,
-# respectively. Also, it's valid to have existing parameters here as a starting
-# point, in particular a "shape parameter" is very common. See `StudentT` for an
-# example of this.
-#
-# This defines methods for `logdensity` and `Base.rand`. The latter works out
-# especially nicely, because it lets us do things like
-#    
-#     julia> using Symbolics
-#     [ Info: Precompiling Symbolics [0c5d862f-8b57-4792-8d23-62f2024744c7]
-#    
-#     julia> @variables μ σ
-#     2-element Vector{Num}:
-#      μ
-#      σ
-#    
-#     julia> rand(Normal(μ,σ))
-#     μ + 1.2517620265570832σ
-#
-# @μσ_methods Normal()
+standard_moments(::Normal) = (0, 1, 1)
+standard_folded_mean(::Normal) = sqrt(2 / π)
 
-###############################################################################
-# The `@half` macro takes a symmetric univariate measure and efficiently creates
-# a truncated version. 
+function MeasureBase.logdensity_rel_def(p::Normal, q::Normal, x)
+    μp = locationof(p)
+    σp = std(p)
+    μq = locationof(q)
+    σq = std(q)
+
+    # The result is (((x - μq) / σq)^2 - ((x - μp) / σp)^2) / 2 + log(abs(σq / σp)). The difference of squares is written
+    # as a product, to avoid cancellation.
+    zp = _centered(x, μp) / σp
+    zq = _centered(x, μq) / σq
+    if σp === σq
+        return (zq + zp) * (_centered(μp, μq) / σp) / 2
+    else
+        return ((zq + zp) * (zq - zp)) / 2 + (log(abs(σq)) - log(abs(σp)))
+    end
+end
+
+MeasureBase.preferred_stdmeasure(::Type{<:Normal}) = StdNormal
+cdfrule(::Normal) = ImageOf(StdNormal())
+@inline _source_input(::Normal, x::Integer) = x
+@inline tosource(d::Normal, x) = unscaled(scaleof(d), _centered(x, locationof(d)))
+@inline fromsource(d::Normal, z) = locationof(d) + scaled(scaleof(d), z)
+
 @half Normal
 
 # A single unnamed parameter for `HalfNormal` should be interpreted as a `σ`
 HalfNormal(σ) = HalfNormal((σ = σ,))
 
-###############################################################################
-@kwstruct Normal(σ²)
-@kwstruct Normal(μ, σ²)
+@doc """
+    HalfNormal()
+    HalfNormal(σ)
+    HalfNormal(; kwargs...)
 
-@inline function logdensity_def(d::Normal{(:σ²,)}, x)
-    -0.5 * x^2 / d.σ²
-end
-
-@inline function basemeasure(d::Normal{(:σ²,)})
-    ℓ = static(-0.5) * (static(float(log2π)) + log(d.σ²))
-    weightedmeasure(ℓ, LebesgueBase())
-end
-
-proxy(d::Normal{(:μ, :σ²)}) = affine((μ = d.μ,), Normal((σ² = d.σ²,)))
-@useproxy Normal{(:μ, :σ²)}
-
-###############################################################################
-@kwstruct Normal(τ)
-@kwstruct Normal(μ, τ)
-
-@inline function logdensity_def(d::Normal{(:τ,)}, x)
-    -0.5 * x^2 * d.τ
-end
-
-@inline function basemeasure(d::Normal{(:τ,)})
-    ℓ = static(-0.5) * (static(float(log2π)) - log(d.τ))
-    weightedmeasure(ℓ, LebesgueBase())
-end
-
-proxy(d::Normal{(:μ, :τ)}) = affine((μ = d.μ,), Normal((τ = d.τ,)))
-@useproxy Normal{(:μ, :τ)}
-
-###############################################################################
-@kwstruct Normal(μ, logσ)
-
-@inline function logdensity_def(d::Normal{(:μ, :logσ)}, x)
-    μ = d.μ
-    logσ = d.logσ
-    -0.5(exp(-2 * logσ) * ((x - μ)^2))
-end
-
-function basemeasure(d::Normal{(:μ, :logσ)})
-    ℓ = static(-0.5) * (static(float(log2π)) + static(2.0) * d.logσ)
-    weightedmeasure(ℓ, LebesgueBase())
-end
-
-function logdensity_def(p::Normal, q::Normal, x)
-    μp = mean(p)
-    σp = std(p)
-    μq = mean(q)
-    σq = std(q)
-
-    # Result is (((x - μq) / σq)^2 - ((x - μp) / σp)^2 + log(abs(σq / σp))) / 2 
-
-    # We'll write the difference of squares as sqdiff, then divide that by 2 at
-    # the end
-
-    if σp == σq
-        return (2x - μq - μp) * (μp - μq) / (2 * σp^2)
-    else
-        zp = (x - μp) / σp
-        zq = (x - μq) / σq
-        return ((zq + zp) * (zq - zp)) / 2 + log(abs(σq / σp))
-    end
-end
-
-MeasureBase.transport_origin(::Normal) = StdNormal()
-
-MeasureBase.to_origin(::Normal{()}, y) = y
-MeasureBase.from_origin(::Normal{()}, x) = x
-
-MeasureBase.smf(::Normal{()}, x) = Φ(x)
-MeasureBase.invsmf(::Normal{()}, p) = Φinv(p)
-
-@smfAD Normal{()}
+Half-normal distribution on `[0, ∞)` constructed as `Half(Normal(...))`, folding
+a zero-centered [`Normal`](@ref) onto non-negative reals
+(`weightedmeasure(log(2), restrict(≥(0), Normal(...)))`).
+""" HalfNormal

@@ -1,118 +1,176 @@
+```@meta
+CurrentModule = MeasureTheory
+```
+
 # Affine Transformations
 
-It's very common for measures to use parameters `μ` and `σ`, for example as in `Normal(μ=3, σ=4)` or `StudentT(ν=1, μ=3, σ=4)`. In this context, `μ` and `σ` need not always refer to the mean and standard deviation (the `StudentT` measure specified above is equivalent to a [Cauchy](https://en.wikipedia.org/wiki/Cauchy_distribution) measure, so both mean and standard deviation are undefined).
+Many measures have a location `μ` and a scale `σ`. If `z` is a draw from `Normal()`, then `σ * z + μ` is one from `Normal(μ, σ)`. Such a function, a scaling followed by a shift, is called _affine_.
 
-In general, `μ` is a "location parameter", and `σ` is a "scale parameter". Together these parameters determine an affine transformation.
+This page describes how to use affine functions with any measure, what changes when `z` is a vector, and how to choose between the different ways to write the scale.
+
+## Shifting and scaling a measure
+
+Families like `Normal`, `StudentT`, `Cauchy`, `Laplace` and `Logistic` have `μ` and `σ` built in. [`affine`](@ref) does the same for every other measure:
+
+```jldoctest affine
+julia> using MeasureTheory
+
+julia> d = affine((μ = 1.0, σ = 2.0), Gamma(k = 2.0));
+
+julia> densityof(d, 4.0)
+0.1673476201113224
+
+julia> densityof(Gamma(k = 2.0), (4.0 - 1.0) / 2.0) / 2.0 ≈ densityof(d, 4.0)
+true
+```
+
+To evaluate this density, first move the value back to the original measure. Then divide the density by 2, because the same probability is now spread over twice the length.
+
+A point with positive probability keeps its mass. For example, add a 30% chance of getting zero and apply the same map. The point moves from 0 to 1. Elsewhere the continuous density still picks up the factor of one half.
+
+```jldoctest affine
+julia> original = zero_inflate(Gamma(k = 2.0), 0.3);
+
+julia> shifted = affine((μ = 1.0, σ = 2.0), original);
+
+julia> densityof(shifted, 1.0) ≈ 0.3
+true
+
+julia> densityof(shifted, 4.0) ≈ densityof(original, 1.5) / 2
+true
+```
+
+For the original continuous example `d`, you can also compute cumulative probabilities and quantiles.
+
+```jldoctest affine
+julia> smf(d, 4.0), invsmf(d, 0.5)
+(0.4421745996289254, 4.356693980033322)
+```
+
+In `StudentT(ν = 1.0, μ = 3.0, σ = 4.0)`, the parameters `μ` and `σ` aren't the mean and the standard deviation. This measure has neither. They're a location and a scale, and that's all that the names promise.
+
+## Dividing instead of multiplying
+
+The scale can also be written as its inverse, `λ`. Then the function is `z / λ + μ`:
+
+```jldoctest affine
+julia> by_scale, by_inverse = Normal(μ = 1.0, σ = 0.25), Normal(μ = 1.0, λ = 4.0);
+
+julia> logdensityof(by_scale, 1.3) ≈ logdensityof(by_inverse, 1.3)
+true
+```
+
+For a single number this hardly matters. For vectors, it decides how much work it takes to evaluate the density.
+
+## Vectors
+
+If `z` is a vector of independent standard normals, then `σ * z + μ` has a multivariate normal distribution. Now `μ` is a vector, and `σ` is a matrix:
+
+```jldoctest affine
+julia> d = MvNormal(μ = [1.0, 2.0], σ = [2.0 0.0; 1.0 1.5]);
+
+julia> logdensityof(d, [2.0, 2.5])
+-3.061489355077455
+```
+
+The covariance matrix of this measure is
 
 ```math
-f(z) = σ z + μ
+\Sigma = \sigma \sigma^\top,
 ```
 
-Starting with the above definition, we'll use ``z`` to represent an "un-transformed" variable, typically coming from a measure which has neither a location nor a scale parameter, for example `Normal()`.
+so `σ` plays the role of the standard deviation in one dimension, where the variance is ``\sigma^2``. For a given `Σ`, a lower triangular `σ` with this property is called its Cholesky factor.
 
-Affine transformations are often ambiguously referred as "linear transformations". In fact, an affine transformation is ["the composition of two functions: a translation and a linear map"](https://en.wikipedia.org/wiki/Affine_transformation#Representation) in the stricter algebraic sense: For a function `f` to be linear requires 
-``f(ax + by) == a f(x) + b f(y)``
-for scalars ``a`` and ``b``. For an affine function
-``f(z) = σ * z + μ``, where the linear map is defined as ``σ`` and the translation defined as ``μ``,
-linearity holds only if the translation component ``μ`` is equal to zero.
+To get the density at `x`, the measure has to find the `z` that `x` came from. With `σ`, that takes solving a system of equations. With its inverse `λ`, it's a multiplication:
 
+| Parameter | Meaning | `z` for a given `x` |
+|:---|:---|:---|
+| `σ` | ``\sigma \sigma^\top = \Sigma`` | `σ \ (x - μ)` |
+| `λ` | ``\lambda^\top \lambda = \Sigma^{-1}`` | `λ * (x - μ)` |
+| `Σ` | covariance | as for `σ`, after a Cholesky decomposition |
+| `Λ` | precision, ``\Sigma^{-1}`` | as for `λ`, after a Cholesky decomposition |
 
-## Cholesky-based parameterizations
+If you have a covariance matrix, just pass it as `Σ`. Its Cholesky decomposition is computed once, when you create the measure:
 
-If the "un-transformed" `z` is univariate, things are relatively simple. But it's important our approach handle the multivariate case as well.
+```jldoctest affine
+julia> Σ = [4.0 2.0; 2.0 3.25];
 
-In the literature, it's common for a multivariate normal distribution to be parameterized by a mean `μ` and covariance matrix `Σ`. This is mathematically convenient, but leads to an ``O(n^3)`` [Cholesky decomposition](https://en.wikipedia.org/wiki/Cholesky_decomposition), which becomes a significant bottleneck to compute as ``n`` gets large.
-
-While MeasureTheory.jl includes (or will include) a parameterization using `Σ`, we prefer to work in terms of its Cholesky decomposition ``σ``.
-
-To see the relationship between our ``σ`` parameterization and the likely more familiar  ``Σ`` parameterization,  let ``σ`` be a lower-triangular matrix satisfying
-
-```math
-σ σᵗ = Σ
+julia> logdensityof(MvNormal(μ = [1.0, 2.0], Σ = Σ), [2.0, 2.5])
+-3.061489355077455
 ```
 
-Then given a (multivariate) standard normal ``z``, the covariance matrix of ``σ z + μ`` is
+The decomposition takes time proportional to ``n^3``. So if the covariance is a parameter that you estimate, it's better to work with `σ` or `λ` directly. [`LKJCholesky`](@ref) is a prior for such a factor.
 
-```math
-𝕍[σ z + μ] = Σ
+!!! warning "Coming from Distributions.jl?"
+    The second argument of `MvNormal(μ, σ)` is the factor `σ`, just like the standard deviation in `Normal(μ, σ)`. For a covariance matrix, write `MvNormal(μ = μ, Σ = Σ)`.
+
+## Example: a random walk
+
+A random walk starts at zero, and takes a standard normal step each time. All its positions are correlated, so the covariance matrix has no zeros. But getting back to the steps is easy. They're the differences between neighbors, and as a matrix that's
+
+```jldoctest affine
+julia> using LinearAlgebra
+
+julia> λ = Bidiagonal(ones(5), -ones(4), :L)
+5×5 Bidiagonal{Float64, Vector{Float64}}:
+  1.0    ⋅     ⋅     ⋅    ⋅
+ -1.0   1.0    ⋅     ⋅    ⋅
+   ⋅   -1.0   1.0    ⋅    ⋅
+   ⋅     ⋅   -1.0   1.0   ⋅
+   ⋅     ⋅     ⋅   -1.0  1.0
 ```
 
-The one-dimensional case where we have
+So a random walk is a multivariate normal with this `λ`:
 
-```math
-𝕍[σ z + μ] = σ²
+```jldoctest affine
+julia> walk = MvNormal(λ = λ);
+
+julia> logdensityof(walk, [0.3, 0.1, 0.9, 1.4, 1.1])
+-5.1496926660233635
+
+julia> sum(logdensityof(Normal(), step) for step in (0.3, -0.2, 0.8, 0.5, -0.3))
+-5.1496926660233635
+
+julia> cov(walk)
+5×5 Matrix{Float64}:
+ 1.0  1.0  1.0  1.0  1.0
+ 1.0  2.0  2.0  2.0  2.0
+ 1.0  2.0  3.0  3.0  3.0
+ 1.0  2.0  3.0  4.0  4.0
+ 1.0  2.0  3.0  4.0  5.0
 ```
 
-shows that the lower Cholesky factor of the covariance generalizes the concept of standard deviation, completing the link between ``σ`` and `Σ`.
+The bidiagonal matrix stores just two diagonals. Multiplying by it takes time proportional to the length of the walk.
 
-## The "Cholesky precision" parameterization
+## More outputs than inputs
 
-The ``(μ,σ)`` parameterization is especially convenient for random sampling. Any measure `z ~ Normal()` determines an `x ~ Normal(μ,σ)` through the affine transformation
+If `σ` has more rows than columns, the measure lives on a line or a plane inside of a larger space. Here, three measurements depend on only two random values:
 
-```math
-x = σ z + μ
+```jldoctest affine
+julia> flat = MvNormal(σ = [1.0 0.0; 1.0 1.0; 0.0 2.0]);
+
+julia> insupportof(flat, [1.0, 2.0, 2.0]), insupportof(flat, [1.0, 2.0, 2.5])
+(true, false)
+
+julia> logdensityof(flat, [1.0, 2.0, 2.0])
+-3.9364893550774553
 ```
 
-The log-density transformation of a `Normal` with parameters μ, σ does not follow as directly. Starting with an ``x``, we need to find ``z`` using
+A density in three dimensions can't describe this, because the plane has no volume. So this is a density with respect to the area on the plane ([`SubspaceLebesgue`](@ref)). Two measures on the same plane can be compared, but comparing this number with the density of an ordinary three-dimensional measure makes no sense, and [`logdensity_rel`](@ref) won't do it.
 
-```math
-z = σ⁻¹ (x - μ)
+## The functions themselves
+
+[`AffineTransform`](@ref) is the function behind all this. Its inverse is another affine function, where `σ` has become `λ`, so no matrix has to be inverted:
+
+```jldoctest affine
+julia> f = AffineTransform((μ = 3.0, σ = 2.0))
+AffineTransform(μ = 3.0, σ = 2.0)
+
+julia> inverse(f)
+AffineTransform(μ = -1.5, λ = 2.0)
+
+julia> f(1.0), inverse(f)(5.0)
+(5.0, 1.0)
 ```
 
-so the log-density is
-
-```julia
-logdensity_def(d::Normal{(:μ,:σ)}, x) = logdensity_def(d.σ \ (x - d.μ)) - logdet(d.σ)
-```
-
-Here the `- logdet(σ)` is the "log absolute Jacobian", required to account for the stretching of the space.
-
-The above requires solving a linear system, which adds some overhead. Even with the convenience of a lower triangular system, it's still not quite as efficient as multiplication.
-
-In addition to the covariance ``Σ``, it's also common to parameterize a multivariate normal by its _precision matrix_, defined as the inverse of the covariance matrix, ``Ω = Σ⁻¹``. Similar to our use of ``σ`` for the lower Cholesky factor of `Σ`, we'll use ``λ`` for the lower Cholesky factor of ``Ω``.
-
-This parameterization enables more efficient calculation of the log-density using only multiplication and addition,
-
-```julia
-logdensity_def(d::Normal{(:μ,:λ)}, x) = logdensity_def(d.λ * (x - d.μ)) + logdet(d.λ)
-```
-
-## `AffineTransform`
-
-Transforms like ``z → σ z + μ`` and ``z → λ \ z + μ`` can be specified in MeasureTheory.jl using an `AffineTransform`. For example,
-
-```julia
-julia> f = AffineTransform((μ=3.,σ=2.))
-AffineTransform{(:μ, :σ), Tuple{Float64, Float64}}((μ = 3.0, σ = 2.0))
-
-julia> f(1.0)
-5.0
-```
-
-In the univariate case this is relatively simple to invert. But if `σ` is a matrix, matrix inversion becomes necessary. This is not always possible as lower triangular matrices are not closed under matrix inversion and as such are not guaranteed to exist. 
-
-With multiple parameterizations of a given family of measures, we can work around these issues. The inverse transform of a ``(μ,σ)`` transform will be in terms of ``(μ,λ)``, and vice-versa. So
-
-```julia
-julia> f⁻¹ = inverse(f)
-AffineTransform{(:μ, :λ), Tuple{Float64, Float64}}((μ = -1.5, λ = 2.0))
-
-julia> f(f⁻¹(4))
-4.0
-
-julia> f⁻¹(f(4))
-4.0
-```
-
-## `AffinePushfwd`
-
-Of particular interest (the whole point of all of this, really) is to have a natural way to work with affine transformations of measures. In accordance with the principle of "common things should have shorter names", we call this `AffinePushfwd`.
-
-The structure of `AffinePushfwd` is relatively simple:
-
-```julia
-struct AffinePushfwd{N,M,T} <: AbstractMeasure
-    f::AffineTransform{N,T}
-    parent::M
-end
-```
+`affine((μ = 3.0, σ = 2.0), parent)` returns an [`AffinePushfwd`](@ref) with the fields `f`, a function like this one, and `parent`. Parameterized families with a location and a scale use the same code.

@@ -1,32 +1,104 @@
 # Beta-Binomial distribution
 
 export BetaBinomial
-import Base
-using SpecialFunctions
 
-@parameterized BetaBinomial(n, α, β)
+@parameterized BetaBinomial(n, α, β) <: ScalarFamily
 
-basemeasure(d::BetaBinomial) = CountingBase()
+@doc """
+    BetaBinomial(n, α, β)
+    BetaBinomial(n = n, μ = μ, ν = ν)
+    BetaBinomial(n = n, logitμ = logitμ, ν = ν)
 
-testvalue(::BetaBinomial) = 0
+Beta-binomial compound count distribution on `{0, 1, ..., n}` obtained by
+integrating `p ~ Beta(α, β)` out of `Binomial(n, p)`.
+Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` → `β`,
+`df` / `nu` / `κ` / `kappa` → `ν`.
+""" BetaBinomial
+
+MeasureBase.massof(::BetaBinomial) = static(1.0)
+MeasureBase.basemeasure(d::BetaBinomial) = CountingBase()
+
+MeasureBase.testvalue(::Type{T}, ::BetaBinomial) where {T} = 0
 
 @kwstruct BetaBinomial(n, α, β)
+@kwstruct BetaBinomial(n, μ, ν)
+@kwstruct BetaBinomial(n, logitμ, ν)
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::BetaBinomial{(:n, :α, :β)}) where {T}
-    k = rand(rng, T, Beta(d.α, d.β))
-    return rand(rng, T, Binomial(d.n, k))
+@kwalias BetaBinomial [
+    a     => α
+    alpha => α
+    b     => β
+    beta  => β
+    df    => ν
+    nu    => ν
+    κ     => ν
+    kappa => ν
+]
+
+# Dropping the trial count leaves one of the parameterizations of Beta.
+@inline _betabinom_ab(d::BetaBinomial) = _beta_ab(_from_params(Beta, Base.tail(paramsof(d))))
+
+# The logs don't underflow for an extreme `logitμ`
+@inline _betabinom_logab(d::BetaBinomial{(:n, :α, :β)}) = (log(d.α), log(d.β))
+@inline _betabinom_logab(d::BetaBinomial{(:n, :μ, :ν)}) = (log(d.μ) + log(d.ν), log1p(-d.μ) + log(d.ν))
+@inline _betabinom_logab(d::BetaBinomial{(:n, :logitμ, :ν)}) =
+    (log(d.ν) - _log1pexp(-d.logitμ), log(d.ν) - _log1pexp(d.logitμ))
+@inline _betabinom_total(d::BetaBinomial) = _to_numtype(d, d.ν)
+@inline _betabinom_total(d::BetaBinomial{(:n, :α, :β)}) = +(_betabinom_ab(d)...)
+
+@inline _trials(d::BetaBinomial) = Static.dynamic(d.n)
+
+function valid_params(d::BetaBinomial)
+    (α, β) = _betabinom_ab(d)
+    return _isnonneg_int(_trials(d)) && _isnonneg_real(α) && _isnonneg_real(β) && _betabinom_total(d) > 0
 end
 
-@inline function insupport(d::BetaBinomial, x)
-    isinteger(x) && 0 ≤ x ≤ d.n
+function MeasureBase.rand_impl(ctx::GenContext, d::BetaBinomial)
+    _check_params(d)
+    p = _rand_beta(get_rng(ctx), Float64, _betabinom_ab(d)...)
+    return _rand_binomial(get_rng(ctx), _trials(d), p)
 end
 
-@inline function logdensity_def(d::BetaBinomial{(:n, :α, :β)}, y)
-    (n, α, β) = (d.n, d.α, d.β)
-    logbinom = -log1p(n) - logbeta(y + 1, n - y + 1)
-    lognum = logbeta(y + α, n - y + β)
-    logdenom = logbeta(α, β)
-    return logbinom + lognum - logdenom
+@inline MeasureBase.insupportof(d::BetaBinomial, x) = _isnonneg_int(x) && x ≤ _trials(d)
+
+@inline function MeasureBase.logdensity_def(d::BetaBinomial, y)
+    n = _trials(d)
+    (α, β) = _betabinom_ab(d)
+    _y = _clamp_count(y, n)
+    if n > 4096 && _primal_val(α) > 0 && _primal_val(β) > 0
+        return convert(_numtype(d, y), _betabinom_logpmf(float(n), float(_y), α, β))
+    end
+    logα, logβ = _betabinom_logab(d)
+    ℓ = _logchoose(n, _y) + _log_rising(α, logα, _y) + _log_rising(β, logβ, n - _y) -
+        _log_rising(_betabinom_total(d), log(_betabinom_total(d)), n)
+    return convert(_numtype(d, y), ℓ)
 end
 
-proxy(d::BetaBinomial{(:n, :α, :β)}) = Dists.BetaBinomial(d.n, d.α, d.β)
+# Bayes' rule at the posterior mean p. Multiplying the binomial likelihood
+# by the prior density and dividing by the posterior density leaves the
+# marginal probability, without the large factorials in the rising powers.
+function _betabinom_logpmf(n, k, α, β)
+    a, b = α + k, β + (n - k)
+    p, q = a / (a + b), b / (a + b)
+    return _log_binomial_term(n, k, p, q) + _log_beta_term(α, β, p, q) - _log_beta_term(a, b, p, q)
+end
+
+Statistics.mean(d::BetaBinomial{(:n, :α, :β)}) = _to_numtype(d, _trials(d) * (d.α / _betabinom_total(d)))
+Statistics.mean(d::BetaBinomial{(:n, :μ, :ν)}) = _to_numtype(d, _trials(d) * d.μ)
+Statistics.mean(d::BetaBinomial{(:n, :logitμ, :ν)}) = _to_numtype(d, _trials(d) * logistic(d.logitμ))
+function Statistics.var(d::BetaBinomial)
+    (α, β) = _betabinom_ab(d)
+    n, s = _trials(d), _betabinom_total(d)
+    return _to_numtype(d, n * (α / s) * (β / s) * ((s + n) / (s + 1)))
+end
+Statistics.std(d::BetaBinomial) = sqrt(var(d))
+
+support_ends(d::BetaBinomial) = (0, _to_int(_trials(d)))
+cdfrule(::BetaBinomial) = IntegerTails()
+@inline logtails(d::BetaBinomial, k) = summed_logtails(d, k)
+@inline tails(d::BetaBinomial, k) = map(exp, logtails(d, k))
+@inline function pmf_ratio(d::BetaBinomial, k)
+    (α, β) = _betabinom_ab(d)
+    n = _trials(d)
+    return ((k + α) / (k + 1)) * ((n - k) / (n - k - 1 + β))
+end

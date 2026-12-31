@@ -1,34 +1,29 @@
 # Modified from
 # https://github.com/tpapp/AltDistributions.jl
-
-# See also the Stan manual (the "Stanual", though nobody calls it that)
-# https://mc-stan.org/docs/2_27/reference-manual/cholesky-factors-of-correlation-matrices-1.html
+#
+# See also the Stan Reference Manual:
+# https://mc-stan.org/docs/reference-manual/transforms.html#cholesky-factors-of-correlation-matrices
 
 export LKJCholesky
-using PositiveFactorizations
-
-const CorrCholeskyUpper = TV.CorrCholeskyFactor
 
 @doc """
-    LKJCholesky(k=3, η=1.0)
-    LKJCholesky(k=3, logη=0.0)
+    LKJCholesky(k)
+    LKJCholesky(k, η)
+    LKJCholesky(; k, η)
+    LKJCholesky(; k, logη)
 
-`LKJCholesky(k, ...)` gives the `k×k` LKJ distribution (Lewandowski et al 2009)
-expressed as a Cholesky decomposition. As a special case, for
-`C = rand(LKJCholesky(k=K, η=1.0))` (or equivalently
-`C=rand(LKJCholesky{k}(k=K, logη=0.0))`), `C.L * C.U` is uniform over the set of
-all `K×K` correlation matrices. Note, however, that in this case `C.L` and `C.U`
-are **not** sampled uniformly (because the multiplication is nonlinear).
+`LKJCholesky` gives the `k × k` LKJ distribution (Lewandowski, Kurowicka, and Joe 2009)
+over Cholesky factors of correlation matrices, with shape parameter ``η > 0``
+(defaulting to ``η = 1`` for `LKJCholesky(k)`).
 
-The `logdensity` method for this measure applies for `LowerTriangular`,
-`UpperTriangular`, or `Diagonal` matrices, and will "do the right thing". The
-`logdensity` **does not check if `L*U` yields a valid correlation matrix**.
+For `C = rand(LKJCholesky(k, 1.0))` (or `LKJCholesky(k = k, logη = 0.0)`),
+`C.L * C.U` is uniform over the set of all `k × k` correlation matrices. When
+``η > 1`` the distribution concentrates around the identity matrix `I`, while
+``0 < η < 1`` places more mass near singular correlation matrices.
 
-Valid values are ``η > 0``. When ``η > 1``, the distribution is unimodal with a
-peak at `I`, while ``0 < η < 1`` yields a trough. ``η = 2`` is recommended as a vague prior.
-
-Adapted from
-https://github.com/tpapp/AltDistributions.jl
+`logdensityof` and `insupportof` accept `LinearAlgebra.Cholesky`,
+`UpperTriangular`, `LowerTriangular`, or `Diagonal` factors of valid `k × k`
+correlation matrices (positive diagonal and unit Euclidean norms).
 """ LKJCholesky
 
 @parameterized LKJCholesky(k, η)
@@ -38,77 +33,119 @@ https://github.com/tpapp/AltDistributions.jl
 
 LKJCholesky(k::Integer) = LKJCholesky(k, 1.0)
 
-# Modified from
-# https://github.com/tpapp/AltDistributions.jl
+@inline shapeof(d::LKJCholesky{(:k, :η)}) = d.η
+@inline shapeof(d::LKJCholesky{(:k, :logη)}) = exp(d.logη)
+# `2 * (η - 1)`, the exponent of the determinant of the correlation matrix
+@inline _det_exponent(d::LKJCholesky{(:k, :η)}) = 2 * (d.η - 1)
+@inline _det_exponent(d::LKJCholesky{(:k, :logη)}) = 2 * expm1(d.logη)
+@inline _numtype(d::LKJCholesky, xs...) = float(promote_type(typeof(shapeof(d)), map(eltype, xs)...))
 
-using LinearAlgebra
+valid_params(d::LKJCholesky) = _is_int(d.k) && d.k ≥ 0 && _ispos_real(shapeof(d))
 
-logdensity_def(d::LKJCholesky, C::Cholesky) = logdensity_def(d, C.UL)
+MeasureBase.massof(::LKJCholesky) = static(1.0)
+@inline MeasureBase.getdof(d::LKJCholesky) = (d.k * (d.k - 1)) ÷ 2
+@inline MeasureBase.fast_dof(d::LKJCholesky) = MeasureBase.getdof(d)
 
-@inline function logdensity_def(
-    d::LKJCholesky{(:k, :η)},
-    L::Union{LinearAlgebra.AbstractTriangular,Diagonal},
-)
-    η = d.η
-    # z = diag(L)
-    # sum(log.(z) .* ((k:-1:1) .+ 2*(η-1)))
+const CorrelationFactor = Union{Cholesky,UpperTriangular,LowerTriangular,Diagonal}
 
-    # Note: https://github.com/JuliaMath/MeasureTheory.jl/issues/100#issuecomment-852428192
-    c = d.k + 2(η - 1)
-    n = size(L, 1)
-    s = sum(1:n) do i
-        (c - i) * @inbounds log(L[i, i])
+# `f` of the upper factor. A `Cholesky` can have two types of it, so each of them has its own call.
+@inline _with_upper(f::F, C::Cholesky) where {F} = _with_lower(L -> f(L'), C)
+@inline _with_upper(f::F, U::Union{UpperTriangular,Diagonal}) where {F} = f(U)
+@inline _with_upper(f::F, L::LowerTriangular) where {F} = f(L')
+
+@inline is_variate(::LKJCholesky, y) = y isa CorrelationFactor
+describe_variate(d::LKJCholesky) = "a `Cholesky` factorization, or one of its factors"
+
+MeasureBase.insupportof(d::LKJCholesky, y) = valid_params(d) && _is_valid_corr_cholesky(y, d.k)
+
+_is_valid_corr_cholesky(_, ::Integer) = false
+_is_valid_corr_cholesky(y::CorrelationFactor, k::Integer) = _with_upper(U -> _is_valid_corr_upper(U, k), y)
+_is_valid_corr_cholesky(C::Cholesky, k::Integer) =
+    LinearAlgebra.issuccess(C) && _with_upper(U -> _is_valid_corr_upper(U, k), C)
+
+# The columns are unit vectors with a positive last entry
+function _is_valid_corr_upper(U::AbstractMatrix, k::Integer)
+    size(U) == (k, k) || return false
+    tol = _corr_tolerance(eltype(U))
+    for j in 1:k
+        s = zero(tol)
+        for i in 1:j
+            u = _primal_val(@inbounds U[i, j])
+            _isfinite_real(u) && (i == j ? u > 0 : abs(u) < 1) || return false
+            s += u^2
+        end
+        abs(s - 1) ≤ tol || return false
     end
-    return s
+    return true
+end
+_corr_tolerance(::Type{T}) where {T} = 16 * sqrt(eps(float(typeof(_primal_val(zero(T))))))
+
+@inline function MeasureBase.basemeasure(d::LKJCholesky)
+    root = MeasureBase.OpaqueRoot(_CorrCholeskyTag(), (d.k, d.k), MeasureBase.getdof(d))
+    return weightedmeasure(_lkj_logc0(d.k, _pos(shapeof(d))), root)
 end
 
-@inline function logdensity_def(
-    d::LKJCholesky{(:k, :logη)},
-    L::Union{LinearAlgebra.AbstractTriangular,Diagonal},
-)
-    c = d.k + 2 * expm1(d.logη)
-    n = size(L, 1)
-    s = sum(1:n) do i
-        (c - i) * @inbounds log(L[i, i])
+function MeasureBase.logdensity_def(d::LKJCholesky, y::CorrelationFactor)
+    size(y) == (d.k, d.k) || MeasureBase._throw_size_mismatch()
+    c = d.k + _det_exponent(d)
+    return _with_upper(y) do U
+        sum(i -> (c - i) * log(_pos(@inbounds U[i, i])), 1:size(U, 1); init = zero(float(promote_type(typeof(c), eltype(U)))))
     end
-    return s
 end
 
-as(d::LKJCholesky) = CorrCholesky(d.k)
-
-@inline function basemeasure(d::LKJCholesky{(:k, :η)})
-    t = as(d)
-    base = Pushforward(t, LebesgueBase()^TV.dimension(t), False())
-    WeightedMeasure(Dists.lkj_logc0(d.k, d.η), base)
+function MeasureBase.testvalue(::Type{T}, d::LKJCholesky) where {T}
+    FT = _float_type(T)
+    return Cholesky(UpperTriangular(Matrix{FT}(I, d.k, d.k)), 'U', 0)
 end
 
-@inline function basemeasure(d::LKJCholesky{(:k, :logη)})
-    t = as(d)
-    η = exp(d.logη)
-    base = Pushforward(t, LebesgueBase()^TV.dimension(t), False())
-    WeightedMeasure(Dists.lkj_logc0(d.k, η), base)
+function MeasureBase.rand_impl(ctx::GenContext, d::LKJCholesky)
+    _check_params(d)
+    return _rand_lkj_cholesky(get_rng(ctx), get_precision(ctx), d.k, shapeof(d))
+end
+MeasureBase.batched_rand_impl(ctx::GenContext, d::LKJCholesky, ::Tuple{}) = MeasureBase.rand_impl(ctx, d)
+MeasureBase.batched_rand_impl(ctx::GenContext, d::LKJCholesky, sz::MeasureBase.SizeLike) =
+    [MeasureBase.rand_impl(ctx, d) for _ in CartesianIndices(MeasureBase.asnonstatic(sz))]
+
+MeasureBase.preferred_stdmeasure(::Type{<:LKJCholesky}) = StdLogistic
+
+# The canonical partial correlations are independent beta variates, scaled to `(-1, 1)`. For row `i`:
+@inline _partial_correlation(d::LKJCholesky, i) = (α = shapeof(d) + oftype(shapeof(d), d.k - 1 - i) / 2; Beta(α, α))
+
+MeasureBase.transport_to_std(::Type{StdLogistic}, d::LKJCholesky, C::CorrelationFactor) =
+    _with_upper(U -> _corr_to_stdlogistic(d, U), C)
+
+function _corr_to_stdlogistic(d, U)
+    T = _numtype(d, U)
+    z = fill(T(NaN), MeasureBase.getdof(d))
+    insupportof(d, U) || return z
+    n = 0
+    for j in 2:d.k
+        r = one(T)
+        for i in 1:(j - 1)
+            c = @inbounds U[i, j] / r
+            z[n += 1] = transport_to_std(StdLogistic, _partial_correlation(d, i), (c + 1) / 2)
+            r *= sqrt(max(1 - c^2, zero(T)))
+        end
+    end
+    return z
 end
 
-# TODO: Fix this
-insupport(::LKJCholesky, x) = true
-
-# Note (from @sethaxen): this can be done without the cholesky decomposition, by randomly
-# sampling the canonical partial correlations, as in the LKJ paper, and then
-# mapping them to the cholesky factor instead of the correlation matrix. Stan
-# implements* this. But that can be for a future PR. 
-#
-# * https://github.com/stan-dev/math/blob/develop/stan/math/prim/prob/lkj_corr_cholesky_rng.hpp
-function Base.rand(rng::AbstractRNG, ::Type, d::LKJCholesky{(:k, :η)})
-    return cholesky(Positive, rand(rng, Dists.LKJ(d.k, d.η)))
-end;
-
-function testvalue(d::LKJCholesky)
-    t = CorrCholesky(d.k)
-    return TV.transform(t, zeros(TV.dimension(t)))
+function MeasureBase.transport_from_std(::Type{StdLogistic}, d::LKJCholesky, z::AbstractVector)
+    length(z) == MeasureBase.getdof(d) || MeasureBase._throw_std_length_mismatch()
+    T = _numtype(d, z)
+    U = zeros(T, d.k, d.k)
+    if any(isnan, z) || !valid_params(d)
+        return Cholesky(UpperTriangular(fill!(U, NaN)), 'U', 0)
+    end
+    n = 0
+    for j in 1:d.k
+        r = one(T)
+        for i in 1:(j - 1)
+            b = transport_from_std(StdLogistic, _partial_correlation(d, i), z[n += 1])
+            U[i, j] = (2 * b - 1) * r
+            r *= sqrt(max(4 * b * (1 - b), zero(T)))
+        end
+        U[j, j] = r
+    end
+    return Cholesky(UpperTriangular(U), 'U', 0)
 end
-
-function Base.rand(rng::AbstractRNG, ::Type, d::LKJCholesky{(:k, :logη)})
-    return cholesky(Positive, rand(rng, Dists.LKJ(d.k, exp(d.logη))))
-end;
-
-ConstructionBase.constructorof(::Type{L}) where {L<:LKJCholesky} = LKJCholesky

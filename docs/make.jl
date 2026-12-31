@@ -6,13 +6,23 @@ DocMeta.setdocmeta!(MeasureTheory, :DocTestSetup, :(using MeasureTheory); recurs
 
 pages = [
     "Home" => "index.md",
-    "Tutorials" => [
-        "Adding a new measure" => "adding.md",
-        "AffinePushfwd transformations" => "affine.md",
+    "Example: A Rain Gauge" => "rain-gauge.md",
+    "Building models" => [
+        "Parameterized Distributions" => "distributions.md",
+        "Parameter Names" => "metavariables.md",
+        "Combining Measures" => "combinators.md",
+        "Sequences and Processes" => "processes.md",
+        "Affine Transformations" => "affine.md",
+        "Adding a New Measure" => "adding.md",
+    ],
+    "Fitting models" => [
+        "Conjugate Updates" => "conjugate.md",
+        "Transforms" => "vartransform.md",
+        "Bayesian Nonparametrics" => "nonparametrics.md",
     ],
     "API Reference" => [
-        "MeasureBase" => "api_measurebase.md",
         "MeasureTheory" => "api_measuretheory.md",
+        "MeasureBase" => "api_measurebase.md",
         "Index" => "api_index.md",
     ],
 ]
@@ -20,14 +30,17 @@ pages = [
 makedocs(;
     modules = [MeasureBase, MeasureTheory],
     authors = "Chad Scherrer <chad.scherrer@gmail.com> and contributors",
-    repo = "https://github.com/JuliaMath/MeasureTheory.jl/blob/{commit}{path}#L{line}",
     sitename = "MeasureTheory.jl",
+    doctest = false,
+    warnonly = [:missing_docs],
     format = Documenter.HTML(;
         prettyurls = get(ENV, "CI", "false") == "true",
-        canonical = "https://cscherrer.github.io/MeasureTheory.jl",
+        canonical = "https://JuliaMath.github.io/MeasureTheory.jl/stable/",
         assets = String[],
+        size_threshold = 512 * 1024,
+        size_threshold_warn = 512 * 1024,
     ),
     pages = pages,
 )
 
-deploydocs(; repo = "github.com/JuliaMath/MeasureTheory.jl")
+deploydocs(; repo = "github.com/JuliaMath/MeasureTheory.jl", devbranch = "main")

@@ -1,101 +1,68 @@
 # Binomial distribution
 
 export Binomial
-import Base
-using SpecialFunctions
+@parameterized Binomial(n, p) <: ScalarFamily
 
-probit(p) = Φinv(p)
+@doc """
+    Binomial()
+    Binomial(n)
+    Binomial(n, p)
+    Binomial(; kwargs...)
 
-@parameterized Binomial(n, p)
+Binomial distribution over `{0, 1, ..., n}` with `n` trials and parameterizations:
 
-basemeasure(d::Binomial) = CountingBase()
+- `Binomial()`: `n = 1, p = 0.5`
+- `Binomial(n)`: `n` trials with `p = 0.5`
+- `(n, p)`: success probability `p ∈ [0, 1]`
+- `(n, logitp)`: logit link `p = logistic(logitp)`
+- `(n, probitp)`: probit link `p = Φ(probitp)`
+""" Binomial
 
-testvalue(::Binomial) = 0
+MeasureBase.massof(::Binomial) = static(1.0)
+MeasureBase.basemeasure(d::Binomial) = CountingBase()
+
+MeasureBase.testvalue(::Type{T}, ::Binomial) where {T} = 0
+MeasureBase.testvalue(::Type{T}, d::Binomial{(:n, :p)}) where {T} = d.p == 1 ? _to_int(d.n) : 0
 
 @kwstruct Binomial()
-
-@inline function logdensity_def(d::Binomial{()}, y)
-    return -logtwo
-end
-
-@inline function insupport(d::Binomial{()}, x)
-    x ∈ (0, 1)
-end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::Binomial{(:n, :p)}) where {T}
-    rand(rng, T, Dists.Binomial(d.n, d.p))
-end
+@kwstruct Binomial(n, p)
+@kwstruct Binomial(n, logitp)
+@kwstruct Binomial(n, probitp)
 
 Binomial(n) = Binomial(n, 0.5)
 
-###############################################################################
-@kwstruct Binomial(n, p)
+@inline _trials(::Binomial{()}) = 1
+@inline _trials(d::Binomial) = Static.dynamic(d.n)
 
-@inline function insupport(d::Binomial, x)
-    isinteger(x) && 0 ≤ x ≤ d.n
+with_prob(::Type{Binomial}, n, ::FairCoin) = Binomial(n)
+with_prob(::Type{Binomial}, n, s::Prob) = Binomial((n = n, p = s.p))
+with_prob(::Type{Binomial}, n, s::LogOdds) = Binomial((n = n, logitp = s.logitp))
+with_prob(::Type{Binomial}, n, s::Probit) = Binomial((n = n, probitp = s.probitp))
+
+valid_params(d::Binomial) = _isnonneg_int(_trials(d)) && valid_prob(probof(d))
+@inline MeasureBase.insupportof(d::Binomial, x) = _isnonneg_int(x) && x ≤ _trials(d)
+
+@inline MeasureBase.logdensity_def(d::Binomial{()}, y) = convert(_numtype(d, y), -logtwo)
+@inline function MeasureBase.logdensity_def(d::Binomial, y)
+    n, s = _trials(d), probof(d)
+    _y = _clamp_count(y, n)
+    ℓ = _logchoose(n, _y) + _mul_logp(_y, logprob(s)) + _mul_logp(n - _y, logcoprob(s))
+    return convert(_numtype(d, y), ℓ)
 end
 
-@inline function logdensity_def(d::Binomial{(:n, :p)}, y)
-    (n, p) = (d.n, d.p)
-    return -log1p(n) - logbeta(n - y + 1, y + 1) + xlogy(y, p) + xlog1py(n - y, -p)
+function MeasureBase.rand_impl(ctx::GenContext, d::Binomial)
+    _check_params(d)
+    return _rand_binomial(get_rng(ctx), _trials(d), prob(probof(d)))
 end
 
-function Base.rand(
-    rng::AbstractRNG,
-    ::Type,
-    d::Binomial{(:n, :p),Tuple{I,A}},
-) where {I<:Integer,A}
-    rand(rng, Dists.Binomial(d.n, d.p))
-end
+Statistics.mean(d::Binomial) = _to_numtype(d, _trials(d) * prob(probof(d)))
+Statistics.var(d::Binomial) = (s = probof(d); _to_numtype(d, _trials(d) * prob(s) * coprob(s)))
+Statistics.std(d::Binomial) = sqrt(var(d))
+@inline skew_step(d::Binomial) = (s = probof(d); coprob(s) - prob(s))
 
-###############################################################################
-@kwstruct Binomial(n, logitp)
-
-@inline function logdensity_def(d::Binomial{(:n, :logitp)}, y)
-    n = d.n
-    x = d.logitp
-    return -log1p(n) - logbeta(n - y + 1, y + 1) + y * x - n * log1pexp(x)
-end
-
-function Base.rand(
-    rng::AbstractRNG,
-    ::Type,
-    d::Binomial{(:n, :logitp),Tuple{I,A}},
-) where {I<:Integer,A}
-    rand(rng, Dists.Binomial(d.n, logistic(d.logitp)))
-end
-
-###############################################################################
-@kwstruct Binomial(n, probitp)
-
-@inline function logdensity_def(d::Binomial{(:n, :probitp)}, y)
-    n = d.n
-    z = d.probitp
-    return -log1p(n) - logbeta(n - y + 1, y + 1) + xlogy(y, Φ(z)) + xlogy(n - y, Φ(-z))
-end
-
-function Base.rand(
-    rng::AbstractRNG,
-    ::Type,
-    d::Binomial{(:n, :probitp),Tuple{I,A}},
-) where {I<:Integer,A}
-    rand(rng, Dists.Binomial(d.n, Φ(d.probitp)))
-end
-
-proxy(d::Binomial{(:n, :p),Tuple{I,A}}) where {I<:Integer,A} = Dists.Binomial(d.n, d.p)
-
-function proxy(d::Binomial{(:n, :logitp),Tuple{I,A}}) where {I<:Integer,A}
-    Dists.Binomial(d.n, logistic(d.logitp))
-end
-
-function proxy(d::Binomial{(:n, :probitp),Tuple{I,A}}) where {I<:Integer,A}
-    Dists.Binomial(d.n, Φ(d.probitp))
-end
-
-function smf(μ::Binomial{(:n, :p)}, k)
-    α = max(0, floor(k) + 1)
-    β = max(0, μ.n - floor(k))
-
-    beta_smf = smf(Beta(α, β), μ.p)
-    one(beta_smf) - beta_smf
-end
+# The number of successes is at most `k` if the (k + 1)-th smallest of `n` uniform variates is above `p`
+support_ends(d::Binomial) = (0, _to_int(_trials(d)))
+cdfrule(::Binomial) = IntegerTails()
+@inline tails(d::Binomial, k) = _incbeta_tails(_binomial_beta(d, k)...)
+@inline logtails(d::Binomial, k) = _incbeta_logtails(_binomial_beta(d, k)...)
+@inline _binomial_beta(d, k) = (s = probof(d); (float(_trials(d) - k), float(k) + 1, coprob(s), prob(s)))

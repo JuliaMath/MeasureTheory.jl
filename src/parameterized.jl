@@ -1,201 +1,118 @@
 export asparams
 
 """
-`asparams` build on `TransformVariables.as` to construct bijections to the
-parameter space of a given parameterized measure. Because this is only possible
-for continuous parameter spaces, we allow constraints to assign values to any
-subset of the parameters.
+    asparams(M::Type[, fixed::NamedTuple])
+    asparams(μ[, fixed::NamedTuple])
+    asparams(M_or_μ, name::Symbol)
 
---------
+A transform from real numbers to the parameters of a family `M`, or of the family of a measure `μ`. This needs
+`import TransformVariables as TV`.
 
-    asparams(::Type{<:ParameterizedMeasure}, ::StaticSymbol)
+Parameters in `fixed` keep the given value. If you pass a measure, so do parameters that can't change continuously, like
+the number of trials of a `Binomial`. You need to pass a measure if a parameter is an array, because only the measure
+knows its size.
 
-Return a transformation for a particular parameter of a given parameterized
-measure. For example,
+With a name, you get the transform for that parameter alone.
 
-```
-julia> asparams(Normal, static(:σ))
-asℝ₊
-```
+```jldoctest
+julia> import TransformVariables as TV
 
------
+julia> t = asparams(Normal{(:μ, :σ)})
+[1:2] NamedTuple of transformations
+  [1:1] :μ → asℝ
+  [2:2] :σ → asℝ₊
 
-    asparams(::Type{<: ParameterizedMeasure{N}}, constraints::NamedTuple) where {N}
+julia> TV.transform(t, [1.5, 0.0])
+(μ = 1.5, σ = 1.0)
 
-Return a transformation for a given parameterized measure subject to the named tuple
-`constraints`. For example,
-
-```
-julia> asparams(Binomial{(:p,)}, (n=10,))
-TransformVariables.TransformTuple{NamedTuple{(:p,), Tuple{TransformVariables.ScaledShiftedLogistic{Float64}}}}((p = as𝕀,), 1)
-```
-
-------------
-
-    aspararams(::ParameterizedMeasure)
-
-Return a transformation with no constraints. For example,
-
-```
-julia> asparams(Normal{(:μ,:σ)})
-TransformVariables.TransformTuple{NamedTuple{(:μ, :σ), Tuple{TransformVariables.Identity, TransformVariables.ShiftedExp{true, Float64}}}}((μ = asℝ, σ = asℝ₊), 2)
+julia> asparams(Binomial(10, 0.4), :p)
+as𝕀 (dimension 1)
 ```
 """
 function asparams end
 
-function asparams(μ::M, v::StaticSymbol) where {M<:ParameterizedMeasure}
-    asparams(constructorof(M), v)
+###############################################################################
+# What every `MeasureFamily` has in common
+
+# Measures can be variates too, for example of `pushfwd(Normal, prior)`
+@inline MeasureBase.convert_realtype(::Type{T}, d::MeasureFamily) where {T<:Real} = d
+
+function MeasureBase.Adapt.adapt_structure(to, d::P) where {P<:MeasureFamily}
+    return constructorof(P)(map(x -> _adapt_param(to, x), paramsof(d)))
 end
 
-asparams(μ, s::Symbol) = asparams(μ, static(s))
+_adapt_param(to, x) = MeasureBase.Adapt.adapt(to, x)
+_adapt_param(to, C::Cholesky) =
+    Cholesky(MeasureBase.Adapt.adapt(to, getfield(C, :factors)), getfield(C, :uplo), getfield(C, :info))
 
-asparams(M::Type{A}) where {A<:AbstractMeasure} = asparams(M, NamedTuple())
+@inline MeasureBase.logdensityof_impl(d::MeasureFamily, x) = _checked_logdensityof(d, x)
+@inline is_variate(d::MeasureFamily, x) = _fits_space(d, x)
+describe_variate(d::MeasureFamily) = _describe_space(d)
 
-function asparams(::Type{M}, constraints::NamedTuple{N}) where {N,M<:ParameterizedMeasure}
-    # @show M
-    thekeys = paramnames(M, constraints)
-    t1 = NamedTuple{thekeys}(asparams(M, StaticSymbol(k)) for k in thekeys)
-    t2 = NamedTuple{N}(map(asConst, values(constraints)))
-    C = constructorof(M)
-    # @show C
-    # @show constraints
-    # @show transforms
-    # Make sure we end up with a consistent ordering
-    ordered_transforms = params(C(merge(t1, t2)))
-    return as(ordered_transforms)
+###############################################################################
+# Families of measures on the numbers
+
+@inline MeasureBase.mspace_flatsize(::Type{<:ScalarFamily}) = ()
+@inline MeasureBase.mspace_elsize(::ScalarFamily) = ()
+
+"""
+    PreparedLogDensity(d)
+
+The log-density of `d` as a function. The base measure contains the normalizing constant, which often takes most of the
+time, so it's computed only once.
+"""
+struct PreparedLogDensity{D,B} <: Function
+    d::D
+    base::B
 end
 
-# TODO: Make this work for AffinePushfwd measures
-# function asparams(::Type{M}, constraints::NamedTuple{N}) where {N, M<: AffinePushfwd} 
-#     ...
-# end
+@inline PreparedLogDensity(d::ScalarFamily) = PreparedLogDensity(d, basemeasure(d))
 
-function asparams(μ::M, nt::NamedTuple = NamedTuple()) where {M<:ParameterizedMeasure}
-    asparams(constructorof(M), nt)
+@inline function (f::PreparedLogDensity)(x)
+    ℓ = logdensity_def(f.d, x) + MeasureBase.logdensityof_impl(f.base, x)
+    return MeasureBase._checksupport(insupportof(f.d, x), convert(_numtype(f.d, x), ℓ))
 end
 
-as(::Half) = asℝ₊
+@inline _logdensityof_variate(d::ScalarFamily, x) = PreparedLogDensity(d)(x)
 
-asparams(::AffinePushfwd, ::StaticSymbol{:μ}) = asℝ
-asparams(::AffinePushfwd, ::StaticSymbol{:σ}) = asℝ₊
-asparams(::Type{A}, ::StaticSymbol{:μ}) where {A<:AffinePushfwd} = asℝ
-asparams(::Type{A}, ::StaticSymbol{:σ}) where {A<:AffinePushfwd} = asℝ₊
-
-function asparams(d::AffinePushfwd{N,M,T}, ::StaticSymbol{:μ}) where {N,M,T<:AbstractArray}
-    as(Array, asℝ, size(d.μ))
+# Batch reductions use positions. Iterating a lazy broadcast with offset axes
+# can ask its axes for index 1, even when the first axis starts elsewhere.
+# A view over plain ranges gives one-based positions without copying the data.
+@inline function _positional_batch(X)
+    Base.has_offset_axes(X) || return X
+    return view(X, map(ax -> first(ax):last(ax), axes(X))...)
 end
 
-function asparams(d::AffinePushfwd{N,M,T}, ::StaticSymbol{:σ}) where {N,M,T<:AbstractArray}
-    as(Array, asℝ, size(d.σ))
-end
+@inline MeasureBase.batched_logdensityof_impl(d::ScalarFamily, X::AbstractArray{<:Real}) =
+    Broadcast.instantiate(Broadcast.broadcasted(PreparedLogDensity(d), _positional_batch(X)))
 
-asparams(::Type{<:Bernoulli}, ::StaticSymbol{:p}) = as𝕀
-asparams(::Type{<:Bernoulli}, ::StaticSymbol{:logitp}) = asℝ
+# Shared flat-batch column helpers for 1D array-variate measures `(k, batch_dims...)`
+@inline _mv_as_columns(x::AbstractVecOrMat) = x
+@inline _mv_as_columns(X::AbstractArray) =
+    reshape(X, (size(X, 1), prod(Base.tail(size(X)))))
 
-asparams(::Type{<:Beta}, ::StaticSymbol{:α}) = asℝ₊
-asparams(::Type{<:Beta}, ::StaticSymbol{:β}) = asℝ₊
+@inline _mv_from_columns(y::AbstractVector, ::AbstractVector) = y
+@inline _mv_from_columns(Y::AbstractMatrix, X::AbstractMatrix) = Y
+@inline _mv_from_columns(Y::AbstractMatrix, X::AbstractArray) =
+    reshape(Y, (size(Y, 1), Base.tail(size(X))...))
 
-asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:α}) = asℝ₊
-asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:β}) = asℝ₊
+@inline _mv_column_sums(f, z::AbstractVector) =
+    sum(f, z; init = zero(float(eltype(z))))
+@inline _mv_column_sums(f, Z::AbstractMatrix) =
+    vec(sum(f, Z; dims = 1, init = zero(float(eltype(Z)))))
 
-asparams(::Type{<:Binomial}, ::StaticSymbol{:p}) = as𝕀
-asparams(::Type{<:Binomial}, ::StaticSymbol{:logitp}) = asℝ
-asparams(::Type{<:Binomial}, ::StaticSymbol{:probitp}) = asℝ
+@inline _mv_column_all(f, z::AbstractVector) = all(f, z)
+@inline _mv_column_all(f, Z::AbstractMatrix) = vec(all(f, Z; dims = 1))
 
-asparams(::Type{<:Exponential}, ::StaticSymbol{:β}) = asℝ₊
-asparams(::Type{<:Exponential}, ::StaticSymbol{:logβ}) = asℝ
-asparams(::Type{<:Exponential}, ::StaticSymbol{:λ}) = asℝ₊
-asparams(::Type{<:Exponential}, ::StaticSymbol{:logλ}) = asℝ
+@inline _mv_batch_results(r::Number, ::AbstractVector) = r
+@inline _mv_batch_results(r::AbstractVector, ::AbstractMatrix) = r
+@inline _mv_batch_results(r::AbstractVector, X::AbstractArray) =
+    reshape(r, Base.tail(size(X)))
 
-asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:η}) = asℝ₊
-asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:logη}) = asℝ
+@inline _mv_masked(ℓ::Number, ins::Bool) = ifelse(ins, ℓ, oftype(ℓ, -Inf))
+@inline _mv_masked(ℓ::AbstractArray, ins) = ifelse.(ins, ℓ, eltype(ℓ)(-Inf))
 
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:p}) = as𝕀
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:logitp}) = asℝ
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:r}) = asℝ₊
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:λ}) = asℝ₊
-asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:logλ}) = asℝ
-
-asparams(::Type{<:Normal}, ::StaticSymbol{:μ}) = asℝ
-asparams(::Type{<:Normal}, ::StaticSymbol{:σ}) = asℝ₊
-asparams(::Type{<:Normal}, ::StaticSymbol{:σ²}) = asℝ₊
-asparams(::Type{<:Normal}, ::StaticSymbol{:τ}) = asℝ₊
-asparams(::Type{<:Normal}, ::StaticSymbol{:logτ}) = asℝ
-
-asparams(::Type{<:Poisson}, ::StaticSymbol{:λ}) = asℝ₊
-asparams(::Type{<:Poisson}, ::StaticSymbol{:logλ}) = asℝ
-
-asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν1}) = asℝ₊
-asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν2}) = asℝ₊
-
-asparams(::Type{<:StudentT}, ::StaticSymbol{:ν}) = asℝ₊
-
-function as(d::PowerMeasure)
-    as(Array, as(d.parent), length.(d.axes)...)
-end
-
-function as(d::ProductMeasure{<:AbstractArray{<:Dirac}})
-    return asConst(testvalue.(marginals(d)))
-end
-
-function as(d::ProductMeasure{A}) where {A<:AbstractArray}
-    mar = marginals(d)
-    ts = map(as, mar)
-    if allequal(ts)
-        return as(Array, first(ts), size(ts))
-    else
-        error("Not yet implemented")
-    end
-end
-
-function as(d::ProductMeasure{A}) where {A<:MappedArrays.ReadonlyMappedArray}
-    d1 = marginals(d).f(first(marginals(d).data))
-    as(Array, as(d1), size(marginals(d))...)
-end
-
-function as(d::ProductMeasure{T}) where {T<:Tuple}
-    as(map(as, d.marginals))
-end
-
-function as(d::ProductMeasure{<:Base.Generator})
-    d1 = marginals(d).f(first(marginals(d).iter))
-    as(Array, as(d1), size(marginals(d))...)
-end
-
-as(::Beta) = as𝕀
-as(::Cauchy) = asℝ
-as(d::Dirichlet{(:α,)}) = TV.UnitSimplex(length(d.α))
-as(::Exponential) = asℝ₊
-as(::Gamma) = asℝ₊
-as(::Gumbel) = asℝ
-as(::InverseGaussian) = asℝ₊
-as(::Laplace) = asℝ
-as(d::MvNormal{(:μ,)}) = as(Array, length(d.μ))
-
-as(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky} = as(Array, size(d.Σ, 1))
-as(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky} = as(Array, size(d.Λ, 1))
-as(d::MvNormal{(:μ, :Σ),<:Tuple{T,C}}) where {T,C<:Cholesky} = as(Array, size(d.Σ, 1))
-as(d::MvNormal{(:μ, :Λ),<:Tuple{T,C}}) where {T,C<:Cholesky} = as(Array, size(d.Λ, 1))
-
-function as(d::MvNormal{(:σ,),Tuple{M}}) where {M<:Triangular}
-    σ = d.σ
-    if @inbounds all(i -> σ[i] ≠ 0, diagind(σ))
-        return as(Array, size(σ, 1))
-    else
-        @error "Not implemented yet"
-    end
-end
-
-function as(d::MvNormal{(:λ,),Tuple{M}}) where {M<:Triangular}
-    λ = d.λ
-    if @inbounds all(i -> λ[i] > 0, diagind(λ))
-        return as(Array, size(λ, 1))
-    else
-        @error "Not implemented yet"
-    end
-end
-
-as(::Normal) = asℝ
-as(::SnedecorF) = asℝ₊
-as(::StudentT) = asℝ
-as(::Uniform{()}) = as𝕀
+@inline _mv_as_row(x::Number) = x
+@inline _mv_as_row(ins::AbstractVector) = reshape(ins, 1, :)
+@inline _mv_nan_columns(Z::AbstractArray, ins) =
+    ifelse.(_mv_as_row(ins), Z, float(eltype(Z))(NaN))

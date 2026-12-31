@@ -1,40 +1,62 @@
 # Poisson distribution
 
 export Poisson
-import Base
-using SpecialFunctions: loggamma
 
-@parameterized Poisson()
+@parameterized Poisson(λ) <: ScalarFamily
+
+@doc """
+    Poisson()
+    Poisson(λ)
+    Poisson(; kwargs...)
+
+Poisson count distribution on `{0, 1, 2, ...}` supporting:
+
+- `Poisson()`: unit rate (`λ = 1`)
+- `Poisson(λ)` / `Poisson(λ = λ)`: mean / rate `λ ≥ 0`
+- `Poisson(logλ = logλ)`: log-rate `logλ ∈ ℝ`
+""" Poisson
 
 @kwstruct Poisson()
 @kwstruct Poisson(λ)
 
-Poisson(λ) = Poisson((λ = λ,))
-
-basemeasure(::Poisson) = Counting(BoundedInts(static(0), static(Inf)))
-
-@inline function logdensity_def(d::Poisson{()}, y::T) where {T}
-    return y - one(T) - loggamma(one(T) + y)
-end
-
-@inline function logdensity_def(d::Poisson{(:λ,)}, y)
-    λ = d.λ
-    return y * log(λ) - λ - loggamma(1 + y)
-end
+MeasureBase.massof(::Poisson) = static(1.0)
+MeasureBase.basemeasure(::Poisson) = Counting(BoundedInts(static(0), static(Inf)))
 
 @kwstruct Poisson(logλ)
 
-@inline function logdensity_def(d::Poisson{(:logλ,)}, y)
-    return y * d.logλ - exp(d.logλ) - loggamma(1 + y)
+@inline MeasureBase.insupportof(::Poisson, x) = _isnonneg_int(x)
+
+@inline _rate_and_log(::Poisson{()}) = (1, false)
+@inline _rate_and_log(d::Poisson{(:λ,)}) = (d.λ, log(d.λ))
+@inline _rate_and_log(d::Poisson{(:logλ,)}) = (exp(d.logλ), d.logλ)
+@inline _rate(d::Poisson) = first(_rate_and_log(d))
+@inline _rate(d::Poisson{(:λ,)}) = d.λ
+valid_params(d::Poisson) = _isnonneg_real(_rate(d))
+
+@inline function MeasureBase.logdensity_def(d::Poisson, y)
+    λ, logλ = _rate_and_log(d)
+    return convert(_numtype(d, y), _poisson_logprob(_nonneg(y), λ, logλ))
 end
 
-gentype(::Poisson) = Int
-
-Base.rand(rng::AbstractRNG, T::Type, d::Poisson{(:λ,)}) = rand(rng, Dists.Poisson(d.λ))
-function Base.rand(rng::AbstractRNG, T::Type, d::Poisson{(:logλ,)})
-    rand(rng, Dists.Poisson(exp(d.logλ)))
+# `log(λ^k * exp(-λ) / k!)`
+@inline function _poisson_logprob(k, λ, logλ)
+    logfactorial = loggamma(_succ(k))
+    # For a huge count, the terms can be `Inf - Inf`
+    return ifelse(isinf(logfactorial), -logfactorial, _mul_logp(k, logλ) - λ - logfactorial)
 end
 
-@inline function insupport(::Poisson, x)
-    isinteger(x) && x ≥ 0
+function MeasureBase.rand_impl(ctx::GenContext, d::Poisson)
+    _check_params(d)
+    return _rand_poisson(get_rng(ctx), _rate(d))
 end
+
+Statistics.mean(d::Poisson) = _to_numtype(d, _rate(d))
+Statistics.var(d::Poisson) = mean(d)
+Statistics.std(d::Poisson) = sqrt(mean(d))
+@inline skew_step(::Poisson) = 1
+
+# More than `k` events happen before time `λ` if the waiting time for `k + 1` of them is less than `λ`
+support_ends(::Poisson) = (0, Inf)
+cdfrule(::Poisson) = IntegerTails()
+@inline tails(d::Poisson, k) = reverse(tails(Gamma(float(k) + 1), _rate(d)))
+@inline logtails(d::Poisson, k) = reverse(logtails(Gamma(float(k) + 1), _rate(d)))

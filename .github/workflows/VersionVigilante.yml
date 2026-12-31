@@ -1,31 +1,64 @@
 name: VersionVigilante
 
-on: pull_request
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: write
 
 jobs:
   VersionVigilante:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v1.0.0
-      - uses: julia-actions/setup-julia@latest
-      - name: VersionVigilante.main
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+      - name: Compare Project.toml version against base branch
         id: versionvigilante_main
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          julia -e 'using Pkg; Pkg.add("VersionVigilante")'
-          julia -e 'using VersionVigilante; VersionVigilante.main("https://github.com/${{ github.repository }}")'
+          julia -e '
+            using TOML
+            head_ver = VersionNumber(TOML.parsefile("Project.toml")["version"])
+            base_toml = read(`git show origin/$(ENV["BASE_REF"]):Project.toml`, String)
+            base_ver = VersionNumber(TOML.parse(base_toml)["version"])
+            status = head_ver > base_ver ? "success" : "failure"
+            open(ENV["GITHUB_OUTPUT"], "a") do io
+                println(io, "compare_versions=", status)
+            end
+            println("Base version: ", base_ver, " -> Head version: ", head_ver, " (", status, ")")
+            head_ver > base_ver || exit(1)
+          '
       - name: ✅ Un-Labeller (if success)
-        if: (steps.versionvigilante_main.outputs.compare_versions == 'success') && (success() || failure())
+        if: always() && steps.versionvigilante_main.outputs.compare_versions == 'success' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
-        uses: actions/github-script@0.3.0
+        uses: actions/github-script@v7
         with:
           github-token: ${{secrets.GITHUB_TOKEN}}
           script: |
-            github.issues.removeLabel({...context.issue, name: 'needs version bump'})
+            await github.rest.issues.removeLabel({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              name: 'needs version bump'
+            });
       - name: ❌ Labeller (if failure)
-        if: (steps.versionvigilante_main.outputs.compare_versions == 'failure') && (success() || failure())
+        if: always() && steps.versionvigilante_main.outputs.compare_versions == 'failure' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
-        uses: actions/github-script@0.3.0
+        uses: actions/github-script@v7
         with:
           github-token: ${{secrets.GITHUB_TOKEN}}
           script: |
-            github.issues.addLabels({...context.issue, labels: ['needs version bump']})
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: ['needs version bump']
+            });

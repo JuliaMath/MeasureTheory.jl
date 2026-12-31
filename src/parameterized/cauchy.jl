@@ -3,7 +3,16 @@
 
 export Cauchy, HalfCauchy
 
-@parameterized Cauchy(μ, σ)
+@parameterized Cauchy(μ, σ) <: ScalarFamily
+
+@doc """
+    Cauchy()
+    Cauchy(μ, σ)
+    Cauchy(; kwargs...)
+
+Cauchy distribution on `ℝ` with standard density `1 / (π (1 + x²))` and optional
+affine parameterizations `(μ,)`, `(σ,)`, `(μ, σ)`, `(λ,)`, or `(μ, λ)`.
+""" Cauchy
 
 @kwstruct Cauchy()
 @kwstruct Cauchy(μ)
@@ -12,50 +21,48 @@ export Cauchy, HalfCauchy
 @kwstruct Cauchy(λ)
 @kwstruct Cauchy(μ, λ)
 
-logdensity_def(d::Cauchy, x) = logdensity_def(proxy(d), x)
+MeasureBase.preferred_stdmeasure(::Type{<:Cauchy}) = StdLogistic
 
-basemeasure(d::Cauchy) = WeightedMeasure(static(-logπ), LebesgueBase())
+const AffineCauchy = Union{(Cauchy{N} for N in AFFINEPARS)...}
+MeasureBase.proxy(d::AffineCauchy) = affine(paramsof(d), Cauchy())
+@delegate AffineCauchy
 
-# @affinepars Cauchy
+MeasureBase.massof(::Cauchy{()}) = static(1.0)
+MeasureBase.insupportof(::Cauchy{()}, x) = _isfinite_real(x)
+MeasureBase._symmetric_about_zero(::Cauchy{()}) = True()
+MeasureBase.basemeasure(::Cauchy{()}) = weightedmeasure(static(-float(logπ)), LebesgueBase())
+@inline MeasureBase.logdensity_def(::Cauchy{()}, x) = -_log1p_square(float(x))
 
-@inline function logdensity_def(d::Cauchy{()}, x)
-    return -log1p(x^2)
+function MeasureBase.rand_impl(ctx::GenContext, ::Cauchy{()})
+    z, w = randn(ctx), randn(ctx)
+    return ifelse(iszero(w), w, z / w)
 end
 
-function density_def(d::Cauchy{()}, x)
-    return inv(1 + x^2)
+standard_moments(::Cauchy) = (NaN, NaN, NaN)
+standard_folded_mean(::Cauchy) = Inf
+
+cdfrule(::Cauchy{()}) = Folded()
+@inline function foldedtails(d::Cauchy{()}, a)
+    P = foldedlower(d, a)
+    return (P, a < one(a) ? one(P) - P : 2 * (invπ * atan(inv(a))))
 end
-
-Base.rand(rng::AbstractRNG, T::Type, μ::Cauchy{()}) = randn(rng, T) / randn(rng, T)
-
-Base.rand(::FixedRNG, ::Type{T}, ::Cauchy{()}) where {T} = zero(T)
-
-for N in AFFINEPARS
-    @eval begin
-        proxy(d::Cauchy{$N}) = affine(params(d), Cauchy())
-        @useproxy Cauchy{$N}
-        function rand(rng::AbstractRNG, ::Type{T}, d::Cauchy{$N}) where {T}
-            rand(rng, T, affine(params(d), Cauchy()))
-        end
-    end
-end
-
-≪(::Cauchy, ::Lebesgue{X}) where {X<:Real} = true
+# These need only one of the tails
+@inline foldedlower(::Cauchy{()}, a) = 2 * (invπ * atan(a))
+@inline _logupto(d::Cauchy{()}, x) = x < zero(x) ? log(_upto(d, x)) : log1p(-_upto(d, -x))
+@inline _upto(::Cauchy{()}, x) = x < -one(x) ? -(invπ * atan(inv(x))) : oftype(x, 0.5) + invπ * atan(x)
+@inline fromfolded(::Cauchy{()}, P, Q) = P < Q ? tan(oftype(P, π) * P / 2) : inv(tan(oftype(Q, π) * Q / 2))
 
 @half Cauchy
 
 HalfCauchy(σ) = HalfCauchy(σ = σ)
 
-Base.rand(::FixedRNG, ::Type{T}, μ::Half{<:Cauchy}) where {T} = one(T)
+@doc """
+    HalfCauchy()
+    HalfCauchy(σ)
+    HalfCauchy(; kwargs...)
 
-insupport(::Cauchy, x) = true
+Half-Cauchy distribution on `[0, ∞)` constructed as `Half(Cauchy(...))`, commonly
+used as a weakly informative prior for scale parameters.
+""" HalfCauchy
 
-function smf(::Cauchy{()}, x)
-    invπ * atan(x) + 0.5
-end
-
-function invsmf(::Cauchy{()}, p)
-    tan(π * (p - 0.5))
-end
-
-proxy(d::Cauchy{()}) = Dists.Cauchy()
+MeasureBase.testvalue(::Type{T}, ::Half{<:Cauchy}) where {T} = one(T)

@@ -1,38 +1,63 @@
-
 # Uniform distribution
 
 export Uniform
 
-@parameterized Uniform()
+@parameterized Uniform(a, b) <: ScalarFamily
+
+@doc """
+    Uniform()
+    Uniform(a, b)
+    Uniform(; a, b)
+
+Continuous uniform distribution on `[0, 1]` (`Uniform()`) or `[a, b]`
+(`Uniform(a, b)` with finite `a < b`).
+""" Uniform
+
 @kwstruct Uniform()
 @kwstruct Uniform(a, b)
 
-###############################################################################
-# Standard Uniform
+MeasureBase.massof(::Uniform) = static(1.0)
 
-insupport(::Uniform{()}) = in𝕀
-insupport(::Uniform{()}, x) = in𝕀(x)
+@inline support_ends(::Uniform{()}) = (false, true)
+@inline support_ends(d::Uniform) = map(_numtype(d), (d.a, d.b))
+@inline valid_params(::Uniform{()}) = true
+@inline valid_params(d::Uniform) = _isfinite_real(d.a) && _isfinite_real(d.b) && _primal_val(d.a) < _primal_val(d.b)
 
-@inline basemeasure(::Uniform{()}) = LebesgueBase()
+MeasureBase.insupportof(::Uniform{()}, x) = in𝕀(x)
+MeasureBase.insupportof(::Uniform{()}) = in𝕀
+@inline MeasureBase.insupportof(d::Uniform, x) = x isa Real && valid_params(d) && d.a ≤ x ≤ d.b
 
-density_def(::Uniform{()}, x) = 1.0
+MeasureBase.basemeasure(::Uniform{()}) = LebesgueBase()
+@inline function MeasureBase.basemeasure(d::Uniform)
+    a, b = support_ends(d)
+    w = valid_params(d) ? b - a : one(b - a)
+    ℓ = isinf(_primal_val(w)) ? log(b / 2 - a / 2) + oftype(w, logtwo) : log(w)
+    return weightedmeasure(-ℓ, LebesgueBase())
+end
+@inline MeasureBase.logdensity_def(::Uniform, x) = zero(MeasureBase._logd_numtype(x))
 
-logdensity_def(d::Uniform{()}, x) = 0.0
+Statistics.mean(d::Uniform) = ((a, b) = support_ends(d); a / 2 + b / 2)
+Statistics.var(d::Uniform) = -(support_ends(d)...)^2 / _numtype(d)(12)
+Statistics.std(d::Uniform) = sqrt(var(d))
 
-Base.rand(rng::AbstractRNG, T::Type, μ::Uniform{()}) = rand(rng, T)
+MeasureBase.preferred_stdmeasure(::Type{<:Uniform}) = StdUniform
+cdfrule(::Uniform) = FromTails()
+@inline function tails(d::Uniform, x)
+    (a, b) = support_ends(d)
+    if isinf(_primal_val(b - a))
+        a, b, x = a / 2, b / 2, x / 2
+    end
+    return ((x - a) / (b - a), (b - x) / (b - a))
+end
+@inline _loglower(d::Uniform, x) = _log_of_tail(_lower, _upper, d, x)
+@inline _logupper(d::Uniform, x) = _log_of_tail(_upper, _lower, d, x)
+@inline function fromtails(d::Uniform, p, q)
+    (a, b) = support_ends(d)
+    w = b - a
+    isinf(_primal_val(w)) && return q * a + p * b
+    return p < q ? a + p * w : b - q * w
+end
 
-###############################################################################
-# Uniform
-
-@inline insupport(d::Uniform{(:a, :b)}, x) = d.a ≤ x ≤ d.b
-
-Uniform(a, b) = Uniform((a = a, b = b))
-
-proxy(d::Uniform{(:a, :b)}) = affine((μ = d.a, σ = d.b - d.a), Uniform())
-@useproxy Uniform{(:a, :b)}
-Base.rand(rng::Random.AbstractRNG, ::Type{T}, μ::Uniform) where {T} = rand(rng, T, proxy(μ))
-
-smf(::Uniform{()}, x) = smf(StdUniform(), x)
-invsmf(::Uniform{()}, p) = invsmf(StdUniform(), p)
-
-proxy(::Uniform{()}) = Dists.Uniform()
+drawrule(::Uniform) = ImageOf(StdUniform())
+@inline fromsource(::Uniform{()}, u) = u
+@inline fromsource(d::Uniform, u) = min(fromtails(d, u, one(u) - u), d.b)

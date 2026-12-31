@@ -3,7 +3,20 @@
 export Bernoulli
 import Base
 
-@parameterized Bernoulli()
+@parameterized Bernoulli(p) <: ScalarFamily
+
+@doc """
+    Bernoulli()
+    Bernoulli(p)
+    Bernoulli(; kwargs...)
+
+Bernoulli distribution on `{false, true}` (and `{0, 1}` for density evaluation)
+with parameterizations:
+
+- `Bernoulli()`: fair coin (`p = 0.5`)
+- `Bernoulli(p)` / `Bernoulli(p = p)`: success probability `p ∈ [0, 1]`
+- `Bernoulli(logitp = logitp)`: log-odds `logitp = log(p / (1 - p)) ∈ ℝ`
+""" Bernoulli
 
 @kwstruct Bernoulli()
 
@@ -11,66 +24,37 @@ import Base
 
 @kwstruct Bernoulli(logitp)
 
-Bernoulli(p) = Bernoulli((p = p,))
+@kwstruct Bernoulli(probitp)
 
-basemeasure(::Bernoulli) = CountingBase()
+MeasureBase.massof(::Bernoulli) = static(1.0)
+MeasureBase.basemeasure(::Bernoulli) = CountingBase()
 
-testvalue(::Bernoulli) = true
+MeasureBase.testvalue(::Type{T}, ::Bernoulli) where {T} = true
+MeasureBase.testvalue(::Type{T}, d::Bernoulli{(:p,)}) where {T} = !(d.p == 0)
+MeasureBase.testvalue(::Type{T}, d::Bernoulli{(:logitp,)}) where {T} = !(d.logitp == -Inf)
+MeasureBase.testvalue(::Type{T}, d::Bernoulli{(:probitp,)}) where {T} = !(d.probitp == -Inf)
 
-insupport(::Bernoulli, x) = x == true || x == false
+MeasureBase.insupportof(::Bernoulli, x) = x isa Real && (x == true || x == false)
 
-@inline function logdensity_def(d::Bernoulli{(:p,)}, y)
-    p = d.p
-    y == true ? log(p) : log1p(-p)
+valid_params(d::Bernoulli) = valid_prob(probof(d))
+
+@inline function MeasureBase.logdensity_def(d::Bernoulli, y)
+    s = probof(d)
+    ℓ = isone(y) ? logprob(s) : logcoprob(s)
+    return convert(_numtype(d, y), ℓ)
 end
 
-function density_def(::Bernoulli{()}, y)
-    return 0.5
+function MeasureBase.rand_impl(ctx::GenContext, d::Bernoulli)
+    _check_params(d)
+    return rand(ctx) < prob(probof(d))
 end
 
-@inline function logdensity_def(d::Bernoulli{()}, y)
-    return -logtwo
-end
+Statistics.mean(d::Bernoulli) = _to_numtype(d, prob(probof(d)))
+Statistics.var(d::Bernoulli) = (s = probof(d); _to_numtype(d, prob(s) * coprob(s)))
+Statistics.std(d::Bernoulli) = sqrt(var(d))
 
-function density_def(d::Bernoulli{(:p,)}, y)
-    p = d.p
-    return 2 * p * y - p - y + 1
-end
-
-densityof(d::Bernoulli, y) = density_def(d, y)
-unsafe_densityof(d::Bernoulli, y) = density_def(d, y)
-
-@inline function logdensity_def(d::Bernoulli{(:logitp,)}, y)
-    x = d.logitp
-    return y * x - log1pexp(x)
-end
-
-function density_def(d::Bernoulli{(:logitp,)}, y)
-    exp_x = exp(d.logitp)
-    return exp_x^y / (1 + exp_x)
-end
-
-gentype(::Bernoulli) = Bool
-
-Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{()}) = rand(rng, T) < one(T) / 2
-
-Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{(:p,)}) = rand(rng, T) < d.p
-
-function Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{(:logitp,)})
-    rand(rng, T) < logistic(d.logitp)
-end
-
-function smf(b::B, x::X) where {B<:Bernoulli,X}
-    T = Core.Compiler.return_type(densityof, Tuple{B,X})
-    x < zero(x) && return zero(T)
-    x ≥ one(x) && return one(T)
-    return densityof(b, zero(x))
-end
-
-function invsmf(b::Bernoulli, p)
-    p0 = densityof(b, 0)
-    p ≤ p0 ? 0 : 1
-end
-
-proxy(d::Bernoulli{(:p,)}) = Dists.Bernoulli(d.p)
-proxy(d::Bernoulli{(:logitp,)}) = Dists.Bernoulli(logistic(d.logitp))
+support_ends(::Bernoulli) = (0, 1)
+cdfrule(::Bernoulli) = IntegerTails()
+@inline tails(d::Bernoulli, _) = (s = probof(d); (coprob(s), prob(s)))
+@inline logtails(d::Bernoulli, _) = (s = probof(d); (logcoprob(s), logprob(s)))
+@inline quantile_guess(::Bernoulli, l) = false

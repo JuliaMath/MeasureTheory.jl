@@ -1,67 +1,48 @@
-
 # Multivariate Normal distribution
 
 export MvNormal
 
 @parameterized MvNormal(μ, σ)
 
-# MvNormal(;kwargs...) = MvNormal(kwargs)
+@doc """
+    MvNormal(μ, σ)
+    MvNormal(; μ, Σ)
+    MvNormal(; kwargs...)
+
+Multivariate normal distribution, the image of independent standard normals under an affine map. The mean `μ` is
+optional, and so is the scale, which has one of these forms:
+
+- `σ`: a factor of the covariance, `Σ == σ * σ'`. It's a number or a matrix, for example a lower Cholesky factor. For a
+  tall `m × k` matrix, the measure is on a `k`-dimensional subspace, with densities relative to `SubspaceLebesgue`.
+- `λ`: a factor of the precision, `Λ == λ' * λ`, for example an upper Cholesky factor
+- `Σ`: the covariance, as a matrix or as a `Cholesky` factorization
+- `Λ`: the precision, as a matrix or as a `Cholesky` factorization
+
+!!! warning
+    The second argument of `MvNormal(μ, σ)` is the factor `σ`, like the standard deviation in `Normal(μ, σ)`. For a
+    covariance matrix, write `MvNormal(μ = μ, Σ = Σ)`. (In Distributions.jl, `MvNormal(μ, Σ)` takes the covariance.)
+
+A scalar `σ` or `λ` requires a location vector `μ` to specify the dimension.
+A matrix `Σ` or `Λ` is factorized once, when the measure is made.
+""" MvNormal
 
 @kwstruct MvNormal(μ)
-
 @kwstruct MvNormal(σ)
 @kwstruct MvNormal(λ)
-
-@kwstruct MvNormal(μ, σ)
-@kwstruct MvNormal(μ, λ)
-
 @kwstruct MvNormal(Σ)
 @kwstruct MvNormal(Λ)
+@kwstruct MvNormal(μ, σ)
+@kwstruct MvNormal(μ, λ)
 @kwstruct MvNormal(μ, Σ)
 @kwstruct MvNormal(μ, Λ)
 
-for N in setdiff(AFFINEPARS, [(:μ,)])
-    @eval begin
-        function as(d::MvNormal{$N})
-            p = proxy(d)
-            if rank(getfield(p, :f)) == only(supportdim(d))
-                return as(Array, supportdim(d))
-            else
-                @error "Not yet implemented"
-            end
-        end
-    end
-end
+@kwalias MvNormal [
+    mean  => μ
+    mu    => μ
+    sigma => σ
+    cov   => Σ
+]
 
-supportdim(d::MvNormal) = supportdim(params(d))
+MvNormal(par::MatrixScatter) = _from_params(MvNormal, factorized(par))
 
-supportdim(nt::NamedTuple{(:Σ,)}) = size(nt.Σ, 1)
-supportdim(nt::NamedTuple{(:μ, :Σ)}) = size(nt.Σ, 1)
-supportdim(nt::NamedTuple{(:Λ,)}) = size(nt.Λ, 1)
-supportdim(nt::NamedTuple{(:μ, :Λ)}) = size(nt.Λ, 1)
-
-@useproxy MvNormal
-
-for N in [(:Σ,), (:μ, :Σ), (:Λ,), (:μ, :Λ)]
-    @eval basemeasure_depth(d::MvNormal{$N}) = static(2)
-end
-
-proxy(d::MvNormal) = affine(params(d), Normal()^supportdim(d))
-
-rand(rng::AbstractRNG, ::Type{T}, d::MvNormal) where {T} = rand(rng, T, proxy(d))
-
-insupport(d::MvNormal, x) = insupport(proxy(d), x)
-
-# Note: (C::Cholesky).L may or may not make a copy, depending on C.uplo, which is not included in the type
-@inline function proxy(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky}
-    affine((σ = d.Σ.L,), Normal()^supportdim(d))
-end
-@inline function proxy(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky}
-    affine((λ = d.Λ.L,), Normal()^supportdim(d))
-end
-@inline function proxy(d::MvNormal{(:μ, :Σ),Tuple{T,C}}) where {T,C<:Cholesky}
-    affine((μ = d.μ, σ = d.Σ.L), Normal()^supportdim(d))
-end
-@inline function proxy(d::MvNormal{(:μ, :Λ),Tuple{T,C}}) where {T,C<:Cholesky}
-    affine((μ = d.μ, λ = d.Λ.L), Normal()^supportdim(d))
-end
+@inline _affine_parent(::MvNormal, k) = Normal()^k

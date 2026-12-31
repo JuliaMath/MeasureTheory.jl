@@ -2,39 +2,45 @@
 
 export Gumbel
 
-@parameterized Gumbel()
+@parameterized Gumbel(μ, β) <: ScalarFamily
 
-basemeasure(::Gumbel{()}) = LebesgueBase()
+@doc """
+    Gumbel()
+    Gumbel(μ, β)
+    Gumbel(; kwargs...)
+
+Gumbel (Type-I extreme value) distribution on `ℝ` with standard log-density
+`-x - exp(-x)` (`Gumbel()`) and optional location `μ` and scale `β > 0`
+parameterizations `(μ,)`, `(β,)`, or `(μ, β)`.
+""" Gumbel
 
 @kwstruct Gumbel()
-
+@kwstruct Gumbel(μ)
 @kwstruct Gumbel(β)
-
 @kwstruct Gumbel(μ, β)
 
-# map affine names to those more common for Gumbel
-for N in [(:μ,), (:σ,), (:μ, :σ)]
-    G = tuple(replace(collect(N), :σ => :β)...)
-    @eval begin
-        proxy(d::Gumbel{$G}) = affine(NamedTuple{$N}(values(params(d))), Gumbel())
-        logdensity_def(d::Gumbel{$G}, x) = logdensity_def(proxy(d), x)
-        basemeasure(d::Gumbel{$G}) = basemeasure(proxy(d))
-    end
+MeasureBase.preferred_stdmeasure(::Type{<:Gumbel}) = StdExponential
+
+const AffineGumbel = Union{Gumbel{(:μ,)},Gumbel{(:β,)},Gumbel{(:μ, :β)}}
+MeasureBase.proxy(d::Gumbel{(:μ,)}) = affine((μ = d.μ,), Gumbel())
+MeasureBase.proxy(d::Gumbel{(:β,)}) = affine((σ = d.β,), Gumbel())
+MeasureBase.proxy(d::Gumbel{(:μ, :β)}) = affine((μ = d.μ, σ = d.β), Gumbel())
+@delegate AffineGumbel
+
+MeasureBase.massof(::Gumbel{()}) = static(1.0)
+MeasureBase.insupportof(::Gumbel, x) = _isfinite_real(x)
+MeasureBase.basemeasure(::Gumbel{()}) = LebesgueBase()
+@inline function MeasureBase.logdensity_def(::Gumbel{()}, x)
+    _x = float(x)
+    return -exp(-_x) - _x
 end
 
-@inline function logdensity_def(d::Gumbel{()}, x)
-    return -exp(-x) - x
-end
+scaleof(d::Union{Gumbel{(:β,)},Gumbel{(:μ, :β)}}) = Scale(d.β)
+standard_moments(::Gumbel) = (Base.MathConstants.eulergamma, π^2 / 6, π / sqrt(6))
 
-import Base
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::Gumbel{()}) where {T}
-    u = rand(rng, T)
-    -log(-log(u))
-end
-
-≪(::Gumbel, ::Lebesgue{X}) where {X<:Real} = true
-
-insupport(::Gumbel, x) = true
-
-proxy(::Gumbel{()}) = Dists.Gumbel()
+# exp(-X) is standard exponential
+cdfrule(::Gumbel{()}) = ReversedImageOf(StdExponential())
+@inline tosource(::Gumbel{()}, x) = exp(-x)
+@inline fromsource(::Gumbel{()}, z) = -log(z)
+@inline logtosource(::Gumbel{()}, x) = -x
+@inline fromlogsource(::Gumbel{()}, lz) = -lz
