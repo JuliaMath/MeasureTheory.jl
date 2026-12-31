@@ -375,10 +375,20 @@ struct StagedPlan
     define::LazyFunction
 end
 
+"Whether the plan computes anything before the parameters are known"
 is_optimized(p::StagedPlan) = !isempty(p.preparation)
 
 "The values that a plan computes before the parameters are known, each with its variable"
 prepared_bindings(p::StagedPlan) = Pair{Variable,Any}[b for s in p.preparation for b in s.bindings]
+
+"""
+    parameter_names(plan::StagedPlan) -> Tuple{Vararg{Symbol}}
+
+The names of the parameters that the value depends on, in the order in which the plan takes
+them. Passing the parameters to a [`BoundStagedCallable`](@ref) in this order avoids
+reordering them.
+"""
+parameter_names(p::StagedPlan) = Tuple(Symbol[var_name(v) for v in p.define.arguments[2]])
 
 function Base.show(io::IO, p::StagedPlan)
     is_optimized(p) || return print(io, "StagedPlan(not optimized)")
