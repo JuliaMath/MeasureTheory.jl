@@ -598,16 +598,25 @@ end
     for optimize in (true, false)
         xs = [1.0, 2.0, 3.0]
         zs = copy(xs)
+        ids = [3.0, 2.0, 1.0]
+        opaque(data) = For(i -> Normal(data[i], 1.0), 1:3)
+        paired(data, α, β) = For((u, v) -> Normal(α * u + β * v, 1.0), data, ids)
         one_input(data, α, β) = For(i -> Normal(α + β * data[i], 1.0), 1:3)
         both(α, β) = For(i -> Normal(α * xs[i] + β * zs[i], 1.0), 1:3)
         compile(m) = StagedRunner(compile_measure_logdensity(m, y, stages; optimize))
         rx, rz, rxz = compile(one_input(xs, a, b)), compile(one_input(zs, a, b)), compile(both(a, b))
+        closures = map(t -> compile(opaque(t)), (xs, zs))
+        pairs = map(t -> compile(paired(t, a, b)), (xs, zs))
         ys = zeros(3)
         for (xs1, zs1) in ((1.0, 1.0), (1.0, 10.0), (4.0, 10.0))
             xs[1], zs[1] = xs1, zs1
             @test rx(y = ys, a = 1.0, b = 2.0) ≈ logdensityof(one_input(xs, 1.0, 2.0), ys)
             @test rz(y = ys, a = 1.0, b = 2.0) ≈ logdensityof(one_input(zs, 1.0, 2.0), ys)
             @test rxz(y = ys, a = 1.0, b = 2.0) ≈ logdensityof(both(1.0, 2.0), ys)
+            for (t, f, g) in zip((xs, zs), closures, pairs)
+                @test f(y = ys) ≈ logdensityof(opaque(t), ys)
+                @test g(y = ys, a = 1.0, b = 2.0) ≈ logdensityof(paired(t, 1.0, 2.0), ys)
+            end
         end
     end
 end
