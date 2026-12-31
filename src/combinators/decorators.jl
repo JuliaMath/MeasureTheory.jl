@@ -358,7 +358,7 @@ MeasureBase.logdensity_def(d::CensoredMeasure, x) =
     MeasureBase.logdensity_def(_censor_superposition(d, typeof(x)), x)
 MeasureBase.batched_logdensity_def(d::CensoredMeasure, X::AbstractArray) =
     MeasureBase.batched_logdensity_def(_censor_superposition(d, eltype(X)), X)
-MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _checked_logdensityof(d, x)
+@inline MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _checked_logdensityof(d, x)
 @inline is_variate(d::CensoredMeasure, x) = _fits_space(d, x)
 describe_variate(d::CensoredMeasure) = _describe_space(d)
 
@@ -448,6 +448,13 @@ MeasureBase.logcsmf(d::CensoredMeasure, x::Real) = _censored_cdf(MeasureBase.log
     m = massof(d.parent)
     m isa MeasureBase.AbstractUnknownMass && return convert(T, f(d.parent, convert(T, is_left ? Inf : -Inf)))
     return convert(T, link(float(MeasureBase.asnonstatic(m))))
+end
+
+# On a discrete support, find the quantile in the transformed order before
+# clamping. A clamped quantile of the parent can be on the wrong side of a gap.
+@inline function _cdf_proxy(f, d::CensoredMeasure)
+    _has_atoms(d.parent) || return nothing
+    return censor(_cdf_image(f, d.parent), minmax(f(d.lo), f(d.hi))...)
 end
 
 # Clamping is increasing, so the quantiles are the clamped quantiles of the parent

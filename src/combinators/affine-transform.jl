@@ -78,8 +78,8 @@ const _StaticallySquareMat = Union{LinearAlgebra.AbstractTriangular,Diagonal,Sym
 const _ScalarScale{N} = AffineTransform{N,<:Tuple{Any,Number}}
 @inline (f::_ScalarScale{(:μ, :σ)})(z) = (_check_shift(z, f.μ); f.σ .* z .+ f.μ)
 @inline (f::_ScalarScale{(:μ, :λ)})(z) = (_check_shift(z, f.μ); f.λ .\ z .+ f.μ)
-@inline _affine_pullback(f::_ScalarScale{(:μ, :σ)}, y) = (_check_shift(y, f.μ); f.σ .\ (y .- f.μ))
-@inline _affine_pullback(f::_ScalarScale{(:μ, :λ)}, y) = (_check_shift(y, f.μ); f.λ .* (y .- f.μ))
+@inline _affine_pullback(f::_ScalarScale{(:μ, :σ)}, y) = (_check_shift(y, f.μ); f.σ .\ _centered.(y, f.μ))
+@inline _affine_pullback(f::_ScalarScale{(:μ, :λ)}, y) = (_check_shift(y, f.μ); _rate_product.(f.λ, _centered.(y, f.μ)))
 
 @inline _scale(::AffineTransform{(:μ,)}, z) = z
 @inline _scale(f::_WithScale, z) = _mul(f.σ, z)
@@ -88,6 +88,9 @@ const _ScalarScale{N} = AffineTransform{N,<:Tuple{Any,Number}}
 @inline _unscale(::AffineTransform{(:μ,)}, y) = y
 @inline _unscale(f::_WithScale, y) = _div(f.σ, y)
 @inline _unscale(f::_WithInverseScale, y) = _mul(f.λ, y)
+@inline _unscale(f::AffineTransform{(:λ,),<:Tuple{Number}}, y) = _rate_product.(f.λ, y)
+@inline _rate_product(λ, x) = λ * x
+@inline _rate_product(λ::Integer, x::Integer) = float(λ) * x
 
 @inline _shift(::AffineTransform, y) = y
 @inline _shift(f::_WithShift, y) = _plus(y, f.μ)
@@ -109,14 +112,14 @@ end
 end
 
 @inline _plus(y, μ) = (_check_shift(y, μ); y .+ μ)
-@inline _minus(y, μ) = (_check_shift(y, μ); y .- μ)
+@inline _minus(y, μ) = (_check_shift(y, μ); _centered.(y, μ))
 # Lazy, because it's often only an intermediate result. On a device, only a broadcast can read the elements.
 @inline function _minus(y::AbstractArray{<:Any,N}, μ::AbstractArray{<:Any,N}) where {N}
     _check_leading_dims(y, size(μ))
-    MeasureBase._is_host_array(y) || return y .- μ
-    T = typeof(zero(eltype(y)) - zero(eltype(μ)))
+    MeasureBase._is_host_array(y) || return _centered.(y, μ)
+    T = typeof(_centered(zero(eltype(y)), zero(eltype(μ))))
     data = (y, μ)
-    return MappedArrays.ReadonlyMultiMappedArray{T,N,typeof(data),typeof(-)}(-, data)
+    return MappedArrays.ReadonlyMultiMappedArray{T,N,typeof(data),typeof(_centered)}(_centered, data)
 end
 
 @inline _lmul_mat_or_fac(A::Factorization, x) = Matrix(A) * x
@@ -135,9 +138,12 @@ end
 
 @inline InverseFunctions.inverse(f::AffineTransform{(:σ,)}) = AffineTransform((λ = f.σ,))
 @inline InverseFunctions.inverse(f::AffineTransform{(:λ,)}) = AffineTransform((σ = f.λ,))
-@inline InverseFunctions.inverse(f::AffineTransform{(:μ,)}) = AffineTransform((μ = -f.μ,))
-@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :σ)}) = AffineTransform((μ = _unscale(f, -f.μ), λ = f.σ))
-@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :λ)}) = AffineTransform((μ = _unscale(f, -f.μ), σ = f.λ))
+@inline _neg_shift(x) = -x
+@inline _neg_shift(x::Base.BitInteger) = -signed(widen(x))
+@inline _neg_shift(x::AbstractArray{<:Base.BitInteger}) = _neg_shift.(x)
+@inline InverseFunctions.inverse(f::AffineTransform{(:μ,)}) = AffineTransform((μ = _neg_shift(f.μ),))
+@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :σ)}) = AffineTransform((μ = _unscale(f, _neg_shift(f.μ)), λ = f.σ))
+@inline InverseFunctions.inverse(f::AffineTransform{(:μ, :λ)}) = AffineTransform((μ = _unscale(f, _neg_shift(f.μ)), σ = f.λ))
 
 # `size(f) == (m, n)` means `f : ℝⁿ → ℝᵐ`, and scalar maps have size `()`
 Base.size(f::AffineTransform{(:μ,)}) = _square_size(f.μ)

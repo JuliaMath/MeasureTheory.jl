@@ -33,7 +33,7 @@ MeasureBase.massof(::Laplace{()}) = static(1.0)
 MeasureBase.insupportof(::Laplace{()}, x) = _isfinite_real(x)
 MeasureBase._symmetric_about_zero(::Laplace{()}) = True()
 MeasureBase.basemeasure(::Laplace{()}) = weightedmeasure(static(-float(logtwo)), LebesgueBase())
-@inline MeasureBase.logdensity_def(::Laplace{()}, x) = -abs(x)
+@inline MeasureBase.logdensity_def(::Laplace{()}, x) = -abs(float(x))
 
 function MeasureBase.rand_impl(ctx::GenContext, ::Laplace{()})
     T = get_precision(ctx)

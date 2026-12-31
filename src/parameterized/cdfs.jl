@@ -162,8 +162,10 @@ function fromsource end, function tosource end
     return p == at_lo ? convert(T, lo) : p == at_hi ? convert(T, hi) : x
 end
 
-# `tosource` can overflow for a machine integer
-@inline _tosource(d, x) = tosource(d, float(x))
+# Most source maps need a floating point argument to avoid integer overflow.
+# Families with integer locations can center first to keep small differences.
+@inline _source_input(d, x) = float(x)
+@inline _tosource(d, x) = tosource(d, _source_input(d, x))
 
 # At or beyond a support endpoint the CDF is constant. Neither the inverse
 # map nor the source CDF needs to be differentiable there. In particular,
@@ -214,7 +216,7 @@ end
 @inline _source_logcsmf(::StdNormal, d, x) = StatsFuns.normlogccdf(_tosource(d, x))
 @inline function _source_logsmf(μ::StdExponential, d, x)
     z = _tosource(d, x)
-    return _is_tiny(z) ? logtosource(d, float(x)) : logsmf(μ, z)
+    return _is_tiny(z) ? logtosource(d, _source_input(d, x)) : logsmf(μ, z)
 end
 @inline _source_invlogsmf(μ, d, lp) = fromsource(d, invlogsmf(μ, lp))
 @inline _source_invlogcsmf(μ, d, lq) = fromsource(d, invlogcsmf(μ, lq))

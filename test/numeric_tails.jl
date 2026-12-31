@@ -2,12 +2,47 @@
 module NumericTails
 
 using Test
+using Random: Xoshiro
 using MeasureTheory
-using MeasureBase: smf, csmf, invsmf, invcsmf, logdensityof, densityof
+using MeasureBase: smf, csmf, logsmf, logcsmf, invsmf, invcsmf
+using MeasureBase: logdensityof, densityof, insupportof, logdensities, logdensity_rel
 using ForwardDiff
 using MeasureTheory.SpecialFunctions: loggamma
 
 @testset "Numerical tails" begin
+    @testset "Integer locations and observations" begin
+        # All of these have the same standard coordinates, including the
+        # variance and precision forms that don't go through an affine map.
+        for μ in (0x02, typemax(Int))
+            xs = [μ - typeof(μ)(2), μ - one(μ), μ]
+            for d in (Normal(μ, 1.0), Normal(; μ), Normal(; μ, λ = 1), Normal(; μ, τ = 1),
+                      Normal(; μ, σ² = 1), Normal(; μ, logσ = 0), affine((; μ), Normal()))
+                for f in (logdensityof, smf, csmf, logsmf, logcsmf)
+                    @test f(d, first(xs)) ≈ f(Normal(), -2.0)
+                end
+                @test logdensities(d, xs) ≈ logdensities(Normal(), [-2.0, -1.0, 0.0])
+            end
+        end
+        a, b = typemin(Int), typemax(Int)
+        @test logdensity_rel(Normal(b, 1), Normal(b - 1, 1), b) ≈ 0.5
+        @test logdensityof(Normal(a, 1), b) ≈ logdensityof(Normal(), float(b) - float(a))
+        @test logdensityof(Normal(), b) ≈ logdensityof(Normal(), float(b))
+        @test logdensityof(Normal(λ = 0x02), 0xff) ≈ logdensityof(Normal(λ = 2.0), 255.0)
+        @test logdensityof(Laplace(), 0xff) ≈ logdensityof(Laplace(), 255.0)
+        @test logdensityof(VonMises(0x02, UInt(2)), 0x00) ≈ logdensityof(VonMises(2.0), -2.0)
+        @test logdensityof(VonMises(b, 0x14), b - 1) ≈ logdensityof(VonMises(20.0), -1.0)
+        @test inverse(AffineTransform((μ = 0x02,)))(0x00) == -2
+        for f in (logdensityof, smf, csmf)
+            @test f(StudentT(3, 0x02, 1), 0x00) ≈ f(StudentT(3), -2.0)
+            @test f(Frechet(2, b - 2, 1), b - 1) ≈ f(Frechet(2), 1.0)
+            d = DiscreteLaplace(μ = 2, σ = 1.0)
+            @test f(d, UInt(0)) ≈ f(d, 0)
+        end
+        d = MvNormal(μ = UInt8[2, 3])
+        @test logdensityof(d, UInt8[0, 2]) ≈ logdensityof(Normal()^2, [-2.0, -1.0])
+        @test logdensities(d, UInt8[0 2; 2 3]) ≈ logdensities(Normal()^2, [-2.0 0.0; -1.0 0.0])
+    end
+
     @testset "Nonfinite shapes" begin
         for d in (StudentT(Inf), Beta(Inf, 1.0), Beta(1.0, Inf), SnedecorF(2.0, Inf),
                   Gamma(Inf), SkewNormal(NaN), SkewNormal(Inf), SkewNormal(-Inf))
@@ -17,6 +52,13 @@ using MeasureTheory.SpecialFunctions: loggamma
     end
 
     @testset "Imbalanced beta shapes" begin
+        # The minimum of n uniforms has the Beta(1, n) distribution.
+        for n in (10_000, 10^12)
+            d = OrderStatistic(Uniform(0f0, 1f0), n, 1)
+            x = @inferred invsmf(d, 0.7f0)
+            @test x isa Float32
+            @test x ≈ -expm1(log1p(-0.7) / n)
+        end
         for d in (StudentT(1e10), StudentT(1e18), Beta(0.1, 1e10), Beta(0.1, 1e18),
                   SnedecorF(1.0, 1e18), SnedecorF(1e18, 1.0))
             for p in (1e-10, 0.1, 0.5)
@@ -46,11 +88,35 @@ using MeasureTheory.SpecialFunctions: loggamma
         end
     end
 
+    @testset "F densities near one" begin
+        for (a, b) in ((1e10, 1e10), (1e12, 1e12), (1e10, 1e12)), x in (1.0, 1 + 0.3 / sqrt(a), 0.1, 10.0)
+            α, β = big(a) / 2, big(b) / 2
+            r = x * α / β
+            ℓ = α * log(r) - (α + β) * log1p(r) - log(big(x)) + loggamma(α + β) - loggamma(α) - loggamma(β)
+            @test logdensityof(SnedecorF(a, b), x) ≈ ℓ rtol = 1e-12 atol = 1e-12
+        end
+    end
+
     @testset "Scaled inverse chi-squared" begin
+        small = ScaledInvChiSq(0.3, 0.05000000000000001)
+        x = floatmax(Float64)
+        @test insupportof(small, x)
+        @test isfinite(logdensityof(small, x))
+        @test only(logdensities(small, [x])) ≈ logdensityof(small, x)
         d, s = ScaledInvChiSq(10.0, 1e308), InverseGamma(5.0, 5.0)
         @test logdensityof(d, 1e308) ≈ logdensityof(s, 1.0) - log(1e308)
         @test smf(d, 1e308) ≈ smf(s, 1.0)
         @test invsmf(d, 0.5) / 1e308 ≈ invsmf(s, 0.5)
+    end
+
+    @testset "Draws at the machine integer limit" begin
+        n = typemax(Int)
+        xs = rand(Xoshiro(42), Binomial(n, 0.5)^20)
+        @test all(x -> abs(x - n / 2) < 10sqrt(n), xs)
+        @test !allequal(xs)
+        for d in (Hypergeometric(n, 1, 2), Hypergeometric(1, n, 2), Hypergeometric(n, 1, n))
+            @test all(x -> insupportof(d, x), rand(Xoshiro(42), d^20))
+        end
     end
 
     @testset "Probabilities with large counts" begin

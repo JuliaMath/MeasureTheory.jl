@@ -58,8 +58,14 @@ function _log_beta_term(α, β, x, y)
     n = α + β
     λ = _below_mean(α, β, x, y)
     excess = α * _log_excess(n * x / α, -λ / α) + β * _log_excess(n * y / β, λ / β)
+    return _log_beta_peak(α, β) - excess
+end
+
+# The same term at x = α / (α + β), for α and β both at least 10.
+@inline function _log_beta_peak(α, β)
+    n = α + β
     corrections = _stirling_series(n) - _stirling_series(α) - _stirling_series(β)
-    return -excess + (log(α) + log(β / n) - log2π) / 2 + corrections
+    return (log(α) + log(β / n) - log2π) / 2 + corrections
 end
 
 # `u - log(r)` for `u = r - 1`
@@ -183,8 +189,8 @@ end
 "`(x, 1 - x)` for the `x` with `P(X ≤ x) = p` and `P(X > x) = q` for `X ~ Beta(α, β)`"
 @inline function _incbeta_fromtails(α, β, p, q)
     T = float(promote_type(typeof(α), typeof(β), typeof(p), typeof(q)))
-    _beta_gamma_limit(α, β) && return _beta_gamma_quantile(α, β, p, q)
-    _beta_gamma_limit(β, α) && return reverse(_beta_gamma_quantile(β, α, q, p))
+    _beta_gamma_limit(α, β) && return map(T, _beta_gamma_quantile(α, β, p, q))
+    _beta_gamma_limit(β, α) && return reverse(map(T, _beta_gamma_quantile(β, α, q, p)))
     if _may_be_near(α, p)
         x = _beta_near_quantile(α, β, p)
         isnan(x) || return (T(x), T(one(x) - x))

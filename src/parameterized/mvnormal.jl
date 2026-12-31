@@ -22,6 +22,7 @@ optional, and so is the scale, which has one of these forms:
     The second argument of `MvNormal(μ, σ)` is the factor `σ`, like the standard deviation in `Normal(μ, σ)`. For a
     covariance matrix, write `MvNormal(μ = μ, Σ = Σ)`. (In Distributions.jl, `MvNormal(μ, Σ)` takes the covariance.)
 
+A scalar `σ` or `λ` requires a location vector `μ` to specify the dimension.
 A matrix `Σ` or `Λ` is factorized once, when the measure is made.
 """ MvNormal
 

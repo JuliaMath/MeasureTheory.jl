@@ -52,7 +52,7 @@ end
 
 "A vector of concentrations, with the log of the factor that normalizes the density. It's NaN if they aren't valid."
 with_lognorm(α::AbstractVector) = Summarized(α, (lognorm = _dirichlet_lognorm(α),))
-with_lognorm(α::Summarized) = α
+with_lognorm(α::Summarized) = keys(α.summary) === (:lognorm,) ? α : with_lognorm(parent(α))
 
 function _dirichlet_lognorm(α)
     T = float(eltype(α))
@@ -240,7 +240,7 @@ function _dirichlet_to_stdlogistic!(l::AbstractVector{T}, α, sticks, x::Abstrac
 end
 
 function _dirichlet_from_stdlogistic!(x::AbstractVector{T}, α, sticks, l::AbstractVector) where {T}
-    any(isnan, l) || !all(_ispos_real ∘ _primal_val, α) && return fill!(x, T(NaN))
+    (any(isnan, l) || !all(_ispos_real ∘ _primal_val, α)) && return fill!(x, T(NaN))
     αs, βs = sticks
     rest = one(T)
     @inbounds for i in eachindex(l)

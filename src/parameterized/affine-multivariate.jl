@@ -5,6 +5,8 @@ const AffineMultivariate = Union{MvNormal,MvStudentT}
 @inline function _check_param_dims(::Type{<:AffineMultivariate}, par)
     A = last(par)
     A isa UniformScaling && throw(ArgumentError("Use a matrix with a specified size, e.g. 4.0I(3) instead of 4.0I"))
+    A isa Number && !haskey(par, :μ) &&
+        throw(ArgumentError("a scalar scale requires a location vector μ to specify the dimension"))
     haskey(par, :μ) && par.μ isa AbstractVector || return
     # A scale maps to the variate space and an inverse scale maps out of it.
     A isa Union{AbstractMatrix,Factorization} || return

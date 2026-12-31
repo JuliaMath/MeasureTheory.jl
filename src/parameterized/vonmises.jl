@@ -29,8 +29,8 @@ VonMises(κ) = VonMises((κ = κ,))
 ]
 
 @inline _vonmises_mk(::VonMises{()}) = (0.0, 0.0)
-@inline _vonmises_mk(d::VonMises{(:κ,)}) = (zero(float(d.κ)), d.κ)
-@inline _vonmises_mk(d::VonMises{(:μ, :κ)}) = (d.μ, d.κ)
+@inline _vonmises_mk(d::VonMises{(:κ,)}) = (zero(float(d.κ)), float(d.κ))
+@inline _vonmises_mk(d::VonMises{(:μ, :κ)}) = (d.μ, float(d.κ))
 
 MeasureBase.massof(::VonMises) = static(1.0)
 MeasureBase.testvalue(::Type{T}, d::VonMises) where {T} = _convert_realtype(T, first(_vonmises_mk(d)))
@@ -39,6 +39,8 @@ support_ends(d::VonMises) = (μ = first(_vonmises_mk(d)); (μ - π, μ + π))
 
 @inline function MeasureBase.insupportof(d::VonMises, x)
     x isa Real && valid_params(d) || return false
+    μ = first(_vonmises_mk(d))
+    x isa Integer && μ isa Integer && return abs(_centered(x, μ)) ≤ π
     lo, hi = support_ends(d)
     return lo ≤ x ≤ hi
 end
@@ -53,7 +55,7 @@ MeasureBase.basemeasure(::VonMises{()}) = weightedmeasure(static(-float(log2π))
 @inline function MeasureBase.logdensity_def(d::VonMises, x)
     μ, κ = _vonmises_mk(d)
     # This is `κ (cos(x - μ) - 1)` without cancellation
-    return -2 * _nonneg(κ) * sin((_finite(x) - _finite(μ)) / 2)^2
+    return -2 * _nonneg(κ) * sin(_finite(_centered(x, μ)) / 2)^2
 end
 MeasureBase.logdensity_def(::VonMises{()}, x) = zero(float(x))
 

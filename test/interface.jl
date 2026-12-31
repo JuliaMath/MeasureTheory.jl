@@ -173,6 +173,7 @@ const MEASURES = Any[
     VonMises(0.5, 3.0)
     Arcsine()
     Arcsine(-1.0, 3.0)
+    TriangularDist()
     TriangularDist(-1.0, 3.0)
     TriangularDist(-1.0, 3.0, 0.5)
     GeneralizedNormal(1.5)
