@@ -74,8 +74,17 @@ end
 end
 
 @inline _logdensityof_variate(d::ScalarFamily, x) = PreparedLogDensity(d)(x)
+
+# Batch reductions use positions. Iterating a lazy broadcast with offset axes
+# can ask its axes for index 1, even when the first axis starts elsewhere.
+# A view over plain ranges gives one-based positions without copying the data.
+@inline function _positional_batch(X)
+    Base.has_offset_axes(X) || return X
+    return view(X, map(ax -> first(ax):last(ax), axes(X))...)
+end
+
 @inline MeasureBase.batched_logdensityof_impl(d::ScalarFamily, X::AbstractArray{<:Real}) =
-    Broadcast.instantiate(Broadcast.broadcasted(PreparedLogDensity(d), X))
+    Broadcast.instantiate(Broadcast.broadcasted(PreparedLogDensity(d), _positional_batch(X)))
 
 # Shared flat-batch column helpers for 1D array-variate measures `(k, batch_dims...)`
 @inline _mv_as_columns(x::AbstractVecOrMat) = x

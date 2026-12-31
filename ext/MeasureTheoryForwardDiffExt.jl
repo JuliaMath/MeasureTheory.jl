@@ -20,7 +20,8 @@ const _Dual = ForwardDiff.Dual
 @inline _all_zero_partials(::Real) = true
 @inline _all_zero_partials(d::Dual) =
     _all_zero_partials(ForwardDiff.value(d)) &&
-    all(_all_zero_partials, Tuple(ForwardDiff.partials(d)))
+    all(_zero_with_partials, Tuple(ForwardDiff.partials(d)))
+@inline _zero_with_partials(x) = MeasureTheory._primal_iszero(x) && _all_zero_partials(x)
 
 # Outer-most dual tag selection (preserves inner nested tags cleanly without creating Dual{TAG, Dual{TAG, ...}})
 @inline MeasureTheory._mt_dualtag(::Dual{T}, rest::Real...) where {T} =
@@ -38,7 +39,7 @@ const _Dual = ForwardDiff.Dual
 @inline _add_partials(::Nothing, ::Nothing) = nothing
 
 @inline function _scaled_partials(::Type{Dual{T}}, ∂, x::Dual{T}) where {T}
-    ForwardDiff.Partials(map(t -> iszero(t) ? zero(t * one(∂)) : t * ∂, ForwardDiff.partials(x).values))
+    ForwardDiff.Partials(map(t -> _zero_with_partials(t) ? zero(t * one(∂)) : t * ∂, ForwardDiff.partials(x).values))
 end
 @inline _scaled_partials(::Type{<:Dual}, ∂, ::Real) = nothing
 
@@ -106,12 +107,7 @@ for M in (Normal{()}, Normal{(:σ²,)}, Normal{(:τ,)}, Normal{(:μ, :logσ)})
         val = ForwardDiff.value(x)
         s0 = smf(μ, val)
         d0 = ForwardDiff.value(TAG, densityof(μ, val))
-        dx_term = Dual{TAG}(
-            zero(ForwardDiff.value(TAG, s0)),
-            ForwardDiff.Partials(
-                map(t -> iszero(t) ? zero(t * one(d0)) : t * d0, ForwardDiff.partials(x).values),
-            ),
-        )
+        dx_term = Dual{TAG}(zero(ForwardDiff.value(TAG, s0)), _scaled_partials(Dual{TAG}, d0, x))
         return s0 + dx_term
     end
 end
@@ -143,6 +139,27 @@ end
     ∂F = exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
     ∂α = _isdual(D, α) ? -MeasureBase._gamma_cdf_dshape(αv, xv) * ∂F : zero(xv)
     return _chain(D, xv, (∂α, upper ? -∂F : ∂F), (α, p))
+end
+
+# Integrate the expansion of t^(α-1) (1-t)^(β-1) from 0 to x. At zero
+# only powers up to the derivative order can contribute.
+function MeasureTheory._beta_endpoint(repair::F, α, β, x::Dual) where {F}
+    T = float(promote_type(typeof(α), typeof(β), typeof(x)))
+    a, b = MeasureTheory._primal_val(α), MeasureTheory._primal_val(β)
+    isfinite(a) && isfinite(b) && a > 0 && b > 0 || return (T(NaN), T(NaN))
+    n = ForwardDiff.order(T)
+    p = zero(T)
+    if _all_zero_partials(x)
+        return repair === MeasureTheory._repaired_logs ? (T(-Inf), p) : (p, one(p))
+    elseif a ≤ n
+        term = x^α * exp(-MeasureTheory.logbeta(α, β))
+        p = term / α
+        for k in 1:(n - 1)
+            term *= x * ((k - float(β)) / k)
+            p += term / (α + k)
+        end
+    end
+    return repair === MeasureTheory._repaired_logs ? (log(p), log1p(-p)) : (p, one(p) - p)
 end
 
 @inline function MeasureTheory._mt_beta_cdf_pair_impl(

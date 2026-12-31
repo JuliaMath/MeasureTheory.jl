@@ -95,6 +95,7 @@ StudentT(ν = 5.0, μ = 1.0, σ = 1.04163)
 - [Processes](https://juliamath.github.io/MeasureTheory.jl/stable/processes/), including Markov chains and autoregressive sequences
 - [Bayesian nonparametrics](https://juliamath.github.io/MeasureTheory.jl/stable/nonparametrics/), such as Dirichlet and Pitman-Yor processes
 - [Transforms](https://juliamath.github.io/MeasureTheory.jl/stable/vartransform/) between measures, and between parameters and unconstrained space
+- [Faster log-densities](docs/src/staging.md) on this branch. Fit a growth model, reuse summaries across evaluations, and check the result against the original model.
 
 ## Why measures?
 

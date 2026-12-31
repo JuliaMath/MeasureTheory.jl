@@ -4,10 +4,10 @@ module NumericTails
 using Test
 using Random: Xoshiro
 using MeasureTheory
-using MeasureBase: smf, csmf, logsmf, logcsmf, invsmf, invcsmf
+using MeasureBase: smf, csmf, logsmf, logcsmf, invsmf, invcsmf, invlogcsmf
 using MeasureBase: logdensityof, densityof, insupportof, logdensities, logdensity_rel
 using ForwardDiff
-using MeasureTheory.SpecialFunctions: loggamma
+using MeasureTheory.SpecialFunctions: erfc, loggamma
 
 @testset "Numerical tails" begin
     @testset "Integer locations and observations" begin
@@ -49,6 +49,72 @@ using MeasureTheory.SpecialFunctions: loggamma
             @test isnan(invsmf(d, 0.3))
             @test isnan(invcsmf(d, 0.3))
         end
+    end
+
+    @testset "Inverse Gaussian upper tail around the mean" begin
+        # Evaluate the difference of the two normal tails in high precision.
+        # Even for x ≤ μ = 1, their difference can be much smaller than eps().
+        for λ in (1e-34, 1e-14, 0.5, 1.0), x in (0.5, 1.0, 2.0)
+            d = InverseGaussian(1.0, λ)
+            s = sqrt(BigFloat(λ) / (2x))
+            correction = exp(2 * BigFloat(λ)) * erfc(s * (x + 1)) / 2
+            q = erfc(s * (x - 1)) / 2 - correction
+            @test csmf(d, x) ≈ q rtol = 2e-13
+            @test logcsmf(d, x) ≈ log(q) rtol = 2e-13
+            @test logsmf(d, x) ≈ log1p(-q) rtol = 2e-13
+            @test invcsmf(d, Float64(q)) ≈ x rtol = 2e-12
+            @test ForwardDiff.derivative(z -> csmf(d, z), x) ≈ -densityof(d, x) rtol = 2e-12
+            dμ = ForwardDiff.derivative(μ -> csmf(InverseGaussian(μ, λ), x), 1.0)
+            @test dμ ≈ 2λ * correction rtol = 2e-12
+        end
+        # λ / μ underflows, but the leading term √(2λ / πμ) is representable.
+        d = InverseGaussian(1e100, 1e-240)
+        q = sqrt(2 / π) * 1e-170
+        @test csmf(d, 1e100) ≈ q rtol = 2e-13
+        @test invcsmf(d, q) ≈ 1e100 rtol = 2e-12
+        λmin = nextfloat(0.0)
+        dλ = ForwardDiff.derivative(λ -> csmf(InverseGaussian(1.0, λ), 1.0), λmin)
+        @test dλ ≈ inv(sqrt(2π) * sqrt(λmin)) rtol = 2e-13
+        d32 = InverseGaussian(1f0, 5f-7)
+        @test csmf(d32, 0.5f0) ≈ csmf(InverseGaussian(1.0, 5e-7), 0.5) rtol = eps(Float32)
+    end
+
+    @testset "Inverse Gaussian far beyond the mean" begin
+        # x / μ overflows, and subtracting the normal tails loses over 1000 bits.
+        setprecision(BigFloat, 1536) do
+            for (μ, x) in ((1e-10, 1e299), (1e-10, 1e300), (1e-20, 1e289), (1e-20, 1e290))
+                λ = 1e-320
+                d = InverseGaussian(μ, λ)
+                m, l, t = BigFloat.((μ, λ, x))
+                s = sqrt(l / (2t))
+                a, b = s * (t / m - 1), s * (t / m + 1)
+                # The last probability has binary exponent -7213395945, outside
+                # MPFR's range on Windows. Its log was computed with the same
+                # 1536-bit erfc formula on Linux, from the exact Float64 inputs.
+                logq = if x == 1e290
+                    BigFloat("-4999945061.453505963793265078981166567500907631")
+                else
+                    log((erfc(a) - exp(2l / m) * erfc(b)) / 2)
+                end
+                @test csmf(d, x) ≈ Float64(exp(logq)) atol = 2nextfloat(0.0)
+                @test logcsmf(d, x) ≈ logq rtol = 2e-14
+                @test invlogcsmf(d, Float64(logq)) ≈ x rtol = 2e-12
+                logpdf = log(s / (sqrt(big(π)) * t)) - a^2
+                @test logdensityof(d, x) ≈ logpdf rtol = 2e-14
+                dx = ForwardDiff.derivative(z -> logcsmf(d, z), x)
+                @test dx ≈ -exp(logpdf - logq) rtol = 2e-11
+            end
+        end
+        # Subtracting the log density and log tail can lose the Newton slope.
+        for (μ, λ, x) in ((1e-20, 1e-320, 1e297), (1e-10, 1e-304, 1e299), (1.0, 1.0, 1e17))
+            d = InverseGaussian(μ, λ)
+            lq = logcsmf(d, x)
+            @test invlogcsmf(d, lq) ≈ x rtol = 2e-12
+            slope = ForwardDiff.derivative(t -> logcsmf(d, t), x)
+            @test slope * ForwardDiff.derivative(l -> invlogcsmf(d, l), lq) ≈ 1 rtol = 2e-12
+        end
+        # Even if x / μ fits, the scaled tail difference can underflow.
+        @test logcsmf(InverseGaussian(1e-10, 1e-240), 1e297) ≈ -5e76 rtol = 2e-14
     end
 
     @testset "Imbalanced beta shapes" begin

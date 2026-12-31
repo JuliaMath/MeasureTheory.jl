@@ -9,7 +9,9 @@ Samplers and optimizers want to move freely through ``\mathbb{R}^n``. But a prob
 - [`transport_to`](@ref) maps one measure to another. A standard normal draw becomes a draw from your prior.
 - [`as`](@ref) only looks at the set of possible values, and maps ``\mathbb{R}^n`` onto it. This uses [TransformVariables.jl](https://github.com/tpapp/TransformVariables.jl).
 
-Our example is a prior for two parameters, a probability and a scale:
+To run the whole page, install the additional packages with `add ChangesOfVariables InverseFunctions ForwardDiff TransformVariables` at the Julia package prompt.
+
+Our example is a prior for two parameters, a probability and a scale.
 
 ```jldoctest transforms
 julia> using MeasureTheory

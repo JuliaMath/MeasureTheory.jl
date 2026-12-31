@@ -46,6 +46,19 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         @test rand(Xoshiro(123), d) ≥ 0
     end
 
+    @testset "Nested affine maps preserve atomic masses at their own images" begin
+        f = AffineTransform((μ = 0.4308128356933594, σ = -0.20837623346552298))
+        g = AffineTransform((μ = 2.613391876220703, σ = -0.05000000000000001))
+        h = AffineTransform((μ = f(g(0.0)), σ = f.σ * g.σ))
+        for (d, x) in ((contaminate(Poisson(3.), Dirac(0), 0.3), 6),
+                       (OrderStatistic(censor(Normal(), -1., 0.5), 3, 1), -1.))
+            y, w = f(g(x)), h(x)
+            @test y ≈ w
+            @test logdensityof(affine(f, affine(g, d)), y) ≈ logdensityof(d, x)
+            @test logdensityof(affine(h, d), w) ≈ logdensityof(d, x)
+        end
+    end
+
     @testset "A vector can play more than one role" begin
         p = [2.0, 3.0]
         @test densityof(Categorical(Dirichlet(p).α), 1) ≈ 0.4
@@ -612,6 +625,9 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
                 StickBreaking(2.0, 0.1), StickBreaking(2.0) | CountVector([1, 2, 2]), iid(Normal(1.0, 2.0)))
             @test logdensityof(d, Shifted(x)) ≈ logdensityof(d, x)
         end
+        for xs in (x, [0.1], Float64[]), d in (Normal(), censor(Normal(), 0., 0.25))
+            @test logdensities(d, Shifted(xs)) ≈ logdensities(d, xs)
+        end
         @test logdensityof(Sorted(Poisson(2.0), 3), Shifted([1, 1, 2])) ≈ logdensityof(Sorted(Poisson(2.0), 3), [1, 1, 2])
         # Not all measures take them, but then it's an error
         for d in (Dirichlet([1.0, 2.0, 3.0]), MvNormal(μ = x), Multinomial(n = 3, p = [0.2, 0.3, 0.5]), CompoundNormal(1.0, 1.0, 1.0, 3))
@@ -633,7 +649,49 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         end
     end
 
+    @testset "A zero tail can have a nonzero derivative" begin
+        # Compare both tails to the binomial polynomial at its endpoints.
+        for p in (0.0, 1.0), k in 0:4
+            lower(t) = sum(j -> binomial(5, j) * t^j * (1 - t)^(5 - j), 0:k)
+            D(f) = ForwardDiff.derivative(f, p)
+            D2(f) = D(t -> ForwardDiff.derivative(f, t))
+            for (op, sign) in ((smf, 1), (csmf, -1))
+                tail(t) = op(Binomial(5, t), k)
+                @test D(tail) ≈ sign * D(lower)
+                @test D2(tail) ≈ sign * D2(lower)
+            end
+        end
+        @test ForwardDiff.derivative(p -> logsmf(Binomial(5, p), 0), 0.0) ≈ -5
+        @test ForwardDiff.derivative(p -> logcsmf(Binomial(5, p), 4), 1.0) ≈ 5
+        # The probability of zero successes is (1 - p)^r.
+        @test ForwardDiff.derivative(r -> csmf(NegativeBinomial(r, 0.0), 0), 2.0) == 0
+        @test ForwardDiff.hessian(t -> smf(NegativeBinomial(t[1], t[2]), 0), [0.4, 0.0]) ≈ [0.0 -1.0; -1.0 -0.24]
+        # Equal probabilities can still have different derivatives.
+        @test ForwardDiff.derivative(p -> mean(convolve(Binomial(3, p), Binomial(2, 0.3))), 0.3) ≈ 3
+        @test ForwardDiff.derivative(p -> mean(convolve(Binomial(3, 0.3), Binomial(2, p))), 0.3) ≈ 2
+        # The inner derivative at zero vanishes, but its derivative does not.
+        for d in (Beta(2, 3), Normal())
+            at(t) = smf(d, 0.5 + t^2)
+            @test ForwardDiff.derivative(t -> ForwardDiff.derivative(at, t), 0.0) ≈ 2 * densityof(d, 0.5)
+        end
+    end
+
     @testset "Order statistics of mixtures" begin
+        # The chance of no successes is ((1-p)^5 + (1-p)^3) / 2. It
+        # equals one at zero, but its derivative there is -4.
+        for build in (identity, collect)
+            counts(p) = mixture((0.5, 0.5), build((Binomial(5, p), Binomial(3, p))))
+            single(p) = csmf(OrderStatistic(counts(p), 1, 1), 0)
+            both(p) = smf(OrderStatistic(counts(p), 2, 2), 0)
+            @test ForwardDiff.derivative(single, 0.0) ≈ 4
+            @test ForwardDiff.derivative(both, 0.0) ≈ -8
+            @test ForwardDiff.derivative(t -> ForwardDiff.derivative(both, t), 0.0) ≈ 58
+        end
+        # One empty component can also change the derivative of a nonempty tail.
+        mixed(p) = mixture((0.5, 0.5), (Binomial(5, p), Binomial(3, 0.5)))
+        @test ForwardDiff.derivative(p -> logcsmf(OrderStatistic(mixed(p), 1, 1), 0), 0.0) ≈ 2.5 / (7/16)
+        nested(p) = mixture((0.5, 0.5), (OrderStatistic(Binomial(5, p), 2, 2), Binomial(3, p)))
+        @test ForwardDiff.derivative(p -> csmf(OrderStatistic(nested(p), 1, 1), 0), 0.0) ≈ (2 * 5 + 3) / 2
         parts = (Dists.Normal(0.0, 1.0), Dists.Normal(1.0, 2.0))
         F(x) = 0.3 * Dists.cdf(parts[1], x) + 0.7 * Dists.cdf(parts[2], x)
         f(x) = 0.3 * Dists.pdf(parts[1], x) + 0.7 * Dists.pdf(parts[2], x)
@@ -643,6 +701,23 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
             @test smf(d, x) ≈ Dists.cdf(Dists.Beta(2, 3), F(x))
             @test csmf(d, x) ≈ Dists.ccdf(Dists.Beta(2, 3), F(x))
         end
+        # Changing a mixture weight cannot put mass outside the common support.
+        for parts in ((Exponential(), Gamma(2.0)), [Gamma(2.0), Gamma(3.0)])
+            below(p) = smf(OrderStatistic(mixture((p, 1 - p), parts), 2, 1), -1.0)
+            @test ForwardDiff.derivative(below, 0.3) == 0
+        end
+        for parts in ((Bernoulli(0.25), Bernoulli(0.8)), [Bernoulli(0.25), Bernoulli(0.8)])
+            above(p) = csmf(OrderStatistic(mixture((p, 1 - p), parts), 2, 2), 3.0)
+            @test ForwardDiff.derivative(above, 0.3) == 0
+        end
+        # Only the last component contributes to the CDF at zero. The maximum
+        # of two draws has CDF p² there.
+        function both_zero(p)
+            μ = mixture((0.2, 0.8 - p, p), (Exponential(), Gamma(2.0), Dirac(0.0)))
+            return smf(OrderStatistic(μ, 2, 2), 0.0)
+        end
+        @test ForwardDiff.derivative(both_zero, 0.3) ≈ 0.6
+        @test ForwardDiff.derivative(p -> ForwardDiff.derivative(both_zero, p), 0.3) ≈ 2
         # A dry day has probability 0.4. The minimum of three days is dry unless all of them are wet.
         rain = zero_inflate(Gamma(2.0), 0.4)
         @test densityof(OrderStatistic(rain, 3, 1), 0.0) ≈ 1 - 0.6^3

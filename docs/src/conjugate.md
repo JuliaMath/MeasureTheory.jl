@@ -114,7 +114,7 @@ julia> exp(two_rates - one_rate)
 2.923474881605803
 ```
 
-The data is about three times as probable if the rates are different. If we thought at first that both explanations were equally likely, then the odds for a busier afternoon are now three to one.
+The Bayes factor is about 2.92 in favor of separate morning and afternoon rates. With equal prior odds, the posterior odds are therefore about three to one for separate rates. This comparison allows the afternoon to be either busier or quieter. To ask which rate is higher, compare the two posterior rates under the separate-rate model.
 
 This example also shows that you can pass a summary to `logdensityof`. The time this takes doesn't depend on the number of observations.
 

@@ -391,7 +391,7 @@ function MeasureBase.batched_logdensityof_impl(d::CensoredMeasure, X::AbstractAr
     MeasureBase._is_host_array(X) ||
         return MeasureBase.batched_logdensityof_impl(_censor_superposition(d, eltype(X)), X)
     log_lo, log_hi = _log_left_tail(d.parent, d.lo), _log_right_tail_with_atom(d.parent, d.hi)
-    return map(x -> _censor_logd(d, x, () -> log_lo, () -> log_hi), X)
+    return map(x -> _censor_logd(d, x, () -> log_lo, () -> log_hi), _positional_batch(X))
 end
 
 @inline function _clamp_lower(x::Real, lo::Real)
