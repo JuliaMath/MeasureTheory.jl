@@ -302,6 +302,26 @@ using Random
         desug_bc = SC.desugar(bcast_i)
         @test desug_bc isa SymCall && desug_bc.op === (+) && any(a -> a isa Reduction, desug_bc.args)
 
+        # With an argument that may be an array, the element is only the same if it is a number
+        α_v, u_v, k_v = variable(:α), variable(:u), variable(:k)
+        bcast(args...) = SymCall(Base.Broadcast.materialize, Any[SymCall(Base.Broadcast.broadcasted, Any[args...])])
+        Xβ = X_v * β_v
+        @test SC.desugar(GetIndex(bcast(+, α_v, Xβ), Any[iv])) === nothing
+        by_element = SC.scalar_broadcasts(Sum(1:n_v, @λ i -> bcast(+, α_v, bcast(*, 2.0, Xβ))[i]))
+        @test by_element isa IfTerm && by_element.cond == SymCall(isa, Any[α_v, Number]) && by_element.else_branch == -Inf
+        @test alphaequiv(by_element.then_branch, Sum(1:n_v, @λ i -> α_v + 2.0 * Xβ[i]))
+        Xm, βm = [1.0 2.0; 3.0 4.0; 5.0 6.0], [0.5, -1.0]
+        for α in (0.25, [1.0, 2.0, 3.0])
+            definition = Sum(1:3, @λ i -> bcast(+, α_v, Xβ)[i])
+            plan = compile_staged(definition, StageEnv(model_args = [X_v], eval_vars = [α_v, β_v]))
+            @test StagedRunner(plan)(; X = Xm, α, β = βm) ≈ sum(α .+ Xm * βm)
+        end
+        # Two arrays may have different shapes, and a condition can't depend on a loop variable
+        for t in (Sum(1:n_v, @λ i -> bcast(+, Xβ, Xβ)[i]),
+                  Sum(1:n_v, @λ i -> Sum(1:n_v, @λ j -> bcast(+, u_v[j], Xβ)[i])))
+            @test SC.scalar_broadcasts(t) isa Reduction
+        end
+
         # 7c. The direct `O(np)` loop, and least-squares summaries with and without a stored
         #     factorization, coexist in one e-graph, and the `Workload` decides between them
         ols_term = Sum(1:n_v, @λ i -> (y_v[i] - dot(symview(X_v, i, :), β_v))^2)

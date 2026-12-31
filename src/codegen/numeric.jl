@@ -136,7 +136,7 @@ _precision(::Type) = Any
 _precision(::Type{Union{}}) = Union{}
 _precision(::Type{T}) where {T<:Real} = isconcretetype(T) ? float(T) : Any
 _precision(::Type{<:Union{Integer,AbstractIrrational}}) = Union{}
-_precision(::Type{<:Union{Symbol,AbstractString,Function,Type,Nothing}}) = Union{}
+_precision(::Type{<:Union{Symbol,AbstractString,Function,Type,Nothing,Colon}}) = Union{}
 _precision(::Type{<:AbstractArray{T}}) where {T} = _precision(T)
 _precision(::Type{T}) where {T<:Tuple} =
     isconcretetype(T) ? promote_type(map(_precision, fieldtypes(T))...) : Any

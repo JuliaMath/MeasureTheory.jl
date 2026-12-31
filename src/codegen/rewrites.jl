@@ -146,6 +146,67 @@ function _element_of(::typeof(Base.Broadcast.broadcasted), (f, args...), i)
     return nothing in elements ? nothing : SymCall(f, elements)
 end
 
+"""
+    scalar_broadcasts(term)
+
+`term` with an element of a broadcast over an array and other arguments, as in `(α .+ X * β)[i]`,
+written as the function of the elements, `α + (X * β)[i]`. That is only true if the other
+arguments are numbers, which becomes a condition: the result is `IfTerm(condition, rewritten, -Inf)`,
+where `-Inf` means that the definition is evaluated instead (see [`is_fallback`](@ref)).
+"""
+function scalar_broadcasts(t)
+    guards = Any[]
+    rewritten = _scalar_broadcasts!(guards, t, Variable[])
+    return isempty(guards) ? t : IfTerm(foldl(symand, guards), rewritten, -Inf)
+end
+
+_scalar_broadcasts!(_, t, _) = t
+function _scalar_broadcasts!(guards, t::SymTerm, bound)
+    TI.isexpr(t) || return t
+    inner = t isa Union{Lambda,LetTerm} ? vcat(bound, t.vars) : bound
+    t = rebuild(a -> _scalar_broadcasts!(guards, a, inner), t)
+    t isa GetIndex && length(t.indices) == 1 || return t
+    found = _broadcast_element(t.arr, only(t.indices))
+    found === nothing && return t
+    element, scalars = found
+    # The conditions are checked once, so they can't depend on a loop variable. Without
+    # them, `desugar` does the same.
+    (isempty(scalars) || any(s -> !isdisjoint(freevars(s), bound), scalars)) && return t
+    for s in scalars
+        g = SymCall(isa, Any[s, Number])
+        g in guards || push!(guards, g)
+    end
+    return element
+end
+
+# `(element, scalars)` for element `i` of a broadcast with one array argument, or `nothing`. An
+# array is another broadcast or one that `_element` understands. The other arguments that aren't
+# numbers are the `scalars`.
+_broadcast_element(_, _) = nothing
+_broadcast_element(t::SymCall, i) = _broadcast_element(t.op, t.args, i)
+_broadcast_element(_, _, _) = nothing
+_broadcast_element(::typeof(Base.Broadcast.materialize), (t,), i) = _broadcast_element(t, i)
+function _broadcast_element(::typeof(Base.Broadcast.broadcasted), (f, args...), i)
+    elements, scalars, arrays = Any[], Any[], 0
+    for a in args
+        found = _is_number(a) ? nothing : _array_element(a, i)
+        if found === nothing
+            push!(elements, a)
+            _is_number(a) || push!(scalars, a)
+        else
+            push!(elements, first(found))
+            append!(scalars, last(found))
+            arrays += 1
+        end
+    end
+    return arrays == 1 ? (SymCall(f, elements), scalars) : nothing
+end
+function _array_element(a, i)
+    found = _broadcast_element(a, i)
+    found === nothing || return found
+    return _element(a, i) === nothing ? nothing : (GetIndex(a, Any[i]), Any[])
+end
+
 ###############################################################################
 # Separation of variables
 
@@ -303,6 +364,14 @@ function _separate_call(::typeof(^), (a, k), t, scope)
     return [Part(_call(checked_pow, p.coef, k), _call(checked_pow, p.data, k))]
 end
 _separate_call(::typeof(abs2), (a,), t, scope) = _separate_call(^, (a, 2), a^2, scope)
+
+# `abs(p * d) == abs(p) * abs(d)`, which matters for a scale such as `s[i] * σ` in `log(abs(s[i] * σ))`
+function _separate_call(::typeof(abs), (a,), t, scope)
+    factors = separate(a, scope)
+    _is_monomial(factors) || return _atom(t)
+    p = only(factors)
+    return [Part(_call(abs, p.coef), _call(abs, p.data))]
+end
 
 # `log(p * d) == log(p) + log(d)` where the right side isn't NaN
 function _separate_call(::typeof(log), (a,), t, scope)

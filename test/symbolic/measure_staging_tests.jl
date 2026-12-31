@@ -364,6 +364,102 @@ end
     end
 end
 
+@testset "linear models with an evaluation that doesn't depend on the number of data" begin
+    n, X, Z, s, y = map(variable, (:n, :X, :Z, :s, :y))
+    α, β, γ, σ = map(variable, (:α, :β, :γ, :σ))
+    rng = Random.Xoshiro(11)
+    N = 300
+    Xm, Zm = randn(rng, N, 4), randn(rng, N, 2)
+    scales = 0.5 .+ rand(rng, N)
+
+    # The parameters as a vector, for ForwardDiff, and back
+    flat(θ) = reduce(vcat, [x isa Number ? [x] : x for x in values(θ)])
+    function unflat(θ, v)
+        k = Ref(0)
+        part(x) = x isa Number ? v[k[] += 1] : v[(k[] + 1):(k[] += length(x))]
+        return NamedTuple{keys(θ)}(map(part, values(θ)))
+    end
+    allocated(bound, θ) = (bound(; θ...); @allocated bound(; θ...))
+
+    # The value and the gradient agree with `logdensityof`. Unless the plan falls back to
+    # its definition, an evaluation doesn't loop over the data, isn't given the data and
+    # doesn't allocate.
+    function check(bound, θ, reference; summarized = true)
+        @test bound(; θ...) ≈ reference(θ) rtol = 1e-10
+        gradient = ForwardDiff.gradient(v -> bound(; unflat(θ, v)...), flat(θ))
+        @test gradient ≈ ForwardDiff.gradient(v -> reference(unflat(θ, v)), flat(θ)) rtol = 1e-8
+        summarized || return
+        @test !any(s -> s.stage == STAGE_EVAL, bound.plan.schedules)
+        @test all(x -> !(x isa AbstractArray) || length(x) < N, values(bound.frozen_env))
+        @test allocated(bound, θ) == 0
+    end
+
+    # The response for parameters `θ`, with noise of size `noise`
+    simulate(mean, θ, noise) = mean(θ) .+ noise .* randn(rng, N)
+
+    @testset "a broadcast: ŷ = α .+ X * β, y[i] ~ Normal(ŷ[i], σ)" begin
+        ŷ = SymCall(Base.Broadcast.materialize, Any[SymCall(Base.Broadcast.broadcasted, Any[+, α, X * β])])
+        model(n, ŷ, σ) = For(i -> Normal(ŷ[i], σ), 1:n)
+        senv = StageEnv(model_args = [n, X], conditioned = [y], eval_vars = [α, β, σ])
+        mean(θ) = θ.α .+ Xm * θ.β
+        reference(ys) = θ -> logdensityof(model(N, mean(θ), θ.σ), ys)
+        θ = (α = 1.4, β = [0.45, -0.9, 0.35, 0.7], σ = 0.4)
+        y_noisy = simulate(mean, θ, 0.3)
+        y_exact = simulate(mean, θ, 1e-10)
+        for workload in (Workload(), Workload(prefer_qr = false))
+            runner = StagedRunner(compile_measure_logdensity(model(n, ŷ, σ), y, senv; workload))
+            bound = bind_stages!(runner; n = N, X = Xm, y = y_noisy)
+            check(bound, θ, reference(y_noisy))
+            # A vector `α` isn't a scalar
+            check(bound, (α = fill(1.4, N), β = θ.β, σ = 0.4), reference(y_noisy); summarized = false)
+            # Residuals far below the rounding error of the fitted values
+            check(bind_stages!(runner; n = N, X = Xm, y = y_exact), (θ..., σ = 1e-9), reference(y_exact); summarized = false)
+            # Data outside the support
+            y_inf = copy(y_noisy)
+            y_inf[3] = Inf
+            @test bind_stages!(runner; n = N, X = Xm, y = y_inf)(; θ...) == reference(y_inf)(θ) == -Inf
+        end
+    end
+
+    @testset "a loop over the coefficients: y[i] ~ Normal(α + Σⱼ X[i, j] * β[j], σ)" begin
+        j = variable(:j)
+        model(n, X, α, β, σ) = For(i -> Normal(α + Sum(j, axes(X, 2), X[i, j] * β[j]), σ), 1:n)
+        senv = StageEnv(model_args = [n, X], conditioned = [y], eval_vars = [α, β, σ])
+        mean(θ) = θ.α .+ Xm * θ.β
+        reference(ys) = θ -> logdensityof(For(i -> Normal(mean(θ)[i], θ.σ), 1:N), ys)
+        θ = (α = 1.4, β = [0.45, -0.9, 0.35, 0.7], σ = 0.4)
+        y_noisy = simulate(mean, θ, 0.3)
+        y_exact = simulate(mean, θ, 1e-10)
+        runner = StagedRunner(compile_measure_logdensity(model(n, X, α, β, σ), y, senv))
+        check(bind_stages!(runner; n = N, X = Xm, y = y_noisy), θ, reference(y_noisy))
+        check(bind_stages!(runner; n = N, X = Xm, y = y_exact), (θ..., σ = 1e-9), reference(y_exact); summarized = false)
+    end
+
+    @testset "a scale for each datum: y[i] ~ Normal(α + X[i, :]' * β + Z[i, :]' * γ, s[i] * σ)" begin
+        model(n, X, Z, s, α, β, γ, σ) =
+            For(i -> Normal(α + dot(view(X, i, :), β) + dot(view(Z, i, :), γ), s[i] * σ), 1:n)
+        senv = StageEnv(model_args = [n, X, Z, s], conditioned = [y], eval_vars = [α, β, γ, σ])
+        mean(θ) = θ.α .+ Xm * θ.β .+ Zm * θ.γ
+        reference(ys; s = scales) = θ -> logdensityof(model(N, Xm, Zm, s, θ...), ys)
+        θ = (α = 1.4, β = [0.45, -0.9, 0.35, 0.7], γ = [-0.4, 0.6], σ = 0.4)
+        y_noisy = mean(θ) .+ 0.3 .* scales .* randn(rng, N)
+        y_exact = simulate(mean, θ, 1e-10)
+        runner = StagedRunner(compile_measure_logdensity(model(n, X, Z, s, α, β, γ, σ), y, senv))
+        check(bind_stages!(runner; n = N, X = Xm, Z = Zm, s = scales, y = y_noisy), θ, reference(y_noisy))
+        check(
+            bind_stages!(runner; n = N, X = Xm, Z = Zm, s = scales, y = y_exact), (θ..., σ = 1e-9), reference(y_exact);
+            summarized = false,
+        )
+        # Scales that are negative or zero
+        for bad in (-1.0, 0.0)
+            s_bad = copy(scales)
+            s_bad[5] = bad
+            value = bind_stages!(runner; n = N, X = Xm, Z = Zm, s = s_bad, y = y_noisy)(; θ...)
+            @test isequal(value, reference(y_noisy; s = s_bad)(θ)) || value ≈ reference(y_noisy; s = s_bad)(θ)
+        end
+    end
+end
+
 @testset "plans say what they are" begin
     n, x, μ, σ = map(variable, (:n, :x, :μ, :σ))
     plan = compile_measure_logdensity(Normal(μ, σ)^n, x, StageEnv(conditioned = [n, x], eval_vars = [μ, σ]))
