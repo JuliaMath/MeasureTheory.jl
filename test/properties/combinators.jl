@@ -576,14 +576,20 @@ covers!(:AffinePushfwd, :SubspaceLebesgue)
         ℓ = MB.logfuncdensity(x -> -abs2(x - 1))
         approx(logdensityof(affine(f, mintegrate(ℓ, prior)), f(z)), logdensityof(affine(f, prior), f(z)) - abs2(z - 1))
     end
+    slope(p) = haskey(p, :λ) ? inv(p.λ) : get(p, :σ, 1.0)
     check("affine maps of affine maps", through, affine_params, affine_params, seed) do combine, p, q, s
         f, g, d = AffineTransform(p), AffineTransform(q), combine(identity, identity)
-        both = affine((μ = f(g(0.0)), σ = f(g(1.0)) - f(g(0.0))), d)
-        nested = affine(f, affine(g, d))
-        y = f(g(rand(Xoshiro(s), d)))
-        # `f` and `g` map a `Dirac` right away, and `both` rounds differently
-        d isa Dirac && return nested == Dirac(y)
-        approx(logdensityof(nested, y), logdensityof(both, y); atol = 1e-6) && logdensityof(nested, rand(Xoshiro(s), nested)) > -Inf
+        h = AffineTransform((μ = f(g(0.0)), σ = slope(p) * slope(q)))
+        nested, combined = affine(f, affine(g, d)), affine(h, d)
+        z = rand(Xoshiro(s), d)
+        y, w = f(g(z)), h(z)
+        # An atom's two images can differ by a few ulps. At a neighboring
+        # point we might get zero mass or the density of a continuous part.
+        all(approx.(y, w)) || return false
+        d isa Dirac && return nested == Dirac(y) && combined == Dirac(w)
+        ℓ = logdensityof(nested, y)
+        ℓ > -Inf && approx(ℓ, logdensityof(combined, w); atol = 1e-6) &&
+            logdensityof(nested, rand(Xoshiro(s), nested)) > -Inf
     end
     check("affine: change of variables, vector", factor, coords, coords) do L, m, z
         k = size(L, 1)

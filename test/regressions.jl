@@ -46,6 +46,19 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         @test rand(Xoshiro(123), d) ≥ 0
     end
 
+    @testset "Nested affine maps preserve atomic masses at their own images" begin
+        f = AffineTransform((μ = 0.4308128356933594, σ = -0.20837623346552298))
+        g = AffineTransform((μ = 2.613391876220703, σ = -0.05000000000000001))
+        h = AffineTransform((μ = f(g(0.0)), σ = f.σ * g.σ))
+        for (d, x) in ((contaminate(Poisson(3.), Dirac(0), 0.3), 6),
+                       (OrderStatistic(censor(Normal(), -1., 0.5), 3, 1), -1.))
+            y, w = f(g(x)), h(x)
+            @test y ≈ w
+            @test logdensityof(affine(f, affine(g, d)), y) ≈ logdensityof(d, x)
+            @test logdensityof(affine(h, d), w) ≈ logdensityof(d, x)
+        end
+    end
+
     @testset "A vector can play more than one role" begin
         p = [2.0, 3.0]
         @test densityof(Categorical(Dirichlet(p).α), 1) ≈ 0.4
