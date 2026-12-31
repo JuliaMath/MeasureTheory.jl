@@ -68,8 +68,8 @@ For distributions related to `Beta` and `Dirichlet`, `μ` denotes the mean propo
 Because Stan, `Distributions.jl`, and Wikipedia occasionally conflict with one another, `MeasureTheory.jl` resolves each conflict in favor of internal consistency and the principle of least surprise:
 
 1. **Scale (`σ` / `β`) vs Rate (`λ`) on Positive Continuous Measures:**
-   - In **Stan**, `gamma(alpha, beta)`, `inv_gamma(alpha, beta)`, and `exponential(beta)` use `beta` for the *rate* (inverse scale).
-   - In **`MeasureTheory.jl`** (aligning with `Distributions.jl` and [`AffinePushfwd`](@ref)), positional 2-argument constructors `Gamma(k, σ)`, `InverseGamma(k, σ)`, and `Weibull(k, σ)` use **`σ` for scale** (`x = σ * z`), while **`λ` is always rate** (`Gamma(k = ..., λ = ...)`, `Exponential(λ = ...)`). In `Exponential(β)` and `Gumbel(μ, β)`, `β` is likewise the scale parameter.
+   - In **Stan**, `gamma(alpha, beta)` and `exponential(beta)` use `beta` for the *rate* (inverse scale), but in `inv_gamma(alpha, beta)` it's the *scale*.
+   - In **`MeasureTheory.jl`** (aligning with `Distributions.jl` and [`AffinePushfwd`](@ref)), positional 2-argument constructors `Gamma(k, σ)`, `InverseGamma(k, σ)`, and `Weibull(k, σ)` use **`σ` for scale** (`x = σ * z`), while **`λ` is always rate** (`Gamma(k = ..., λ = ...)`, `Exponential(λ = ...)`). In `Exponential(β)` and `Gumbel(μ, β)`, `β` is likewise the scale parameter. `θ` is another name for `σ` in `Gamma` and `InverseGamma`, and so is `β` in `InverseGamma`. `Gamma` has no `β`, because books disagree about whether it's a rate or a scale there.
 
 2. **`NegativeBinomial` and `Geometric` Probability `p` Direction:**
    - In **`Distributions.jl`**, `NegativeBinomial(r, p)` and `Geometric(p)` define `p` as the *stopping* probability, so the mean ``r(1 - p)/p`` *decreases* as `p` increases.

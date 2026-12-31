@@ -244,6 +244,94 @@ end
         @test cat_pred isa Categorical
         @test cat_pred.p ≈ [1.5, 2.0, 0.8] ./ sum([1.5, 2.0, 0.8])
 
+        # Bernoulli + Beta conjugacy
+        ys = [true, false, true, true, false, true]
+        for d in (Bernoulli(), Bernoulli(0.3), Bernoulli(logitp = 0.4), Bernoulli(probitp = 0.4))
+            s = suffstat(iid(d), ys)
+            @test logdensityof(iid(d), s) ≈ logdensityof(d^6, ys)
+            @test logdensityof(iid(d), ys) ≈ logdensityof(d^6, ys)
+            @test logdensityof(iid(d), [1.0, 0.0]) ≈ logdensityof(d^2, [1, 0])
+            @test logdensityof(iid(d), [1, 2]) == -Inf
+        end
+        s_bern = suffstat(iid(Bernoulli()), ys)
+        @test n_obs(s_bern) == 6
+        @test s_bern == foldl(insert, ys; init = suffstat(iid(Bernoulli())))
+        @test s_bern == merge(suffstat(iid(Bernoulli()), ys[1:2]), suffstat(iid(Bernoulli()), ys[3:6]))
+        @test delete(insert(s_bern, true), true) == s_bern == delete(insert(s_bern, false), false)
+        @test isempty(suffstat(iid(Bernoulli()), Bool[]))
+        @test_throws ArgumentError suffstat(iid(Bernoulli()), [1, 2])
+        @test_throws ArgumentError delete(suffstat(iid(Bernoulli()), [true]), false)
+        @test logdensityof(iid(Bernoulli(0.0)), [false, false]) == 0
+        @test logdensityof(iid(Bernoulli(0.0)), [false, true]) == -Inf
+        @test ForwardDiff.derivative(p -> logdensityof(iid(Bernoulli(p)), ys), 0.3) ≈ 4 / 0.3 - 2 / 0.7
+        @test ForwardDiff.derivative(p -> logdensityof(iid(Bernoulli(p)), [false]), 0.0) == -1
+
+        # Compare posteriors with prior × likelihood, and predictive densities with integrals
+        midpoints(hi, n) = range(hi / 2n; step = hi / n, length = n)
+        logratio(f, a, b) = f(a) - f(b)
+        for prior in (Beta(), Beta(α = 2.0), Beta(β = 3.0), Beta(2.0, 3.0), Beta(μ = 0.4, ν = 5.0), Beta(logitμ = 0.2, ν = 5.0))
+            post = prior | s_bern
+            @test post isa Beta
+            @test logratio(p -> logdensityof(post, p), 0.2, 0.7) ≈
+                  logratio(p -> logdensityof(prior, p) + logdensityof(Bernoulli(p)^6, ys), 0.2, 0.7)
+            pred = post ▷ Bernoulli
+            @test pred isa Bernoulli
+            grid = midpoints(1.0, 10_000)
+            for y in (true, false)
+                @test densityof(pred, y) ≈
+                      sum(p -> densityof(Bernoulli(p), y) * densityof(post, p), grid) * step(grid) rtol = 1e-5
+            end
+        end
+
+        # Poisson + Gamma conjugacy
+        cs = [3, 0, 4, 1]
+        for d in (Poisson(), Poisson(1.7), Poisson(logλ = 0.4))
+            s = suffstat(iid(d), cs)
+            @test logdensityof(iid(d), s) ≈ logdensityof(d^4, cs)
+            @test logdensityof(iid(d), cs) ≈ logdensityof(d^4, cs)
+            @test logdensityof(iid(d), [2.0, 0.0]) ≈ logdensityof(d^2, [2, 0])
+            @test logdensityof(iid(d), [2, -1]) == -Inf
+            @test logdensityof(iid(d), [typemax(Int), 3]) ≈ logdensityof(d^2, [typemax(Int), 3])
+        end
+        s_pois = suffstat(iid(Poisson()), cs)
+        @test n_obs(s_pois) == 4
+        for s in (
+            foldl(insert, cs; init = suffstat(iid(Poisson()))),
+            merge(suffstat(iid(Poisson()), cs[1:2]), suffstat(iid(Poisson()), cs[3:4])),
+            delete(insert(s_pois, 5), 5),
+        )
+            @test n_obs(s) == 4
+            @test logdensityof(iid(Poisson(1.7)), s) ≈ logdensityof(iid(Poisson(1.7)), s_pois)
+            @test (Gamma(2.0, 1.0) | s) == (Gamma(2.0, 1.0) | s_pois)
+        end
+        @test isempty(suffstat(iid(Poisson()), Int[]))
+        @test_throws ArgumentError suffstat(iid(Poisson()), [1, -1])
+        @test_throws ArgumentError delete(suffstat(iid(Poisson()), [2]), 3)
+        @test logdensityof(iid(Poisson(0.0)), [0, 0]) == 0
+        @test logdensityof(iid(Poisson(0.0)), [0, 1]) == -Inf
+        @test ForwardDiff.derivative(λ -> logdensityof(iid(Poisson(λ)), cs), 1.7) ≈ 8 / 1.7 - 4
+        for prior in (
+            Gamma(),
+            Gamma(k = 2.0),
+            Gamma(k = 2.0, σ = 1.5),
+            Gamma(k = 2.0, λ = 0.7),
+            Gamma(k = 2.0, logσ = 0.3),
+            Gamma(k = 2.0, logλ = 0.3),
+            Gamma(μ = 2.0, ϕ = 0.5),
+        )
+            post = prior | s_pois
+            @test post isa Gamma
+            @test logratio(λ -> logdensityof(post, λ), 1.2, 3.1) ≈
+                  logratio(λ -> logdensityof(prior, λ) + logdensityof(Poisson(λ)^4, cs), 1.2, 3.1)
+            pred = post ▷ Poisson
+            @test pred isa NegativeBinomial
+            grid = midpoints(30.0, 30_000)
+            for y in (0, 2, 7)
+                @test densityof(pred, y) ≈
+                      sum(λ -> densityof(Poisson(λ), y) * densityof(post, λ), grid) * step(grid) rtol = 1e-5
+            end
+        end
+
         # Property check: NormalSuffStat incremental insert / delete / merge
         @check max_examples = 80 db = false function normal_suffstat_invariants(
             x = Data.Floats{Float64}(; minimum = -500.0, maximum = 500.0, infs = false, nans = false),

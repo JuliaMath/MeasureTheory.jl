@@ -26,6 +26,11 @@ function _parameterized_macro(__module__, expr)
         function MeasureBase.Adapt.adapt_structure(to, d::$μ)
             return _adapt_parameterized(to, d)
         end
+
+        # `@kwstruct` adds a method for each set of names the measure has
+        function KeywordCalls._call_in_default_order(::Type{$μ}, ::NamedTuple{N}) where {N}
+            _throw_unknown_params($μ, N)
+        end
     end
 
     if !isempty(p)
@@ -54,6 +59,31 @@ macro parameterized(expr)
     q = _parameterized_macro(__module__, expr)
     q === nothing && throw(ArgumentError("Invalid @parameterized declaration: $expr"))
     return q
+end
+
+_show_names(names) = string("(", join(names, ", "), ")")
+
+# Something to add to the error for unknown parameter names
+_unknown_params_hint(::Type, names) = ""
+
+@noinline function _throw_unknown_params(::Type{M}, names) where {M}
+    accepted = map(methods(KeywordCalls.build, Tuple{Type{M},NamedTuple})) do m
+        Base.unwrap_unionall(m.sig).parameters[3].parameters[1]
+    end
+    sort!(accepted; by = ns -> (length(ns), string.(ns)))
+    throw(
+        ArgumentError(
+            string(
+                nameof(M),
+                " has no parameters ",
+                _show_names(names),
+                ". It takes ",
+                join(_show_names.(accepted), ", ", " or "),
+                ".",
+                _unknown_params_hint(M, names),
+            ),
+        ),
+    )
 end
 
 """

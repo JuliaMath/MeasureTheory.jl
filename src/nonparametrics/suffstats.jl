@@ -2,6 +2,7 @@
 
 export suffstat, iid_suffstat, insert, delete, n_obs
 export BetaAlphaSuffStat, BetaBetaSuffStat, NormalSuffStat, CategoricalSuffStat
+export BernoulliSuffStat, PoissonSuffStat
 export vocabulary_size, logpredictive, log_dirichlet_multinomial
 
 """
@@ -201,6 +202,169 @@ end
 
 function MeasureBase.condition(d::Gamma{(:k, :σ)}, s::BetaBetaSuffStat)
     return Gamma(k = d.k + s.n, σ = inv(inv(d.σ) - s.∑log1mx))
+end
+
+###############################################################################
+# BernoulliSuffStat & Beta conjugacy
+
+"""
+    BernoulliSuffStat <: AbstractSuffStat
+
+Sufficient statistic `(n, k)` for `iid(Bernoulli(...))`, with `k` successes in `n`
+observations. Conjugate with every form of [`Beta`](@ref) via `prior | stat`, and
+`post ▷ Bernoulli` is the predictive distribution.
+"""
+struct BernoulliSuffStat <: AbstractSuffStat
+    n::Int
+    k::Int
+end
+
+BernoulliSuffStat() = BernoulliSuffStat(0, 0)
+
+Base.isempty(s::BernoulliSuffStat) = s.n == 0
+n_obs(s::BernoulliSuffStat) = s.n
+
+@inline function _bernoulli_count(x)
+    insupportof(Bernoulli(), x) ||
+        throw(ArgumentError("Bernoulli observations must be 0 or 1, not $x"))
+    return Int(x == true)
+end
+
+insert(s::BernoulliSuffStat, x::Real) = BernoulliSuffStat(s.n + 1, s.k + _bernoulli_count(x))
+
+function delete(s::BernoulliSuffStat, x::Real)
+    t = BernoulliSuffStat(s.n - 1, s.k - _bernoulli_count(x))
+    0 ≤ t.k ≤ t.n || throw(ArgumentError("Cannot delete $x, because it isn't in $s"))
+    return t
+end
+
+Base.merge(s1::BernoulliSuffStat, s2::BernoulliSuffStat) =
+    BernoulliSuffStat(s1.n + s2.n, s1.k + s2.k)
+
+@inline check_suffstat(::IID{<:Bernoulli}) = HasSuffStat()
+is_compatible_suffstat(::Bernoulli, s::BernoulliSuffStat) = 0 ≤ s.k ≤ s.n
+is_compatible_suffstat(::CountingBase, ::BernoulliSuffStat) = true
+
+iid_suffstat(::Union{Bernoulli,Type{<:Bernoulli}}) = BernoulliSuffStat()
+iid_suffstat(::Union{Bernoulli,Type{<:Bernoulli}}, x::AbstractVector{<:Real}) =
+    BernoulliSuffStat(length(x), sum(_bernoulli_count, x; init = 0))
+
+function MeasureBase.logdensity_def(d::IID{<:Bernoulli}, s::BernoulliSuffStat)
+    return _mul_logp(s.k, logdensity_def(d.parent, true)) +
+           _mul_logp(s.n - s.k, logdensity_def(d.parent, false))
+end
+
+function MeasureBase.condition(prior::Beta, s::BernoulliSuffStat)
+    (α, β) = _beta_ab(prior)
+    return Beta(α + s.k, β + (s.n - s.k))
+end
+
+function MeasureBase.mbind(::Type{Bernoulli}, d::Beta)
+    (α, β) = _beta_ab(d)
+    return Bernoulli(α / (α + β))
+end
+
+###############################################################################
+# PoissonSuffStat & Gamma conjugacy
+
+"""
+    PoissonSuffStat{T<:Real} <: AbstractSuffStat
+
+Sufficient statistic `(n, ∑x, ∑logx!)` for `iid(Poisson(...))`. Conjugate with every
+form of [`Gamma`](@ref) via `prior | stat`, and `post ▷ Poisson` is the predictive
+distribution, a [`NegativeBinomial`](@ref).
+"""
+struct PoissonSuffStat{T<:Real} <: AbstractSuffStat
+    n::Int
+    ∑x::T
+    ∑logfact::T
+end
+
+PoissonSuffStat{T}() where {T<:Real} = PoissonSuffStat{T}(0, zero(T), zero(T))
+PoissonSuffStat() = PoissonSuffStat{Float64}()
+
+Base.isempty(s::PoissonSuffStat) = s.n == 0
+n_obs(s::PoissonSuffStat) = s.n
+
+@inline function _check_poisson_obs(x)
+    insupportof(Poisson(), x) ||
+        throw(ArgumentError("Poisson observations must be non-negative integers, not $x"))
+    return x
+end
+
+function insert(s::PoissonSuffStat{S}, x::X) where {S,X<:Real}
+    T = float(promote_type(S, X))
+    xt = T(_check_poisson_obs(x))
+    return PoissonSuffStat{T}(s.n + 1, T(s.∑x) + xt, T(s.∑logfact) + loggamma(_succ(xt)))
+end
+
+function delete(s::PoissonSuffStat{S}, x::X) where {S,X<:Real}
+    T = float(promote_type(S, X))
+    xt = T(_check_poisson_obs(x))
+    s.n ≥ 1 && xt ≤ s.∑x || throw(ArgumentError("Cannot delete $x, because it isn't in $s"))
+    s.n == 1 && return PoissonSuffStat{T}()
+    return PoissonSuffStat{T}(
+        s.n - 1,
+        T(s.∑x) - xt,
+        max(zero(T), T(s.∑logfact) - loggamma(_succ(xt))),
+    )
+end
+
+function Base.merge(s1::PoissonSuffStat{S1}, s2::PoissonSuffStat{S2}) where {S1,S2}
+    T = float(promote_type(S1, S2))
+    return PoissonSuffStat{T}(
+        s1.n + s2.n,
+        T(s1.∑x) + T(s2.∑x),
+        T(s1.∑logfact) + T(s2.∑logfact),
+    )
+end
+
+@inline check_suffstat(::IID{<:Poisson}) = HasSuffStat()
+is_compatible_suffstat(::Poisson, s::PoissonSuffStat) = s.n ≥ 0 && s.∑x ≥ 0
+is_compatible_suffstat(::Union{CountingBase,Counting}, ::PoissonSuffStat) = true
+@inline MeasureBase.logdensity_def(::IID{<:Counting}, ::PoissonSuffStat) = 0.0
+
+iid_suffstat(::Union{Poisson,Type{<:Poisson}}) = PoissonSuffStat()
+
+function iid_suffstat(::Union{Poisson,Type{<:Poisson}}, x::AbstractVector{X}) where {X<:Real}
+    T = float(X)
+    foreach(_check_poisson_obs, x)
+    return PoissonSuffStat{T}(
+        length(x),
+        sum(T, x; init = zero(T)),
+        sum(xj -> loggamma(_succ(T(xj))), x; init = zero(T)),
+    )
+end
+
+# `n` times the mean, minus `∑x` times its log
+@inline _poisson_cost(::Poisson{()}, s) = s.n
+@inline _poisson_cost(d::Poisson{(:λ,)}, s) = s.n * d.λ - _xlogy(s.∑x, d.λ)
+@inline _poisson_cost(d::Poisson{(:logλ,)}, s) = s.n * exp(d.logλ) - _mul_logp(s.∑x, d.logλ)
+
+function MeasureBase.logdensity_def(d::IID{<:Poisson}, s::PoissonSuffStat)
+    return -_poisson_cost(d.parent, s) - s.∑logfact
+end
+
+@inline _gamma_k_rate(::Gamma{()}) = (1.0, 1.0)
+@inline _gamma_k_rate(d::Gamma{(:k,)}) = (d.k, one(d.k))
+@inline _gamma_k_rate(d::Gamma{(:k, :λ)}) = (d.k, d.λ)
+@inline _gamma_k_rate(d::Gamma{(:k, :σ)}) = (d.k, inv(d.σ))
+@inline _gamma_k_rate(d::Gamma{(:k, :logλ)}) = (d.k, exp(d.logλ))
+@inline _gamma_k_rate(d::Gamma{(:k, :logσ)}) = (d.k, exp(-d.logσ))
+@inline _gamma_k_rate(d::Gamma{(:μ, :ϕ)}) = (inv(d.ϕ), inv(d.μ * d.ϕ))
+
+function MeasureBase.condition(prior::Gamma, s::PoissonSuffStat)
+    (k, λ) = _gamma_k_rate(prior)
+    return Gamma(k = k + s.∑x, λ = λ + s.n)
+end
+
+function MeasureBase.condition(prior::Gamma{(:k, :σ)}, s::PoissonSuffStat)
+    return Gamma(k = prior.k + s.∑x, σ = prior.σ / (1 + s.n * prior.σ))
+end
+
+function MeasureBase.mbind(::Type{Poisson}, d::Gamma)
+    (k, λ) = _gamma_k_rate(d)
+    return NegativeBinomial(k, inv(1 + λ))
 end
 
 ###############################################################################

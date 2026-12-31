@@ -39,6 +39,10 @@ end
 
 @kwstruct NormalInvChiSq(μ, σ², κ, ν)
 
+function KeywordCalls._call_in_default_order(::Type{NormalInvChiSq}, ::NamedTuple{N}) where {N}
+    _throw_unknown_params(NormalInvChiSq, N)
+end
+
 MeasureBase.massof(::NormalInvChiSq) = static(1.0)
 
 function Base.rand(

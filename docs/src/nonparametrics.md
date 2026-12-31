@@ -212,6 +212,8 @@ Collapsed Gibbs samplers and streaming Bayesian inference require $O(1)$ cavity 
 | [`BetaAlphaSuffStat`](@ref) | `iid(Beta(α = α))` | `Gamma(k, λ)`, `Gamma(k, σ)` | — |
 | [`BetaBetaSuffStat`](@ref) | `iid(Beta(β = β))` | `Gamma(k, λ)`, `Gamma(k, σ)` | — |
 | [`NormalSuffStat`](@ref) | `iid(Normal(...))` (all 11 forms) | [`NormalInvChiSq`](@ref), `(μ = Lebesgue(), σ = ScaleFree())` | `post ▷ Normal` $\to$ [`StudentT`](@ref) |
+| [`BernoulliSuffStat`](@ref) | `iid(Bernoulli(...))` | [`Beta`](@ref) | `post ▷ Bernoulli` |
+| [`PoissonSuffStat`](@ref) | `iid(Poisson(...))` | [`Gamma`](@ref) | `post ▷ Poisson` $\to$ [`NegativeBinomial`](@ref) |
 | [`CategoricalSuffStat`](@ref) | `iid(Categorical(...))` | [`Dirichlet`](@ref) | `post ▷ Categorical`, [`logpredictive`](@ref), [`log_dirichlet_multinomial`](@ref) |
 | [`StickBreakingSuffStat`](@ref) | `StickBreaking(α)` prefix (`d = 0` only) | `Gamma(k, λ)`, `Gamma(k, σ)` | — |
 | [`StickBreakingDiscreteSuffStat`](@ref) | `iid(StickBreakingDiscrete(S))` (shared `S`) | `StickBreaking(α, d)` | `post ▷ StickBreakingDiscrete` |
@@ -224,6 +226,12 @@ julia> s2 = delete(insert(s, 10.0), 10.0);
 
 julia> n_obs(s2) == 3 && mean(s2) ≈ 2.0 && var(s2) ≈ 1.0
 true
+
+julia> Beta(1.0, 1.0) | suffstat(iid(Bernoulli()), [true, false, true, true])
+Beta(α = 4.0, β = 2.0)
+
+julia> (Gamma(k = 2.0, λ = 1.0) | suffstat(iid(Poisson()), [3, 0, 4])) ▷ Poisson
+NegativeBinomial(r = 9.0, p = 0.2)
 
 julia> cs = suffstat(iid(Categorical(3)), [1, 2, 1, 3]);
 
