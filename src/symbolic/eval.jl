@@ -1,127 +1,87 @@
-# Standalone interpreter / materializer for `MeasureTheory.Symbolic` expressions,
-# extending `SymbolicCodegen.eval_scalar` (`eval_ext_term`) with measure & query nodes.
+# The value of each term, as `SymbolicCodegen.runtime` defines it: a function, and the terms for
+# its arguments. The same definition serves `materialize` and generated code.
 
 """
-    materialize(term, env::AbstractDict{Variable,<:Any} = Dict{Variable,Any}(); kwargs...)
+    materialize(term, env = Dict{Variable,Any}(); kwargs...)
 
-Evaluate a symbolic expression, map, reduction, measure, kernel, or basic query into a
-concrete Julia object or `MeasureBase.AbstractMeasure` under variable assignment `env`.
+The value of a term, such as a measure or a log-density, for values of its variables. They are
+given by variable in `env`, or by name as keyword arguments.
 """
-function materialize(
-    raw_term,
-    env::AbstractDict{Variable,<:Any} = Dict{Variable,Any}();
-    kwargs...,
-)
-    return SymbolicCodegen.eval_scalar(raw_term, env; kwargs...)
+materialize(term, env::AbstractDict{Variable,<:Any} = Dict{Variable,Any}(); kwargs...) =
+    eval_scalar(term, env; kwargs...)
+
+import .SymbolicCodegen: runtime
+
+runtime(d::Dist) = (_member, Any[d.ctor, NamedTupleTerm(keys(parameters(d)), collect(Any, parameters(d))), d.args...])
+runtime(::ZeroMeasure) = (_zero_measure, Any[])
+runtime(t::LebesgueTerm) = (MeasureBase.Lebesgue, Any[t.domain])
+runtime(t::CountingTerm) = (MeasureBase.Counting, Any[t.domain])
+runtime(t::DiracTerm) = (MeasureBase.Dirac, Any[t.atom])
+runtime(t::HalfTerm) = (MeasureBase.half, Any[t.base])
+runtime(t::Scale) = (_scaled, Any[t.factor, t.base])
+runtime(t::Weight) = (_weighted, Any[t.potential, t.base])
+runtime(t::LogWeight) = (_logweighted, Any[t.logpotential, t.base])
+runtime(t::RestrictTerm) = (MeasureBase.restrict, Any[t.predicate, t.base])
+runtime(t::Superpose) = (MeasureBase.superpose, t.components)
+runtime(t::Product) = (MeasureBase.productmeasure, Any[TupleTerm(t.factors)])
+runtime(t::NamedProduct) = (MeasureBase.productmeasure, Any[NamedTupleTerm(t.names, t.factors)])
+runtime(t::Power) = (MeasureBase.powermeasure, Any[t.base, t.dims])
+runtime(t::IndexedProduct) = (MeasureTheory.For, Any[t.kernel, t.index_set])
+runtime(t::SymPushforward) = (_pushforward, Any[t.map, t.base])
+runtime(t::SymBind) = (MeasureBase.mbind, Any[t.kernel, t.base])
+runtime(t::Joint) = (MeasureBase.mbind, Any[t.kernel, t.base, t.combinator === :merge ? merge : tuple])
+runtime(t::Scan) = _runtime_chain(t.kernel, t)
+runtime(t::Normalize) = (LinearAlgebra.normalize, Any[t.measure])
+runtime(t::Mass) = (MeasureBase.massof, Any[t.measure])
+runtime(t::LogMass) = (_logmass, Any[t.measure])
+runtime(t::NormalizeAndMass) = (MeasureTheory.normalize_and_mass, Any[t.measure])
+runtime(t::LogDensity) = (DensityInterface.logdensityof, Any[t.measure, t.point])
+runtime(t::LogDensityRel) = (MeasureBase.logdensity_rel, Any[t.target, t.base, t.point])
+runtime(t::Union{Marginal,Disintegrate,Conditioned}) =
+    throw(ArgumentError("`$t` has to be simplified before it can be evaluated"))
+
+@inline _member(::Type{F}, pars::NamedTuple, args...) where {F} = F(args...; pars...)
+_zero_measure() = MeasureBase.weightedmeasure(-Inf, MeasureBase.LebesgueBase())
+
+@inline _scaled(c, μ) = c >= 0 || isnan(c) ? _weighted(c, μ) :
+    throw(ArgumentError("The factor of a measure can't be negative, got $c"))
+@inline _weighted(w::Number, μ) = MeasureBase.weightedmeasure(log(float(MeasureBase.asnonstatic(w))), μ)
+@inline _weighted(w, μ) = MeasureBase.mintegrate(w, μ)
+@inline _logweighted(ℓ::Number, μ) = MeasureBase.weightedmeasure(float(MeasureBase.asnonstatic(ℓ)), μ)
+@inline _logweighted(ℓ, μ) = MeasureBase.mintegrate_exp(ℓ, μ)
+
+_logmass(μ) = _log_or_unknown(MeasureBase.massof(μ))
+_log_or_unknown(m) = log(float(MeasureBase.asnonstatic(m)))
+_log_or_unknown(m::MeasureBase.AbstractUnknownMass) = m
+
+# Without an inverse there is no density, but the measure can still be sampled
+_pushforward(f, μ) = MeasureBase.pushfwd(f, μ, _volume_style(InverseFunctions.inverse(f)))
+_volume_style(_) = MeasureBase.AdaptRootMeasure()
+_volume_style(::InverseFunctions.NoInverse) = MeasureBase.PushfwdRootMeasure()
+
+# Transitions that don't use the index make a `MarkovChain`
+_runtime_chain(kernel, t) = (ScanMeasure, Any[t.init, kernel, t.index_set])
+function _runtime_chain(kernel::Lambda, t)
+    index..., x = kernel.vars
+    isdisjoint(index, freevars(kernel.body)) || return (ScanMeasure, Any[t.init, kernel, t.index_set])
+    return (MeasureTheory.markov_chain, Any[t.init, Lambda(x, kernel.body), length(tosym(t.index_set)) + 1])
 end
 
-function SymbolicCodegen.eval_ext_term(t::AbstractMeasureSymTerm, env::Dict{Variable,Any})
-    _ev(x) = SymbolicCodegen._eval_core(x, env)
-    if t isa LogMonomialPotential
-        x = _ev(t.var)
-        a = _ev(t.a)
-        b = _ev(t.b)
-        c = _ev(t.c)
-        return MeasureTheory._xlogy(a, x) + MeasureTheory._xlog1py(b, -x) + c
-    elseif t isa QuadraticPotential1D
-        x = _ev(t.var)
-        J = _ev(t.J)
-        h = _ev(t.h)
-        c = _ev(t.c)
-        return -0.5 * J * x^2 + h * x + c
-    elseif t isa LebesgueTerm
-        return MeasureBase.Lebesgue(_ev(t.domain))
-    elseif t isa CountingTerm
-        dom = _ev(t.domain)
-        return dom === MeasureBase.ℤ ? MeasureBase.CountingBase() : MeasureBase.Counting(dom)
-    elseif t isa DiracTerm
-        return MeasureBase.Dirac(_ev(t.atom))
-    elseif t isa HalfTerm
-        return MeasureBase.half(_ev(t.base))
-    elseif t isa Dist
-        pos = Any[_ev(a) for a in t.args]
-        if isempty(t.kwargs)
-            return t.ctor(pos...)
-        else
-            kw_nt = NamedTuple{Tuple(kw.key for kw in t.kwargs)}(Tuple(_ev(kw.val) for kw in t.kwargs))
-            return t.ctor(pos...; kw_nt...)
-        end
-    elseif t isa Scale
-        c = MeasureBase.asnonstatic(_ev(t.factor))
-        b = _ev(t.base)
-        c < 0 && throw(ArgumentError("Scale factor must be nonnegative, got $c"))
-        return MeasureBase.weightedmeasure(Float64(log(float(c))), b)
-    elseif t isa Weight
-        w_raw = _ev(t.potential)
-        b = _ev(t.base)
-        if w_raw isa Number
-            w = MeasureBase.asnonstatic(w_raw)
-            return MeasureBase.weightedmeasure(Float64(log(float(w))), b)
-        end
-        return MeasureBase.mintegrate(w_raw, b)
-    elseif t isa LogWeight
-        lp_raw = _ev(t.logpotential)
-        b = _ev(t.base)
-        if lp_raw isa Number
-            lp = MeasureBase.asnonstatic(lp_raw)
-            return MeasureBase.weightedmeasure(Float64(lp), b)
-        end
-        return MeasureBase.mintegrate_exp(lp_raw, b)
-    elseif t isa RestrictTerm
-        p = _ev(t.predicate)
-        b = _ev(t.base)
-        return MeasureBase.restrict(p, b)
-    elseif t isa Superpose
-        cs = Any[_ev(c) for c in t.components]
-        return MeasureBase.superpose(cs...)
-    elseif t isa Product
-        fs = Tuple(Any[_ev(f) for f in t.factors])
-        return MeasureBase.productmeasure(fs)
-    elseif t isa NamedProduct
-        fs = Tuple(Any[_ev(f) for f in t.factors])
-        return MeasureBase.productmeasure(NamedTuple{t.names}(fs))
-    elseif t isa Power
-        b = _ev(t.base)
-        d = _ev(t.dims)
-        return MeasureBase.powermeasure(b, d)
-    elseif t isa IndexedProduct
-        inds = _ev(t.index_set)
-        k = _ev(t.kernel)
-        return MeasureTheory.For(k, inds)
-    elseif t isa SymPushforward
-        f = _ev(t.map)
-        b = _ev(t.base)
-        inv_f = InverseFunctions.inverse(f)
-        style = inv_f isa InverseFunctions.NoInverse ? MeasureBase.PushfwdRootMeasure() : MeasureBase.AdaptRootMeasure()
-        return MeasureBase.pushfwd(f, b, style)
-    elseif t isa SymBind
-        b = _ev(t.base)
-        k = _ev(t.kernel)
-        return MeasureBase.mbind(k, b)
-    elseif t isa Joint
-        b = _ev(t.base)
-        k = _ev(t.kernel)
-        fc = t.combinator === :merge ? merge : tuple
-        return MeasureBase.mbind(k, b, fc)
-    elseif t isa Mass
-        m = _ev(t.measure)
-        return MeasureBase.massof(m)
-    elseif t isa LogMass
-        m = _ev(t.measure)
-        ms = MeasureBase.massof(m)
-        return ms isa MeasureBase.AbstractUnknownMass ? ms : log(float(MeasureBase.asnonstatic(ms)))
-    elseif t isa Normalize
-        m = _ev(t.measure)
-        return LinearAlgebra.normalize(m)
-    elseif t isa LogDensity
-        m = _ev(t.measure)
-        x = _ev(t.point)
-        return DensityInterface.logdensityof(m, x)
-    elseif t isa LogDensityRel
-        μ = _ev(t.target)
-        ν = _ev(t.base)
-        x = _ev(t.point)
-        return MeasureBase.logdensity_rel(μ, ν, x)
+"A Markov chain whose transition also depends on the index. See [`Scan`](@ref)."
+struct ScanMeasure{M,K,I} <: AbstractMeasure
+    init::M
+    kernel::K
+    index_set::I
+end
+
+function MeasureBase.logdensityof_impl(d::ScanMeasure, x::AbstractVector)
+    length(x) == length(d.index_set) + 1 || MeasureBase._throw_size_mismatch()
+    ℓ = DensityInterface.logdensityof(d.init, first(x))
+    for (k, t) in zip(eachindex(x), d.index_set)
+        # Outside the support, the next transition may not exist
+        ℓ > -Inf || return ℓ
+        ℓ += DensityInterface.logdensityof(d.kernel(t, x[k]), x[nextind(x, k)])
     end
-    return t
+    return ℓ
 end
+MeasureBase.logdensityof_impl(::ScanMeasure, _) = MeasureBase._throw_size_mismatch()

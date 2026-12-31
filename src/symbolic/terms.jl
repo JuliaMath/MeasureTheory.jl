@@ -1,351 +1,346 @@
-# Symbolic measure and kernel constructors for MeasureTheory.Symbolic.
+# Measures, kernels, and questions about them as symbolic terms.
 
-struct KwArg <: AbstractMeasureSymTerm
-    key::Symbol
-    val::Any
+"Supertype of the terms defined here. They stand for a measure unless `sortof` says otherwise."
+abstract type AbstractMeasureSymTerm <: SymTerm end
+SymbolicCodegen.sortof(::AbstractMeasureSymTerm) = SORT_MEASURE
 
-    KwArg(key::Symbol, val) = new(key, tosym(val))
+# `@term Name(field, ...)` defines a term with these fields, which are lifted by `tosym`
+macro term(signature)
+    name, fields = signature.args[1], signature.args[2:end]
+    return esc(
+        quote
+            Base.@__doc__ struct $name <: AbstractMeasureSymTerm
+                $(fields...)
+                $name($(fields...)) = new($((:(tosym($f)) for f in fields)...))
+            end
+        end,
+    )
 end
-SymbolicCodegen.sortof(::KwArg) = SORT_POINT
-Base.show(io::IO, kw::KwArg) = print(io, kw.key, " = ", kw.val)
+
+###############################################################################
+# Measures
 
 struct ZeroMeasure <: AbstractMeasureSymTerm end
-SymbolicCodegen.sortof(::ZeroMeasure) = SORT_MEASURE
-Base.show(io::IO, ::ZeroMeasure) = print(io, "ZeroMeasure()")
+TI.isexpr(::ZeroMeasure) = false
 
-struct LebesgueTerm <: AbstractMeasureSymTerm
-    domain::Any
-end
+@term LebesgueTerm(domain)
 LebesgueTerm() = LebesgueTerm(MeasureBase.ℝ)
-SymbolicCodegen.sortof(::LebesgueTerm) = SORT_MEASURE
-Base.show(io::IO, l::LebesgueTerm) = print(io, "Lebesgue(", l.domain, ")")
 
-struct CountingTerm <: AbstractMeasureSymTerm
-    domain::Any
-end
+@term CountingTerm(domain)
 CountingTerm() = CountingTerm(MeasureBase.ℤ)
-SymbolicCodegen.sortof(::CountingTerm) = SORT_MEASURE
-Base.show(io::IO, c::CountingTerm) = print(io, "Counting(", c.domain, ")")
 
-struct DiracTerm <: AbstractMeasureSymTerm
-    atom::Any
-    DiracTerm(a) = new(tosym(a))
-end
-SymbolicCodegen.sortof(::DiracTerm) = SORT_MEASURE
-Base.show(io::IO, d::DiracTerm) = print(io, "Dirac(", d.atom, ")")
+@term DiracTerm(atom)
+
+@term KwArg(key, val)
+const kw = KwArg
+SymbolicCodegen.sortof(::KwArg) = SORT_POINT
+Base.show(io::IO, a::KwArg) = print(io, a.key, " = ", a.val)
 
 """
-    Dist(ctor, kwargs::Vector{KwArg}, args::Vector{Any})
+    Dist(family, kwargs::Vector{KwArg}, args::Vector{Any})
 
-Symbolic parametric statistical family term (e.g. `Normal`, `Beta`, `Binomial`, `BetaBinomial`).
+A member of a parametric family, such as `Normal` or `BetaBinomial`. The keyword arguments are
+sorted, so `Normal(σ = s, μ = m) == Normal(μ = m, σ = s)`.
 """
 struct Dist <: AbstractMeasureSymTerm
     ctor::Any
     kwargs::Vector{KwArg}
     args::Vector{Any}
-
-    function Dist(ctor, kwargs::AbstractVector{KwArg} = KwArg[], args::AbstractVector = Any[])
-        # Sort keyword arguments canonically by key name so `Normal(σ=s, μ=m) == Normal(μ=m, σ=s)`
-        sorted_kws = sort(KwArg[kw for kw in kwargs]; by = kw -> kw.key)
-        return new(ctor, sorted_kws, Any[tosym(a) for a in args])
-    end
+    Dist(ctor, kwargs::AbstractVector{KwArg} = KwArg[], args::AbstractVector = Any[]) =
+        new(ctor, sort(kwargs; by = a -> a.key), Any[tosym(a) for a in args])
 end
-SymbolicCodegen.sortof(::Dist) = SORT_MEASURE
+TI.operation(d::Dist) = d.ctor
+TI.arguments(d::Dist) = Any[d.args..., d.kwargs...]
+SymbolicCodegen.construct_term(family::Type{<:AbstractMeasure}, args) =
+    Dist(family, KwArg[a for a in args if a isa KwArg], Any[a for a in args if !(a isa KwArg)])
+Base.show(io::IO, d::Dist) = (print(io, d.ctor, "("); join(io, TI.arguments(d), ", "); print(io, ")"))
 
-function Base.show(io::IO, d::Dist)
-    cname = d.ctor isa Type ? string(nameof(d.ctor)) : string(d.ctor)
-    print(io, cname, "(")
-    parts = Any[d.args..., d.kwargs...]
-    join(io, parts, ", ")
-    print(io, ")")
-end
+"Whether a weight is a function. A variable stands for a number."
+is_function(w) = w isa Union{Lambda,OpaqueMap}
 
-struct HalfTerm <: AbstractMeasureSymTerm
-    base::Any
-    HalfTerm(b) = new(tosym(b))
-end
-SymbolicCodegen.sortof(::HalfTerm) = SORT_MEASURE
-Base.show(io::IO, h::HalfTerm) = print(io, "Half(", h.base, ")")
+"The parameters of a [`Dist`](@ref) as a `NamedTuple`"
+parameters(d::Dist) = NamedTuple{Tuple(a.key for a in d.kwargs)}(Tuple(a.val for a in d.kwargs))
+
+"The positive half of a measure that is symmetric about zero, with twice the density"
+@term HalfTerm(base)
 
 """
     Scale(factor, base)
 
-Scalar multiplication of a measure `factor * base` (`factor >= 0`, including `Inf`).
+The measure `factor * base`, for a number `0 <= factor <= Inf`.
 """
-struct Scale <: AbstractMeasureSymTerm
-    factor::Any
-    base::Any
-    Scale(c, b) = new(tosym(c), tosym(b))
-end
-SymbolicCodegen.sortof(::Scale) = SORT_MEASURE
-Base.show(io::IO, s::Scale) = print(io, "Scale(", s.factor, ", ", s.base, ")")
+@term Scale(factor, base)
 
 """
     Weight(potential, base)
 
-Measure weighted by a nonnegative potential function `w(x) * base(dx)`.
+The measure `w(x) * base(dx)`, for a function or number `w >= 0`.
 """
-struct Weight <: AbstractMeasureSymTerm
-    potential::Any
-    base::Any
-    Weight(w, b) = new(tosym(w), tosym(b))
-end
-SymbolicCodegen.sortof(::Weight) = SORT_MEASURE
-Base.show(io::IO, w::Weight) = print(io, "Weight(", w.potential, ", ", w.base, ")")
+@term Weight(potential, base)
 
 """
     LogWeight(logpotential, base)
 
-Measure weighted by `exp(ℓ(x)) * base(dx)` (scalar log-weight or `Lambda` log-potential).
+The measure `exp(ℓ(x)) * base(dx)`, for a function or number `ℓ`.
 """
-struct LogWeight <: AbstractMeasureSymTerm
-    logpotential::Any
-    base::Any
-    LogWeight(ℓ, b) = new(tosym(ℓ), tosym(b))
-end
-SymbolicCodegen.sortof(::LogWeight) = SORT_MEASURE
-Base.show(io::IO, w::LogWeight) = print(io, "LogWeight(", w.logpotential, ", ", w.base, ")")
+@term LogWeight(logpotential, base)
 
-struct RestrictTerm <: AbstractMeasureSymTerm
-    predicate::Any
-    base::Any
-    RestrictTerm(p, b) = new(tosym(p), tosym(b))
-end
-SymbolicCodegen.sortof(::RestrictTerm) = SORT_MEASURE
-Base.show(io::IO, r::RestrictTerm) = print(io, "Restrict(", r.predicate, ", ", r.base, ")")
+@term RestrictTerm(predicate, base)
 
 struct Superpose <: AbstractMeasureSymTerm
     components::Vector{Any}
     Superpose(cs::AbstractVector) = new(Any[tosym(c) for c in cs])
 end
-Superpose(c1, c2, rest...) = Superpose(Any[c1, c2, rest...])
-SymbolicCodegen.sortof(::Superpose) = SORT_MEASURE
-
-function Base.show(io::IO, s::Superpose)
-    print(io, "Superpose(")
-    join(io, s.components, ", ")
-    print(io, ")")
-end
+Superpose(cs...) = Superpose(Any[cs...])
+TI.arguments(s::Superpose) = s.components
 
 """
-    Product(factors::Vector{Any})
+    Product(factors::Vector)
 
-Independent tuple product `μ₁ ⊗ μ₂ ⊗ ⋯`.
+The product of independent measures, on tuples.
 """
 struct Product <: AbstractMeasureSymTerm
     factors::Vector{Any}
     Product(fs::AbstractVector) = new(Any[tosym(f) for f in fs])
 end
-Product(f1, f2, rest...) = Product(Any[f1, f2, rest...])
-SymbolicCodegen.sortof(::Product) = SORT_MEASURE
-
-function Base.show(io::IO, p::Product)
-    print(io, "Product(")
-    join(io, p.factors, ", ")
-    print(io, ")")
-end
+Product(fs...) = Product(Any[fs...])
+TI.arguments(p::Product) = p.factors
 
 """
-    NamedProduct(names::Tuple{Vararg{Symbol}}, factors::Vector{Any})
+    NamedProduct(names::Tuple{Vararg{Symbol}}, factors::Vector)
+    NamedProduct(factors::NamedTuple)
 
-Independent `NamedTuple`-valued product `(k₁ = μ₁) ⊗ (k₂ = μ₂) ⊗ ⋯`.
+The product of independent measures, on `NamedTuple`s.
 """
 struct NamedProduct <: AbstractMeasureSymTerm
     names::Tuple{Vararg{Symbol}}
     factors::Vector{Any}
-
     function NamedProduct(names::Tuple{Vararg{Symbol}}, factors::AbstractVector)
         length(names) == length(factors) ||
-            throw(ArgumentError("NamedProduct names and factors must have equal length"))
+            throw(ArgumentError("NamedProduct needs a factor for each name, got $(length(names)) names and $(length(factors)) factors"))
         return new(names, Any[tosym(f) for f in factors])
     end
 end
+NamedProduct(names::Tuple{Vararg{Symbol}}, factors...) = NamedProduct(names, Any[factors...])
 NamedProduct(nt::NamedTuple{N}) where {N} = NamedProduct(N, collect(Any, values(nt)))
-SymbolicCodegen.sortof(::NamedProduct) = SORT_MEASURE
-
-function Base.show(io::IO, np::NamedProduct)
-    print(io, "NamedProduct((")
-    for (i, (k, f)) in enumerate(zip(np.names, np.factors))
-        i > 1 && print(io, ", ")
-        print(io, k, " = ", f)
-    end
-    length(np.names) == 1 && print(io, ",")
-    print(io, "))")
-end
+TI.arguments(p::NamedProduct) = Any[p.names, p.factors...]
+Base.show(io::IO, p::NamedProduct) = print(io, "NamedProduct", NamedTupleTerm(p.names, p.factors))
 
 """
     Power(base, dims)
 
-IID product measure `base^dims`.
+The product of independent copies of `base`, on arrays of size `dims`.
 """
-struct Power <: AbstractMeasureSymTerm
-    base::Any
-    dims::Any
-    Power(b, d) = new(tosym(b), tosym(d))
-end
-SymbolicCodegen.sortof(::Power) = SORT_MEASURE
-Base.show(io::IO, p::Power) = print(io, "Power(", p.base, ", ", p.dims, ")")
+@term Power(base, dims)
+
+_dims(n) = Any[n]
+_dims(t::Tuple) = Any[t...]
+_dims(t::TupleTerm) = t.elems
+_has_finite_size(m::Power) = all(n -> n isa Union{Integer,SymTerm}, _dims(m.dims))
 
 """
     IndexedProduct(index_set, kernel)
 
-Indexed independent product `⨂_{i ∈ index_set} kernel(i)`.
+The product of the independent measures `kernel(i)` for `i ∈ index_set`, on arrays with the
+shape of `index_set`.
 """
-struct IndexedProduct <: AbstractMeasureSymTerm
-    index_set::Any
-    kernel::Any
-    IndexedProduct(I, k) = new(tosym(I), tosym(k))
-end
-SymbolicCodegen.sortof(::IndexedProduct) = SORT_MEASURE
-Base.show(io::IO, ip::IndexedProduct) = print(io, "IndexedProduct(", ip.index_set, ", ", ip.kernel, ")")
+@term IndexedProduct(index_set, kernel)
 
 """
     SymPushforward(map, base)
 
-Symbolic pushforward measure `map_* base` (also constructed via `pushfwd(map, base)` or `map ⋄ base`).
+The distribution of `map(x)` for `x ~ base`. Also written `pushfwd(map, base)` or `map ⋄ base`.
 """
-struct SymPushforward <: AbstractMeasureSymTerm
-    map::Any
-    base::Any
-    SymPushforward(f, b) = new(tosym(f), tosym(b))
-end
-SymbolicCodegen.sortof(::SymPushforward) = SORT_MEASURE
-Base.show(io::IO, pf::SymPushforward) = print(io, "SymPushforward(", pf.map, ", ", pf.base, ")")
+@term SymPushforward(map, base)
 
 """
     SymBind(base, kernel)
 
-Symbolic monadic measure bind `base >>= kernel` (integrating out `base`'s variate).
+The distribution of `y` for `x ~ base; y ~ kernel(x)`.
 """
-struct SymBind <: AbstractMeasureSymTerm
-    base::Any
-    kernel::Any
-    SymBind(b, k) = new(tosym(b), tosym(k))
-end
-SymbolicCodegen.sortof(::SymBind) = SORT_MEASURE
-Base.show(io::IO, b::SymBind) = print(io, "SymBind(", b.base, ", ", b.kernel, ")")
+@term SymBind(base, kernel)
 
 """
     Joint(base, kernel, combinator = :tuple)
 
-Dependent product `(base ⋉ kernel)(dx, dy) = base(dx) kernel(x, dy)`.
-`combinator` is `:tuple` (yielding `(x, y)`) or `:merge` (yielding `merge(x, y)` on `NamedTuple`s).
+The distribution of `x` and `y` together for `x ~ base; y ~ kernel(x)`: of `(x, y)`, or of
+`merge(x, y)` if the `combinator` is `:merge`.
 """
 struct Joint <: AbstractMeasureSymTerm
     base::Any
     kernel::Any
     combinator::Symbol
-
-    function Joint(b, k, comb::Symbol = :tuple)
-        comb in (:tuple, :merge) ||
-            throw(ArgumentError("Joint combinator must be :tuple or :merge, got :$comb"))
-        return new(tosym(b), tosym(k), comb)
+    function Joint(base, kernel, combinator::Symbol = :tuple)
+        combinator in (:tuple, :merge) ||
+            throw(ArgumentError("Joint combinator must be :tuple or :merge, got :$combinator"))
+        return new(tosym(base), tosym(kernel), combinator)
     end
 end
-SymbolicCodegen.sortof(::Joint) = SORT_MEASURE
-Base.show(io::IO, j::Joint) =
-    j.combinator === :tuple ? print(io, "Joint(", j.base, ", ", j.kernel, ")") :
-                              print(io, "Joint(", j.base, ", ", j.kernel, ", :", j.combinator, ")")
 
 """
     Scan(init, kernel, index_set)
 
-Markov / autoregressive sequential trajectory measure over `index_set`:
-`x₁ ~ init`, `x_t ~ kernel(t, x_{t-1})` (or `kernel(x_{t-1})`).
+A Markov chain `x[1] ~ init`, `x[k + 1] ~ kernel(t, x[k])` for the `k`-th element `t` of
+`index_set`. A kernel with a single argument is called as `kernel(x[k])`.
 """
-struct Scan <: AbstractMeasureSymTerm
-    init::Any
-    kernel::Any
-    index_set::Any
-    Scan(init, k, I) = new(tosym(init), tosym(k), tosym(I))
-end
-SymbolicCodegen.sortof(::Scan) = SORT_MEASURE
-Base.show(io::IO, s::Scan) = print(io, "Scan(", s.init, ", ", s.kernel, ", ", s.index_set, ")")
+@term Scan(init, kernel, index_set)
 
 ###############################################################################
-# `tosym`: Lift MeasureBase/MeasureTheory measures into `SymbolicCodegen.SymTerm`
+# Questions about measures
 
-SymbolicCodegen.contains_ext_sym(::MeasureBase.AbstractMeasure) = true
+@term Mass(measure)
+@term LogMass(measure)
+@term NormalizeAndMass(measure)
+SymbolicCodegen.sortof(::Union{Mass,LogMass,NormalizeAndMass}) = SORT_QUERY
+@term Normalize(measure)
+
+"""
+    Marginal(measure, coords)
+
+The distribution of some coordinates of `measure`, given by position (`2`, `(1, 3)`, `[1, 3]`) or
+name (`:x`, `(:x, :z)`).
+"""
+@term Marginal(measure, coords)
+
+"""
+    Disintegrate(measure, target, reference = :auto)
+
+The function that takes a value of coordinate `target` to the measure of the other coordinates,
+as in [`Conditioned`](@ref). Densities of `target` are relative to `reference`.
+"""
+@term Disintegrate(measure, target, reference)
+Disintegrate(measure, target) = Disintegrate(measure, target, :auto)
+SymbolicCodegen.sortof(::Disintegrate) = SORT_KERNEL
+
+"""
+    Conditioned(measure, target, obs, reference = :auto)
+
+The measure of the other coordinates of `measure` when coordinate `target` is `obs`. It is not
+normalized: its mass is the density of `target` at `obs`.
+"""
+@term Conditioned(measure, target, obs, reference)
+Conditioned(measure, target, obs) = Conditioned(measure, target, obs, :auto)
+
+"The log-density of `measure` at `point`, as a number"
+@term LogDensity(measure, point)
+
+"The log-density of `target` with respect to `base` at `point`, as a number"
+@term LogDensityRel(target, base, point)
+SymbolicCodegen.sortof(::Union{LogDensity,LogDensityRel}) = SORT_POINT
+
+marginal(μ, coords) = Marginal(μ, coords)
+condition_measure(μ, target, obs, reference = :auto) = Conditioned(μ, target, obs, reference)
+normalize_measure(μ) = Normalize(μ)
+MeasureTheory.normalize_and_mass(μ::SymTerm) = NormalizeAndMass(μ)
+
+###############################################################################
+# Lifting measures
+
+SymbolicCodegen.contains_sym(::AbstractMeasure) = true
 SymbolicCodegen.sym_measure_pow(a::SymTerm, b) = Power(a, b)
-SymbolicCodegen.is_ext_finite_domain(::Union{MeasureBase.IntegerValues,MeasureBase.RealValues}) = false
-SymbolicCodegen.is_ext_finite_domain(c::CountingTerm) = SymbolicCodegen.is_finite_domain(c.domain)
-function SymbolicCodegen.is_ext_finite_domain(dom::MeasureBase.BoundedInts)
-    l = MeasureBase.asnonstatic(dom.lower)
-    u = MeasureBase.asnonstatic(dom.upper)
-    return (l isa Real && u isa Real && isfinite(l) && isfinite(u))
-end
 
-function SymbolicCodegen.tosym(d::MeasureBase.ParameterizedMeasure{N}) where {N}
-    ctor = Base.typename(typeof(d)).wrapper
-    pars = MeasureBase.paramsof(d)
-    kws = KwArg[KwArg(k, tosym(getfield(pars, k))) for k in N]
-    return Dist(ctor, kws, Any[])
-end
-
-SymbolicCodegen.tosym(d::MeasureBase.Lebesgue) = LebesgueTerm(d.support)
-SymbolicCodegen.tosym(::MeasureBase.LebesgueBase) = LebesgueTerm(MeasureBase.ℝ)
-SymbolicCodegen.tosym(d::MeasureBase.Counting) = CountingTerm(d.support)
-SymbolicCodegen.tosym(::MeasureBase.CountingBase) = CountingTerm(MeasureBase.ℤ)
-SymbolicCodegen.tosym(d::MeasureBase.Dirac) = DiracTerm(tosym(d.x))
-SymbolicCodegen.tosym(d::MeasureBase.Half) = HalfTerm(tosym(MeasureBase.unhalf(d)))
-
-function SymbolicCodegen.tosym(d::MeasureBase.PowerMeasure)
-    dims = length(d.axes) == 1 ? length(d.axes[1]) : map(length, d.axes)
-    return Power(tosym(d.parent), tosym(dims))
-end
-
-function SymbolicCodegen.tosym(d::MeasureBase.ProductMeasure)
-    mar = MeasureBase.marginals(d)
-    if mar isa NamedTuple
-        return NamedProduct(keys(mar), Any[tosym(v) for v in values(mar)])
-    elseif mar isa Tuple
-        return Product(Any[tosym(v) for v in mar])
-    end
+# Measures without a method below are constants. They can't depend on a variable: the
+# density would be computed with the variable itself in place of its value.
+function SymbolicCodegen.tosym(d::AbstractMeasure)
+    v = hidden_variable(d)
+    v === nothing || throw(ArgumentError("A symbolic $(nameof(typeof(d))) is not supported, so it can't depend on `$v`"))
     return d
 end
 
-function SymbolicCodegen.tosym(d::MeasureTheory.For)
-    inds = length(d.inds) == 1 ? d.inds[1] : d.inds
-    k = d.f isa SymTerm ? d.f : OpaqueMap(d.f)
-    return IndexedProduct(tosym(inds), k)
+"A variable that a measure or function holds where the symbolic code can't see it, or `nothing`"
+hidden_variable(x) = _find_variable(x, Base.IdSet{Any}())
+_find_variable(::Union{Number,AbstractArray{<:Number},Type,Module}, _) = nothing
+_find_variable(t::SymTerm, _) = (vs = freevars(t); isempty(vs) ? nothing : first(vs))
+_find_variable(xs::Array, seen) = _first_variable((xs[k] for k in eachindex(xs) if isassigned(xs, k)), seen)
+_find_variable(xs::Array{<:Number}, _) = nothing
+function _find_variable(x, seen)
+    x in seen && return nothing     # a recursive closure holds itself
+    push!(seen, x)
+    return _first_variable((getfield(x, k) for k in 1:nfields(x) if isdefined(x, k)), seen)
 end
-
-SymbolicCodegen.tosym(d::MeasureBase.WeightedMeasure) = LogWeight(tosym(MeasureBase.asnonstatic(d.logweight)), tosym(d.base))
-SymbolicCodegen.tosym(d::MeasureBase.SuperpositionMeasure) = Superpose(Any[tosym(c) for c in d.components])
-SymbolicCodegen.tosym(d::MeasureBase.PushforwardMeasure) =
-    SymPushforward(d.f isa SymTerm ? d.f : OpaqueMap(d.f), tosym(d.origin))
-
-function SymbolicCodegen.tosym(d::MeasureBase.Bind)
-    k = d.f_β isa SymTerm ? d.f_β : OpaqueMap(d.f_β)
-    if d.f_c === Tuple || d.f_c === tuple
-        return Joint(tosym(d.α), k, :tuple)
-    elseif d.f_c === merge
-        return Joint(tosym(d.α), k, :merge)
-    else
-        return SymBind(tosym(d.α), k)
+function _first_variable(xs, seen)
+    for x in xs
+        v = _find_variable(x, seen)
+        v === nothing || return v
     end
+    return nothing
 end
+
+"""
+    lift_function(f, names...)
+
+`f` as a [`Lambda`](@ref) if it uses a symbolic variable, which must be visible for `f` to have
+a value. Other functions stay as they are: calling them on variables could fail, or decide a
+branch the wrong way.
+"""
+lift_function(f::SymTerm, names...) = f
+function lift_function(f, names::Symbol...)
+    hidden_variable(f) === nothing && return OpaqueMap(f)
+    vars = Variable[variable(name) for name in names]
+    return Lambda(vars, trace_call(f, vars...))
+end
+
+function SymbolicCodegen.tosym(d::MeasureBase.ParameterizedMeasure{N}) where {N}
+    pars = MeasureBase.paramsof(d)
+    return Dist(Base.typename(typeof(d)).wrapper, KwArg[KwArg(k, getfield(pars, k)) for k in N])
+end
+SymbolicCodegen.tosym(d::MeasureBase.Lebesgue) = LebesgueTerm(d.support)
+SymbolicCodegen.tosym(::MeasureBase.LebesgueBase) = LebesgueTerm()
+SymbolicCodegen.tosym(d::MeasureBase.Counting) = CountingTerm(d.support)
+SymbolicCodegen.tosym(d::MeasureBase.Dirac) = DiracTerm(d.x)
+SymbolicCodegen.tosym(d::MeasureBase.Half) = HalfTerm(MeasureBase.unhalf(d))
+SymbolicCodegen.tosym(d::MeasureBase.PowerMeasure) =
+    Power(d.parent, length(d.axes) == 1 ? length(d.axes[1]) : map(length, d.axes))
+SymbolicCodegen.tosym(d::MeasureBase.WeightedMeasure) = LogWeight(MeasureBase.asnonstatic(d.logweight), d.base)
+SymbolicCodegen.tosym(d::MeasureBase.SuperpositionMeasure) = Superpose(Any[d.components...])
+SymbolicCodegen.tosym(d::MeasureBase.PushforwardMeasure) = SymPushforward(lift_function(d.f, :x), d.origin)
+
+SymbolicCodegen.tosym(d::MeasureBase.ProductMeasure) = _lift_product(d, MeasureBase.marginals(d))
+_lift_product(_, marginals::NamedTuple) = NamedProduct(marginals)
+_lift_product(_, marginals::Tuple) = Product(Any[marginals...])
+_lift_product(d, _) = invoke(tosym, Tuple{AbstractMeasure}, d)
+function _lift_product(d, marginals::Vector)
+    hidden_variable(marginals) === nothing && return d
+    list = SymCall(Base.vect, marginals)
+    return IndexedProduct(eachindex(marginals), @λ i -> list[i])
+end
+
+SymbolicCodegen.tosym(d::MeasureTheory.For) = length(d.inds) == 1 ?
+    IndexedProduct(d.inds[1], lift_function(d.f, :i)) :
+    IndexedProduct(d.inds, lift_function(d.f, (Symbol(:i, k) for k in eachindex(d.inds))...))
+
+SymbolicCodegen.tosym(d::MeasureBase.Bind) = _lift_bind(d.f_c, d.α, lift_function(d.f_β, :x))
+_lift_bind(::Union{typeof(tuple),Type{Tuple}}, base, kernel) = Joint(base, kernel, :tuple)
+_lift_bind(::typeof(merge), base, kernel) = Joint(base, kernel, :merge)
+_lift_bind(_, base, kernel) = SymBind(base, kernel)
 
 function SymbolicCodegen.tosym(mc::MeasureTheory.MarkovChain)
-    init = tosym(mc.initial)
-    mc.n == 1 && return Power(init, 1)
+    mc.n == 1 && return Power(mc.initial, 1)
     t, x = variable(:t), variable(:x_prev)
-    # A transition that can't be traced, such as one that branches on the state, stays opaque
+    return Scan(mc.initial, Lambda((t, x), _lift_step(mc.transition, x)), 2:mc.n)
+end
+# A transition that can't be traced, such as one that branches on the state, stays opaque
+function _lift_step(transition, x)
     step = try
-        tosym(trace_call(mc.transition, x))
+        tosym(trace_call(transition, x))
     catch
+        hidden_variable(transition) === nothing || rethrow()
         nothing
     end
-    step isa SymTerm || (step = SymCall(mc.transition, Any[x]))
-    return Scan(init, Lambda((t, x), step), 2:mc.n)
+    return step isa SymTerm ? step : SymCall(transition, Any[x])
 end
 
-MeasureBase.pushfwd(f::SymTerm, μ::MeasureBase.AbstractMeasure; varsize = nothing) = SymPushforward(f, μ)
-MeasureBase.pushfwd(f::SymTerm, μ::SymTerm; varsize = nothing) = SymPushforward(f, μ)
-MeasureBase.mbind(k::SymTerm, α::MeasureBase.AbstractMeasure) = SymBind(α, k)
-MeasureBase.mbind(k::SymTerm, α::SymTerm) = SymBind(α, k)
+MeasureBase.pushfwd(f::SymTerm, μ::Union{AbstractMeasure,SymTerm}; varsize = nothing) = SymPushforward(f, μ)
+MeasureBase.mbind(k::SymTerm, α::Union{AbstractMeasure,SymTerm}) = SymBind(α, k)
+MeasureBase.MeasureOperators.:⋄(f::SymTerm, μ::AbstractMeasure) = SymPushforward(f, μ)
 MeasureBase.MeasureOperators.:⋄(f::SymTerm, μ::SymTerm) = SymPushforward(f, μ)
-MeasureBase.MeasureOperators.:⋄(f::SymTerm, μ::MeasureBase.AbstractMeasure) = SymPushforward(f, μ)
 MeasureBase.MeasureOperators.:▷(μ::SymTerm, k::SymTerm) = SymBind(μ, k)
-MeasureBase.MeasureOperators.:▷(μ::MeasureBase.AbstractMeasure, k::SymTerm) = SymBind(μ, k)
-Base.:^(μ::MeasureBase.AbstractMeasure, n::SymTerm) = Power(μ, n)
+MeasureBase.MeasureOperators.:▷(μ::AbstractMeasure, k::SymTerm) = SymBind(μ, k)
+Base.:^(μ::AbstractMeasure, n::SymTerm) = Power(μ, n)
+
+###############################################################################
+# Domains
+
+SymbolicCodegen.is_finite_domain(::Union{MeasureBase.RealValues,MeasureBase.IntegerValues}) = false
+SymbolicCodegen.is_finite_domain(c::CountingTerm) = is_finite_domain(c.domain)
+SymbolicCodegen.is_finite_domain(d::MeasureBase.BoundedInts) = isfinite(d.lower) && isfinite(d.upper)
