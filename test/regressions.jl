@@ -549,16 +549,18 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         function draw_bytes(n)
             d = autoregressive(h -> Normal(0.5 * last(h), 1.0), [0.0], n)
             rng = Xoshiro(284)
-            rand(rng, Float32, d)
+            @test rand(rng, Float32, d) isa Vector{Float32}
             return @allocated rand(rng, Float32, d)
         end
         @test draw_bytes(512) ≤ 8 * draw_bytes(128)
 
         # This history does need to widen after the first integer draw.
-        d = autoregressive(Int[], 3) do h
-            isempty(h) ? Dirac(1) : Dirac(last(h) + 0.25)
+        d = autoregressive([2], 3) do h
+            length(h) == 1 ? Dirac(1) : Dirac(first(h) + last(h) + 0.25)
         end
-        @test rand(Xoshiro(284), d) == [1.0, 1.25, 1.5]
+        xs = rand(Xoshiro(284), d)
+        @test xs isa Vector{Float64}
+        @test xs == [1.0, 3.25, 5.5]
     end
 
     @testset "Autoregressive calls its kernel once per step" begin
