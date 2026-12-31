@@ -17,6 +17,9 @@ struct BoundStagedCallable{T,Names,Accepted,F,V<:NamedTuple,D<:Tuple}
     summarized::Bool    # otherwise only the definition can be used
 end
 
+Base.show(io::IO, ::BoundStagedCallable{T,Names}) where {T,Names} =
+    print(io, "BoundStagedCallable(; ", join(Names, ", "), ")")
+
 function (b::BoundStagedCallable{T,Names,Accepted})(; parameters...) where {T,Names,Accepted}
     given = values(parameters)
     return _evaluate(b, _select(given, Val(Names), Val(Accepted)))
@@ -92,6 +95,8 @@ function StagedRunner(plan::StagedPlan)
     empty_stage = CachedStage(Dict{Variable,Any}(), false, nothing)
     return StagedRunner(plan, variables, literal_precision(plan.definition), empty_stage, empty_stage, 0, 0)
 end
+
+Base.show(io::IO, r::StagedRunner) = print(io, "StagedRunner(", r.plan, ")")
 
 literal_precision(x) = precision(x)
 literal_precision(::Union{Variable,OpaqueMap}) = Union{}

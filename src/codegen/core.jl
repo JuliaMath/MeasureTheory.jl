@@ -450,6 +450,7 @@ Base.getindex(a::Array, i::SymTerm, j::Union{Real,Colon}) = GetIndex(a, Any[i, j
 Base.getindex(a::Array, i::Union{Real,Colon}, j::SymTerm) = GetIndex(a, Any[i, j])
 Base.view(a::SymTerm, idx...) = SymCall(Base.view, Any[a, idx...])
 symview(a, idx...) = SymCall(Base.view, Any[a, idx...])
+Base.adjoint(a::SymTerm) = SymCall(adjoint, Any[a])
 
 ###############################################################################
 # `TermInterface.jl` v2 open protocol (`construct_term`)

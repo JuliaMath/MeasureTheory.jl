@@ -359,11 +359,15 @@ struct StagedPlan
     functions::NamedTuple{(:model_args, :condition, :eval, :definition),NTuple{4,LazyFunction}}
 end
 
-Base.show(io::IO, p::StagedPlan) = print(
-    io, "StagedPlan(", length(p.model_args_bindings), " summaries of model arguments, ",
-    length(p.condition_bindings), " of data, ", count(s -> s.stage == STAGE_EVAL, p.schedules),
-    " loops per evaluation)",
-)
+function Base.show(io::IO, p::StagedPlan)
+    p.optimized || return print(io, "StagedPlan(not optimized)")
+    n = count(s -> s.stage == STAGE_EVAL, p.schedules)
+    print(io, "StagedPlan(", n == 0 ? "no loops" : n == 1 ? "1 loop" : "$n loops", " per evaluation")
+    _has_fallback(p.eval_expr) && print(io, ", and parts that are not understood")
+    print(io, ")")
+end
+_has_fallback(_) = false
+_has_fallback(t::SymTerm) = is_fallback(t) || TI.isexpr(t) && any(_has_fallback, TI.arguments(t))
 
 """
     compile_staged(expr, senv = StageEnv(); definition = expr, workload = Workload(),

@@ -45,6 +45,25 @@ iid_agrees(family, params, x; rtol = 1e-10) = agree(
     rtol,
 )
 
+# Functions can also refer to variables as globals
+const LEVELS, SPREAD = variable(:levels), variable(:spread)
+helper(i) = Normal(LEVELS[i], SPREAD)
+@testset "variables that a function uses as globals" begin
+    y = variable(:y)
+    senv = StageEnv(conditioned = [y], eval_vars = [LEVELS, SPREAD])
+    levels, spread, ys = [0.3, -0.4], 1.2, [0.1, 0.5]
+    for f in (i -> Normal(LEVELS[i], SPREAD), helper, i -> helper(i), i -> only(map(j -> Normal(LEVELS[j], SPREAD), (i,))))
+        @test staged_logdensity(For(f, 1:2), y, senv; y = ys, levels, spread) ≈
+              logdensityof(For(i -> Normal(levels[i], spread), 1:2), ys)
+    end
+    pair = MeasureBase.mbind(x -> Normal(x, SPREAD), Normal(), tuple)
+    @test staged_logdensity(pair, y, senv; y = (0.1, 0.5), levels, spread) ≈
+          logdensityof(Normal(), 0.1) + logdensityof(Normal(0.1, 1.2), 0.5)
+    # A branch on the index can't be traced, so the variable stays hidden
+    branching = For(i -> i > 1 ? Normal(LEVELS[i], SPREAD) : Normal(), 1:2)
+    @test_throws Exception staged_logdensity(branching, y, senv; y = ys, levels, spread)
+end
+
 @testset "Rewrites never change a result" begin
     n, m, x, y, z, c = map(variable, (:n, :m, :x, :y, :z, :c))
     β, σ, λ = map(variable, (:β, :σ, :λ))
