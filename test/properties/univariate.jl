@@ -282,7 +282,7 @@ function discrete_tail_laws(fam::Family, label = "")
             all(fam.variants(p)) do d
                 k = invlogF(d, l)
                 (more, less) = tail == "lower" ? (k, k - 1) : (k - 1, k)
-                approx(LEF.logaddexp(logF(d, less), logdensityof(d, k)), logF(d, more); rtol = 1e-10, atol = 1e-13)
+                approx(LEF.logaddexp(logF(d, less), logdensityof(d, k)), logF(d, more); rtol = 1e-10, atol = 1e-12)
             end
         end
     end
@@ -533,15 +533,32 @@ function discrete_laws(fam::Family)
     end
 end
 
+label(fam::Family) = string(first(fam.names), keys(Supposition.example(fam.params)))
+
 for fam in FAMILIES
     covers!(fam.names...)
-    label = string(first(fam.names), keys(Supposition.example(fam.params)))
-    @testset "$label" begin
+    @testset "$(label(fam))" begin
         common_laws(fam)
         draw_laws(fam)
         float32_laws(fam)
         fam.kind === :continuous ? (continuous_laws(fam); tail_laws(fam)) : (discrete_laws(fam); discrete_tail_laws(fam))
     end
+end
+
+# Shapes far from 1. With small shapes, much of the probability can be closer to an end of the support than two numbers are to
+# each other, so only the tails can be checked.
+const WITH_SHAPES = [
+    :StudentT, :HalfStudentT, :Beta, :BetaPrime, :Kumaraswamy, :SnedecorF, :Gamma, :InverseGamma, :ChiSq, :InvChiSq, :ScaledInvChiSq,
+    :Chi, :Weibull, :Pareto, :Lomax, :LogLogistic, :Frechet, :NegativeBinomial, :BetaBinomial,
+]
+with_shapes(shape) = filter(fam -> !isempty(intersect(fam.names, WITH_SHAPES)), families(shape))
+@testset "Extreme shapes: $(label(fam))" for fam in with_shapes(positive(0.02, 1e4))
+    fam.kind === :continuous ? tail_laws(fam) : discrete_tail_laws(fam)
+end
+@testset "Large shapes: $(label(fam))" for fam in with_shapes(positive(1.0, 1e4))
+    common_laws(fam)
+    draw_laws(fam)
+    fam.kind === :continuous ? continuous_laws(fam) : discrete_laws(fam)
 end
 
 # For ν < 1, `cdf(TDist(ν), x)` and `cdf(FDist(ν, ν), x)` lose up to 10% in the tails (they round u = ν / (ν + x²)

@@ -30,8 +30,6 @@ end
 # The functions that the quantiles invert
 @inline _lower(d, k) = first(tails(d, k))
 @inline _upper(d, k) = last(tails(d, k))
-@inline _loglower(d, k) = first(logtails(d, k))
-@inline _logupper(d, k) = last(logtails(d, k))
 
 @inline _invsmf(::IntegerTails, d, p) = _integer_quantile(_lower, ≥(p), d, p, 0, 1, _logit_of(p))
 @inline _invcsmf(::IntegerTails, d, q) = _integer_quantile(_upper, ≤(q), d, q, 1, 0, -_logit_of(q))
@@ -44,30 +42,31 @@ end
 # `at_lo` and `at_hi` are the levels of the ends of the support. The result is an integer, except for an end at
 # infinity, and for `NaN` at a level that isn't between those two.
 @inline function _integer_quantile(tail::F, reached::R, d, p, at_lo, at_hi, l) where {F,R}
-    T = _numtype(d, p)
-    lo, hi = support_ends(d)
-    p == at_lo && return lo
-    p == at_hi && return hi
-    min(at_lo, at_hi) < p < max(at_lo, at_hi) || return T(NaN)
+    nan = _numtype(d, p)(NaN)
+    if !(min(at_lo, at_hi) < p < max(at_lo, at_hi))
+        lo, hi = support_ends(d)
+        return p == at_lo ? lo : p == at_hi ? hi : nan
+    end
     _check_params(d)
-    return _first_reached(tail, x -> reached(convert(T, x)), d, l, _to_int(lo), _to_int(hi))
+    # Before Julia 1.11, a closure that contains a type isn't inferred
+    return _first_reached(tail, x -> reached(oftype(nan, x)), d, l)
 end
 
-@inline _first_reached(tail::F, reached::R, d, l, lo, hi) where {F,R} =
-    _first_integer(k -> reached(tail(d, k)), quantile_guess(d, l), lo, hi)
+@inline _first_reached(tail::F, reached::R, d, l) where {F,R} =
+    _first_integer(k -> reached(tail(d, k)), quantile_guess(d, l), map(_to_int, support_ends(d))...)
 
 # The `x` with `μ((a, x]) == p`, or `μ((x, a]) == -p`
 function _invsmf(::IntegerTails, d, a, p)
     T = _numtype(d, a, p)
     F, S = smf(d, a), csmf(d, a)
-    # `smf(d, a, k)` can be a bit larger than `S`, because it can be a difference of lower tails
-    slack = 1 + 4 * eps(T)
-    -F * slack ≤ p ≤ S * slack || return T(NaN)
+    # The values of `smf(d, a, k)` for the lowest and the highest `k`. Because of rounding, they aren't always `-F` and `S`.
+    least, most = S < F ? (S - one(S), S) : (-F, one(F) - F)
+    min(least, -F) ≤ p ≤ max(most, S) || return T(NaN)
     _check_params(d)
     lo, hi = support_ends(d)
     iszero(p) && return clamp(_to_int(floor(a)), _to_int(lo), _to_int(hi))
-    p ≤ -F && return lo
-    p ≥ S && return hi
+    p ≤ least && return lo
+    p ≥ most && return hi
     guess = quantile_guess(d, F < S ? _logit_of(F + p) : -_logit_of(S - p))
     # These differences are the same as in `smf(d, a, k)`
     reached = S < F ? (k -> S - csmf(d, k) ≥ p) : (k -> smf(d, k) - F ≥ p)

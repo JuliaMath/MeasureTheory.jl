@@ -575,11 +575,11 @@ function iid_suffstat(d::Categorical, x::AbstractVector{<:Real})
 end
 
 function MeasureBase.logdensity_def(d::IID{<:Categorical}, s::CategoricalSuffStat)
-    w, logtotal = _weights(d.parent), _logtotal(d.parent)
+    w, totals = _weights(d.parent), _totals(d.parent)
     ℓ = zero(_numtype(d.parent))
     length(w) == length(s.counts) || return oftype(ℓ, -Inf)
     for i in eachindex(w, s.counts)
-        ℓ += _mul_logp(s.counts[i], _category_logprob(d.parent, w[i], logtotal))
+        ℓ += _mul_logp(s.counts[i], _category_logprob(d.parent, w[i], totals))
     end
     # That's what invalid weights give
     return isnan(ℓ) ? oftype(ℓ, -Inf) : ℓ

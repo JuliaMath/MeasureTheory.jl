@@ -35,8 +35,8 @@ valid_params(d::Multinomial) =
     _isnonneg_int(_trials(d)) && (valid_weights(d) || (iszero(_category_count(d)) && iszero(_trials(d))))
 
 @inline function _count_density(d::Multinomial)
-    logtotal = _logtotal(d)
-    logterm(w, x) = (k = _nonneg(x); _mul_logp(k, _category_logprob(d, w, logtotal)) - loggamma(k + 1))
+    totals = _totals(d)
+    logterm(w, x) = (k = _nonneg(x); _mul_logp(k, _category_logprob(d, w, totals)) - loggamma(k + 1))
     return (loggamma(_trials(d) + 1), logterm, parent(_weights(d)))
 end
 

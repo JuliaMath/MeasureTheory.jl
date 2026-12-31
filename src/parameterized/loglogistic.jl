@@ -55,19 +55,19 @@ function MeasureBase.testvalue(::Type{T}, d::LogLogistic) where {T}
     return _convert_realtype(T, float(scalevalue(scaleof(d))))
 end
 
-# E[(X / σ)^m] = (m π / k) / sin(m π / k)
+# E[(X / σ)^m] = (m π / k) / sin(m π / k). In Float32, the sine would lose digits close to `k = m`.
 function Statistics.mean(d::LogLogistic)
     T = _numtype(d)
-    k = T(shapeof(d))
+    k, _ = _widened(shapeof(d))
     return k > 1 ? T(scaled(scaleof(d), inv(sinc(inv(k))))) : T(Inf)
 end
 Statistics.var(d::LogLogistic) = std(d)^2
 function Statistics.std(d::LogLogistic)
     T = _numtype(d)
-    k = T(shapeof(d))
+    k, _ = _widened(shapeof(d))
     k > 2 || return T(Inf)
     # With u = π / k, the variance for σ = 1 is 2u / sin(2u) - (u / sin(u))^2 = (tan(u) / u - 1) (u / sin(u))^2
-    u = T(π) / k
+    u = π / k
     return T(scaled(scaleof(d), sqrt(_tan_ratio_minus_one(u)) * u / sin(u)))
 end
 

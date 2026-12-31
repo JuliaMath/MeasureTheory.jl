@@ -113,10 +113,10 @@ end
 
 # Rounding can take a transported value or a draw to an end that isn't in the support
 @inline function _into_support(d, x)
+    lo, hi = map(_primal_val, support_ends(d))
+    lo < _primal_val(x) < hi && return x
     T = typeof(_primal_val(x))
-    lo, hi = support_ends(d)
-    nudged = clamp(x, nextfloat(T(_primal_val(lo))), prevfloat(T(_primal_val(hi))))
-    return ifelse(insupportof(d, x) | isnan(x), x, nudged)
+    return insupportof(d, x) || isnan(x) ? x : clamp(x, nextfloat(T(lo)), prevfloat(T(hi)))
 end
 
 @inline _is_tiny(p) = _primal_val(p) < floatmin(typeof(_primal_val(p)))
@@ -143,9 +143,10 @@ function fromsource end, function tosource end
 
 # At the lowest and the highest level, the quantile is an end of the support
 @inline function _with_ends(d, p, x, at_lo, at_hi)
+    min(at_lo, at_hi) < _primal_val(p) < max(at_lo, at_hi) && return x
     lo, hi = support_ends(d)
     T = typeof(x)
-    return ifelse(p == at_lo, convert(T, lo), ifelse(p == at_hi, convert(T, hi), x))
+    return p == at_lo ? convert(T, lo) : p == at_hi ? convert(T, hi) : x
 end
 
 # `tosource` can overflow for a machine integer
@@ -160,7 +161,7 @@ end
 @inline _invlogsmf(r::ImageOf, d, lp) = _with_ends(d, lp, _source_invlogsmf(r.source, d, lp), -Inf, 0)
 @inline _invlogcsmf(r::ImageOf, d, lq) = _with_ends(d, lq, fromsource(d, invlogcsmf(r.source, lq)), 0, -Inf)
 @inline _smf(r::ImageOf, d, a, x) = smf(r.source, _tosource(d, a), _tosource(d, x))
-@inline _invsmf(r::ImageOf, d, a, p) = fromsource(d, invsmf(r.source, _tosource(d, a), p))
+@inline _invsmf(r::ImageOf, d, a, p) = fromsource(d, _source_invsmf(r.source, _tosource(d, a), p))
 
 @inline _smf(r::ReversedImageOf, d, x) = csmf(r.source, _tosource(d, x))
 @inline _csmf(r::ReversedImageOf, d, x) = smf(r.source, _tosource(d, x))
@@ -171,7 +172,7 @@ end
 @inline _invlogsmf(r::ReversedImageOf, d, lp) = _with_ends(d, lp, fromsource(d, invlogcsmf(r.source, lp)), -Inf, 0)
 @inline _invlogcsmf(r::ReversedImageOf, d, lq) = _with_ends(d, lq, _source_invlogsmf(r.source, d, lq), 0, -Inf)
 @inline _smf(r::ReversedImageOf, d, a, x) = smf(r.source, _tosource(d, x), _tosource(d, a))
-@inline _invsmf(r::ReversedImageOf, d, a, p) = fromsource(d, invsmf(r.source, _tosource(d, a), -p))
+@inline _invsmf(r::ReversedImageOf, d, a, p) = fromsource(d, _source_invsmf(r.source, _tosource(d, a), -p))
 
 # In the lower tail of the standard exponential, `log(1 - exp(-z)) ≈ log(z)`. That's also right if `z` underflows.
 @inline _source_logsmf(μ, d, x) = logsmf(μ, _tosource(d, x))
@@ -184,6 +185,24 @@ end
     z = invlogsmf(μ, lp)
     return _is_tiny(z) ? fromlogsource(d, oftype(z, lp)) : fromsource(d, z)
 end
+
+# The other end of an interval. MeasureBase refines the result for a normal with a Newton step, but that takes most of the
+# time, and it's only needed if `p` or `Φ(a) + p` is much smaller than `Φ(a)`, so that rounding matters.
+@inline _source_invsmf(μ, a, p) = invsmf(μ, a, p)
+@inline function _source_invsmf(μ::StdNormal, a_, p_)
+    a, p = promote(float(a_), float(p_))
+    _is_plain_zero(a) && abs(p) ≤ 1 / 2 && return sqrt2 * erfinv(2 * p)
+    # Reflected into the lower half
+    q = a > zero(a) ? -p : p
+    F = Φ(-abs(a))
+    s, c = F + q, (one(F) - F) - q
+    8 * abs(q) ≥ F && 8 * s ≥ F && c > zero(c) || return invsmf(μ, a, p)
+    x = s < c ? Φinv(s) : -Φinv(c)
+    return a > zero(a) ? -x : x
+end
+
+# Not true for a dual number, whose derivative would get lost
+@inline _is_plain_zero(a) = !_is_ad_dual_type(typeof(a)) && iszero(a)
 
 # Transports increase, except that those between a reversed image and the standard exponential decrease
 @inline _to_std(::Type{S}, r::ImageOf, d, x) where {S} = transport_to_std(S, r.source, _masked_tosource(d, x))
@@ -254,16 +273,20 @@ end
 @inline function _from_lower(d, p_)
     p = float(p_)
     T = _numtype(d, p)
-    zero(p) ≤ p ≤ one(p) || return T(NaN)
-    q = one(p) - p
-    p < q && return convert(T, iszero(p) ? T(-Inf) : -fromfolded(d, q - p, 2p))
-    return convert(T, iszero(q) ? T(Inf) : fromfolded(d, p - q, 2q))
+    return zero(p) ≤ p ≤ one(p) ? convert(T, _from_both(d, p, one(p) - p)) : T(NaN)
+end
+
+# The point with probability `p` below and `q` above it
+@inline function _from_both(d, p, q)
+    p < q && return iszero(p) ? oftype(p, -Inf) : -fromfolded(d, q - p, 2p)
+    return iszero(q) ? oftype(q, Inf) : fromfolded(d, p - q, 2q)
 end
 
 # Masses of intervals are accurate close to zero too, where the probability below a point is close to 1/2
 @inline function _smf(::Folded, d, a, x)
     a, x = float(a), float(x)
     (isfinite(a) & isfinite(x)) || return smf(d, x) - smf(d, a)
+    _is_plain_zero(a) && return copysign(first(foldedtails(d, abs(x))), x) / 2
     (Pa, Qa), (Px, Qx) = foldedtails(d, abs(a)), foldedtails(d, abs(x))
     (a < zero(a)) == (x < zero(x)) || return copysign(Px, x) / 2 - copysign(Pa, a) / 2
     outward = Pa < Qa ? Px - Pa : Qa - Qx
@@ -273,7 +296,7 @@ end
 @inline function _invsmf(::Folded, d, a, p)
     a, p = float(a), float(p)
     isfinite(a) || return a < zero(a) ? invsmf(d, p) : invcsmf(d, -p)
-    P, Q = foldedtails(d, abs(a))
+    P, Q = _is_plain_zero(a) ? (zero(a), one(a)) : foldedtails(d, abs(a))
     outward = a < zero(a) ? -2p : 2p
     # Below zero, the point is on the other side
     P, Q = P + outward, Q - outward
@@ -294,8 +317,9 @@ end
     T = _numtype(d, lp)
     lp ≤ zero(lp) || return T(NaN)
     lp == -Inf && return T(-Inf)
-    # The log-odds, which are accurate for `p` close to 0 and close to 1
-    return iszero(lp) ? T(Inf) : convert(T, fromlogit(d, lp - log1mexp(lp)))
+    p, q = exp(lp), -expm1(lp)
+    _is_tiny(p) && return convert(T, fromlogit(d, lp - log1mexp(lp)))
+    return convert(T, _from_both(d, p, q))
 end
 
 # The log-odds of the probability below `x` are accurate for a small `x`, and don't overflow for a large one
@@ -343,8 +367,10 @@ function fromtails end
 
 @inline _smf(r::AnyTails, d, x) = _between_ends(z -> first(tails(d, z)), r, d, x, 0, 1)
 @inline _csmf(r::AnyTails, d, x) = _between_ends(z -> last(tails(d, z)), r, d, x, 1, 0)
-@inline _logsmf(r::AnyTails, d, x) = _between_ends(z -> first(logtails(d, z)), r, d, x, -Inf, 0)
-@inline _logcsmf(r::AnyTails, d, x) = _between_ends(z -> last(logtails(d, z)), r, d, x, 0, -Inf)
+@inline _logsmf(r::AnyTails, d, x) = _between_ends(z -> _loglower(d, z), r, d, x, -Inf, 0)
+@inline _logcsmf(r::AnyTails, d, x) = _between_ends(z -> _logupper(d, z), r, d, x, 0, -Inf)
+@inline _loglower(d, x) = first(logtails(d, x))
+@inline _logupper(d, x) = last(logtails(d, x))
 
 @inline function _between_ends(f::F, r, d, x, below, above) where {F}
     T = _numtype(d, x)
@@ -362,8 +388,8 @@ end
 
 @inline _invsmf(::FromTails, d, p) = _between_levels(p -> fromtails(d, p, one(p) - p), d, p, 0, 1)
 @inline _invcsmf(::FromTails, d, q) = _between_levels(q -> fromtails(d, one(q) - q, q), d, q, 1, 0)
-@inline _invlogsmf(::FromTails, d, lp) = _between_levels(lp -> _fromlogtail(d, lp, log1mexp(lp)), d, lp, -Inf, 0)
-@inline _invlogcsmf(::FromTails, d, lq) = _between_levels(lq -> _fromlogtail(d, log1mexp(lq), lq), d, lq, 0, -Inf)
+@inline _invlogsmf(::FromTails, d, lp) = _between_levels(lp -> _fromlogtail(d, lp, false), d, lp, -Inf, 0)
+@inline _invlogcsmf(::FromTails, d, lq) = _between_levels(lq -> _fromlogtail(d, lq, true), d, lq, 0, -Inf)
 
 # At the lowest and the highest level, the quantile is an end of the support
 @inline function _between_levels(f::F, d, p, at_lo, at_hi) where {F}
@@ -375,9 +401,13 @@ end
     return convert(T, f(float(p)))
 end
 
-@inline function _fromlogtail(d, lp, lq)
-    p, q = exp(lp), exp(lq)
-    return _is_tiny(min(p, q)) ? fromlogit(d, lp - lq) : fromtails(d, p, q)
+@inline function _fromlogtail(d, l, is_upper)
+    p, q = exp(l), -expm1(l)
+    if _is_tiny(min(p, q))
+        logit = l - log1mexp(l)
+        return fromlogit(d, is_upper ? -logit : logit)
+    end
+    return is_upper ? fromtails(d, q, p) : fromtails(d, p, q)
 end
 
 @inline function _tologit(::FromTails, d, x)
@@ -460,8 +490,9 @@ function solve_logit(d::P, l, guess, link::F = identity) where {P<:MeasureFamily
         last_error = abs(error)
         moved = abs(next - y)
         y = next
-        # After a step of Newton's method, the error is about the square of that step
-        moved ≤ (newton ? 1e-9 : 2eps()) * max(1.0, abs(y)) && break
+        # After a step of Newton's method, the error is about the square of that step, relative to the distance from an end
+        width = min(max(1.0, abs(y)), hi - y, y - lo)
+        moved ≤ max(newton ? 1e-9 * width : 0.0, 2eps(y)) && break
     end
     T = _numtype(d, l)
     _is_ad_dual_type(T) || return convert(T, point(y))

@@ -53,7 +53,8 @@ const level = between(1e-4, 1 - 1e-4)        # quantile level
 # Clear of singular endpoints, and of the mode, where the densities of Laplace and GeneralizedNormal have a kink or cusp:
 # finite differences cannot resolve those
 const smooth_level = map(u -> u < 0.5 ? u - 1e-3 : u + 1e-3, between(0.02, 0.98))
-const loglevel = map(-, positive(1e-12, 1e4))    # log of a probability
+# The log of a probability. Half of them are close to that of the smallest number.
+const loglevel = map(-, positive(1e-12, 1e4)) | between(-745.0, -640.0)
 const zscore = between(-5.0, 5.0)
 const seed = Data.Integers(0, 2^30)
 

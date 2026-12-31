@@ -63,6 +63,6 @@ Statistics.std(d::Binomial) = sqrt(var(d))
 # The number of successes is at most `k` if the (k + 1)-th smallest of `n` uniform variates is above `p`
 support_ends(d::Binomial) = (0, _to_int(_trials(d)))
 cdfrule(::Binomial) = IntegerTails()
-@inline tails(d::Binomial, k) = _mt_beta_tails(_binomial_beta(d, k)...)
-@inline logtails(d::Binomial, k) = _beta_logtails(_binomial_beta(d, k)...)
+@inline tails(d::Binomial, k) = _incbeta_tails(_binomial_beta(d, k)...)
+@inline logtails(d::Binomial, k) = _incbeta_logtails(_binomial_beta(d, k)...)
 @inline _binomial_beta(d, k) = (s = probof(d); (float(_trials(d) - k), float(k) + 1, coprob(s), prob(s)))
