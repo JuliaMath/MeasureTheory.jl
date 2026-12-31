@@ -72,6 +72,8 @@ julia> ForwardDiff.gradient(logdensityof(ℓ), [0.6, 3.0])
   0.13247863247863312
 ```
 
+The [rain gauge page](https://juliamath.github.io/MeasureTheory.jl/stable/rain-gauge/) in the docs goes on to fit this model, add a prior, and use the result.
+
 ## Closed forms when they exist
 
 Conditioning a conjugate prior on data gives the exact posterior, and `▷` gives the predictive distribution:
