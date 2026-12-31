@@ -65,7 +65,11 @@ end
 
 convolve(μ::Poisson, ν::Poisson) = _combined(λ -> Poisson(λ), mean(μ) + mean(ν), μ, ν)
 
-convolve(μ::Skellam, ν::Skellam) = _combined(λs -> Skellam(λs...), map(+, _skellam_rates(μ), _skellam_rates(ν)), μ, ν)
+const SkellamLike = Union{Poisson,Skellam}
+_skellam_rates(d::Poisson) = (λ = _rate(d); (λ, zero(λ)))
+
+convolve(μ::SkellamLike, ν::SkellamLike) =
+    _combined(λs -> Skellam(λs...), map(+, _skellam_rates(μ), _skellam_rates(ν)), μ, ν)
 function convolve(μ::Skellam{(:logλ1, :logλ2)}, ν::Skellam{(:logλ1, :logλ2)})
     logλs = map(LogExpFunctions.logaddexp, values(paramsof(μ)), values(paramsof(ν)))
     return _combined(logλs -> Skellam(NamedTuple{(:logλ1, :logλ2)}(logλs)), logλs, μ, ν)

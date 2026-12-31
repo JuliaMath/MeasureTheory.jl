@@ -557,8 +557,11 @@ covers!(:Convolution)
         all(((a, b),) -> approx(densityof(convolve(a, b), k), brute(a, b, k)) && approx(densityof(convolve(b, a), k), brute(a, b, k)), pairs)
     end
     check("Skellam convolution equals the brute-force sum", vectors(positive(0.1, 5.0), 4), Data.Integers(-8, 8)) do λ, k
-        a, b = Skellam(λ[1], λ[2]), Skellam(λ[3], λ[4])
-        approx(densityof(convolve(a, b), k), sum(j -> densityof(a, j) * densityof(b, k - j), -60:60))
+        a, b, c = Skellam(λ[1], λ[2]), Skellam(λ[3], λ[4]), Poisson(λ[3])
+        all(((a, b), (a, c), (c, a))) do (a, b)
+            d = convolve(a, b)
+            d isa Skellam && approx(densityof(d, k), sum(j -> densityof(a, j) * densityof(b, k - j), -60:60))
+        end
     end
     check("Gamma, Exponential and ChiSq equal the quadrature", vectors(positive(1.0, 8.0), 2), positive(0.2, 5.0), positive(0.5, 20.0); examples = min(EXAMPLES, 200)) do k, σ, t
         x = σ * t
