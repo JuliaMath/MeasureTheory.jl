@@ -38,6 +38,15 @@ function asparams end
     return _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
+# By default, MeasureBase sends draws from a standard measure through the quantile function. That's needed on
+# devices, and it gives static arrays for static sizes. Otherwise, a family's own sampler is faster.
+@inline MeasureBase.batched_rand_impl(ctx::MeasureBase.GenContext, d::MeasureFamily, sz::MeasureBase.SizeLike) =
+    MeasureBase._on_host(ctx) ? _rand_on_host(ctx, d, sz) : MeasureBase._rand_default(ctx, d, sz)
+
+@inline _rand_on_host(ctx, d, sz) = MeasureBase._batched_rand_pointwise(ctx, d, sz)
+@inline _rand_on_host(ctx, d, sz::MeasureBase.StaticSizeLike) = MeasureBase._rand_default(ctx, d, sz)
+@inline _rand_on_host(ctx, d, ::Tuple{}) = MeasureBase.rand_impl(ctx, d)
+
 # Measures can be variates too, for example of `pushfwd(Normal, prior)`
 @inline MeasureBase.convert_realtype(::Type{T}, d::MeasureFamily) where {T<:Real} = d
 
