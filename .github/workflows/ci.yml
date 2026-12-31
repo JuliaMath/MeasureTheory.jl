@@ -7,6 +7,7 @@ on:
       - main
       - dev
       - 'release-*'
+      - cas
     tags: '*'
   pull_request:
   schedule:
@@ -57,6 +58,27 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           file: lcov.info
+  tilde:
+    # Tilde follows this branch and uses its staged compiler. Run the Tilde tests that cover
+    # it, so that a change here that breaks Tilde shows up here rather than later in Tilde.
+    name: Tilde (downstream)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: cscherrer/Tilde.jl
+          path: downstream/Tilde.jl
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '~1.14.0-0'
+      - uses: julia-actions/cache@v2
+      - run: |
+          julia --project=downstream/Tilde.jl -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path = pwd()))
+            Pkg.instantiate()
+            Pkg.test(; test_args = ["staging", "composability", "properties"])'
   docs:
     name: Documentation
     runs-on: ubuntu-latest

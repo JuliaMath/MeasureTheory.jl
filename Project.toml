@@ -44,7 +44,8 @@ MeasureTheoryInfiniteArraysExt = "InfiniteArrays"
 MeasureTheoryTransformVariablesExt = "TransformVariables"
 
 [sources]
-Metatheory = {url = "https://github.com/JuliaSymbolics/Metatheory.jl", rev = "ale/3.0"}
+# The head of the `ale/3.0` branch on 2026-12-30. Use the registered release once there is one.
+Metatheory = {url = "https://github.com/JuliaSymbolics/Metatheory.jl", rev = "5b88e016a22332b535021cde4b6f4d0b035e4454"}
 
 [compat]
 ChangesOfVariables = "0.1"
