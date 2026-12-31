@@ -2410,6 +2410,87 @@ end
     @test cov(cn_conv) ≈ cov(cn) + cov(cn_b)
 end
 
+struct UntypedMeasure <: AbstractMeasure
+    parent::Any
+end
+MeasureBase.basemeasure(u::UntypedMeasure) = basemeasure(u.parent)
+MeasureBase.logdensity_def(u::UntypedMeasure, x) = MeasureBase.logdensity_def(u.parent, x)
+MeasureBase.insupportof(u::UntypedMeasure, x) = MeasureBase.insupportof(u.parent, x)
+MeasureBase.mspace_flatsize(::Type{UntypedMeasure}) = ()
+MeasureBase.logsmf(u::UntypedMeasure, x) = MeasureBase.logsmf(u.parent, x)
+MeasureBase.logcsmf(u::UntypedMeasure, x) = MeasureBase.logcsmf(u.parent, x)
+
+@testset "Censored densities: values, derivatives in the bounds, and allocations" begin
+    parents = (Normal(0.3, 1.2), Exponential(0.8), Poisson(2.5), Laplace(0.0, 1.0), Uniform(0.0, 2.0), zero_inflate(Normal(0.3, 1.2), 0.2))
+    for μ in parents, (lo, hi) in ((-1.0, 1.0), (0.0, 3.0), (-Inf, 1.0), (0.0, Inf))
+        c = censor(μ, lo, hi)
+        xs = [-Inf, -3.0, -1.0, 0.0, 0.3, 1.0, 2.0, 3.0, 7.0, Inf, NaN]
+        # The definition: a superposition of two atoms and the interior
+        s = MeasureTheory._censor_superposition(c)
+        @test all(x -> isapprox(logdensityof(c, x), logdensityof(s, x); atol = 1e-12), xs)
+        ys = [0.3, clamp(0.0, lo, hi), 1.0]
+        @test logdensityof(c^3, ys) ≈ sum(y -> logdensityof(c, y), ys)
+        # Attaching a derivative to a bound or to the point doesn't change the value
+        for x in (-1.0, 0.0, 1.0, 3.0), sign in (1.0, -1.0)
+            want = logdensityof(c, x)
+            isfinite(lo) && @test ForwardDiff.value(logdensityof(censor(μ, ForwardDiff.Dual(lo, sign), hi), x)) == want
+            isfinite(hi) && @test ForwardDiff.value(logdensityof(censor(μ, lo, ForwardDiff.Dual(hi, sign)), x)) == want
+        end
+    end
+
+    # The type of the density doesn't depend on which part holds the point
+    @test all(x -> logdensityof(censor(Normal(0.3, 1.2), 0, 1.0), x) isa Float64, Float32[-1, 0, 0.5, 1, 2])
+    nested = censor(censor(Normal(0.3, 1.2), -2.0, 2.0), -1.0, 1.0)
+    for x in (-1.0, 0.3, 1.0), sign in (1.0, -1.0)
+        ℓ = logdensityof(nested, ForwardDiff.Dual(x, sign))
+        @test ℓ isa ForwardDiff.Dual && ForwardDiff.value(ℓ) == logdensityof(nested, x)
+    end
+
+    # Also if the type of the parent's density can't be inferred
+    for x in (-1.0, 0.0, 0.5), sign in (1.0, -1.0)
+        want = logdensityof(censor(Normal(0.3, 1.2), x, 3.0), x)
+        c = censor(UntypedMeasure(Normal(0.3, 1.2)), ForwardDiff.Dual(x, sign), 3.0)
+        @test Base.promote_op(logdensityof, typeof(c), Float64) === Any
+        @test ForwardDiff.value(logdensityof(c, x)) == want
+        @test ForwardDiff.value(logdensityof(c^2, [x, x])) == 2want
+    end
+
+    # At a bound, the density is a tail mass, whose derivative follows from the parent's density
+    μ = Normal(0.3, 1.2)
+    hazard(lo) = exp(logdensityof(μ, lo) - MeasureBase.logsmf(μ, lo))
+    @test ForwardDiff.derivative(lo -> logdensityof(censor(μ, lo, 1.7), 0.4), 0.4) ≈ hazard(0.4)
+    @test ForwardDiff.derivative(hi -> logdensityof(censor(μ, 0.1, hi), 1.3), 1.3) ≈
+          -exp(logdensityof(μ, 1.3) - MeasureBase.logcsmf(μ, 1.3))
+    @test ForwardDiff.derivative(lo -> logdensityof(censor(μ, lo, 1.7)^2, [0.4, 1.0]), 0.4) ≈ hazard(0.4)
+
+    # Julia 1.10 doesn't inline `logdensityof` here and boxes its arguments, so call the method itself
+    ld_mean(m) = MeasureBase.logdensityof_impl(censor(Normal(m, 1.2), 0.1, 1.5), 0.4)
+    slope(m) = ForwardDiff.derivative(ld_mean, m)
+    allocs(f::F, m) where {F} = (f(m); @allocated f(m))
+    @test allocs(slope, 0.3) == 0
+end
+
+@testset "Markov chain and Categorical densities match their definitions" begin
+    step(x) = Normal(0.9x, 1.0)
+    xs = [0.2, 0.5, -0.1, 1.3]
+    @test logdensityof(markov_chain(Normal(), step, 4), xs) ==
+          foldl(+, (logdensityof(step(xs[t-1]), xs[t]) for t in 2:4); init = logdensityof(Normal(), xs[1]))
+    # Steps after an impossible one are never evaluated: sqrt(-1.0) would throw
+    root_step(x) = Exponential(sqrt(x))
+    @test logdensityof(markov_chain(Exponential(1.0), root_step, 3), [1.0, -1.0, 1.0]) == -Inf
+    @test ForwardDiff.derivative(b -> logdensityof(markov_chain(Exponential(b), root_step, 3), [1.0, -1.0, 1.0]), 1.0) isa Real
+
+    for p in ([0.2, 0.3, 0.5], [2.0, 3.0, 5.0], [1, 0, 3], Float32[0.2, 0.3, 0.5])
+        d = Categorical(p)
+        @test [logdensityof(d, k) for k in 1:3] ≈ log.(p ./ sum(p))
+        l = Categorical(logp = log.(p))
+        @test [logdensityof(l, k) for k in 1:3] ≈ log.(p ./ sum(p))
+        @test all(x -> logdensityof(d, x) == logdensityof(l, x) == -Inf, (0, 4, 1.5, NaN, Inf, true))
+    end
+    @test all(p -> logdensityof(Categorical(p), 1) == -Inf, ([0.0, 0.0], [NaN, 1.0], [-0.1, 1.1], [Inf, 1.0]))
+    @test all(l -> logdensityof(Categorical(logp = l), 1) == -Inf, ([-Inf, -Inf], [NaN, 0.0], [Inf, 0.0]))
+end
+
 @testset "Composable mixture, contamination, zero_inflate, MissingAtRandom, truncated, and censor decorators" begin
     # 1. mixture (vector and tuple forms), ForwardDiff.Dual weights, and mixed continuous+atomic roots
     mix_vec = mixture([0.3, 0.7], [Normal(-1.0, 0.5), Normal(2.0, 0.8)])

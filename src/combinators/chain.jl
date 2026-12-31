@@ -149,12 +149,13 @@ function _mc_logdensity(mc::MarkovChain, xs::AbstractVector)
     ℓ0 = DensityInterface.logdensityof(mc.initial, prev)
     RT0 = (R !== Union{} && R <: Real && isconcretetype(R)) ? promote_type(typeof(ℓ0), R) : typeof(ℓ0)
     ℓ::Any = convert(RT0, ℓ0)
+    _primal_val(ℓ) > -Inf || return ℓ
     for off in 1:(mc.n - 1)
-        if isnan(ℓ) || (isinf(ℓ) && signbit(ℓ))
-            return ℓ
-        end
         cur = @inbounds xs[i0 + off]
-        ℓ = MeasureBase._add_logdensities(ℓ, DensityInterface.logdensityof(mc.transition(prev), cur))
+        Δℓ = DensityInterface.logdensityof(mc.transition(prev), cur)
+        # One comparison per step catches both -Inf and NaN, which later steps can't change
+        _primal_val(ℓ + Δℓ) > -Inf || return MeasureBase._add_logdensities(ℓ, Δℓ)
+        ℓ += Δℓ
         prev = cur
     end
     return ℓ

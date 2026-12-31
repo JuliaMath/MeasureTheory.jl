@@ -296,7 +296,7 @@ end
 # Lower tail log-mass log(μ((-∞, lo])) (right-continuous `smf` includes any atom at `lo`)
 function _censor_lower_logmass_finite(d::Dirac, lo::Real)
     T = float(promote_type(typeof(d.x), typeof(lo)))
-    return d.x <= lo ? zero(T) : oftype(zero(T), -Inf)
+    return _primal_val(d.x) <= _primal_val(lo) ? zero(T) : oftype(zero(T), -Inf)
 end
 
 function _censor_lower_logmass_finite(w::MeasureBase.WeightedMeasure, lo::Real)
@@ -383,7 +383,7 @@ end
 # Closed upper tail log-mass log(μ([hi, ∞))) = log(μ((hi, ∞)) + μ({hi}))
 function _censor_upper_logmass_finite(d::Dirac, hi::Real)
     T = float(promote_type(typeof(d.x), typeof(hi)))
-    return d.x >= hi ? zero(T) : oftype(zero(T), -Inf)
+    return _primal_val(d.x) >= _primal_val(hi) ? zero(T) : oftype(zero(T), -Inf)
 end
 
 function _censor_upper_logmass_finite(w::MeasureBase.WeightedMeasure, hi::Real)
@@ -496,10 +496,50 @@ MeasureBase.logdensity_def(d::CensoredMeasure, x) =
     MeasureBase.logdensity_def(_censor_superposition(d), x)
 MeasureBase.batched_logdensity_def(d::CensoredMeasure, X::AbstractArray) =
     MeasureBase.batched_logdensity_def(_censor_superposition(d), X)
-MeasureBase.logdensityof_impl(d::CensoredMeasure, x) =
-    MeasureBase.logdensityof_impl(_censor_superposition(d), x)
+MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _censor_superposition_logd(d, x)
 MeasureBase.batched_logdensityof_impl(d::CensoredMeasure, X::AbstractArray) =
     MeasureBase.batched_logdensityof_impl(_censor_superposition(d), X)
+
+_censor_superposition_logd(d::CensoredMeasure, x) =
+    MeasureBase.logdensityof_impl(_censor_superposition(d), x)
+
+# The three parts of the superposition are disjoint, so only the part that holds `x` counts
+@inline function _censor_logd(d::CensoredMeasure, x::Real, log_lo::F, log_hi::G) where {F,G}
+    lo, v, hi = _primal_val(d.lo), _primal_val(x), _primal_val(d.hi)
+    lo < v < hi && return DensityInterface.logdensityof(d.parent, x)
+    v == lo && return log_lo()
+    v == hi && return log_hi()
+    return oftype(float(x), -Inf)
+end
+
+# The type of the superposition's density at an `X`, promoted if it varies between points,
+# or `Real` if it can't be inferred
+@inline function _censor_logdtype(d::CensoredMeasure, ::Type{X}) where {X}
+    R = _promote_union(Base.promote_op(_censor_superposition_logd, typeof(d), X))
+    return isconcretetype(R) || R === Union{} ? R : Real
+end
+@inline _promote_union(::Type{T}) where {T} =
+    T isa Union ? promote_type(_promote_union(T.a), _promote_union(T.b)) : T
+
+@inline _censor_convert(::Type{R}, ℓ, d::CensoredMeasure, x) where {R} = convert(R, ℓ)
+@inline _censor_convert(::Type{Real}, ℓ, d::CensoredMeasure, x) =
+    convert(promote_type(typeof(ℓ), typeof(x), typeof(d.lo), typeof(d.hi)), ℓ)
+
+@inline function MeasureBase.logdensityof_impl(d::CensoredMeasure, x::Real)
+    R = _censor_logdtype(d, typeof(x))
+    (R !== Union{} && R <: Real) || return _censor_superposition_logd(d, x)
+    ℓ = _censor_logd(d, x, () -> _censor_lower_logmass(d.parent, d.lo), () -> _censor_upper_logmass(d.parent, d.hi))
+    return _censor_convert(R, ℓ, d, x)
+end
+
+function MeasureBase.batched_logdensityof_impl(d::CensoredMeasure, X::AbstractArray{<:Real})
+    R = _censor_logdtype(d, eltype(X))
+    (MeasureBase._is_host_array(X) && R !== Union{} && R <: Real) ||
+        return MeasureBase.batched_logdensityof_impl(_censor_superposition(d), X)
+    log_lo = _censor_lower_logmass(d.parent, d.lo)
+    log_hi = _censor_upper_logmass(d.parent, d.hi)
+    return map(x -> _censor_convert(R, _censor_logd(d, x, () -> log_lo, () -> log_hi), d, x), X)
+end
 
 @inline function _clamp_lower(x::Real, lo::Real)
     (!_is_ad_dual(lo) && isinf(lo) && signbit(lo)) && return x
