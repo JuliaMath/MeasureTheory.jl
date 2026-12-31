@@ -5,6 +5,7 @@ using Test
 using Random
 using MeasureTheory
 using MeasureTheory.Symbolic
+using ForwardDiff
 
 # Counts element reads, so the number of passes over the data can be tested directly.
 struct ReadCounter <: AbstractVector{Float64}
@@ -85,7 +86,7 @@ end
         for _ in 1:3
             @test bind_stages!(runner; d = data)(; μ = 1.0) ≈ sum(data)
         end
-        @test runner.cond_compute_count == 1
+        @test runner.computations[end] == 1
     end
 
     @testset "a summary may be used before the point where it was hoisted" begin
@@ -112,6 +113,89 @@ end
         α, β, σ = variable(:α), variable(:β), variable(:σ)
         senv = StageEnv(model_args = [n, x], conditioned = [y], eval_vars = [α, β, σ])
         compile_measure_logdensity(IndexedProduct(1:n, @λ i -> Normal(α + β * x[i], σ)), y, senv)
+    end
+
+    # The same data for a new runner, which can't have anything from before
+    fresh(runner; data...) = bind_stages!(StagedRunner(runner.plan); data...)
+    θ = (; α = 0.1, β = 0.2, σ = 1.0)
+
+    @testset "summaries of the response are not used for other model arguments" begin
+        runner = StagedRunner(regression_plan())
+        x1, x2, y = [1.0, 2.0, 3.0], [5.0, 2.0, -1.0], [1.0, 2.0, 3.0]
+        for x in (x1, x2, x1)
+            @test bind_stages!(runner; n = 3, x, y)(; θ...) == fresh(runner; n = 3, x, y)(; θ...)
+        end
+    end
+
+    @testset "a bind that fails leaves nothing behind" begin
+        runner = StagedRunner(regression_plan())
+        x1, x2, y = [1.0, 2.0, 3.0], [5.0, 2.0, -1.0], [1.0, 2.0, 3.0]
+        bind_stages!(runner; n = 3, x = x1, y)
+        # The second time, everything but the error could come from a cache
+        for _ in 1:2
+            @test_throws ArgumentError bind_stages!(runner; n = 3, x = x2, y = y[1:2])
+        end
+        @test bind_stages!(runner; n = 3, x = x2, y)(; θ...) == fresh(runner; n = 3, x = x2, y)(; θ...)
+        for _ in 1:2
+            @test_throws ArgumentError bind_stages!(runner; n = 2, x = x1, y)
+        end
+        @test bind_stages!(runner; n = 3, x = x1, y)(; θ...) == fresh(runner; n = 3, x = x1, y)(; θ...)
+    end
+
+    @testset "derivatives with respect to the data: $name" for (name, wrap) in [
+        ("Vector", identity), ("view", v -> view(v, :)), ("Tuple of a Vector", v -> (v,)),
+    ]
+        d, μ, i = variable(:d), variable(:μ), variable(:i)
+        elements = name == "Tuple of a Vector" ? GetIndex(d, Any[1]) : d
+        senv = StageEnv(conditioned = [d], eval_vars = [μ])
+        runner = StagedRunner(compile_staged(μ * Sum(1:30, Lambda(i, GetIndex(elements, Any[i])^2)), senv))
+        # More than one chunk, so the same values come with other partials
+        gradient = ForwardDiff.gradient(v -> bind_stages!(runner; d = wrap(v))(; μ = 0.5), collect(1.0:30.0))
+        @test gradient ≈ 1.0:30.0
+    end
+
+    @testset "the precision of a number counts: $(typeof(first(xs)))" for xs in [
+        (1.0, 1.0f0), (big"1.0", BigFloat(1; precision = 64)), (1, 1.0), (true, 1), (0.0, -0.0),
+    ]
+        d, μ = variable(:d), variable(:μ)
+        runner = StagedRunner(compile_staged(μ * d, StageEnv(conditioned = [d], eval_vars = [μ])))
+        foreach(x -> bind_stages!(runner; d = x), xs)
+        @test runner.computations[end] == length(xs)
+    end
+
+    @testset "tasks can share a runner" begin
+        runner = StagedRunner(regression_plan())
+        x = randn(MersenneTwister(1), 50)
+        ys = [randn(MersenneTwister(seed), 50) for seed in 1:8]
+        right = [fresh(runner; n = 50, x, y)(; θ...) for y in ys]
+        results = Vector{Vector{Float64}}(undef, length(ys))
+        Threads.@sync for (k, y) in enumerate(ys)
+            Threads.@spawn results[k] = map(1:100) do _
+                yield()
+                bind_stages!(runner; n = 50, x, y)(; θ...)
+            end
+        end
+        @test all(k -> all(==(right[k]), results[k]), eachindex(ys))
+    end
+
+    @testset "values are given to the variables of the model, once" begin
+        plan = regression_plan()
+        runner = StagedRunner(plan)
+        named(name) = runner.variables[name]
+        data = (; n = 3, x = [1.0, 2.0, 3.0], y = [1.0, 2.0, 3.0])
+        by_variable = Dict{Variable,Any}(named(k) => v for (k, v) in pairs(data))
+        bound = bind_stages!(runner, by_variable)
+        @test bound(Dict(named(:α) => 0.1, named(:β) => 0.2); σ = 1.0) == bound(; θ...)
+        @test runner(merge(by_variable, Dict(named(k) => v for (k, v) in pairs(θ)))) == bound(; θ...)
+
+        other_y, other_α = variable(:y), variable(:α)
+        @test_throws ArgumentError bind_stages!(runner, Dict(other_y => data.y); n = 3, data.x)
+        @test_throws ArgumentError bind_stages!(runner, Dict(other_y => data.y); data...)
+        @test_throws ArgumentError bind_stages!(runner, Dict(named(:y) => data.y); data...)
+        @test_throws ArgumentError bound(Dict(other_α => 5.0); β = 0.2, σ = 1.0)
+        @test_throws ArgumentError bound(Dict(other_α => 5.0); θ...)
+        @test_throws ArgumentError bound(Dict(named(:α) => 0.1); θ...)
+        @test_throws ArgumentError runner(Dict(other_α => 5.0); data..., θ...)
     end
 
     G = 12

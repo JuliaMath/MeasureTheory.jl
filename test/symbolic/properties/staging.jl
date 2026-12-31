@@ -99,7 +99,7 @@ from(gens) = isempty(gens) ? Data.Just((;)) : params(; gens...)
         # Falling back is right, but slow, so it shouldn't happen for no reason
         optimize && check("$name, for its own draws", from(ORDINARY[names]), seed) do p, k
             f = bind(plan, rand(Xoshiro(k), D(; p...)^5))
-            f.summarized && is_fast(f, p)
+            f.fast !== nothing && is_fast(f, p)
         end
     end
 end
@@ -194,15 +194,86 @@ with_partials(z) = [ForwardDiff.Dual{Symbol(eltype(z))}(z[i], ntuple(j -> eltype
         check("$(m.name), for many evaluations", m.values) do v
             faithful(many, m, v)
         end
-        check("$(m.name), bound to other data before", m.values, m.values) do u, v
-            first_bound = outcome(() -> bind(p, m, u))
-            before = outcome(() -> first_bound(; u[m.unknown]...))
-            here = outcome(() -> staged(p, m, v))
-            fresh = outcome(() -> staged(plan(m), m, v))
-            isequal(here, fresh) && (first_bound isa Type || isequal(before, outcome(() -> first_bound(; u[m.unknown]...))))
-        end
         check("$(m.name), gradient", m.values) do v
             faithful(p, m, unflat(m, v, with_partials(flat(m, v))); rtol = 1e-7, atol = 1e-7)
+        end
+    end
+end
+
+###############################################################################
+# One runner, bound again and again
+
+"""
+A change of the data that is bound to a runner: `values` are new ones for the model, and `what` is done with those of
+part number `k`, counting the known variables and then `y`.
+"""
+struct Change
+    what::Symbol
+    values::NamedTuple
+    k::Int
+    at::Int
+end
+const CHANGES = Data.SampledFrom([
+    :all, :all, :again, :new_part, :edit, :edit, :edit, :edited_copy, :edited_copy, :equal_copy, :single, :partials, :partials,
+])
+# `map` would need to know the type of the values, which it can't tell for those of a model
+struct Changes <: Data.Possibility{Change}
+    values::Any
+end
+Data.produce!(tc::Supposition.TestCase, c::Changes) =
+    Change((Data.produce!(tc, g) for g in (CHANGES, c.values, Data.Integers(1, 9), Data.Integers(1, 99)))...)
+
+"The values that a runner is bound to after a change. Editing in place also changes the arrays in `v`."
+function changed(m::Model, v, c::Change)
+    c.what === :all && return c.values
+    c.what === :again && return v
+    parts = (m.known..., :y)
+    name = parts[mod1(c.k, length(parts))]
+    old, new = v[name], c.values[name]
+    merge(v, NamedTuple{(name,)}((_changed(Val(c.what), old, new, c.at),)))
+end
+# This has another size most of the time, which is a mistake
+_changed(::Val{:new_part}, old, new, _) = new
+_changed(_, old, new, _) = old
+_changed(::Val{:equal_copy}, old::AbstractArray, _, _) = copy(old)
+_changed(::Val{:single}, old::AbstractArray{Float64}, _, _) = Float32.(old)
+_changed(::Val{:edited_copy}, old::AbstractArray, new, at) = _changed(Val(:edit), copy(old), new, at)
+_changed(::Val{:partials}, old::AbstractArray{<:Union{AbstractFloat,ForwardDiff.Dual}}, _, at) =
+    [with_derivatives(x, at, i) for (i, x) in enumerate(old)]
+function _changed(::Val{:edit}, old::AbstractArray, new, at)
+    isempty(old) || isempty(new) || edit!(old, new, mod1(at, length(old)), at)
+    return old
+end
+edit!(old, new, i, at) = old[i] = new[mod1(at, length(new))]
+# The same value with other derivatives, as when a gradient is computed a few directions at a time
+edit!(old::AbstractArray{<:ForwardDiff.Dual}, _, i, at) = old[i] = with_derivatives(old[i], at, i + 1)
+
+struct DataTag end
+with_derivatives(x, at, i) =
+    ForwardDiff.Dual{DataTag}(ForwardDiff.value(x), 1.0 * mod1(at + i, 7), 1.0 * (i == mod1(at, 5)))
+
+# Values for which the summaries can be used
+tame(x) = x
+tame(x::AbstractFloat) = 0 < abs(x) < 100 ? x : 1.0
+tame(x::Union{AbstractArray,NamedTuple}) = map(tame, x)
+
+@testset "A runner gives what a new one would" begin
+    for m in MODELS
+        p = plan(m)
+        changes = Data.Vectors(Changes(m.values); min_size = 2, max_size = 7)
+        check(m.name, m.values, Data.Booleans(), changes; examples = 2 * EXAMPLES) do first_values, is_tame, cs
+            runner, v, bound, value = StagedRunner(p), first_values, nothing, NaN
+            for c in [Change(:all, first_values, 1, 1); cs]
+                v = changed(m, v, is_tame ? Change(c.what, tame(c.values), c.k, c.at) : c)
+                before, value_before = bound, value
+                bound = outcome(() -> bind_stages!(runner; v[(m.known..., :y)]...))
+                value = bound isa Type ? bound : outcome(() -> bound(; v[m.unknown]...))
+                faithful(value, () -> plain(m, v), () -> plain(m, precise(v))) || return false
+                # A plan that was bound before keeps its data
+                before isa SC.BoundStagedCallable && c.what in (:again, :edited_copy, :equal_copy, :single, :partials) &&
+                    !isequal(outcome(() -> before(; v[m.unknown]...)), value_before) && return false
+            end
+            return true
         end
     end
 end
