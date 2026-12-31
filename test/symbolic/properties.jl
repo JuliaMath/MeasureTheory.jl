@@ -2,6 +2,7 @@
 #
 #   properties/terms.jl      random expressions with sums, conditions and nested loops
 #   properties/staging.jl    staged log-densities agree with `logdensityof`
+#   properties/models.jl     so they do for models with random expressions as parameters
 #   properties/simplify.jl   simplified measures have the same mass and density
 #
 # `check` and most generators are those of the other property tests, in `../properties/common.jl`.
@@ -16,6 +17,7 @@ using MeasureTheory
 using MeasureTheory.Symbolic
 using MeasureBase
 using ForwardDiff
+using MeasureTheory.LogExpFunctions: logistic
 import TransformVariables as TV
 
 const SC = MeasureTheory.SymbolicCodegen
@@ -26,13 +28,16 @@ include("../properties/common.jl")
 # Much of the time goes into compiling the code of each random expression
 const FEW = max(1, EXAMPLES ÷ 2)
 
+"One of `xs`, at random"
+draw(tc, xs::Tuple) = Data.produce!(tc, Data.SampledFrom(xs))
+
 "The value of `f()`, or the type of the exception that it throws. Anything else is an outcome already."
 outcome(x) = x
 function outcome(f::Function)
     try
         return f()
     catch e
-        e isa InterruptException && rethrow()
+        e isa Union{InterruptException,OutOfMemoryError,StackOverflowError} && rethrow()
         return typeof(e)
     end
 end
@@ -66,29 +71,35 @@ end
 components(x::Real) = [x]
 components(x::ForwardDiff.Dual) = [components(ForwardDiff.value(x)); collect(ForwardDiff.partials(x))]
 
+# `logdensityof` rounds some terms to the precision of the data, even if the parameters are more precise
+tolerance(::Type) = (rtol = 1e-9, atol = 1e-9)
+tolerance(::Type{Float32}) = (rtol = 1e-3, atol = 1e-3)
+
 precise(x) = x
-precise(x::Union{AbstractFloat,Int}) = big(x)       # an `Int` can overflow, too
+precise(x::Union{AbstractFloat,Integer}) = big(x)   # integers can overflow, too
 precise(x::ForwardDiff.Dual{T}) where {T} = ForwardDiff.Dual{T}(precise(ForwardDiff.value(x)), map(precise, Tuple(ForwardDiff.partials(x))))
 precise(x::Union{AbstractArray,Tuple,NamedTuple}) = map(precise, x)
 
-"The value of a plan by interpretation of its terms, which saves compiling them"
-function interpret(plan, env)
+"The value of a plan without its definition, or `nothing` if it isn't finite. Interpreting its terms saves compiling them."
+function fast_value(plan, env)
     env = copy(env)
-    fast() = begin
-        for s in plan.preparation
-            all(c -> eval_scalar(c, env), s.checks) || return NaN
+    prepared = outcome() do
+        all(plan.preparation) do s
+            all(c -> eval_scalar(c, env), s.checks) || return false
             foreach(((v, t),) -> env[v] = eval_scalar(t, env), s.bindings)
-            all(v -> env[v], s.flags) || return NaN
+            all(v -> env[v], s.flags)
         end
-        return eval_scalar(plan.eval_expr, env)
     end
-    x = outcome(fast)
-    return x isa Number && isfinite(x) ? x : eval_scalar(plan.definition, env)
+    prepared === true || return nothing
+    x = eval_scalar(plan.eval_expr, env)
+    return SC.usable(x) ? x : nothing
 end
+interpret(plan, env) = @something fast_value(plan, env) eval_scalar(plan.definition, env)
 
 @testset "Symbolic property tests" begin
     include("properties/terms.jl")
     include("properties/staging.jl")
+    include("properties/models.jl")
     include("properties/simplify.jl")
 end
 

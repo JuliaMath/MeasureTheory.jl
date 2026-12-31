@@ -10,8 +10,7 @@ using MeasureTheory.SymbolicCodegen:
     Reduction, GuardedReduction, Tabulate,
     Stage, STAGE_COMPILE, STAGE_MODEL_ARGS, STAGE_CONDITION, STAGE_EVAL,
     StageEnv, stageof, Workload,
-    analyze_egraph_stages, eclass_available_at, extract_stage_witness,
-    is_finite_domain, simplify_reductions, interchange_nested_sum,
+    analyze_egraph_stages,
     scoped_cse_and_licm, compile_staged, StagedRunner, bind_stages!,
     eval_scalar, emit_julia_expr
 using ForwardDiff
@@ -21,7 +20,7 @@ using MeasureTheory.SymbolicCodegen.Metatheory: EGraph, addexpr!, union!, rebuil
 using Random
 
 @testset "SymbolicCodegen standalone scalar & reduction algebra" begin
-    @testset "1. Binder hygiene: nested binders, idempotence, subterm non-capture, and LetTerm" begin
+    @testset "Binder hygiene: nested binders, idempotence, subterm non-capture, and LetTerm" begin
         n, m = variable(:n), variable(:m)
         A = variable(:A)
 
@@ -65,93 +64,39 @@ using Random
         @test eval_scalar(dup_sum) == 2 * 10.0 + 20.0
     end
 
-    @testset "2. Finite reduction identities, Fubini guards, indicator & telescoping sums" begin
-        n, m, c, d = variable(:n), variable(:m), variable(:c), variable(:d)
-        x, y = variable(:x), variable(:y)
-
-        # Empty & singleton domains
-        @test simplify_reductions(Sum(1:0, @λ i -> x[i])) == 0.0
-        @test simplify_reductions(Prod(Int[], @λ i -> x[i])) == 1.0
-        @test simplify_reductions(AllTrue(1:0, @λ i -> symgt(x[i], 0))) === true
-        @test simplify_reductions(Sum([7], @λ i -> x[i] + c)) == x[7] + c
-
-        # Constant reduction & invariant factor hoisting
-        @test simplify_reductions(Sum(1:n, @λ i -> c)) == length(1:n) * c
-        hoisted = simplify_reductions(Sum(1:n, @λ i -> c * x[i] + d))
-        env = Dict(n => 5, c => 3.0, d => 2.0, x => [1.0, 2.0, 3.0, 4.0, 5.0])
-        @test eval_scalar(hoisted, env) ≈ 3.0 * 15.0 + 5 * 2.0
-
-        # Empty symbolic range `n = 0` evaluates accurately (`length(1:0) == 0`)
-        @test eval_scalar(hoisted, Dict(n => 0, c => 3.0, d => 2.0, x => Float64[])) == 0.0
-
-        # Independent nested factorization: `∑_i ∑_j x[i] * y[j] -> (∑_i x[i]) * (∑_j y[j])`
-        quad_2d = Sum(1:n, @λ i -> Sum(1:m, @λ j -> x[i] * y[j]))
-        fac_2d = simplify_reductions(quad_2d)
-        @test fac_2d isa SymCall && fac_2d.op === (*)
-        @test eval_scalar(fac_2d, Dict(n => 3, m => 2, x => [1.0, 2.0, 3.0], y => [4.0, 5.0])) ≈ 6.0 * 9.0
-
-        # Sums over independent domains can be exchanged, but not over `1:i`
-        A = reshape(collect(1.0:6.0), 3, 2)
-        rect_sum = Sum(1:3, @λ i -> Sum(1:2, @λ j -> A[i, j]))
-        swapped = interchange_nested_sum(rect_sum)
-        @test swapped.domain == 1:2
-        @test eval_scalar(swapped) == eval_scalar(rect_sum)
-
-        tri_sum = Sum(1:3, @λ i -> Sum(1:i, @λ j -> A[i, 1] + j))
-        @test interchange_nested_sum(tri_sum) == tri_sum
-
-        # Indicator elimination `∑_{i ∈ 1:n} IfTerm(i == j, x[i], 0)`
-        jv = variable(:j)
-        ind_sum = Sum(1:n, @λ i -> IfTerm(symeq(i, jv), x[i]^2, 0))
-        ind_simp = simplify_reductions(ind_sum)
-        @test !(ind_simp isa Reduction)
-        @test eval_scalar(ind_simp, Dict(n => 4, jv => 3, x => [2.0, 3.0, 5.0, 7.0])) == 25.0
-        @test eval_scalar(ind_simp, Dict(n => 4, jv => 9, x => [2.0, 3.0, 5.0, 7.0])) == 0.0
-
-        # Telescoping sum `∑_{i = 1}^n (x[i + 1] - x[i]) == x[n + 1] - x[1]`
-        tele = Sum(1:n, @λ i -> x[i + 1] - x[i])
-        tele_simp = simplify_reductions(tele)
-        @test !(tele_simp isa Reduction)
-        @test eval_scalar(tele_simp, Dict(n => 4, x => [10.0, 13.0, 9.0, 22.0, 35.0])) == 25.0
-    end
-
-    @testset "3. The stage at which an e-class can be computed" begin
+    @testset "The stage at which an e-class can be computed" begin
         x_ev = variable(:x_ev)
         y_ev = variable(:y_ev)
         d_cond = variable(:d_cond)
         senv = StageEnv(d_cond => STAGE_CONDITION, x_ev => STAGE_EVAL, y_ev => STAGE_EVAL)
+        first_stage(ana, id) = minimum(c -> c.stage, SC.candidates(ana, id))
 
-        # Counterexample A1: `exp(x_ev)` and `log(y_ev)` merged into one e-class under contextual assumption.
-        # No free variable is in both, yet neither can be computed at `STAGE_CONDITION`.
+        # `exp(x_ev)` and `log(y_ev)` are equal. No variable is in both, but each needs one that is known last.
         g1 = EGraph{SymTerm}(exp(x_ev))
         id1 = g1.root
         id2 = addexpr!(g1, log(y_ev))
         union!(g1, id1, id2)
         rebuild!(g1)
         ana1 = analyze_egraph_stages(g1, senv)
-        @test eclass_available_at(ana1, id1, STAGE_CONDITION) === false
-        @test extract_stage_witness(ana1, id1, STAGE_CONDITION) === nothing
-        @test eclass_available_at(ana1, id1, STAGE_EVAL) === true
+        @test first_stage(ana1, id1) == STAGE_EVAL
 
-        # Example A2: `x_ev - x_ev` merged with `0` can be computed at `STAGE_COMPILE`, as `0`
+        # `x_ev - x_ev` is equal to a literal, which needs nothing
         g2 = EGraph{SymTerm}(x_ev - x_ev)
         r2 = g2.root
         union!(g2, r2, addexpr!(g2, 0))
         rebuild!(g2)
         ana2 = analyze_egraph_stages(g2, senv)
-        @test eclass_available_at(ana2, r2, STAGE_COMPILE) === true
-        @test extract_stage_witness(ana2, r2, STAGE_COMPILE) == 0
+        @test first_stage(ana2, r2) == STAGE_COMPILE
+        @test SC.extract_workload_optimal(ana2) == 0
 
-        # Example A3: Bound loop variable inside `Sum(1:10, @λ i -> d_cond[i]^2)` is unavailable
-        # as an open body (`loop_mask != 0`), but becomes `STAGE_CONDITION` once bound by `Sum`
+        # The body of a sum has a free loop variable, the sum itself doesn't
         s_term = Sum(1:10, @λ i -> d_cond[i]^2)
         g3 = EGraph{SymTerm}(s_term)
         ana3 = analyze_egraph_stages(g3, senv)
-        @test eclass_available_at(ana3, g3.root, STAGE_CONDITION) === true
-        @test eclass_available_at(ana3, g3.root, STAGE_MODEL_ARGS) === false
+        @test first_stage(ana3, g3.root) == STAGE_CONDITION
     end
 
-    @testset "4. 512-chunk `SumLogMonoid` (> 1024 elements, extreme exponents, and ForwardDiff.Dual)" begin
+    @testset "512-chunk `SumLogMonoid` (> 1024 elements, extreme exponents, and ForwardDiff.Dual)" begin
         rng = Random.Xoshiro(123)
         # 2500 elements (> 2^1024 if un-renormalized!) with wide scale variation `2^-40 .. 2^40`
         xs = exp2.(80.0 .* (rand(rng, 2500) .- 0.5))
@@ -175,7 +120,7 @@ using Random
         @test eval_scalar(Minimum(1:3, @λ i -> vals[i])) == -1001.2
     end
 
-    @testset "5. Pure scalar staging, CSE/LICM, and emitted Julia Expr codegen" begin
+    @testset "Pure scalar staging, CSE/LICM, and emitted Julia Expr codegen" begin
         rng = Random.Xoshiro(99)
         N = 400
         x_vec = 1e7 .+ randn(rng, N)
@@ -221,8 +166,8 @@ using Random
 
         # IEEE-754 exactness of multiplicative AllTrue sign separation `∀ i: a[i] * b >= 0` & `> 0`
         a_v, b_v, m_v = variable(:a), variable(:b), variable(:m)
-        g_ge = simplify_reductions(AllTrue(1:m_v, @λ i -> symge(a_v[i] * b_v, 0)))
-        g_gt = simplify_reductions(AllTrue(1:m_v, @λ i -> symgt(a_v[i] * b_v, 0)))
+        g_ge = AllTrue(1:m_v, @λ i -> symge(a_v[i] * b_v, 0))
+        g_gt = AllTrue(1:m_v, @λ i -> symgt(a_v[i] * b_v, 0))
         for arr in (
             Float64[],
             [1.0, 2.0],
@@ -243,7 +188,7 @@ using Random
         end
     end
 
-    @testset "6. General Tabulate + Cauchy Sum + Fubini + Universal L2 Centered QR (nonlinear bases, weights, multi-matrix)" begin
+    @testset "General Tabulate + Cauchy Sum + Fubini + Universal L2 Centered QR (nonlinear bases, weights, multi-matrix)" begin
         rng = Random.Xoshiro(1234)
         N, P, Q = 300, 3, 2
         # Large 1e7 offsets to test numerical stability of the QR factorization
@@ -320,9 +265,9 @@ using Random
         end
     end
 
-    @testset "7. Direct Metatheory v3 @theory equality saturation & e-class coexistence" begin
+    @testset "Direct Metatheory v3 @theory equality saturation & e-class coexistence" begin
         using MeasureTheory.SymbolicCodegen:
-            SCALAR_ALGEBRA_THEORY, LINEAR_OP_THEORY, assemble_codegen_theory,
+            LINEAR_OP_THEORY, assemble_codegen_theory,
             l2_qr_design, l2_qr_eval_ssq, matched, symview
         using MeasureTheory.SymbolicCodegen.Metatheory: saturate!, in_same_class, SaturationParams
 
@@ -343,15 +288,15 @@ using Random
         rebuild!(g_lin)
         @test rep_lin.reason === :saturated
         columns = axes(X_v, 2)
-        totals = Tabulate(columns, @λ j -> Sum(1:n_v, @λ i -> SymCall(SC.checked_mul, Any[y_v[i], X_v[i, j]])))
-        by_column = Sum(eachindex(columns), @λ k -> totals[k] * SymCall(matched, Any[β_v, columns])[columns[k]])
+        totals = Tabulate(columns, @λ j -> Sum(1:n_v, @λ i -> SymCall(SC.checked_mul, Any[SymCall(SC.wide, [y_v[i]]), SymCall(SC.wide, [X_v[i, j]])])))
+        by_column = Sum(eachindex(columns), @λ k -> totals[k] * SymCall(SC.inexact, [SymCall(matched, Any[β_v, columns])[columns[k]]]))
         @test in_same_class(g_lin, g_lin.root, addexpr!(g_lin, alphacanonicalize(by_column)))
 
         # 7b. An element of a broadcast over `X * β` is a sum over the columns
         iv = variable(:i)
         bcast_i = GetIndex(SymCall(Base.Broadcast.materialize, Any[SymCall(Base.Broadcast.broadcasted, Any[+, 1.5, X_v * β_v])]), Any[iv])
         g_bc = SC.term_graph(bcast_i)
-        rep_bc = saturate!(g_bc, vcat(SCALAR_ALGEBRA_THEORY, LINEAR_OP_THEORY), SaturationParams(timeout = 8, timer = false))
+        rep_bc = saturate!(g_bc, LINEAR_OP_THEORY, SaturationParams(timeout = 8, timer = false))
         rebuild!(g_bc)
         @test rep_bc.reason === :saturated
         desug_bc = SC.desugar(bcast_i)

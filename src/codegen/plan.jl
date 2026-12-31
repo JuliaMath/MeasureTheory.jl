@@ -440,7 +440,23 @@ function compile_staged(
     frozen = filter(v -> !(v in parameters), ordered_freevars(eval_expr))
     schedules = _schedules((s.stage => LetTerm(s.bindings, 0) for s in preparation)..., STAGE_EVAL => eval_expr)
     evaluate = LazyFunction(Any[frozen, parameters], eval_expr)
+    _check_variables(definition, preparation, eval_expr)
     return StagedPlan(definition, senv, preparation, eval_expr, schedules, evaluate, define)
+end
+
+# Everything that a plan computes must follow from the variables of the definition. A rewrite that
+# loses track of a loop would leave its variable free.
+function _check_variables(definition, preparation, eval_expr)
+    known = freevars(definition)
+    check(t) = foreach(setdiff(freevars(t), known)) do v
+        throw(ArgumentError("The plan depends on `$v`, which isn't a variable of the definition. If you didn't write both, \
+                             this is a mistake in the rewrites: please report it, and use `optimize = false` for this model"))
+    end
+    for s in preparation
+        foreach(check, s.compute.arguments)
+        union!(known, first.(s.bindings))
+    end
+    return check(eval_expr)
 end
 
 # Variables whose value is given at each evaluation, and those whose value is given before

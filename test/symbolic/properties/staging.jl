@@ -61,10 +61,6 @@ bind(p::IIDPlan, xs) =
 fits_single(x) = x isa Union{Float64,Int} && !(1e30 < abs(x) < Inf || 0 < abs(x) < 1e-30)
 single(x) = x isa Float64 ? Float32(x) : x
 
-# `logdensityof` rounds some terms to the precision of the data, even if the parameters are more precise
-tolerance(::Type) = (rtol = 1e-9, atol = 1e-9)
-tolerance(::Type{Float32}) = (rtol = 1e-3, atol = 1e-3)
-
 "Does the generated code give the result, without help from the definition?"
 is_fast(f::SC.BoundStagedCallable{T,Names}, pars) where {T,Names} =
     SC.usable(f.fast(values(f.frozen_env), values(NamedTuple{Names}(pars))))

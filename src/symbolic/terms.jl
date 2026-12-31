@@ -176,9 +176,35 @@ _has_finite_size(m::Power) = all(n -> n isa Union{Integer,SymTerm}, _dims(m.dims
     IndexedProduct(index_set, kernel)
 
 The product of the independent measures `kernel(i)` for `i ∈ index_set`, on arrays with the
-shape of `index_set`.
+shape of `index_set`. With several index arrays of the same size, each factor is
+`kernel(A[i], B[i], ...)` at one position, as in `For(kernel, A, B, ...)`.
 """
 @term IndexedProduct(index_set, kernel)
+
+_index_sets(D) = (D,)
+_index_sets(D::Tuple) = D
+_index_sets(D::TupleTerm) = Tuple(D.elems)
+_index_sets(m::IndexedProduct) = _index_sets(m.index_set)
+
+# A power needs the full shape, not just the number of factors. An unknown
+# array may be a matrix, and different arrays must agree in size.
+function _product_dims(D)
+    sets = _index_sets(D)
+    isempty(sets) && return nothing
+    length(sets) == 1 && return _domain_dims(first(sets))
+    all(d -> d isa AbstractArray, sets) || return nothing
+    all(d -> size(d) == size(first(sets)), sets) || return nothing
+    return _domain_dims(first(sets))
+end
+_domain_dims(_) = nothing
+_domain_dims(d::AbstractArray) = ndims(d) == 1 ? length(d) : size(d)
+_domain_dims(d::SymCall) = d.op isa Colon && is_finite_domain(d) === true ? domain_length_expr(d) : nothing
+
+# At a particular position a vector, like any other array element, is one argument.
+_factor(m::IndexedProduct, k) = beta_reduce(m.kernel(map(D -> _element_at(D, k), _index_sets(m))...))
+_element_at(D::AbstractArray, k::Integer) = D[k]
+_element_at(D, k) = _index(D, k)
+
 
 """
     SymPushforward(map, base)
@@ -426,6 +452,11 @@ MeasureBase.MeasureOperators.:⋄(f::SymTerm, μ::SymTerm) = SymPushforward(f, �
 MeasureBase.MeasureOperators.:▷(μ::SymTerm, k::SymTerm) = SymBind(μ, k)
 MeasureBase.MeasureOperators.:▷(μ::AbstractMeasure, k::SymTerm) = SymBind(μ, k)
 Base.:^(μ::AbstractMeasure, n::SymTerm) = Power(μ, n)
+Base.:^(μ::AbstractMeasure, ns::Tuple{SymTerm,Vararg{Union{SymTerm,Integer}}}) = Power(μ, ns)
+Base.:^(μ::AbstractMeasure, ns::Tuple{Integer,SymTerm,Vararg{Union{SymTerm,Integer}}}) = Power(μ, ns)
+Base.:^(μ::AbstractMeasureSymTerm, ns::Tuple) = Power(μ, ns)
+Base.:*(w::SymTerm, μ::AbstractMeasure) = Scale(w, μ)
+MeasureBase.weightedmeasure(w::SymTerm, μ::AbstractMeasure) = LogWeight(w, μ)
 
 ###############################################################################
 # Domains

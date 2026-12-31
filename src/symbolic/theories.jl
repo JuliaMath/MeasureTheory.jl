@@ -3,15 +3,7 @@
 # `simplify.jl`.
 
 const ALGEBRA_THEORY = @theory x begin
-    x + 0 --> x
-    0 + x --> x
-    x + 0.0 --> x
-    0.0 + x --> x
-    x - 0 --> x
-    x - 0.0 --> x
-    x * 1 --> x
-    1 * x --> x
-    x / 1 --> x
+    # Even a neutral element may promote an argument to a wider number type.
     -(-x) --> x
     inv(1 + exp(-x)) --> logistic(x)
     1 / (1 + exp(-x)) --> logistic(x)
@@ -22,7 +14,6 @@ const LINK_THEORY = @theory η μ s τ n begin
     Bernoulli(KwArg(:p, logistic(η))) == Bernoulli(KwArg(:logitp, η))
     Binomial(KwArg(:n, n), KwArg(:p, logistic(η))) == Binomial(KwArg(:logitp, η), KwArg(:n, n))
     Normal(KwArg(:μ, μ), KwArg(:σ, exp(s))) == Normal(KwArg(:logσ, s), KwArg(:μ, μ))
-    Normal(KwArg(:σ, exp(s))) == Normal(KwArg(:logσ, s))
     Normal(KwArg(:μ, μ), KwArg(:σ, inv(sqrt(τ)))) == Normal(KwArg(:μ, μ), KwArg(:τ, τ))
     Normal(KwArg(:μ, μ), KwArg(:σ, 1 / sqrt(τ))) == Normal(KwArg(:μ, μ), KwArg(:τ, τ))
     Poisson(KwArg(:λ, exp(η))) == Poisson(KwArg(:logλ, η))
@@ -47,7 +38,11 @@ const INDEXED_PRODUCT_THEORY = @theory I k begin
     IndexedProduct(I, k) => _as_power(_term(_egraph, I), _term(_egraph, k))
 end
 _as_power(_, _) = nothing
-_as_power(I, k::Lambda) = isdisjoint(k.vars, freevars(k.body)) ? Power(k.body, domain_length_expr(I)) : nothing
+function _as_power(I, k::Lambda)
+    isdisjoint(k.vars, freevars(k.body)) || return nothing
+    dims = _product_dims(I)
+    return dims === nothing ? nothing : Power(k.body, dims)
+end
 
 """
     DEFAULT_THEORY_NAMES

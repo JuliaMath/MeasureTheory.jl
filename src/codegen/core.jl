@@ -165,7 +165,8 @@ end
 """
     Apply(fn, args::Vector{Any})
 
-Symbolic application of a map or kernel `fn` to `args`.
+Symbolic application of a map or kernel `fn` to the argument list `args`.
+For a single vector argument `x`, use `fn(x)` or `Apply(fn, Any[x])`.
 """
 struct Apply <: SymTerm
     fn::Any
@@ -444,7 +445,7 @@ Base.:^(a::SymTerm, b::Integer) = sym_pow(a, b)
 Base.:^(a::SymTerm, b::Real) = sym_pow(a, b)
 Base.:^(a::Number, b::SymTerm) = SymCall(Base.:^, Any[a, b])
 
-for fn in (:exp, :log, :log1p, :expm1, :sqrt, :inv, :abs, :abs2, :max, :min)
+for fn in (:exp, :log, :log1p, :expm1, :sqrt, :inv, :abs, :abs2, :sin, :cos, :tanh, :zero, :one, :max, :min)
     if fn in (:max, :min)
         @eval begin
             Base.$fn(a::SymTerm, b::SymTerm) = SymCall(Base.$fn, Any[a, b])
@@ -488,6 +489,10 @@ LinearAlgebra.dot(a::SymTerm, b::SymTerm) = SymCall(dot, Any[a, b])
 LinearAlgebra.dot(a::SymTerm, b::AbstractArray) = SymCall(dot, Any[a, b])
 LinearAlgebra.dot(a::AbstractArray, b::SymTerm) = SymCall(dot, Any[a, b])
 
+Base.lastindex(a::SymTerm) = SymCall(Base.lastindex, Any[a])
+Base.lastindex(a::SymTerm, d::Integer) = SymCall(Base.lastindex, Any[a, d])
+Base.mod1(a::SymTerm, b::Union{Integer,SymTerm}) = SymCall(mod1, Any[a, b])
+Base.clamp(a::SymTerm, lo::Union{Real,SymTerm}, hi::Union{Real,SymTerm}) = SymCall(clamp, Any[a, lo, hi])
 Base.length(a::SymTerm) = SymCall(Base.length, Any[a])
 Base.size(a::SymTerm, d::Integer) = SymCall(Base.size, Any[a, d])
 Base.axes(a::SymTerm, d::Integer) = SymCall(Base.axes, Any[a, d])

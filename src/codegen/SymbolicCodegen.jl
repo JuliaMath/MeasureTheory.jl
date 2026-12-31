@@ -44,8 +44,8 @@ export Reduction, Sum, Prod, Maximum, Minimum, LogSumExp, AllTrue, SumLog, Welfo
 export GuardedReduction, GroupedTable, Tabulate, eval_scalar
 export Stage, STAGE_COMPILE, STAGE_MODEL_ARGS, STAGE_CONDITION, STAGE_EVAL
 export StageEnv, stageof, expr_stage, Workload
-export analyze_egraph_stages, eclass_available_at, extract_stage_witness, extract_workload_optimal
-export is_finite_domain, domain_length_expr, fold_scalar_constants, simplify_reductions, interchange_nested_sum
+export analyze_egraph_stages, extract_workload_optimal
+export is_finite_domain, domain_length_expr, fold_scalar_constants
 export scoped_cse_and_licm, emit_julia_expr
 export StagePlan, StagedPlan, compile_staged, BoundStagedCallable, StagedRunner, bind_stages!
 
