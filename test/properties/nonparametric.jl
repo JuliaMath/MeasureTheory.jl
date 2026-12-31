@@ -225,6 +225,15 @@ predicts(pred, k, p, v, θ) = approx(logdensityof(pred, v),
 
 @testset "Conjugate updates satisfy Bayes' rule" begin
     pair = vectors(positive(0.1, 10.0), 2)
+    check("iid is the sum of the log-densities for any element type", probability, positive(0.1, 200.0), vectors(Data.Integers(0, 200), 1, 30), Data.Integers(1, 2000),
+        Data.SampledFrom((Any, Union{Missing,Int}, Real, Int16, Float16, Float32, Float64))) do p, λ, x, m, T
+        all(((Bernoulli(p), x .% 2), (Poisson(λ), x))) do (d, x)
+            # Repeating the data gives large sums
+            xs = repeat(convert(Vector{T}, x), m)
+            approx(logdensityof(iid(d), xs), sum(v -> logdensityof(d, v), xs); rtol = 1e-9) &&
+                approx(logdensityof(iid(d), suffstat(iid(d), xs)), m * sum(v -> logdensityof(d, v), x); rtol = 1e-9)
+        end
+    end
     check("Beta prior on Bernoulli", shape, shape, vectors(Data.Integers(0, 1), 0, 12), vectors(between(0.01, 0.99), 2), Data.Integers(0, 1)) do α, β, x, (a, b), v
         all((Beta(α, β), Beta(μ = α / (α + β), ν = α + β), Beta(α = α), Beta(β = β))) do prior
             post = prior | suffstat(iid(Bernoulli()), x)

@@ -75,9 +75,9 @@ _unknown_params_hint(::Type, names) = ""
         ArgumentError(
             string(
                 nameof(M),
-                " has no parameters ",
+                " doesn't accept the parameters ",
                 _show_names(names),
-                ". It takes ",
+                ". It accepts ",
                 join(_show_names.(accepted), ", ", " or "),
                 ".",
                 _unknown_params_hint(M, names),

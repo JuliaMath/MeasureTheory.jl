@@ -31,11 +31,11 @@ using InfiniteArrays
 
     # Names that a measure doesn't have
     @test_throws ArgumentError Normal(μ = 1.0, sgima = 2.0)
-    @test_throws "Normal has no parameters (sgima, μ)" Normal(μ = 1.0, sgima = 2.0)
+    @test_throws "Normal doesn't accept the parameters (sgima, μ)" Normal(μ = 1.0, sgima = 2.0)
     @test_throws "(μ, σ²)" Normal(μ = 1.0, sgima = 2.0)
-    @test_throws "Poisson has no parameters (rate_)" Poisson(rate_ = 2.0)
+    @test_throws "Poisson doesn't accept the parameters (rate_)" Poisson(rate_ = 2.0)
     @test_throws "(μ, σ², κ, ν)" NormalInvChiSq(μ = 1.0)
-    @test_throws "Normal has no parameters (foo)" HalfNormal(foo = 1.0)
+    @test_throws "Normal doesn't accept the parameters (foo)" HalfNormal(foo = 1.0)
 end
 
 @testset "Code quality (Aqua.jl)" begin

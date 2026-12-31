@@ -156,6 +156,50 @@ end
         @test logprod([0.5, 0.0, 0.2]) == -Inf
     end
 
+    @testset "iid data of any element type" begin
+        one_by_one(d, xs) = sum(x -> logdensityof(d, Float64(x)), xs)
+        for (d, xs) in (
+            (Bernoulli(0.3), Any[1, 0]),
+            (Bernoulli(0.3), Union{Missing,Int}[1, 0]),
+            (Bernoulli(0.3), Real[1, 0.0]),
+            (Bernoulli(0.3), [1.0, 0.0]),
+            (Bernoulli(0.3), fill(Float16(1), 5000)),
+            (Bernoulli(0.3), ones(Int8, 200)),
+            (Normal(0.0, 2.0), Any[0.1, 2]),
+            (Beta(α = 2.0), Any[0.1, 0.2]),
+            (Beta(β = 2.0), Any[0.1, 0.2]),
+            (Poisson(100.0), Any[90, 100]),
+            (Poisson(100.0), Union{Missing,Int}[90, 100]),
+            (Poisson(100.0), Real[90, 100.0]),
+            (Poisson(100.0), UInt8[200, 200, 200]),
+            (Poisson(100.0), Float32.(80 .+ (1:100_000) .% 40)),
+        )
+            @test logdensityof(iid(d), xs) ≈ one_by_one(d, xs) rtol = 1e-6
+        end
+        @test logdensityof(iid(Categorical([0.25, 0.75])), Any[1, 2]) ≈ log(0.25 * 0.75)
+        for d in (Bernoulli(0.3), Poisson(2.0), Normal(0.0, 2.0), Beta(α = 2.0), Categorical([0.5, 0.5]))
+            @test logdensityof(iid(d), Any[]) == 0
+        end
+        for d in (Bernoulli(0.3), Poisson(2.0), Beta(α = 2.0), Categorical([0.5, 0.5]))
+            @test logdensityof(iid(d), Any[-5, 1]) == -Inf
+        end
+        # Wrong types are errors
+        @test_throws MethodError logdensityof(iid(Poisson(2.0)), ["a"])
+        @test_throws MethodError logdensityof(iid(Poisson(2.0)), [1, missing])
+        @test_throws TypeError logdensityof(iid(Bernoulli(0.3)), [1, missing])
+
+        # The statistic's large sums nearly cancel, so it needs more precision than the data
+        for T in (Float16, Float32)
+            xs = T.(80 .+ (1:100_000) .% 40)
+            s = suffstat(iid(Poisson()), xs)
+            @test s.∑x == sum(Float64, xs)
+            @test logdensityof(iid(Poisson(100.0)), s) ≈ one_by_one(Poisson(100.0), xs) rtol = 1e-9
+            @test (Gamma(k = 1.0, λ = 1.0) | s) == Gamma(k = 1.0 + sum(Float64, xs), λ = 100_001.0)
+        end
+        @test suffstat(iid(Poisson()), Any[3, 0]) == suffstat(iid(Poisson()), [3, 0])
+        @test suffstat(iid(Bernoulli()), Any[1, 0]) == suffstat(iid(Bernoulli()), [1, 0])
+    end
+
     @testset "IID / iid combinator and sufficient statistics" begin
         @test iid(Normal(), 4) == Normal()^4
         @test (Normal() |> iid(4)) == Normal()^4

@@ -246,8 +246,19 @@ is_compatible_suffstat(::Bernoulli, s::BernoulliSuffStat) = 0 ≤ s.k ≤ s.n
 is_compatible_suffstat(::CountingBase, ::BernoulliSuffStat) = true
 
 iid_suffstat(::Union{Bernoulli,Type{<:Bernoulli}}) = BernoulliSuffStat()
-iid_suffstat(::Union{Bernoulli,Type{<:Bernoulli}}, x::AbstractVector{<:Real}) =
+iid_suffstat(::Union{Bernoulli,Type{<:Bernoulli}}, x::AbstractVector) =
     BernoulliSuffStat(length(x), sum(_bernoulli_count, x; init = 0))
+
+# Counting is faster than adding up the terms
+function _iid_logdensity_def(::HasSuffStat, d::IID{<:Bernoulli}, x::AbstractVector)
+    ones = zeros = 0
+    for xj in x
+        ones += xj == true
+        zeros += xj == false
+    end
+    ones + zeros == length(x) || return oftype(float(logdensity_def(d.parent, true)), -Inf)
+    return logdensity_def(d, BernoulliSuffStat(length(x), ones))
+end
 
 function MeasureBase.logdensity_def(d::IID{<:Bernoulli}, s::BernoulliSuffStat)
     return _mul_logp(s.k, logdensity_def(d.parent, true)) +
@@ -319,16 +330,18 @@ function Base.merge(s1::PoissonSuffStat{S1}, s2::PoissonSuffStat{S2}) where {S1,
     )
 end
 
-@inline check_suffstat(::IID{<:Poisson}) = HasSuffStat()
+# There's no `check_suffstat` method, because data is evaluated one by one: `∑x` and `∑logx!` are
+# large and nearly cancel, so using them isn't as accurate, and it's hardly faster.
 is_compatible_suffstat(::Poisson, s::PoissonSuffStat) = s.n ≥ 0 && s.∑x ≥ 0
 is_compatible_suffstat(::Union{CountingBase,Counting}, ::PoissonSuffStat) = true
 @inline MeasureBase.logdensity_def(::IID{<:Counting}, ::PoissonSuffStat) = 0.0
 
 iid_suffstat(::Union{Poisson,Type{<:Poisson}}) = PoissonSuffStat()
 
-function iid_suffstat(::Union{Poisson,Type{<:Poisson}}, x::AbstractVector{X}) where {X<:Real}
-    T = float(X)
+function iid_suffstat(::Union{Poisson,Type{<:Poisson}}, x::AbstractVector{X}) where {X}
     foreach(_check_poisson_obs, x)
+    # The sums can be much larger than the data
+    T = isconcretetype(X) ? promote_type(Float64, X) : mapreduce(typeof, promote_type, x; init = Float64)
     return PoissonSuffStat{T}(
         length(x),
         sum(T, x; init = zero(T)),
