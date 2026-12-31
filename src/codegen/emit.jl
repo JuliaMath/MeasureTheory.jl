@@ -24,22 +24,30 @@ emit_julia_expr(term, names::Dict{Variable,Any}) = _emit(tosym(term), names, Ref
 # Names are numbered, not `gensym`ed, so equal terms give equal code, which is compiled once
 _new_name(counter) = Symbol("#", counter[] += 1)
 
-# Two arrays with equal contents may later be edited independently. Preserve
-# their identity both in the e-graph and in the serialized expression used
-# by RuntimeGeneratedFunctions as its cache key, even with optimize=false.
-struct ArrayLiteral{A}
+# Equal arrays can change independently, even when they are inside a tuple
+# or a closure. Keep the identity of a captured value in both the e-graph
+# and the serialized expression used as a RuntimeGeneratedFunctions cache
+# key. The latter matters even when optimization is turned off.
+struct CapturedLiteral{T}
     id::UInt
-    value::A
+    value::T
 end
-ArrayLiteral(a) = ArrayLiteral(objectid(a), a)
-_array_value(a::ArrayLiteral) = a.value
-_capture_arrays(x) = rebuild(_capture_arrays, x)
-_capture_arrays(a::AbstractArray) = isbits(a) ? a : SymCall(_array_value, Any[ArrayLiteral(a)])
+CapturedLiteral(x) = CapturedLiteral(objectid(x), x)
+_captured_value(x::CapturedLiteral) = x.value
+
+_needs_identity(x) = !isbits(x) && !(x isa Union{Symbol,Type,AbstractString,Variable})
+_needs_identity(xs::Union{Tuple,NamedTuple}) = any(_needs_identity, xs)
+_capture_literals(x) = _needs_identity(x) ? SymCall(_captured_value, Any[CapturedLiteral(x)]) : x
+_capture_literals(t::SymTerm) = rebuild(_capture_literals, t)
+_capture_literals(t::SymCall) = _needs_identity(t.op) ?
+    Apply(_capture_literals(t.op), map(_capture_literals, t.args)) : rebuild(_capture_literals, t)
 
 _emit(x, _, _) = _literal(x)
-_emit(a::AbstractArray, _, _) = isbits(a) ? _literal(a) : Expr(:call, _array_value, QuoteNode(ArrayLiteral(a)))
-_literal(x::Union{Number,Function,Type,AbstractString}) = x
-_literal(x) = QuoteNode(x)
+_literal(x::CapturedLiteral) = QuoteNode(x)
+function _literal(x)
+    _needs_identity(x) && return Expr(:call, _captured_value, QuoteNode(CapturedLiteral(x)))
+    return x isa Union{Number,Function,Type,AbstractString} ? x : QuoteNode(x)
+end
 _emit(v::Variable, names, _) = _lookup(names, v)
 _emit(m::OpaqueMap, _, _) = _literal(m.f)
 _emit(t::IfTerm, names, counter) =

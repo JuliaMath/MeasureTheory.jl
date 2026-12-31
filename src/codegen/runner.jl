@@ -123,7 +123,7 @@ function _captures!(out, t::SymTerm)
         foreach(a -> _captures!(out, a), TI.arguments(t))
     end
 end
-_captures!(out, a::ArrayLiteral) = _captures!(out, a.value)
+_captures!(out, a::CapturedLiteral) = _captures!(out, a.value)
 _captures!(out, xs::Union{Tuple,NamedTuple}) = foreach(x -> _captures!(out, x), xs)
 function _captures!(out, x)
     isbits(x) || x isa Union{Symbol,Type,AbstractString} || any(y -> y === x, out) || push!(out, x)
