@@ -496,14 +496,10 @@ function _censor_superposition(d::CensoredMeasure, lo::Real, hi::Real)
     ))
 end
 
-# The masses of the atoms don't matter here, and take time to compute
-MeasureBase.basemeasure(d::CensoredMeasure) = MeasureBase.basemeasure(
-    MeasureBase.superpose((
-        Dirac(d.lo),
-        restrict(in(MeasureBase.IntervalSets.OpenInterval(d.lo, d.hi)), d.parent),
-        Dirac(d.hi),
-    )),
-)
+# This needs neither the masses of the atoms, which take time to compute, nor the restriction,
+# which doesn't change the root measure and keeps Julia from inferring the type
+MeasureBase.basemeasure(d::CensoredMeasure) =
+    MeasureBase.basemeasure(MeasureBase.superpose((Dirac(d.lo), d.parent, Dirac(d.hi))))
 MeasureBase.localmeasure(d::CensoredMeasure, x) = MeasureBase.localmeasure(_censor_superposition(d, typeof(x)), x)
 
 function MeasureBase.insupportof(d::CensoredMeasure, x)
