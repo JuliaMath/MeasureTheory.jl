@@ -144,7 +144,7 @@ end
     t = _tails(d.μ, x)
     (t isa MeasureBase.NoSMF || d.n == 1) && return t
     isnan(x) && return map(p -> oftype(p, NaN), t)
-    return _mt_beta_tails(_orderstat_shapes(d)..., t...)
+    return _incbeta_tails(_orderstat_shapes(d)..., t...)
 end
 
 # Logs of both tails. The logs of very small ones come from `rare`, a tuple of functions.
@@ -175,7 +175,7 @@ end
 # Logs of both tails of `Beta(a, b)` at `x`, from `(x, 1 - x)` and a function for the logs of these
 @inline function _beta_log_tails(a::Int, b::Int, (x, y)::Tuple{Any,Any}, logs::F) where {F}
     rare = (() -> _beta_rare_logcdf(a, b, first(logs())), () -> _beta_rare_logcdf(b, a, last(logs())))
-    return _log_tails(_mt_beta_tails(a, b, x, y), rare)
+    return _log_tails(_incbeta_tails(a, b, x, y), rare)
 end
 
 # Log of the CDF of `Beta(a, b)` at `exp(logx)`, for values that can be too small for a float
@@ -225,7 +225,7 @@ function _from_tails(d::OrderStatistic, p, q)
     0 <= p <= 1 || return invsmf(d.μ, oftype(float(p), NaN))
     (iszero(p) || iszero(q)) && return invsmf(d.μ, p)
     d.n == 1 && return _from_tails(d.μ, p, q)
-    return _from_tails(d.μ, _beta_fromtails(_orderstat_shapes(d)..., p, q)...)
+    return _from_tails(d.μ, _incbeta_fromtails(_orderstat_shapes(d)..., p, q)...)
 end
 
 @inline function _from_log_tails(μ::AbstractMeasure, lp, lq)
@@ -255,7 +255,7 @@ function _beta_log_quantiles(a::Int, b::Int, lp, lq)
         ly = _beta_rare_loginvcdf(b, a, lq)
         return (LogExpFunctions.log1mexp(ly), ly)
     end
-    x, y = _beta_fromtails(a, b, exp(lp), exp(lq))
+    x, y = _incbeta_fromtails(a, b, exp(lp), exp(lq))
     return _log_tails((x, y), (() -> log(x), () -> log(y)))
 end
 
