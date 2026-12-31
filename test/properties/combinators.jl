@@ -55,6 +55,18 @@ end
 covers!(:CensoredMeasure)
 const interval = map((a, w) -> (a, a + w), between(-3.0, 2.0), positive(0.05, 5.0))
 
+"A measure that has nothing but a density, a mass and an `smf`"
+struct OnlySMF{D} <: MB.AbstractMeasure
+    d::D
+    mass::Float64
+end
+MB.basemeasure(::OnlySMF) = MB.LebesgueBase()
+MB.mspace_elsize(::OnlySMF) = ()
+MB.logdensity_def(μ::OnlySMF, x) = log(μ.mass) + logdensityof(μ.d, x)
+MB.massof(μ::OnlySMF) = μ.mass
+MB.smf(μ::OnlySMF, x) = μ.mass * smf(μ.d, x)
+MB.insupportof(μ::OnlySMF, x) = insupportof(μ.d, x)
+
 @testset "Truncation and censoring" begin
     check("truncated renormalizes on the interval", normals, interval, between(0.001, 0.999)) do d, (lo, hi), u
         mass = refcdf(d, hi) - refcdf(d, lo)
@@ -113,6 +125,20 @@ const interval = map((a, w) -> (a, a + w), between(-3.0, 2.0), positive(0.05, 5.
     check("a censored discrete measure sums to one", positive(0.05, 30.0), Data.Integers(0, 6), Data.Integers(1, 10)) do λ, lo, w
         c = censor(Poisson(λ), lo, lo + w)
         approx(sum(k -> densityof(c, k), lo:(lo + w)), 1.0)
+    end
+    check("a censored measure needs only an smf, and any mass", normals, positive(0.1, 10.0), interval, any_real) do d, w, (lo, hi), x
+        isnan(x) && return true
+        c, expected = censor(OnlySMF(d, w), lo, hi), censor(w * d, lo, hi)
+        # Above `hi`, the mass is a difference that can lose digits
+        all(f -> approx(f(c, x), f(expected, x); rtol = 1e-6), (smf, MB.logsmf)) &&
+            all(y -> approx(densityof(c, y), densityof(expected, y); rtol = 1e-6), (x, lo, hi)) &&
+            approx(smf(c, hi), w) && MB.csmf(c, x) isa MB.NoSMF && MB.logcsmf(c, x) isa MB.NoSMF
+    end
+    check("a censored measure with an infinite mass", interval, any_real) do (lo, hi), x
+        isnan(x) && return true
+        c, below = censor(Lebesgue(), lo, hi), x < lo ? 0.0 : Inf
+        smf(c, x) == below && MB.logsmf(c, x) == log(below) && logdensityof(c, lo) == logdensityof(c, hi) == Inf &&
+            logdensityof(c, (lo + hi) / 2) == 0
     end
     check("censored draws are in the support, in any precision", Data.Just(Normal()), interval, seed, Data.SampledFrom((Float16, Float32, Float64))) do d, (lo, hi), s, T
         T(lo) < T(hi) || return true

@@ -314,31 +314,21 @@ function _censor_lower_logmass_finite(s::MeasureBase.SuperpositionMeasure{<:Abst
 end
 
 function _censor_lower_logmass_finite(μ::AbstractMeasure, lo::Real)
-    m = massof(μ)
-    if !(m isa MeasureBase.AbstractUnknownMass) && isinf(MeasureBase.asnonstatic(m))
-        s = smf(μ, lo)
-        s isa MeasureBase.NoSMF &&
-            throw(ArgumentError("Censored density evaluation requires `smf` on $(nameof(typeof(μ)))"))
-        s_neg = smf(μ, -Inf)
-        if !(s_neg isa MeasureBase.NoSMF)
-            (isinf(s_neg) && signbit(s_neg)) && return oftype(float(s), Inf)
-            diff = float(s) - float(s_neg)
-            l1 = log(one(diff))
-            return diff <= zero(diff) ? oftype(l1, -Inf) : oftype(l1, log(diff))
-        end
-    end
-    ls = MeasureBase.logsmf(μ, lo)
-    if !(ls isa MeasureBase.NoSMF)
-        lsf = float(ls)
-        return (isinf(lsf) && signbit(lsf)) ? oftype(lsf, -Inf) : lsf
-    end
-    s = smf(μ, lo)
-    s isa MeasureBase.NoSMF &&
+    ℓ = _from_the_left(MeasureBase.logsmf, MeasureBase._log_smf, μ, lo)
+    ℓ isa MeasureBase.NoSMF &&
         throw(ArgumentError("Censored density evaluation requires `smf` on $(nameof(typeof(μ)))"))
-    sf = float(s)
-    l1 = log(one(sf))
-    return sf <= zero(sf) ? oftype(l1, -Inf) : oftype(l1, log(sf))
+    return _without_nan_partials(float(ℓ))
 end
+
+# If there's an infinite mass to the left, `smf` counts from somewhere else, such as zero for `Lebesgue()`
+@inline function _from_the_left(f::F, link::L, μ::AbstractMeasure, x) where {F,L}
+    m = massof(μ)
+    m isa MeasureBase.AbstractUnknownMass || !isinf(MeasureBase.asnonstatic(m)) || return link(smf(μ, -Inf, x))
+    return f(μ, x)
+end
+
+# The derivative of `log(p)` for `p = 0` is infinite or `NaN`
+@inline _without_nan_partials(ℓ) = ℓ == -Inf ? oftype(ℓ, -Inf) : ℓ
 
 function _censor_lower_logmass(μ::AbstractMeasure, lo::Real)
     if isinf(lo) && signbit(lo)
@@ -349,37 +339,19 @@ function _censor_lower_logmass(μ::AbstractMeasure, lo::Real)
     return _censor_lower_logmass_finite(μ, lo)
 end
 
-# Strict upper tail log-mass log(μ((hi, ∞)))
-function _censor_strict_upper_logmass_finite(μ::AbstractMeasure, hi::Real)
-    lc = MeasureBase.logcsmf(μ, hi)
-    if !(lc isa MeasureBase.NoSMF)
-        lcf = float(lc)
-        return (isinf(lcf) && signbit(lcf)) ? oftype(lcf, -Inf) : lcf
-    end
-    c = MeasureBase.csmf(μ, hi)
-    if !(c isa MeasureBase.NoSMF)
-        cf = float(c)
-        l1 = log(one(cf))
-        return cf <= zero(cf) ? oftype(l1, -Inf) : oftype(l1, log(cf))
-    end
-    m = massof(μ)
-    s = smf(μ, hi)
+# The mass above `x`, without an atom at `x` itself, and its log
+function _strict_upper_mass(μ::AbstractMeasure, x::Real)
+    c = MeasureBase.csmf(μ, x)
+    c isa MeasureBase.NoSMF || return float(c)
+    m, s = massof(μ), smf(μ, x)
     (m isa MeasureBase.AbstractUnknownMass || s isa MeasureBase.NoSMF) &&
         throw(ArgumentError("Censored density evaluation requires `csmf` or finite `massof` + `smf` on $(nameof(typeof(μ)))"))
-    mv = MeasureBase.asnonstatic(m)
-    rem = max(zero(float(mv - s)), float(mv - s))
-    l1 = log(one(rem))
-    return iszero(rem) ? oftype(l1, -Inf) : oftype(l1, log(rem))
+    p = float(MeasureBase.asnonstatic(m) - s)
+    return max(p, zero(p))
 end
-
-# Linear strict upper tail mass μ((hi, ∞)) used when preserving zero-primal Dual partials at an atom
-function _censor_strict_upper_linear(μ::AbstractMeasure, hi::Real)
-    c = MeasureBase.csmf(μ, hi)
-    !(c isa MeasureBase.NoSMF) && return float(c)
-    m = massof(μ)
-    s = smf(μ, hi)
-    (m isa MeasureBase.AbstractUnknownMass || s isa MeasureBase.NoSMF) && return nothing
-    return float(MeasureBase.asnonstatic(m) - s)
+function _strict_upper_logmass(μ::AbstractMeasure, x::Real)
+    ℓ = MeasureBase.logcsmf(μ, x)
+    return _without_nan_partials(ℓ isa MeasureBase.NoSMF ? log(_strict_upper_mass(μ, x)) : float(ℓ))
 end
 
 # Closed upper tail log-mass log(μ([hi, ∞))) = log(μ((hi, ∞)) + μ({hi}))
@@ -401,17 +373,16 @@ function _censor_upper_logmass_finite(s::MeasureBase.SuperpositionMeasure{<:Abst
 end
 
 function _censor_upper_logmass_finite(μ::AbstractMeasure, hi::Real)
-    log_gt = _censor_strict_upper_logmass_finite(μ, hi)
+    log_gt = _strict_upper_logmass(μ, hi)
     r_hi = MeasureBase.rootmeasure(MeasureBase.localmeasure(μ, hi))
     MeasureBase._atom_free(r_hi) == true && return log_gt
     lp_atom = _atom_logmass(μ, hi)
     R = float(promote_type(typeof(log_gt), typeof(lp_atom)))
     (isnan(lp_atom) || (isinf(lp_atom) && signbit(lp_atom))) && return convert(R, log_gt)
     if isinf(log_gt) && signbit(log_gt) && isfinite(lp_atom)
-        gt = _censor_strict_upper_linear(μ, hi)
-        if gt !== nothing && _is_ad_dual(gt) && _primal_iszero(gt)
-            return convert(R, lp_atom + log1p(gt * exp(-lp_atom)))
-        end
+        # The mass is zero, but its derivative may not be
+        gt = _strict_upper_mass(μ, hi)
+        _is_ad_dual(gt) && _primal_iszero(gt) && return convert(R, lp_atom + log1p(gt * exp(-lp_atom)))
         return convert(R, lp_atom)
     end
     return convert(R, LogExpFunctions.logaddexp(log_gt, lp_atom))
@@ -607,23 +578,22 @@ end
 MeasureBase.testvalue(::Type{T}, d::CensoredMeasure) where {T} =
     _clamp_draw(testvalue(T, d.parent), d.lo, d.hi)
 
-function MeasureBase.smf(d::CensoredMeasure, x::Real)
-    v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
-    s_x = smf(d.parent, x)
-    s_x isa MeasureBase.NoSMF && return s_x
-    T = float(promote_type(typeof(s_x), typeof(d.lo), typeof(d.hi), typeof(x)))
+# On the left of `lo` there's nothing, and from `hi` on everything
+MeasureBase.smf(d::CensoredMeasure, x::Real) = _censored_cdf(smf, identity, true, d, x)
+MeasureBase.csmf(d::CensoredMeasure, x::Real) = _censored_cdf(MeasureBase.csmf, identity, false, d, x)
+MeasureBase.logsmf(d::CensoredMeasure, x::Real) = _censored_cdf(MeasureBase.logsmf, MeasureBase._log_smf, true, d, x)
+MeasureBase.logcsmf(d::CensoredMeasure, x::Real) = _censored_cdf(MeasureBase.logcsmf, MeasureBase._log_smf, false, d, x)
+@inline function _censored_cdf(f::F, link::L, is_left::Bool, d::CensoredMeasure, x::Real) where {F,L}
+    p = is_left ? _from_the_left(f, link, d.parent, x) : f(d.parent, x)
+    p isa MeasureBase.NoSMF && return p
+    T = float(promote_type(typeof(p), typeof(d.lo), typeof(d.hi), typeof(x)))
     isnan(x) && return convert(T, NaN)
-    v < lo && return zero(T)
-    s_lo_inf = smf(d.parent, convert(T, -Inf))
-    if !(s_lo_inf isa MeasureBase.NoSMF) && isinf(s_lo_inf) && signbit(s_lo_inf)
-        return T(Inf)
-    end
-    if v >= hi
-        m = massof(d.parent)
-        m isa MeasureBase.AbstractUnknownMass && return convert(T, smf(d.parent, convert(T, Inf)))
-        return convert(T, MeasureBase.asnonstatic(m))
-    end
-    return convert(T, s_x)
+    v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
+    lo <= v < hi && return convert(T, p)
+    is_left == (v < lo) && return convert(T, link(0.0))
+    m = massof(d.parent)
+    m isa MeasureBase.AbstractUnknownMass && return convert(T, f(d.parent, convert(T, is_left ? Inf : -Inf)))
+    return convert(T, link(float(MeasureBase.asnonstatic(m))))
 end
 
 # Clamping is increasing, so the quantiles are the clamped quantiles of the parent
@@ -639,51 +609,6 @@ function MeasureBase.invsmf(d::CensoredMeasure, a::Real, Δp::Real)
 end
 @inline _clamp_quantile(x, d::CensoredMeasure) = _clamp_draw(x, d.lo, d.hi)
 @inline _clamp_quantile(x::MeasureBase.NoSMFInverse, ::CensoredMeasure) = x
-
-function MeasureBase.csmf(d::CensoredMeasure, x::Real)
-    v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
-    c_x = MeasureBase.csmf(d.parent, x)
-    c_x isa MeasureBase.NoSMF && return c_x
-    T = float(promote_type(typeof(c_x), typeof(d.lo), typeof(d.hi), typeof(x)))
-    isnan(x) && return convert(T, NaN)
-    v >= hi && return zero(T)
-    if v < lo
-        m = massof(d.parent)
-        m isa MeasureBase.AbstractUnknownMass && return convert(T, MeasureBase.csmf(d.parent, convert(T, -Inf)))
-        return convert(T, MeasureBase.asnonstatic(m))
-    end
-    return convert(T, c_x)
-end
-
-function MeasureBase.logsmf(d::CensoredMeasure, x::Real)
-    v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
-    ls = MeasureBase.logsmf(d.parent, x)
-    ls isa MeasureBase.NoSMF && return MeasureBase._log_smf(smf(d, x))
-    T = float(promote_type(typeof(ls), typeof(d.lo), typeof(d.hi), typeof(x)))
-    isnan(x) && return convert(T, NaN)
-    v < lo && return oftype(zero(T), -Inf)
-    if v >= hi
-        m = massof(d.parent)
-        m isa MeasureBase.AbstractUnknownMass && return convert(T, MeasureBase.logsmf(d.parent, convert(T, Inf)))
-        return convert(T, log(float(MeasureBase.asnonstatic(m))))
-    end
-    return convert(T, ls)
-end
-
-function MeasureBase.logcsmf(d::CensoredMeasure, x::Real)
-    v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
-    lc = MeasureBase.logcsmf(d.parent, x)
-    lc isa MeasureBase.NoSMF && return MeasureBase._log_smf(MeasureBase.csmf(d, x))
-    T = float(promote_type(typeof(lc), typeof(d.lo), typeof(d.hi), typeof(x)))
-    isnan(x) && return convert(T, NaN)
-    v >= hi && return oftype(zero(T), -Inf)
-    if v < lo
-        m = massof(d.parent)
-        m isa MeasureBase.AbstractUnknownMass && return convert(T, MeasureBase.logcsmf(d.parent, convert(T, -Inf)))
-        return convert(T, log(float(MeasureBase.asnonstatic(m))))
-    end
-    return convert(T, lc)
-end
 
 """
     censor(μ::AbstractMeasure, lo::Real, hi::Real)
