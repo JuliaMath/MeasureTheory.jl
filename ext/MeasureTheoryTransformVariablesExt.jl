@@ -36,6 +36,7 @@ using MeasureBase:
     logtwo,
     marginals,
     paramnames,
+    paramsof,
     proxy,
     rootmeasure,
     testvalue
@@ -109,6 +110,12 @@ const Pretty = PrettyPrinting
 
 MeasureTheory.as(args...; kwargs...) = TV.as(args...; kwargs...)
 MeasureTheory.as(μ::AbstractMeasure, _data::NamedTuple) = MeasureTheory.as(μ)
+MeasureTheory.as(μ::AbstractMeasure) = throw(
+    ArgumentError(
+        "there's no transform from real numbers to the values of `$(nameof(typeof(μ)))`. " *
+        "They may be discrete, or have a positive probability at some points.",
+    ),
+)
 
 ###############################################################################
 # 1. AsConst (`asConst(x)`)
@@ -186,112 +193,41 @@ function ChangesOfVariables.with_logabsdet_jacobian(finv::TVInverse, y)
 end
 
 ###############################################################################
-# 3. Scalar bound algebra & domain/codomain checks
+# 3. Transforms onto an interval
 
-bounds(::TV.Identity) = (-TV.∞, TV.∞)
-bounds(::TV.TVExp) = (0.0, TV.∞)
+# The ends of the interval that a transform maps the real numbers to
+bounds(t::TV.ScalarTransform) = minmax(TV.transform(t, -Inf), TV.transform(t, Inf))
+bounds(::TV.TVExp) = (0.0, Inf)
 bounds(::TV.TVLogistic) = (0.0, 1.0)
-bounds(::Union{TV.TVShift,TV.TVScale,TV.TVNeg}) = (-TV.∞, TV.∞)
-@static if isdefined(TV, :TVSoftPlus)
-    bounds(::TV.TVSoftPlus) = (0.0, TV.∞)
-end
-@static if isdefined(TV, :TVCauchy)
-    bounds(::TV.TVCauchy) = (0.0, 1.0)
-end
 @static if isdefined(TV, :TVInterval)
     bounds(t::TV.TVInterval) = (t.left, t.right)
 end
 
-_shift_bound(s, ::TV.Infinity{pos}) where {pos} = TV.Infinity{pos}()
-_shift_bound(s, x::Real) = x + s
-
-_scale_bound(c, ::TV.Infinity{pos}) where {pos} = TV.Infinity{pos == (c > 0)}()
-_scale_bound(c, x::Real) = c * x
-
-_neg_bound(::TV.Infinity{pos}) where {pos} = TV.Infinity{!pos}()
-_neg_bound(x::Real) = -x
-
-_eval_scalar_bound(::TV.Identity, x) = x
-_eval_scalar_bound(::TV.TVExp, ::TV.Infinity{false}) = 0.0
-_eval_scalar_bound(::TV.TVExp, ::TV.Infinity{true}) = TV.∞
-_eval_scalar_bound(::TV.TVExp, x::Real) = exp(x)
-_eval_scalar_bound(::TV.TVLogistic, ::TV.Infinity{false}) = 0.0
-_eval_scalar_bound(::TV.TVLogistic, ::TV.Infinity{true}) = 1.0
-_eval_scalar_bound(::TV.TVLogistic, x::Real) = logistic(x)
-@static if isdefined(TV, :TVSoftPlus)
-    _eval_scalar_bound(::TV.TVSoftPlus, ::TV.Infinity{false}) = 0.0
-    _eval_scalar_bound(::TV.TVSoftPlus, ::TV.Infinity{true}) = TV.∞
-    _eval_scalar_bound(::TV.TVSoftPlus, x::Real) = LogExpFunctions.log1pexp(x)
+# Calls `f` with the transform onto the interval from `lo` to `hi`. The type of the transform depends on which ends are
+# finite, but the type of its values doesn't.
+@inline function _with_interval(f, lo, hi)
+    lo == -Inf && hi == Inf && return f(asℝ)
+    hi == Inf && return f(TV.as(Real, lo, TV.∞))
+    lo == -Inf && return f(TV.as(Real, -TV.∞, hi))
+    return f(TV.as(Real, lo, hi))
 end
 
-_apply_bound(t::TV.TVShift, (lo, hi)) = (_shift_bound(t.shift, lo), _shift_bound(t.shift, hi))
-function _apply_bound(t::TV.TVScale, (lo, hi))
-    a, b = _scale_bound(t.scale, lo), _scale_bound(t.scale, hi)
-    return t.scale >= 0 ? (a, b) : (b, a)
-end
-_apply_bound(::TV.TVNeg, (lo, hi)) = (_neg_bound(hi), _neg_bound(lo))
-function _apply_bound(t::TV.ScalarTransform, (lo, hi))
-    a, b = _eval_scalar_bound(t, lo), _eval_scalar_bound(t, hi)
-    return (a, b)
+function _as_interval(lo, hi)
+    lo < hi || throw(ArgumentError("there's no transform onto the interval from $lo to $hi"))
+    lo, hi = lo + zero(lo), hi + zero(hi)  # turns -0.0 into 0.0
+    lo === 0.0 && hi === Inf && return asℝ₊
+    lo === 0.0 && hi === 1.0 && return as𝕀
+    return _with_interval(identity, lo, hi)
 end
 
-function bounds(t::TV.CompositeScalarTransform)
-    b = (-TV.∞, TV.∞)
-    for step in reverse(t.transforms)
-        b = _apply_bound(step, b)
-    end
-    return b
-end
+_as_intersection(t::TV.ScalarTransform, lo, hi) = _as_interval(max(bounds(t)[1], lo), min(bounds(t)[2], hi))
 
-function _max_lo_bound(p_lo, lo::Real)
-    isnan(lo) && throw(ArgumentError("Invalid lower bound NaN"))
-    lo == -Inf && return p_lo
-    lo == Inf && return TV.∞
-    p_lo isa TV.Infinity{false} && return lo
-    p_lo isa TV.Infinity{true} && return TV.∞
-    return max(p_lo, lo)
-end
-
-function _min_hi_bound(p_hi, hi::Real)
-    isnan(hi) && throw(ArgumentError("Invalid upper bound NaN"))
-    hi == Inf && return p_hi
-    hi == -Inf && return -TV.∞
-    p_hi isa TV.Infinity{true} && return hi
-    p_hi isa TV.Infinity{false} && return -TV.∞
-    return min(p_hi, hi)
-end
-
-function _make_scalar_transform(eff_lo, eff_hi)
-    if eff_lo isa TV.Infinity{true} ||
-       eff_hi isa TV.Infinity{false} ||
-       (eff_lo isa Real && eff_hi isa Real && !(eff_lo < eff_hi))
-        throw(ArgumentError("Measure has empty interior [$eff_lo, $eff_hi] for TransformVariables.as"))
-    end
-    eff_lo isa TV.Infinity{false} && eff_hi isa TV.Infinity{true} && return asℝ
-    eff_lo isa Real && iszero(eff_lo) && eff_hi isa TV.Infinity{true} && return asℝ₊
-    eff_lo isa Real && iszero(eff_lo) && eff_hi isa Real && isone(eff_hi) && return as𝕀
-    return TV.as(Real, eff_lo, eff_hi)
-end
-
-function _intersect_scalar_bounds(t_parent::TV.ScalarTransform, lo::Real, hi::Real)
-    p_lo, p_hi = bounds(t_parent)
-    eff_lo = _max_lo_bound(p_lo, lo)
-    eff_hi = _min_hi_bound(p_hi, hi)
-    return _make_scalar_transform(eff_lo, eff_hi)
-end
-
-_above_lo(y::Real, ::TV.Infinity{false}) = true
-_above_lo(y::Real, ::TV.Infinity{true}) = false
-_above_lo(y::Real, lo::Real) = y > lo
-
-_below_hi(y::Real, ::TV.Infinity{true}) = true
-_below_hi(y::Real, ::TV.Infinity{false}) = false
-_below_hi(y::Real, hi::Real) = y < hi
+# An invertible continuous function maps an interval to an interval
+_as_image(f, t::TV.ScalarTransform) = _as_interval(minmax(map(f, bounds(t))...)...)
 
 function _in_tv_codomain(t::TV.ScalarTransform, y)
-    MeasureTheory._isfinite_real(y) || return false
     lo, hi = bounds(t)
-    return _above_lo(y, lo) && _below_hi(y, hi)
+    return MeasureTheory._isfinite_real(y) && lo < y < hi
 end
 
 function _in_tv_codomain(t::TV.ArrayTransformation, y)
@@ -496,30 +432,32 @@ function TV.transform_with(flag::TV.LogJacFlag, t::OrderedTransform, x, index::T
         return (similar(x, FT, 0), TV.logjac_zero(flag, FT), index)
     end
 
-    (lo_raw, hi_raw) = bounds(transformation)
-    lo = lo_raw isa Real && !(lo_raw isa AbstractFloat) ? FT(lo_raw) :
-         (lo_raw isa Float64 && FT === Float32 ? FT(lo_raw) : lo_raw)
-    hi = hi_raw isa Real && !(hi_raw isa AbstractFloat) ? FT(hi_raw) :
-         (hi_raw isa Float64 && FT === Float32 ? FT(hi_raw) : hi_raw)
-
-    (y1, ℓ, _) = TV.transform_with(flag, TV.as(Real, lo, hi), x, index)
+    lo, hi = map(b -> _as_precision(FT, b), bounds(transformation))
+    y1, ℓ, _ = _with_interval(t -> TV.transform_with(flag, t, x, index), lo, hi)
     y = similar(x, typeof(y1), len)
     @inbounds y[1] = y1
-    index += 1
+    return hi == Inf ? _transform_rest!(y, ℓ, flag, TV.∞, x, index + 1) : _transform_rest!(y, ℓ, flag, hi, x, index + 1)
+end
 
-    @inbounds for i in 2:len
-        if hi isa Real && !(y[i - 1] < hi)
+# Each value after the first one is between the one before it and `hi`
+@inline function _transform_rest!(y, ℓ, flag, hi, x, index)
+    @inbounds for i in 2:length(y)
+        if _is_below(y[i - 1], hi)
+            y[i], Δℓ, _ = TV.transform_with(flag, TV.as(Real, y[i - 1], hi), x, index)
+        else  # only because of rounding
             y[i] = y[i - 1]
-            Δℓ = flag isa TV.LogJac ? oftype(float(y1), -Inf) : TV.NoLogJac()
-        else
-            (y[i], Δℓ, _) = TV.transform_with(flag, TV.as(Real, y[i - 1], hi), x, index)
+            Δℓ = flag isa TV.LogJac ? oftype(float(y[i]), -Inf) : TV.NoLogJac()
         end
         ℓ = addlogjac(ℓ, Δℓ)
         index += 1
     end
-
     return (y, ℓ, index)
 end
+_is_below(y, hi::Number) = y < hi
+_is_below(y, ::TV.Infinity) = true
+
+_as_precision(::Type{T}, x::Float64) where {T<:Base.IEEEFloat} = T(x)
+_as_precision(::Type, x) = x
 
 TV.inverse_eltype(::OrderedTransform, ::Type{T}) where {T<:AbstractVector} = float(eltype(T))
 TV.inverse_eltype(::OrderedTransform, y::AbstractVector) = float(eltype(y))
@@ -527,13 +465,10 @@ TV.inverse_eltype(::OrderedTransform, y::AbstractVector) = float(eltype(y))
 function TV.inverse_at!(x::AbstractVector, index, t::OrderedTransform, y::AbstractVector)
     length(y) == t.dim || throw(DimensionMismatch("expected length $(t.dim), got $(length(y))"))
     t.dim == 0 && return index
-    (lo, hi) = bounds(t.transformation)
-
-    @inbounds x[index] = TV.inverse(TV.as(Real, lo, hi), y[1])
-    index += 1
-
-    @inbounds for i in 2:length(y)
-        x[index] = TV.inverse(TV.as(Real, y[i - 1], hi), y[i])
+    lo, hi = bounds(t.transformation)
+    @inbounds for i in eachindex(y)
+        x[index] = _with_interval(t -> TV.inverse(t, y[i]), lo, hi)
+        lo = y[i]
         index += 1
     end
     return index
@@ -622,6 +557,47 @@ function TV.inverse_at!(x::AbstractVector, index, t::PSDMatrixTransform, C::Chol
         throw(DimensionMismatch("expected ($p, $p) Cholesky factor, got $(size(C))"))
     p == 0 && return index
     return _psd_inverse_from_lower!(x, index, p, MeasureTheory.getL(C))
+end
+
+###############################################################################
+# Matrices whose form says that some entries are zero, or equal to others. All other entries are any real numbers.
+
+const MatrixForm = Union{Diagonal,LowerTriangular,UpperTriangular,Symmetric}
+
+struct MatrixFormTransform{F} <: TV.VectorTransform
+    form::F
+    n::Int
+end
+
+Base.show(io::IO, t::MatrixFormTransform) = print(io, "asℝ for each free entry of a $(t.n)×$(t.n) ", nameof(t.form))
+
+_free_rows(::Type{Diagonal}, j, n) = j:j
+_free_rows(::Type{LowerTriangular}, j, n) = j:n
+_free_rows(::Type{<:Union{UpperTriangular,Symmetric}}, j, n) = 1:j
+_free_entries(t::MatrixFormTransform) = (CartesianIndex(i, j) for j in 1:(t.n) for i in _free_rows(t.form, j, t.n))
+
+TV.dimension(t::MatrixFormTransform) = t.form === Diagonal ? t.n : (t.n * (t.n + 1)) ÷ 2
+
+function TV.transform_with(flag::TV.LogJacFlag, t::MatrixFormTransform, x::AbstractVector, index)
+    T = float(eltype(x))
+    A = zeros(T, t.n, t.n)
+    for I in _free_entries(t)
+        A[I] = x[index]
+        index += 1
+    end
+    return (t.form(A), TV.logjac_zero(flag, T), index)
+end
+
+TV.inverse_eltype(::MatrixFormTransform, ::Type{A}) where {A<:AbstractMatrix} = float(eltype(A))
+TV.inverse_eltype(::MatrixFormTransform, A::AbstractMatrix) = float(eltype(A))
+
+function TV.inverse_at!(x::AbstractVector, index, t::MatrixFormTransform, A::AbstractMatrix)
+    size(A) == (t.n, t.n) || throw(DimensionMismatch("expected a $(t.n)×$(t.n) matrix, got $(size(A))"))
+    for I in _free_entries(t)
+        x[index] = A[I]
+        index += 1
+    end
+    return index
 end
 
 ###############################################################################
@@ -752,58 +728,16 @@ end
     return MeasureBase._local_pushfwd(ν, MeasureBase.localmeasure(ν.origin, x), ν.style)
 end
 
-@inline function MeasureBase.logdensityof_impl(
-    ν::_TVPushfwdPair{M,MeasureBase._LocalRootMeasure},
-    y,
-) where {M}
-    _in_tv_image(ν.f, y) || return MeasureTheory._neg_inf(y)
-    return logdensityof(MeasureBase.localmeasure(ν, y), y)
-end
-
-@inline function MeasureBase.logdensityof_impl(
-    ν::_TVPushfwdPair{M,MeasureBase.AdaptRootMeasure},
-    y,
-) where {M}
-    _in_tv_image(ν.f, y) || return MeasureTheory._neg_inf(y)
-    x, inv_ladj = ChangesOfVariables.with_logabsdet_jacobian(ν.finv, y)
-    return MeasureBase._combine_logd_with_ladj(logdensityof(ν.origin, x), inv_ladj)
-end
-
-@inline function MeasureBase.logdensity_def(
-    ν::_TVPushfwdPair{M,MeasureBase.AdaptRootMeasure},
-    y,
-) where {M}
-    return MeasureBase.logdensityof_impl(ν, y)
-end
-
-@inline function MeasureBase.logdensityof_impl(
-    ν::_TVPushfwdPair{M,MeasureBase.PushfwdRootMeasure},
-    y,
-) where {M}
-    _in_tv_image(ν.f, y) || return MeasureTheory._neg_inf(y)
-    return logdensityof(ν.origin, ν.finv(y))
-end
-
-@inline function MeasureBase.logdensity_def(
-    ν::_TVPushfwdPair{LebesgueBase,MeasureBase.PushfwdRootMeasure},
-    y,
-)
-    return zero(MeasureBase._logd_numtype(y))
-end
-
-@inline function MeasureBase.logdensity_def(
-    ν::_TVPushfwdPair{<:MeasureBase.PowerMeasure{LebesgueBase},MeasureBase.PushfwdRootMeasure},
-    y,
-)
-    return zero(MeasureBase._logd_numtype(y))
-end
-
-@inline function MeasureBase.logdensity_def(
-    ν::_TVPushfwdPair{M,MeasureBase.PushfwdRootMeasure},
-    y,
-) where {M}
-    _in_tv_image(ν.f, y) || return MeasureTheory._neg_inf(y)
-    return logdensity_def(ν.origin, ν.finv(y))
+# Outside of the image, the inverse is an error. Inside, everything is like for other functions.
+for (f, styles) in (
+    (:logdensityof_impl, (:AdaptRootMeasure, :PushfwdRootMeasure, :_LocalRootMeasure)),
+    (:logdensity_def, (:AdaptRootMeasure, :PushfwdRootMeasure)),
+), S in styles
+    @eval @inline function MeasureBase.$f(ν::_TVPushfwdPair{M,MeasureBase.$S}, y) where {M}
+        _in_tv_image(ν.f, y) || return MeasureTheory._neg_inf(y)
+        ℓ = invoke(MeasureBase.$f, Tuple{MeasureBase.PushforwardMeasure{<:Any,<:Any,<:Any,MeasureBase.$S},Any}, ν, y)
+        return ℓ + zero(MeasureBase._logd_numtype(y))
+    end
 end
 
 @inline function _tv_nan_std(ν, y)
@@ -864,7 +798,7 @@ MeasureTheory.as(::_OnReals) = asℝ
 MeasureTheory.as(::_OnPositiveReals) = asℝ₊
 MeasureTheory.as(::_OnUnitInterval) = as𝕀
 MeasureTheory.as(d::Lebesgue{<:MeasureBase.IntervalSets.AbstractInterval}) =
-    _intersect_scalar_bounds(asℝ, minimum(d.domain), maximum(d.domain))
+    _as_interval(float(minimum(d.domain)), float(maximum(d.domain)))
 MeasureTheory.as(μ::AbstractWeightedMeasure) = as(μ.base)
 
 function MeasureTheory.as(μ::MeasureBase.SuperpositionMeasure)
@@ -877,20 +811,9 @@ MeasureTheory.as(m::MeasureBase.AsMeasure) = as(m.obj)
 MeasureTheory.as(s::Sorted) = Ordered(as(s.μ), s.n)
 MeasureTheory.as(d::OrderStatistic) = as(d.μ)
 
-function MeasureTheory.as(d::MeasureBase.TruncatedMeasure)
-    return _intersect_scalar_bounds(as(d.parent), d.lo, d.hi)
-end
-
-function MeasureTheory.as(
-    d::MeasureBase.RestrictedMeasure{
-        <:Base.Fix2{typeof(in),<:MeasureBase.IntervalSets.AbstractInterval},
-    },
-)
-    iv = d.predicate.x
-    lo = MeasureBase.IntervalSets.leftendpoint(iv)
-    hi = MeasureBase.IntervalSets.rightendpoint(iv)
-    return _intersect_scalar_bounds(as(d.base), lo, hi)
-end
+MeasureTheory.as(d::MeasureBase.TruncatedMeasure) = _as_intersection(as(d.parent), d.lo, d.hi)
+MeasureTheory.as(d::MeasureBase.RestrictedMeasure{<:Base.Fix2{typeof(in),<:MeasureBase.IntervalSets.AbstractInterval}}) =
+    _as_intersection(as(d.base), MeasureBase.IntervalSets.endpoints(d.predicate.x)...)
 
 _is_euclidean(::TV.AbstractTransform) = false
 _is_euclidean(::TV.Identity) = true
@@ -911,24 +834,22 @@ function MeasureTheory.as(μ::MeasureBase.PushforwardMeasure{<:TVInverse,<:TVTra
     throw(ArgumentError("as not implemented for Pullback with target transform $(typeof(as(μ.origin)))"))
 end
 
-MeasureTheory.as(ν::MeasureBase.PushforwardMeasure) = ν.f ∘ as(ν.origin)
-
-function _affine_shift_scale_bounds(t::TV.ScalarTransform, f::MeasureTheory.AffineTransform)
-    c, μ = MeasureTheory._scale(f, true), MeasureTheory._shift(f, false)
-    MeasureTheory._isfinite_real(c) && !iszero(c) && MeasureTheory._isfinite_real(μ) ||
-        throw(ArgumentError("as(::AffinePushfwd) requires a finite shift and a finite non-zero scale"))
-    ends = map(b -> _shift_bound(μ, _scale_bound(c, b)), bounds(t))
-    return _make_scalar_transform((c > 0 ? ends : reverse(ends))...)
+function MeasureTheory.as(ν::MeasureBase.PushforwardMeasure)
+    t = as(ν.origin)
+    t isa TV.ScalarTransform && !(ν.finv isa InverseFunctions.NoInverse) ||
+        throw(ArgumentError("`as` for a pushforward needs an invertible function of a number, got $(ν.f)"))
+    return _as_image(ν.f, t)
 end
 
 function MeasureTheory.as(d::AffinePushfwd)
-    f, t, sz = getfield(d, :f), as(parent(d)), size(d)
-    sz === () && return _affine_shift_scale_bounds(t, f)
-    invertible = size(f) === () || (size(f, 1) == size(f, 2) == MeasureTheory.rank(f))
-    sz isa Dims && invertible && _is_euclidean(t) && return TV.as(Array, asℝ, sz...)
-    throw(ArgumentError("TransformVariables.as requires a full-rank Euclidean AffinePushfwd, got size $sz over $(typeof(parent(d)))"))
+    f, t, sz = d.f, as(parent(d)), size(d)
+    # A matrix maps all of ℝⁿ to itself, but for anything smaller the image isn't a product
+    invertible = size(f) === () ? abs(MeasureTheory.logjac(f)) < Inf : size(f, 1) == size(f, 2) == rank(f)
+    invertible || throw(ArgumentError("`as` for an affine map needs a map that's invertible, got $(paramsof(f))"))
+    sz === () && return _as_image(f, t)
+    _is_euclidean(t) || throw(ArgumentError("there's no transform for an affine map of vectors with limited values"))
+    return TV.as(Array, asℝ, sz...)
 end
-
 function MeasureTheory.as(d::PowerMeasure)
     return TV.as(Array, as(d.parent), length.(d.axes)...)
 end
@@ -977,40 +898,15 @@ MeasureTheory.as(d::Frechet{(:k, :μ, :σ)}) = TV.as(Real, d.μ, TV.∞)
 MeasureTheory.as(d::InverseWishart) = PSDMatrix(MeasureTheory._matrix_size(d))
 MeasureTheory.as(d::LKJCholesky) = CorrCholesky(d.k)
 
-MeasureTheory.as(d::MvNormal{(:μ,)}) = TV.as(Array, length(d.μ))
-MeasureTheory.as(d::MvNormal{(:Σ,),Tuple{C}}) where {C<:Cholesky} = TV.as(Array, size(d.Σ, 1))
-MeasureTheory.as(d::MvNormal{(:Λ,),Tuple{C}}) where {C<:Cholesky} = TV.as(Array, size(d.Λ, 1))
-MeasureTheory.as(d::MvNormal{(:μ, :Σ),<:Tuple{T,C}}) where {T,C<:Cholesky} = TV.as(Array, size(d.Σ, 1))
-MeasureTheory.as(d::MvNormal{(:μ, :Λ),<:Tuple{T,C}}) where {T,C<:Cholesky} = TV.as(Array, size(d.Λ, 1))
-function MeasureTheory.as(d::MvNormal)
-    p = proxy(d)
-    m = only(size(p))
-    k = only(MeasureTheory.supportdim(d))
-    if m == k && MeasureTheory.rank(getfield(p, :f)) == m
-        return TV.as(Array, m)
-    end
-    throw(ArgumentError("TransformVariables.as requires a full-dimensional full-rank MvNormal (ambient dim $m, rank $(MeasureTheory.rank(getfield(p, :f))))"))
-end
-
-function MeasureTheory.as(d::MvStudentT)
-    p = proxy(d)
-    k = MeasureTheory.supportdim(d)
-    m = only(size(p))
-    if m == k && MeasureTheory.rank(getfield(p, :f)) == m
-        return TV.as(Array, m)
-    end
-    throw(ArgumentError("TransformVariables.as requires a full-dimensional full-rank MvStudentT"))
-end
+MeasureTheory.as(d::Union{MvNormal,MvStudentT}) = as(proxy(d))
+MeasureTheory.as(d::MeasureTheory._StdMvStudentT) = TV.as(Array, asℝ, d.k)
 
 MeasureTheory.as(::NormalInvChiSq) = TV.as((μ = asℝ, σ = asℝ₊))
 MeasureTheory.as(::Pareto{()}) = TV.as(Real, 1.0, TV.∞)
 MeasureTheory.as(::Pareto{(:k,)}) = TV.as(Real, 1.0, TV.∞)
 MeasureTheory.as(d::Pareto{(:k, :a)}) = TV.as(Real, d.a, TV.∞)
 MeasureTheory.as(d::TriangularDist) = TV.as(Real, d.a, d.b)
-function MeasureTheory.as(d::Uniform{(:a, :b)})
-    d.a < d.b || throw(ArgumentError("Uniform(a, b) requires a < b for TransformVariables.as, got ($(d.a), $(d.b))"))
-    return TV.as(Real, d.a, d.b)
-end
+MeasureTheory.as(d::Uniform{(:a, :b)}) = TV.as(Real, d.a, d.b)
 MeasureTheory.as(::VonMises{()}) = TV.as(Real, -π, π)
 MeasureTheory.as(::VonMises{(:κ,)}) = TV.as(Real, -π, π)
 MeasureTheory.as(d::VonMises{(:μ, :κ)}) = TV.as(Real, d.μ - π, d.μ + π)
@@ -1063,6 +959,7 @@ const _Matrix = Union{AbstractMatrix,Factorization}
 _transform_like(x, s, t) = t
 _transform_like(x::AbstractVector, s, t) = t === as𝕀 ? TV.UnitSimplex(length(x)) : TV.as(Array, t, length(x))
 _transform_like(x::_Matrix, s, t) = TV.as(Array, asℝ, size(x)...)
+_transform_like(x::MatrixForm, s, t) = MatrixFormTransform(constructorof(typeof(x)), size(x, 1))
 
 MeasureTheory.asparams(d::ParameterizedMeasure, s::Union{StaticSymbol{:Σ},StaticSymbol{:Λ}}) =
     PSDMatrix(size(getproperty(d, _name(s)), 1))
@@ -1076,6 +973,9 @@ MeasureTheory.asparams(M::Type{<:ParameterizedMeasure}, fixed::NamedTuple = (;))
 MeasureTheory.asparams(μ::ParameterizedMeasure, fixed::NamedTuple = (;)) = _asparams(μ, paramnames(typeof(μ)), fixed)
 
 function _asparams(μ, names::Tuple, fixed::NamedTuple)
+    for k in keys(fixed)
+        k in names || throw(ArgumentError("there's no parameter `$k`. The parameters are $(join(names, ", "))."))
+    end
     free = Tuple(k for k in names if k ∉ keys(fixed))
     ts = NamedTuple{free}(map(k -> asparams(μ, StaticSymbol(k)), free))
     return TV.as(NamedTuple{names}(merge(ts, map(asConst, fixed))))
@@ -1097,7 +997,6 @@ MeasureTheory.asparams(::Type{<:Half{M}}, s::StaticSymbol) where {M} = asparams(
 MeasureTheory.asparams(::Type{<:Half{M}}, fixed::NamedTuple = (;)) where {M} = asparams(M, fixed)
 
 # An affine measure has the parameters of the function, and those of its parent
-const _AffineName = Union{StaticSymbol{:μ},StaticSymbol{:σ},StaticSymbol{:λ}}
 function MeasureTheory.asparams(d::AffinePushfwd{N}, s::StaticSymbol) where {N}
     _name(s) in N || return asparams(parent(d), s)
     return _transform_like(getproperty(d, _name(s)), s, asparams(Normal, s))
