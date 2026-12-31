@@ -56,7 +56,9 @@ end
 function MeasureBase.logdensity_def(s::Sorted, x::AbstractVector)
     logdensity_def(s.μ^s.n, x) + loggamma(s.n + 1) - _sorted_tie_logfact(x)
 end
-MeasureBase.logdensity_def(::Sorted, x) = MeasureBase._throw_size_mismatch()
+@inline MeasureBase.logdensityof_impl(d::Sorted, x) = _checked_logdensityof(d, x)
+@inline is_variate(d::Sorted, x) = _fits_space(d, x)
+describe_variate(d::Sorted) = _describe_space(d)
 MeasureBase.basemeasure(s::Sorted) = basemeasure(s.μ)^s.n
 
 MeasureBase.massof(s::Sorted) = massof(s.μ^s.n)

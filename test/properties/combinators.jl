@@ -27,7 +27,7 @@ refcdf(d::Normal, x) = Dists.cdf(Dists.Normal(mean(d), std(d)), x)
     check("mixture draws and support", weights, vectors(normals, 5), seed, any_real) do w, ds, s, x
         d = mixture(w ./ sum(w), ds[1:length(w)])
         y = rand(Xoshiro(s), d)
-        insupportof(d, y) && isfinite(logdensityof(d, y)) && safe_density(d, x) && rejects_wrong_types(d)
+        insupportof(d, y) && isfinite(logdensityof(d, y)) && safe_density(d, x) && wrong_types_are_errors(d)
     end
 end
 
@@ -125,7 +125,7 @@ const interval = map((a, w) -> (a, a + w), between(-3.0, 2.0), positive(0.05, 5.
     check("censored draws and support", normals, interval, seed, any_real) do d, (lo, hi), s, x
         c = censor(d, lo, hi)
         y = rand(Xoshiro(s), c)
-        lo ≤ y ≤ hi && insupportof(c, y) && isfinite(logdensityof(c, y)) && safe_density(c, x) && rejects_wrong_types(c)
+        lo ≤ y ≤ hi && insupportof(c, y) && isfinite(logdensityof(c, y)) && safe_density(c, x) && wrong_types_are_errors(c)
     end
 end
 
@@ -183,7 +183,7 @@ covers!(:For, :IID)
         y = rand(Xoshiro(s), d)
         z = copy(y)
         z[1] = x
-        insupportof(d, y) && isfinite(logdensityof(d, y)) && safe_density(d, z) && rejects_wrong_types(d)
+        insupportof(d, y) && isfinite(logdensityof(d, y)) && safe_density(d, z) && wrong_types_are_errors(d)
     end
     check("For transports coordinatewise", vectors(normals, 1, 6), coords) do ds, z
         transport_laws(For(identity, ds), Normal()^length(ds), z[1:length(ds)])
@@ -218,7 +218,7 @@ factorial_log(n) = sum(log, 1:n; init = 0.0)
     end
     check("draws are sorted", normals, Data.Integers(0, 8), seed) do d, n, s
         x = rand(Xoshiro(s), Sorted(d, n))
-        issorted(x) && length(x) == n && insupportof(Sorted(d, n), x) && rejects_wrong_types(Sorted(d, n))
+        issorted(x) && length(x) == n && insupportof(Sorted(d, n), x) && wrong_types_are_errors(Sorted(d, n))
     end
 end
 
@@ -509,7 +509,7 @@ covers!(:MarkovChain, :Autoregressive, :InfiniteIID, :InfiniteGaussianProcess)
             z = copy(y)
             z[end] = x
             length(y) == n && insupportof(d, y) && isfinite(logdensityof(d, y)) && !insupportof(d, vcat(y, 0.0)) &&
-                rejects_wrong_types(d) && (isfinite(x) ? isfinite(logdensityof(d, z)) || abs(x) > 1e100 : safe_density(d, z))
+                wrong_types_are_errors(d) && (isfinite(x) ? isfinite(logdensityof(d, z)) || abs(x) > 1e100 : safe_density(d, z))
         end
     end
     check("InfiniteIID realizations are consistent; projections are powers", normals, seed, vectors(Data.Integers(1, 60), 1, 8)) do d, s, idx

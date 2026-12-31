@@ -126,6 +126,7 @@ See [`asparams`](@ref) for transformations into the parameter space of a measure
 function as end
 
 include("utils.jl")
+include("variates.jl")
 include("stdtransports.jl")
 include("const.jl")
 include("combinators/for.jl")

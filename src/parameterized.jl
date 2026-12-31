@@ -45,31 +45,9 @@ _adapt_param(to, x) = MeasureBase.Adapt.adapt(to, x)
 _adapt_param(to, C::Cholesky) =
     Cholesky(MeasureBase.Adapt.adapt(to, getfield(C, :factors)), getfield(C, :uplo), getfield(C, :info))
 
-# A variate of the wrong type is an error, and not just a point outside of the support. MeasureBase checks the size of arrays.
 @inline MeasureBase.logdensityof_impl(d::MeasureFamily, x) = _checked_logdensityof(d, x)
-@inline _checked_logdensityof(d, x) = is_variate(d, x) ? _logdensityof_variate(d, x) : _logdensityof_other(d, x)
-
-"Whether something of the type of `x` can be a variate of `d`. For measures that we know nothing about, it's `true`."
-@inline is_variate(d, x) = true
-@inline is_variate(d::MeasureFamily, x) = _has_ndims(x, MeasureBase.mspace_ndims(typeof(d)))
-@inline _has_ndims(x, n) = n == 0 ? x isa Number && !(x isa Complex) : x isa AbstractArray{<:Number} && ndims(x) == n
-@inline _has_ndims(x, ::MeasureBase.NoMSpaceElementSize) = true
-
-@inline _logdensityof_variate(d, x) = invoke(MeasureBase.logdensityof_impl, Tuple{AbstractMeasure,Any}, d, x)
-
-@noinline _logdensityof_other(d, x) = _throw_wrong_variate(d, x)
-# The compiler might not know the type of the elements, so look at them
-@noinline function _logdensityof_other(d, x::AbstractArray)
-    y = map(identity, x)
-    return is_variate(d, y) ? logdensityof(d, y) : _throw_wrong_variate(d, x)
-end
-
-_throw_wrong_variate(d, x) =
-    throw(ArgumentError("A variate of `$(nameof(typeof(d)))` is $(describe_variate(d)), but this is a `$(typeof(x))`"))
-
-describe_variate(d) = "a point of its space"
-describe_variate(d::MeasureFamily) = _describe_ndims(MeasureBase.mspace_ndims(typeof(d)))
-_describe_ndims(n) = n == 0 ? "a real number" : n == 1 ? "a vector of real numbers" : "a matrix of real numbers"
+@inline is_variate(d::MeasureFamily, x) = _fits_space(d, x)
+describe_variate(d::MeasureFamily) = _describe_space(d)
 
 ###############################################################################
 # Families of measures on the numbers

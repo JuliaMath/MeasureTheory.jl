@@ -510,7 +510,9 @@ MeasureBase.logdensity_def(d::CensoredMeasure, x) =
     MeasureBase.logdensity_def(_censor_superposition(d, typeof(x)), x)
 MeasureBase.batched_logdensity_def(d::CensoredMeasure, X::AbstractArray) =
     MeasureBase.batched_logdensity_def(_censor_superposition(d, eltype(X)), X)
-MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _censor_superposition_logd(d, x)
+MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _checked_logdensityof(d, x)
+@inline is_variate(d::CensoredMeasure, x) = _fits_space(d, x)
+describe_variate(d::CensoredMeasure) = _describe_space(d)
 MeasureBase.batched_logdensityof_impl(d::CensoredMeasure, X::AbstractArray) =
     MeasureBase.batched_logdensityof_impl(_censor_superposition(d, eltype(X)), X)
 
@@ -551,7 +553,7 @@ end
 @inline _censor_convert(::Type{Real}, ℓ, d::CensoredMeasure, x) =
     convert(promote_type(typeof(ℓ), typeof(x), typeof(d.lo), typeof(d.hi)), ℓ)
 
-@inline function MeasureBase.logdensityof_impl(d::CensoredMeasure, x::Real)
+@inline function _logdensityof_variate(d::CensoredMeasure, x)
     R = _censor_logdtype(d, typeof(x))
     (R !== Union{} && R <: Real) || return _censor_superposition_logd(d, x)
     ℓ = _censor_logd(d, x, () -> _censor_lower_logmass(d.parent, d.lo), () -> _censor_upper_logmass(d.parent, d.hi))

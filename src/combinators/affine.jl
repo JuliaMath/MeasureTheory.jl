@@ -595,6 +595,14 @@ end
 
 const _LebesgueRoot = Union{LebesgueBase,Lebesgue{MeasureBase.RealValues}}
 
+@inline MeasureBase.logdensityof_impl(d::AffinePushfwd, x) = _checked_logdensityof(d, x)
+@inline is_variate(d::AffinePushfwd, x) = _fits_space(d, x)
+describe_variate(d::AffinePushfwd) = _describe_space(d)
+
+@inline _logdensityof_variate(d::_ScalarAffine, x::Real) = _scalar_affine_logd(d, x, _root(d.parent))
+@inline _scalar_affine_logd(d, x, root) = invoke(_logdensityof_variate, Tuple{Any,Any}, d, x)
+@inline _scalar_affine_logd(d, x, ::_LebesgueRoot) = logdensityof(d.parent, _affine_1d_preimage(d, x)) - logjac(d)
+
 # The image of a Lebesgue measure on ℝⁿ
 function _affine_power_lebesgue_base(f::AffineTransform, parent::MeasureBase.PowerMeasure{<:_LebesgueRoot})
     size(f) === () || size(parent) == supportdim(paramsof(f)) ||
@@ -678,7 +686,7 @@ function MeasureBase.batched_logdensityof_impl(d::AffinePushfwd, Y::AbstractArra
         return MeasureBase._default_batched_kernel(MeasureBase.logdensityof_impl, d, Y, k)
     end
     f = getfield(d, :f)
-    r = rootmeasure(d.parent)
+    r = _root(d.parent)
     ladj = _affine_root_logweight(f, r)
     Z_raw = _affine_pullback(f, Y)
     Z = _affine_batched_lattice_preimage(f, d.parent, Y, Z_raw)
