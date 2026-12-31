@@ -225,7 +225,7 @@ function _from_tails(d::OrderStatistic, p, q)
     0 <= p <= 1 || return invsmf(d.μ, oftype(float(p), NaN))
     (iszero(p) || iszero(q)) && return invsmf(d.μ, p)
     d.n == 1 && return _from_tails(d.μ, p, q)
-    return _from_tails(d.μ, _mt_beta_quantiles(_orderstat_shapes(d)..., p, q)...)
+    return _from_tails(d.μ, _beta_fromtails(_orderstat_shapes(d)..., p, q)...)
 end
 
 @inline function _from_log_tails(μ::AbstractMeasure, lp, lq)
@@ -255,7 +255,7 @@ function _beta_log_quantiles(a::Int, b::Int, lp, lq)
         ly = _beta_rare_loginvcdf(b, a, lq)
         return (LogExpFunctions.log1mexp(ly), ly)
     end
-    x, y = _mt_beta_quantiles(a, b, exp(lp), exp(lq))
+    x, y = _beta_fromtails(a, b, exp(lp), exp(lq))
     return _log_tails((x, y), (() -> log(x), () -> log(y)))
 end
 

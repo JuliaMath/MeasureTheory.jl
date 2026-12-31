@@ -205,3 +205,68 @@ end
         MeasureBase.stdconvert(MeasureBase.StdLogistic, S, Z)
     return _dirichlet_from_stdlogistic(concentration(d), L)
 end
+
+###############################################################################
+# Transports to and from logistic variates, by breaking sticks
+
+function _dirichlet_stick_params(α::AbstractVector)
+    K = length(α)
+    T = float(eltype(α))
+    K <= 1 && return (T[], T[])
+    αs = T[T(α[i]) for i in 1:(K - 1)]
+    βs = Vector{T}(undef, K - 1)
+    acc = zero(T)
+    @inbounds for i in K:-1:2
+        acc += T(α[i])
+        βs[i - 1] = acc
+    end
+    return (αs, βs)
+end
+
+# These work on columns of `x`, and `sticks` has the parameters of the `Beta` for each stick
+function _dirichlet_to_stdlogistic!(l::AbstractVector{T}, α, sticks, x::AbstractVector) where {T}
+    K = length(α)
+    x ∈ MeasureBase.StdSimplex(K) && all(_ispos_real ∘ _primal_val, α) || return fill!(l, T(NaN))
+    αs, βs = sticks
+    rest = zero(T)
+    @inbounds for i in (K - 1):-1:1
+        rest += T(x[i + 1])
+        s = rest + T(x[i])
+        z = _primal_iszero(s) ? zero(T) : clamp(T(x[i]) / s, zero(T), one(T))
+        c = _primal_iszero(s) ? one(T) : clamp(rest / s, zero(T), one(T))
+        l[i] = _logit_of_tails(_mt_beta_tails(αs[i], βs[i], z, c)...)
+    end
+    return l
+end
+
+function _dirichlet_from_stdlogistic!(x::AbstractVector{T}, α, sticks, l::AbstractVector) where {T}
+    any(isnan, l) || !all(_ispos_real ∘ _primal_val, α) && return fill!(x, T(NaN))
+    αs, βs = sticks
+    rest = one(T)
+    @inbounds for i in eachindex(l)
+        z, c = _beta_fromtails(αs[i], βs[i], logistic(T(l[i])), logistic(-T(l[i])))
+        x[i] = rest * z
+        rest *= c
+    end
+    isempty(x) || (x[end] = rest)
+    return x
+end
+
+@inline _logit_of_tails(p, q) =
+    log(MeasureBase._positive_prob(p)) - log(MeasureBase._positive_prob(q))
+
+# `X` has points of dimension `length(α)` in its columns, and the result has one dimension less
+_dirichlet_to_stdlogistic(α::AbstractVector, X::AbstractArray) =
+    _map_dirichlet_columns(_dirichlet_to_stdlogistic!, α, X, max(length(α) - 1, 0))
+_dirichlet_from_stdlogistic(α::AbstractVector, L::AbstractArray) =
+    _map_dirichlet_columns(_dirichlet_from_stdlogistic!, α, L, length(α))
+
+function _map_dirichlet_columns(f!::F, α, X::AbstractArray, n::Int) where {F}
+    T = float(promote_type(eltype(α), eltype(X)))
+    out = Array{T}(undef, n, Base.tail(size(X))...)
+    sticks = _dirichlet_stick_params(α)
+    for j in CartesianIndices(Base.tail(size(X)))
+        f!(@view(out[:, j]), α, sticks, @view(X[:, j]))
+    end
+    return out
+end

@@ -89,6 +89,25 @@ standard_folded_mean(d::StudentT) =
 # u = ν / (ν + X²) has a Beta(ν / 2, 1 / 2) distribution
 cdfrule(::StudentT{(:ν,)}) = Folded()
 
+# log P(X > |x|) in the far tail, where the probability underflows or x² overflows. With w = ν / x²,
+#     P(X > |x|) = (1 + 1/w)^(-ν/2) √(1 + w) / (ν B(ν/2, 1/2)) · Σₖ (-1)ᵏ (1/2)ₖ / (ν/2 + 1)ₖ wᵏ
+# Each term is less than (2k + 1) / x² times the one before it, for any ν. A tail that underflows has |x| > 37
+# (|x| > 12 for Float32), so a handful of terms suffices.
+function _tdist_logtail(ν, x)
+    T = float(promote_type(typeof(ν), typeof(x)))
+    a = T(ν) / 2
+    w = T(ν) / x / x
+    s = t = one(T)
+    for k in 0:20
+        t *= -(k + T(0.5)) * w / (a + 1 + k)
+        s += t
+        abs(_primal_val(t)) < eps(typeof(_primal_val(t))) && break
+    end
+    # log(ν / (ν + x²)), accurate as ν → ∞ and without overflow in x²
+    logu = _primal_val(w) > 1 ? -log1p(inv(w)) : log(T(ν)) - 2 * log(abs(T(x))) - log1p(w)
+    return a * logu + (log1p(w) - log(T(ν))) / 2 + _tdist_lognorm(T(ν)) + log(s)
+end
+
 @inline function foldedtails(d::StudentT{(:ν,)}, a_)
     ν, a = promote(float(d.ν), float(a_))
     a2 = a^2

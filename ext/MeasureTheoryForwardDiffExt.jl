@@ -123,26 +123,15 @@ end
     return (pd, D(q, -ForwardDiff.partials(pd)))
 end
 
-@inline function MeasureTheory._mt_gamma_quantile_impl(::Type{D}, α::Real, p::Real) where {D<:Dual}
+@inline function MeasureTheory._mt_gamma_quantile_impl(::Type{D}, α::Real, p::Real, upper::Bool) where {D<:Dual}
     αv, pv = _value(D, α), _value(D, p)
-    xv = MeasureTheory._mt_gamma_quantile(αv, pv)
+    xv = MeasureTheory._mt_gamma_quantile(αv, pv, upper)
     if !(0 < MeasureTheory._primal_val(pv) < 1)
         return D(xv)
     end
-    ∂p = exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
-    ∂α = _isdual(D, α) ? -MeasureBase._gamma_cdf_dshape(αv, xv) * ∂p : zero(xv)
-    return _chain(D, xv, (∂α, ∂p), (α, p))
-end
-
-@inline function MeasureTheory._mt_gamma_cquantile_impl(::Type{D}, α::Real, q::Real) where {D<:Dual}
-    αv, qv = _value(D, α), _value(D, q)
-    xv = MeasureTheory._mt_gamma_cquantile(αv, qv)
-    if !(0 < MeasureTheory._primal_val(qv) < 1)
-        return D(xv)
-    end
-    ∂q = -exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
-    ∂α = _isdual(D, α) ? MeasureBase._gamma_cdf_dshape(αv, xv) * ∂q : zero(xv)
-    return _chain(D, xv, (∂α, ∂q), (α, q))
+    ∂F = exp(-MeasureTheory._mt_gamma_logpdf(αv, xv))
+    ∂α = _isdual(D, α) ? -MeasureBase._gamma_cdf_dshape(αv, xv) * ∂F : zero(xv)
+    return _chain(D, xv, (∂α, upper ? -∂F : ∂F), (α, p))
 end
 
 @inline function MeasureTheory._mt_beta_cdf_pair_impl(
