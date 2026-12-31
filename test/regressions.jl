@@ -387,6 +387,14 @@ midpoint_integral(f, a, b, n) = sum(f, range(a + (b - a) / 2n; step = (b - a) / 
         end
     end
 
+    @testset "Quantile above an atom of a scaled counting measure" begin
+        # The preimage of this point is 0.9999999999999953
+        μ, σ = -10.0, 0.050000571393850515
+        d = AffinePushfwd((; μ, σ), Poisson(3.0))
+        @test invsmf(d, σ + μ, 1e-4) ≈ 2σ + μ
+        @test invsmf(d, σ + μ, 0.0) ≈ σ + μ
+    end
+
     @testset "Quantiles far in the tails of Beta and StudentT" begin
         for d in (Beta(0.05, 2.0), BetaPrime(0.05, 2.0), StudentT(0.1), StudentT(1.0)), p in (1e-9, 1e-30, 1e-90)
             x = invsmf(d, p)

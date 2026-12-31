@@ -872,13 +872,15 @@ function _affine_1d_bound(d::AffinePushfwd, x)
     return up ? prevfloat(z) : nextfloat(z)
 end
 
+# `b`, with the derivatives of `z`
+@inline _with_derivatives(b, z) = isfinite(b) ? z + (b - _primal_val(z)) : z
+
 function _affine_1d_smf(d::AffinePushfwd, x)
     p_d, up = parent(d), _is_increasing(getfield(d, :f))
     z = _affine_pullback(getfield(d, :f), x)
     _has_atoms(p_d) || return up ? smf(p_d, z) : _tail_smf(p_d, z)
     b = _affine_1d_bound(d, x)
-    # `b`, with the derivatives of `z`
-    zb = isfinite(b) ? z + (b - _primal_val(z)) : z
+    zb = _with_derivatives(b, z)
     up && return smf(p_d, zb)
     # P(X ≥ b)
     if _is_counting_int_1d(p_d)
@@ -893,28 +895,13 @@ function _affine_1d_smf(d::AffinePushfwd, x)
     return tail + _atom_mass(p_d, b)
 end
 
-function _neg_scale_invsmf(d::AffinePushfwd, p)
-    f = getfield(d, :f)
-    p_d = parent(d)
-    q = _flip_smf(p_d, p)
-    z = invsmf(p_d, q)
+# The quantile under a decreasing map `f`. For integers, that's the largest `k` with `smf(d, f(k)) ≥ p`
+function _decreasing_invsmf(d::AffinePushfwd, p, tol = 8 * eps(float(_primal_val(p))))
+    f, m = getfield(d, :f), parent(d)
+    z = invsmf(m, _flip_smf(m, p))
     z isa MeasureBase.NoSMFInverse && return z
-    if _is_counting_int_1d(p_d) && !_is_ad_dual(p) && p isa Real
-        isnan(p) && return f(z)
-        isfinite(z) || return f(z)
-        k = Int(z)
-        fp = float(p)
-        tol = 8 * eps(fp)
-        thresh = p ≤ zero(p) ? fp : max(fp - tol, fp / 2, nextfloat(zero(fp)))
-        while insupportof(p_d, k + 1) && smf(d, f(k + 1)) ≥ thresh
-            k += 1
-        end
-        while insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
-            k -= 1
-        end
-        return f(k)
-    end
-    return f(z)
+    _is_counting_int_1d(m) && isfinite(z) || return f(z)
+    return f(_refine_quantile(k -> smf(d, f(k)), m, Int(_primal_val(z)), p, tol, -1))
 end
 
 ###############################################################################
@@ -952,18 +939,18 @@ end
 
 @inline function MeasureBase.invsmf(d::_ScalarAffine, p)
     f = getfield(d, :f)
-    return _is_increasing(f) ? _apply_or_noinv(f, invsmf(parent(d), p)) : _neg_scale_invsmf(d, p)
+    return _is_increasing(f) ? _apply_or_noinv(f, invsmf(parent(d), p)) : _decreasing_invsmf(d, p)
 end
 
 function MeasureBase.invsmf(d::_ScalarAffine, a::Real, Δp::Real)
     p_d = parent(d)
     f = getfield(d, :f)
+    z = _affine_pullback(f, a)
+    _has_atoms(p_d) || return _apply_or_noinv(f, invsmf(p_d, z, _is_increasing(f) ? Δp : -Δp))
     if _is_increasing(f)
-        return _apply_or_noinv(f, invsmf(p_d, _affine_1d_preimage(d, a), Δp))
+        return _apply_or_noinv(f, invsmf(p_d, _with_derivatives(_affine_1d_bound(d, a), z), Δp))
     end
-    if !_is_counting_int_1d(p_d)
-        return _apply_or_noinv(f, invsmf(p_d, _affine_1d_preimage(d, a), -Δp))
-    end
+    # The parent would count an atom at the other end of the interval
     (isnan(a) || isnan(Δp)) && return f(NaN)
     fa = smf(d, a)
     fa isa MeasureBase.NoSMF && return MeasureBase.NoSMFInverse()
@@ -971,19 +958,5 @@ function MeasureBase.invsmf(d::_ScalarAffine, a::Real, Δp::Real)
     m = dynamic(massof(p_d))
     m_hi = m isa Real && isfinite(m) ? float(m) : one(float(fa))
     target = clamp(fa + Δp, zero(float(fa)), m_hi)
-    q = _flip_smf(p_d, target)
-    z = invsmf(p_d, q)
-    z isa MeasureBase.NoSMFInverse && return z
-    isfinite(z) || return f(z)
-    k = Int(z)
-    ft = float(target)
-    tol = 8 * eps(float(max(abs(fa), abs(Δp), abs(target))))
-    thresh = target ≤ zero(target) ? ft : max(ft - tol, ft / 2, nextfloat(zero(ft)))
-    while insupportof(p_d, k + 1) && smf(d, f(k + 1)) ≥ thresh
-        k += 1
-    end
-    while insupportof(p_d, k - 1) && smf(d, f(k)) < thresh
-        k -= 1
-    end
-    return f(k)
+    return _decreasing_invsmf(d, target, 8 * eps(float(max(abs(fa), abs(Δp), abs(target)))))
 end

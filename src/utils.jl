@@ -266,3 +266,19 @@ end
     )
 end
 @inline _open_unit(x) = x
+
+# The first integer in the support of `m`, in the direction of `step`, at which the monotone function `F`
+# reaches `target`. Rounding can put the quantile `k` a bit before or after it.
+function _refine_quantile(F::Fn, m, k::Int, target, tol, step::Int) where {Fn}
+    t = float(_primal_val(target))
+    threshold = t <= zero(t) ? t : max(t - tol, t / 2, nextfloat(zero(t)))
+    for _ in 1:32
+        insupportof(m, k - step) && F(k - step) >= threshold || break
+        k -= step
+    end
+    for _ in 1:32
+        F(k) < threshold && insupportof(m, k + step) || break
+        k += step
+    end
+    return k
+end

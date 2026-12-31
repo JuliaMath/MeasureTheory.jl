@@ -422,23 +422,8 @@ function MeasureBase.smf(d::OrderStatistic, x::Real, y::Real)
 end
 
 function _orderstat_refine_discrete(d::OrderStatistic, x0, target::Real, tol::Real = zero(float(target)))
-    if !_has_atoms(d.μ) || !(x0 isa Integer)
-        return x0
-    end
-    tf = float(target)
-    thresh = iszero(tol) || tf <= zero(tf) ? tf : max(tf - float(tol), tf / 2, nextfloat(zero(tf)))
-    k = Int(x0)
-    steps = 0
-    while steps < 32 && MeasureBase.insupportof(d.μ, k - 1) && smf(d, k - 1) >= thresh
-        k -= 1
-        steps += 1
-    end
-    steps = 0
-    while steps < 32 && MeasureBase.insupportof(d.μ, k + 1) && smf(d, k) < thresh
-        k += 1
-        steps += 1
-    end
-    return oftype(x0, k)
+    _has_atoms(d.μ) && x0 isa Integer || return x0
+    return oftype(x0, _refine_quantile(k -> smf(d, k), d.μ, Int(x0), target, tol, 1))
 end
 
 MeasureBase.invsmf(d::OrderStatistic, p::Real) =
