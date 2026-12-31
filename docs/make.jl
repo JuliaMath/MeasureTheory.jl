@@ -14,6 +14,7 @@ pages = [
         "Bayesian Nonparametrics" => "nonparametrics.md",
     ],
     "Tutorials & Theory" => [
+        "Example: A Rain Gauge" => "rain-gauge.md",
         "Affine Transformations" => "affine.md",
         "Variate & Parameter Transforms" => "vartransform.md",
         "Adding a New Measure" => "adding.md",

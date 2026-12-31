@@ -45,6 +45,9 @@ Normal(μ = 1.5, σ = 2.0)
 julia> d_prec = Normal(μ = 1.5, τ = 0.25)
 Normal(μ = 1.5, τ = 0.25)
 
+julia> densityof(d_sd, 1.5)
+0.19947114020071635
+
 julia> logdensityof(d_sd, 2.5) ≈ logdensityof(d_prec, 2.5)
 true
 
@@ -73,13 +76,13 @@ true
 ```jldoctest
 julia> prior = NormalInvChiSq(μ = 0.0, σ² = 1.0, κ = 1.0, ν = 2.0);
 
-julia> s = suffstat(iid(Normal()), [-1.0, 0.0, 1.0, 2.0]);
+julia> s = suffstat(iid(Normal()), [1.2, 0.7, 2.1]);
 
 julia> post = prior | s
-NormalInvChiSq(μ = 0.4, σ² = 1.2, κ = 5.0, ν = 6.0)
+NormalInvChiSq(μ = 1.0, σ² = 0.868, κ = 4.0, ν = 5.0)
 
 julia> post ▷ Normal
-StudentT(ν = 6.0, μ = 0.4, σ = 1.2)
+StudentT(ν = 5.0, μ = 1.0, σ = 1.04163)
 ```
 
 ### Bayesian Nonparametrics
@@ -112,4 +115,4 @@ true
   - [Adding a New Measure](@ref): Implementing custom `ParameterizedMeasure` and `PrimitiveMeasure` types and testing against the `MeasureBase.Interface` suite.
 - **Reference & Background**
   - [MeasureTheory API](@ref) and [MeasureBase API](@ref)
-  - Background paper: [MeasureTheory.jl: Building and reasoning about measures in Julia (JuliaCon 2021)](https://doi.org/10.21105/jcon.00092)
+  - Background paper: [Applied Measure Theory for Probabilistic Modeling (JuliaCon Proceedings, 2022)](https://doi.org/10.21105/jcon.00092)
