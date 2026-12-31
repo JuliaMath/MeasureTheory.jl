@@ -11,6 +11,8 @@ This page adds the Gompertz distribution and then [a family of counts](@ref "A f
 f(x) = \frac{η}{σ} \exp\!\left(\frac{x}{σ} - η \left(e^{x/σ} - 1\right)\right), \qquad x ≥ 0.
 ```
 
+The examples extend MeasureBase methods and check derivatives with ForwardDiff. In the Julia package prompt, run `add MeasureBase ForwardDiff` in the environment where you installed MeasureTheory.
+
 ## A density
 
 [`@parameterized`](@ref) declares the type and its positional constructor. Each set of parameter names needs a `@kwstruct`. Then there are four methods to write.

@@ -105,8 +105,10 @@ Real models are full of things that a single normalized density can't describe: 
 MeasureTheory 0.20 requires Julia 1.10 or later. In the Julia REPL, press `]` and run
 
 ```
-pkg> add MeasureTheory
+pkg> add MeasureTheory@0.20
 ```
+
+To try 0.20 before registration, use `add https://github.com/JuliaMath/MeasureTheory.jl#release-0.20` instead.
 
 The gradient example also needs `add ForwardDiff`. See [the manual](https://juliamath.github.io/MeasureTheory.jl/stable/) for the other optional packages and [the upgrade guide](https://juliamath.github.io/MeasureTheory.jl/stable/#Upgrading-from-0.19) for changes since 0.19.
 

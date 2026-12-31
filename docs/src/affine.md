@@ -163,8 +163,6 @@ A density in three dimensions can't describe this, because the plane has no volu
 [`AffineTransform`](@ref) is the function behind all this. Its inverse is another affine function, where `σ` has become `λ`, so no matrix has to be inverted:
 
 ```jldoctest affine
-julia> using InverseFunctions: inverse
-
 julia> f = AffineTransform((μ = 3.0, σ = 2.0))
 AffineTransform(μ = 3.0, σ = 2.0)
 

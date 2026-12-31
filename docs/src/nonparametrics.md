@@ -336,4 +336,4 @@ Gamma(k = 22.0, λ = 15.7875)
 ```
 
 !!! warning "A large discount needs many fractions"
-    Without a discount, a few dozen fractions have almost the whole sum. With a discount, what's left after `k` of them only shrinks like ``k^{1 - 1/d}``: for `d = 0.9`, about 13% is left after a million. A draw from such fractions can take a lot of memory, and is an error if it needs more than ``2^{27}`` of them. `PitmanYorProcess(α, d)` without a base measure doesn't compute them, so it's fast for any discount.
+    At `α = 1.5` with no discount, the expected fraction left after `k` steps is `0.6^k`, less than one millionth after 30 steps. With a positive discount `d`, the expected remainder shrinks like ``k^{1 - 1/d}``. Each step multiplies its expectation by ``(α + i d)/(α + i d + 1 - d)`` at step `i`. At `α = 1.5` and `d = 0.9`, about 24% remains on average after a million steps. A draw from such fractions can take a lot of memory, and is an error if it needs more than ``2^{27}`` of them. `PitmanYorProcess(α, d)` without a base measure doesn't compute them, so it's fast for any discount.

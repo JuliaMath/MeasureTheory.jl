@@ -50,8 +50,10 @@ From here, you can pass `logdensityof(posterior)` to an optimizer or a sampler.
 MeasureTheory 0.20 requires Julia 1.10 or later. In the Julia REPL, press `]` and run
 
 ```
-pkg> add MeasureTheory
+pkg> add MeasureTheory@0.20
 ```
+
+To try 0.20 before registration, use `add https://github.com/JuliaMath/MeasureTheory.jl#release-0.20` instead.
 
 Examples that use additional packages require those packages in your environment. For example, run `add ForwardDiff` to follow [the rain gauge example](@ref "Example: A Rain Gauge"). See [Working with other packages](@ref) for the available extensions.
 
