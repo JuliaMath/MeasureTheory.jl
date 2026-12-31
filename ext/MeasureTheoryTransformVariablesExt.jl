@@ -55,12 +55,9 @@ using MeasureTheory:
     AffinePushfwd,
     Arcsine,
     Autoregressive,
-    Bernoulli,
     Beta,
     BetaBinomial,
     BetaPrime,
-    Binomial,
-    Categorical,
     Cauchy,
     Chi,
     ChiSq,
@@ -88,19 +85,15 @@ using MeasureTheory:
     LogitNormal,
     Lomax,
     MarkovChain,
-    Multinomial,
     MvNormal,
     MvStudentT,
-    NegativeBinomial,
     Normal,
     NormalInvChiSq,
     OrderStatistic,
     Pareto,
-    Poisson,
     Rayleigh,
     ScaleFree,
     ScaledInvChiSq,
-    Skellam,
     SkewNormal,
     SnedecorF,
     Sorted,
@@ -1024,287 +1017,101 @@ MeasureTheory.as(d::VonMises{(:μ, :κ)}) = TV.as(Real, d.μ - π, d.μ + π)
 MeasureTheory.as(d::Wishart) = PSDMatrix(MeasureTheory._wishart_dim(d))
 
 ###############################################################################
-# 9. `asparams` Parameter Bijections
+# 9. `asparams`: transforms from real numbers to parameters
 
-function MeasureTheory.asparams(μ::M, v::StaticSymbol) where {M<:ParameterizedMeasure}
-    return asparams(constructorof(M), v)
+# A name means the same thing in every family. So the possible values of a parameter depend on its name, with the few
+# exceptions below.
+for (t, names) in (
+    (asℝ, (:μ, :μ_log, :μ_logit, :logμ, :logitμ, :logσ, :logσ_log, :logσ_logit, :logλ, :logλ1, :logλ2, :logβ, :logη,
+        :logα, :logp, :logitp, :probitp)),
+    (asℝ₊, (:σ, :σ_log, :σ_logit, :λ, :λ_log, :λ_logit, :λ1, :λ2, :σ², :σ²_log, :σ²_logit, :s², :τ, :τ_log, :τ_logit,
+        :ϕ, :κ, :ν, :ν1, :ν2, :k, :shape, :α, :β, :η, :r)),
+    (as𝕀, (:p,)),
+)
+    for name in names
+        @eval MeasureTheory.asparams(::Type{<:ParameterizedMeasure}, ::StaticSymbol{$(QuoteNode(name))}) = $t
+    end
 end
 
-MeasureTheory.asparams(μ, s::Symbol) = asparams(μ, static(s))
-MeasureTheory.asparams(M::Type{A}) where {A<:AbstractMeasure} = asparams(M, NamedTuple())
-
-MeasureTheory.asparams(::Type{M}, constraints::NamedTuple) where {M<:ParameterizedMeasure} =
-    _asparams(M, paramnames(M), constraints)
-MeasureTheory.asparams(μ::M, constraints::NamedTuple = NamedTuple()) where {M<:ParameterizedMeasure} =
-    _asparams(μ, paramnames(M), constraints)
-
-# Constants for the constrained parameters, and the transforms for the others
-function _asparams(μ, names::Tuple, constraints::NamedTuple)
-    free = Tuple(k for k in names if k ∉ keys(constraints))
-    ts = NamedTuple{free}(Tuple(asparams(μ, StaticSymbol(k)) for k in free))
-    return TV.as(NamedTuple{names}(merge(ts, map(asConst, constraints))))
-end
-
-MeasureTheory.asparams(d::AffinePushfwd, ::StaticSymbol{:μ}) =
-    hasproperty(d, :μ) && d.μ isa AbstractArray ? TV.as(Array, asℝ, size(d.μ)...) : asℝ
-MeasureTheory.asparams(d::AffinePushfwd, ::StaticSymbol{:σ}) =
-    hasproperty(d, :σ) && d.σ isa AbstractArray ? TV.as(Array, asℝ, size(d.σ)...) : asℝ₊
-MeasureTheory.asparams(d::AffinePushfwd, ::StaticSymbol{:λ}) =
-    hasproperty(d, :λ) && d.λ isa AbstractArray ? TV.as(Array, asℝ, size(d.λ)...) : asℝ₊
-MeasureTheory.asparams(d::AffinePushfwd, s::StaticSymbol) = asparams(parent(d), s)
-
-MeasureTheory.asparams(::Type{<:AffinePushfwd{N,M}}, ::StaticSymbol{:μ}) where {N,M} = asℝ
-MeasureTheory.asparams(::Type{<:AffinePushfwd{N,M}}, ::StaticSymbol{:σ}) where {N,M} = asℝ₊
-MeasureTheory.asparams(::Type{<:AffinePushfwd{N,M}}, ::StaticSymbol{:λ}) where {N,M} = asℝ₊
-MeasureTheory.asparams(::Type{<:AffinePushfwd{N,M}}, s::StaticSymbol) where {N,M} =
-    asparams(M, s)
-
-function MeasureTheory.asparams(
-    ::Type{A},
-    constraints::NamedTuple = NamedTuple(),
-) where {N,M,A<:AffinePushfwd{N,M}}
-    pkeys = applicable(paramnames, M) ? paramnames(M) : ()
-    return _asparams(A, Tuple(unique((N..., pkeys...))), constraints)
-end
-MeasureTheory.asparams(d::AffinePushfwd, constraints::NamedTuple = NamedTuple()) =
-    _asparams(d, propertynames(MeasureBase.paramsof(d)), constraints)
-
-# Constrained endpoint support for Uniform(a, b) when one endpoint is pinned via `constraints`
-function MeasureTheory.asparams(
-    ::Type{M},
-    constraints::NamedTuple{(:a,)},
-) where {M<:Uniform{(:a, :b)}}
-    return TV.as((a = asConst(constraints.a), b = TV.as(Real, constraints.a, TV.∞)))
-end
-function MeasureTheory.asparams(
-    ::Type{M},
-    constraints::NamedTuple{(:b,)},
-) where {M<:Uniform{(:a, :b)}}
-    return TV.as((a = TV.as(Real, -TV.∞, constraints.b), b = asConst(constraints.b)))
-end
-MeasureTheory.asparams(d::Uniform{(:a, :b)}, constraints::NamedTuple{(:a,)}) =
-    asparams(typeof(d), constraints)
-MeasureTheory.asparams(d::Uniform{(:a, :b)}, constraints::NamedTuple{(:b,)}) =
-    asparams(typeof(d), constraints)
-
-MeasureTheory.asparams(d::Categorical{(:p,)}, ::StaticSymbol{:p}) = TV.UnitSimplex(length(d.p))
-MeasureTheory.asparams(d::Categorical{(:logp,)}, ::StaticSymbol{:logp}) = TV.as(Array, asℝ, size(d.logp)...)
-
-MeasureTheory.asparams(::Type{<:CompoundNormal}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:CompoundNormal}, ::StaticSymbol{:τ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:CompoundNormal}, ::StaticSymbol{:σ}) = asℝ₊
-
-MeasureTheory.asparams(d::Dirichlet{(:α,)}, ::StaticSymbol{:α}) = TV.as(Array, asℝ₊, size(d.α)...)
-MeasureTheory.asparams(d::Dirichlet{(:μ, :ν)}, ::StaticSymbol{:μ}) = TV.UnitSimplex(length(d.μ))
-MeasureTheory.asparams(::Type{<:Dirichlet}, ::StaticSymbol{:ν}) = asℝ₊
-
-MeasureTheory.asparams(d::Multinomial{(:n, :p)}, ::StaticSymbol{:p}) = TV.UnitSimplex(length(d.p))
-MeasureTheory.asparams(d::Multinomial{(:n, :logp)}, ::StaticSymbol{:logp}) = TV.as(Array, asℝ, size(d.logp)...)
-
-MeasureTheory.asparams(d::MvNormal, ::StaticSymbol{:μ}) = TV.as(Array, asℝ, size(d.μ)...)
-MeasureTheory.asparams(d::MvNormal, ::StaticSymbol{:σ}) = TV.as(Array, asℝ, size(d.σ)...)
-MeasureTheory.asparams(d::MvNormal, ::StaticSymbol{:λ}) = TV.as(Array, asℝ, size(d.λ)...)
-
-MeasureTheory.asparams(::Type{<:MvStudentT}, ::StaticSymbol{:ν}) = asℝ₊
-MeasureTheory.asparams(d::MvStudentT, ::StaticSymbol{:μ}) = TV.as(Array, asℝ, size(d.μ)...)
-MeasureTheory.asparams(d::MvStudentT, ::StaticSymbol{:σ}) = TV.as(Array, asℝ, size(d.σ)...)
-MeasureTheory.asparams(d::MvStudentT, ::StaticSymbol{:λ}) = TV.as(Array, asℝ, size(d.λ)...)
-MeasureTheory.asparams(d::MvStudentT, ::StaticSymbol{:Σ}) = PSDMatrix(size(d.Σ, 1))
-MeasureTheory.asparams(d::MvStudentT, ::StaticSymbol{:Λ}) = PSDMatrix(size(d.Λ, 1))
-
-MeasureTheory.asparams(d::DirichletMultinomial{(:n, :α)}, ::StaticSymbol{:α}) = TV.as(Array, asℝ₊, size(d.α)...)
-MeasureTheory.asparams(d::DirichletMultinomial{(:n, :μ, :ν)}, ::StaticSymbol{:μ}) = TV.UnitSimplex(length(d.μ))
-MeasureTheory.asparams(::Type{<:DirichletMultinomial}, ::StaticSymbol{:ν}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:Wishart}, ::StaticSymbol{:ν}) = asℝ₊
-MeasureTheory.asparams(d::Wishart, ::StaticSymbol{:ν}) =
-    (p = MeasureTheory._wishart_dim(d); p <= 1 ? asℝ₊ : TV.as(Real, float(p - 1), TV.∞))
-MeasureTheory.asparams(d::Wishart{(:ν, :Σ)}, ::StaticSymbol{:Σ}) = PSDMatrix(size(d.Σ, 1))
-MeasureTheory.asparams(d::Wishart{(:ν, :σ)}, ::StaticSymbol{:σ}) = TV.as(Array, asℝ, size(d.σ)...)
-MeasureTheory.asparams(d::Wishart{(:ν, :λ)}, ::StaticSymbol{:λ}) = TV.as(Array, asℝ, size(d.λ)...)
-
-MeasureTheory.asparams(::Type{<:InverseWishart}, ::StaticSymbol{:ν}) = asℝ₊
-MeasureTheory.asparams(d::InverseWishart, ::StaticSymbol{:ν}) =
-    (p = MeasureTheory._invwishart_dim(d); p <= 1 ? asℝ₊ : TV.as(Real, float(p - 1), TV.∞))
-MeasureTheory.asparams(d::InverseWishart{(:ν, :Σ)}, ::StaticSymbol{:Σ}) = PSDMatrix(size(d.Σ, 1))
-MeasureTheory.asparams(d::InverseWishart{(:ν, :σ)}, ::StaticSymbol{:σ}) = TV.as(Array, asℝ, size(d.σ)...)
-
-MeasureTheory.asparams(::Type{<:Bernoulli}, ::StaticSymbol{:p}) = as𝕀
-MeasureTheory.asparams(::Type{<:Bernoulli}, ::StaticSymbol{:logitp}) = asℝ
-MeasureTheory.asparams(::Type{<:Bernoulli}, ::StaticSymbol{:probitp}) = asℝ
-
-MeasureTheory.asparams(::Type{<:Beta}, ::StaticSymbol{:α}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Beta}, ::StaticSymbol{:β}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Beta}, ::StaticSymbol{:μ}) = as𝕀
-MeasureTheory.asparams(::Type{<:Beta}, ::StaticSymbol{:logitμ}) = asℝ
-MeasureTheory.asparams(::Type{<:Beta}, ::StaticSymbol{:ν}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:BetaPrime}, ::StaticSymbol{:α}) = asℝ₊
-MeasureTheory.asparams(::Type{<:BetaPrime}, ::StaticSymbol{:β}) = asℝ₊
-MeasureTheory.asparams(::Type{<:BetaPrime}, ::StaticSymbol{:μ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:BetaPrime}, ::StaticSymbol{:ν}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:α}) = asℝ₊
-MeasureTheory.asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:β}) = asℝ₊
-MeasureTheory.asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:μ}) = as𝕀
-MeasureTheory.asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:logitμ}) = asℝ
-MeasureTheory.asparams(::Type{<:BetaBinomial}, ::StaticSymbol{:ν}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:Binomial}, ::StaticSymbol{:p}) = as𝕀
-MeasureTheory.asparams(::Type{<:Binomial}, ::StaticSymbol{:logitp}) = asℝ
-MeasureTheory.asparams(::Type{<:Binomial}, ::StaticSymbol{:probitp}) = asℝ
-
-MeasureTheory.asparams(::Type{<:Cauchy}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:Cauchy}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Cauchy}, ::StaticSymbol{:λ}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:Exponential}, ::StaticSymbol{:β}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Exponential}, ::StaticSymbol{:logβ}) = asℝ
-MeasureTheory.asparams(::Type{<:Exponential}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Exponential}, ::StaticSymbol{:logλ}) = asℝ
-
-MeasureTheory.asparams(::Type{<:Gamma}, ::StaticSymbol{:k}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Gamma}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Gamma}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Gamma}, ::StaticSymbol{:logσ}) = asℝ
-MeasureTheory.asparams(::Type{<:Gamma}, ::StaticSymbol{:logλ}) = asℝ
-MeasureTheory.asparams(::Type{<:Gamma}, ::StaticSymbol{:μ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Gamma}, ::StaticSymbol{:ϕ}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:Gumbel}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:Gumbel}, ::StaticSymbol{:β}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:InverseGamma}, ::StaticSymbol{:k}) = asℝ₊
-MeasureTheory.asparams(::Type{<:InverseGamma}, ::StaticSymbol{:shape}) = asℝ₊
-MeasureTheory.asparams(::Type{<:InverseGamma}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:InverseGamma}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:InverseGamma}, ::StaticSymbol{:logσ}) = asℝ
-MeasureTheory.asparams(::Type{<:InverseGamma}, ::StaticSymbol{:logλ}) = asℝ
-MeasureTheory.asparams(::Type{<:InverseGamma}, ::StaticSymbol{:μ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:InverseGamma}, ::StaticSymbol{:ϕ}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:Laplace}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:Laplace}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Laplace}, ::StaticSymbol{:λ}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:η}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LKJCholesky}, ::StaticSymbol{:logη}) = asℝ
-
-MeasureTheory.asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:p}) = as𝕀
-MeasureTheory.asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:logitp}) = asℝ
-MeasureTheory.asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:r}) = asℝ₊
-MeasureTheory.asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:NegativeBinomial}, ::StaticSymbol{:logλ}) = asℝ
-
-MeasureTheory.asparams(::Type{<:Normal}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:Normal}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Normal}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Normal}, ::StaticSymbol{:σ²}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Normal}, ::StaticSymbol{:τ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Normal}, ::StaticSymbol{:logσ}) = asℝ
-
-MeasureTheory.asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:σ²}) = asℝ₊
-MeasureTheory.asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:κ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:NormalInvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:Poisson}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Poisson}, ::StaticSymbol{:logλ}) = asℝ
-
-MeasureTheory.asparams(::Type{<:ScaledInvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
-MeasureTheory.asparams(::Type{<:ScaledInvChiSq}, ::StaticSymbol{:s²}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν1}) = asℝ₊
-MeasureTheory.asparams(::Type{<:SnedecorF}, ::StaticSymbol{:ν2}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:StudentT}, ::StaticSymbol{:ν}) = asℝ₊
-MeasureTheory.asparams(::Type{<:StudentT}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:StudentT}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:StudentT}, ::StaticSymbol{:λ}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:Logistic}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:Logistic}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Logistic}, ::StaticSymbol{:λ}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:LogNormal}, ::StaticSymbol{:μ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogNormal}, ::StaticSymbol{:ϕ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogNormal}, ::StaticSymbol{:μ_log}) = asℝ
-MeasureTheory.asparams(::Type{<:LogNormal}, ::StaticSymbol{:σ_log}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogNormal}, ::StaticSymbol{:λ_log}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogNormal}, ::StaticSymbol{:σ²_log}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogNormal}, ::StaticSymbol{:τ_log}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogNormal}, ::StaticSymbol{:logσ_log}) = asℝ
-
-MeasureTheory.asparams(::Type{<:LogitNormal}, ::StaticSymbol{:μ_logit}) = asℝ
-MeasureTheory.asparams(::Type{<:LogitNormal}, ::StaticSymbol{:σ_logit}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogitNormal}, ::StaticSymbol{:λ_logit}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogitNormal}, ::StaticSymbol{:σ²_logit}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogitNormal}, ::StaticSymbol{:τ_logit}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogitNormal}, ::StaticSymbol{:logσ_logit}) = asℝ
-
-MeasureTheory.asparams(::Type{<:Weibull}, ::StaticSymbol{:k}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Weibull}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Weibull}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Weibull}, ::StaticSymbol{:logσ}) = asℝ
-MeasureTheory.asparams(::Type{<:Weibull}, ::StaticSymbol{:logλ}) = asℝ
-
-MeasureTheory.asparams(::Type{<:ChiSq}, ::StaticSymbol{:ν}) = asℝ₊
-MeasureTheory.asparams(::Type{<:InvChiSq}, ::StaticSymbol{:ν}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Chi}, ::StaticSymbol{:ν}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:InverseGaussian}, ::StaticSymbol{:μ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:InverseGaussian}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:InverseGaussian}, ::StaticSymbol{:ϕ}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:Pareto}, ::StaticSymbol{:k}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Pareto}, ::StaticSymbol{:a}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Lomax}, ::StaticSymbol{:k}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Lomax}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Lomax}, ::StaticSymbol{:λ}) = asℝ₊
-
-MeasureTheory.asparams(::Type{<:SkewNormal}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:SkewNormal}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:SkewNormal}, ::StaticSymbol{:λ}) = asℝ₊
+const _PositiveMean = Union{BetaPrime,Gamma,Geometric,InverseGamma,InverseGaussian,LogNormal}
+const _ProportionMean = Union{Beta,BetaBinomial,Dirichlet,DirichletMultinomial}
+MeasureTheory.asparams(::Type{<:_PositiveMean}, ::StaticSymbol{:μ}) = asℝ₊
+MeasureTheory.asparams(::Type{<:_ProportionMean}, ::StaticSymbol{:μ}) = as𝕀
 MeasureTheory.asparams(::Type{<:SkewNormal}, ::StaticSymbol{:α}) = asℝ
+MeasureTheory.asparams(::Type{<:Pareto}, ::StaticSymbol{:a}) = asℝ₊
 
-MeasureTheory.asparams(::Type{<:Kumaraswamy}, ::StaticSymbol{:α}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Kumaraswamy}, ::StaticSymbol{:β}) = asℝ₊
+# Integers can't change continuously. Measures keep them, and types need a value.
+const _Count = Union{StaticSymbol{:n},StaticSymbol{:N},StaticSymbol{:K},StaticSymbol{:ns},StaticSymbol{:nf}}
+MeasureTheory.asparams(d::ParameterizedMeasure, s::_Count) = asConst(getproperty(d, _name(s)))
+for (F, k) in ((LKJCholesky, :k), (DiscreteLaplace, :μ))
+    @eval MeasureTheory.asparams(d::$F, ::StaticSymbol{$(QuoteNode(k))}) = asConst(d.$k)
+    @eval MeasureTheory.asparams(M::Type{<:$F}, s::StaticSymbol{$(QuoteNode(k))}) = _throw_no_transform(M, s)
+end
 
-MeasureTheory.asparams(::Type{<:LogLogistic}, ::StaticSymbol{:k}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogLogistic}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:LogLogistic}, ::StaticSymbol{:λ}) = asℝ₊
+MeasureTheory.asparams(M::Type{<:ParameterizedMeasure}, s::StaticSymbol) = _throw_no_transform(M, s)
+@noinline function _throw_no_transform(M, s)
+    k = _name(s)
+    throw(ArgumentError("there's no transform for the parameter `$k` of `$(nameof(M))`. Give it a value in the second argument, like `($k = 1,)`."))
+end
 
-MeasureTheory.asparams(::Type{<:Rayleigh}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Rayleigh}, ::StaticSymbol{:λ}) = asℝ₊
+_name(::StaticSymbol{s}) where {s} = s
 
-MeasureTheory.asparams(::Type{<:Frechet}, ::StaticSymbol{:k}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Frechet}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:Frechet}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Frechet}, ::StaticSymbol{:λ}) = asℝ₊
+# For a measure, the value of the parameter says how many numbers it takes
+MeasureTheory.asparams(d::ParameterizedMeasure, s::StaticSymbol) =
+    _transform_like(getproperty(d, _name(s)), s, asparams(constructorof(typeof(d)), s))
+const _Matrix = Union{AbstractMatrix,Factorization}
+_transform_like(x, s, t) = t
+_transform_like(x::AbstractVector, s, t) = t === as𝕀 ? TV.UnitSimplex(length(x)) : TV.as(Array, t, length(x))
+_transform_like(x::_Matrix, s, t) = TV.as(Array, asℝ, size(x)...)
 
-MeasureTheory.asparams(::Type{<:VonMises}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:VonMises}, ::StaticSymbol{:κ}) = asℝ₊
-
+MeasureTheory.asparams(d::ParameterizedMeasure, s::Union{StaticSymbol{:Σ},StaticSymbol{:Λ}}) =
+    PSDMatrix(size(getproperty(d, _name(s)), 1))
+MeasureTheory.asparams(d::Union{Wishart,InverseWishart}, ::StaticSymbol{:ν}) =
+    (p = _matrix_dim(d); p <= 1 ? asℝ₊ : TV.as(Real, float(p - 1), TV.∞))
+_matrix_dim(d::Wishart) = MeasureTheory._wishart_dim(d)
+_matrix_dim(d::InverseWishart) = MeasureTheory._invwishart_dim(d)
 MeasureTheory.asparams(d::TriangularDist, ::StaticSymbol{:c}) = TV.as(Real, d.a, d.b)
 
-MeasureTheory.asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:μ}) = asℝ
-MeasureTheory.asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:GeneralizedNormal}, ::StaticSymbol{:β}) = asℝ₊
+# All parameters: constants for the fixed ones, and the transforms for the others
+MeasureTheory.asparams(μ, s::Symbol) = asparams(μ, static(s))
+MeasureTheory.asparams(M::Type{<:ParameterizedMeasure}, fixed::NamedTuple = (;)) = _asparams(M, paramnames(M), fixed)
+MeasureTheory.asparams(μ::ParameterizedMeasure, fixed::NamedTuple = (;)) = _asparams(μ, paramnames(typeof(μ)), fixed)
 
-MeasureTheory.asparams(::Type{<:Geometric}, ::StaticSymbol{:p}) = as𝕀
-MeasureTheory.asparams(::Type{<:Geometric}, ::StaticSymbol{:logitp}) = asℝ
-MeasureTheory.asparams(::Type{<:Geometric}, ::StaticSymbol{:probitp}) = asℝ
-MeasureTheory.asparams(::Type{<:Geometric}, ::StaticSymbol{:μ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Geometric}, ::StaticSymbol{:logμ}) = asℝ
+function _asparams(μ, names::Tuple, fixed::NamedTuple)
+    free = Tuple(k for k in names if k ∉ keys(fixed))
+    ts = NamedTuple{free}(map(k -> asparams(μ, StaticSymbol(k)), free))
+    return TV.as(NamedTuple{names}(merge(ts, map(asConst, fixed))))
+end
 
-MeasureTheory.asparams(::Type{<:Skellam}, ::StaticSymbol{:λ1}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Skellam}, ::StaticSymbol{:λ2}) = asℝ₊
-MeasureTheory.asparams(::Type{<:Skellam}, ::StaticSymbol{:logλ1}) = asℝ
-MeasureTheory.asparams(::Type{<:Skellam}, ::StaticSymbol{:logλ2}) = asℝ
+# If one end of an interval is fixed, the other one is on the right side of it
+for T in (:(Uniform{(:a, :b)}), :(Type{<:Uniform{(:a, :b)}}))
+    @eval begin
+        MeasureTheory.asparams(::$T, fixed::NamedTuple{(:a,)}) =
+            TV.as((a = asConst(fixed.a), b = TV.as(Real, fixed.a, TV.∞)))
+        MeasureTheory.asparams(::$T, fixed::NamedTuple{(:b,)}) =
+            TV.as((a = TV.as(Real, -TV.∞, fixed.b), b = asConst(fixed.b)))
+    end
+end
 
-MeasureTheory.asparams(::Type{<:DiscreteLaplace}, ::StaticSymbol{:σ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:DiscreteLaplace}, ::StaticSymbol{:λ}) = asℝ₊
-MeasureTheory.asparams(::Type{<:DiscreteLaplace}, ::StaticSymbol{:p}) = as𝕀
+MeasureTheory.asparams(d::Half, s::StaticSymbol) = asparams(d.parent, s)
+MeasureTheory.asparams(d::Half, fixed::NamedTuple = (;)) = asparams(d.parent, fixed)
+MeasureTheory.asparams(::Type{<:Half{M}}, s::StaticSymbol) where {M} = asparams(M, s)
+MeasureTheory.asparams(::Type{<:Half{M}}, fixed::NamedTuple = (;)) where {M} = asparams(M, fixed)
+
+# An affine measure has the parameters of the function, and those of its parent
+const _AffineName = Union{StaticSymbol{:μ},StaticSymbol{:σ},StaticSymbol{:λ}}
+function MeasureTheory.asparams(d::AffinePushfwd{N}, s::StaticSymbol) where {N}
+    _name(s) in N || return asparams(parent(d), s)
+    return _transform_like(getproperty(d, _name(s)), s, asparams(Normal, s))
+end
+function MeasureTheory.asparams(::Type{<:AffinePushfwd{N,M}}, s::StaticSymbol) where {N,M}
+    return asparams(_name(s) in N ? Normal : M, s)
+end
+function MeasureTheory.asparams(A::Type{<:AffinePushfwd{N,M}}, fixed::NamedTuple = (;)) where {N,M}
+    inner = applicable(paramnames, M) ? paramnames(M) : ()
+    return _asparams(A, Tuple(unique((N..., inner...))), fixed)
+end
+MeasureTheory.asparams(d::AffinePushfwd, fixed::NamedTuple = (;)) =
+    _asparams(d, propertynames(MeasureBase.paramsof(d)), fixed)
 
 end # module MeasureTheoryTransformVariablesExt

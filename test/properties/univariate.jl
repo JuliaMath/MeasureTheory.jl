@@ -151,18 +151,18 @@ const FAMILIES = [
         p -> Dists.PGeneralizedGaussian(0.0, 1.0, p.β)),
     ######## Half families. `insupportof(::Half, x)` in MeasureBase compares `x ≥ 0` before checking its type.
     Family(:continuous, [:HalfNormal], params(σ = scale), p -> (HalfNormal(p.σ),),
-        p -> halved(Dists.Normal(0.0, p.σ)); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> halved(Dists.Normal(0.0, p.σ)); skip = [:moments], broken = [:wrong_types]),
     Family(:continuous, [:HalfCauchy], params(σ = scale), p -> (HalfCauchy(p.σ),),
-        p -> halved(Dists.Cauchy(0.0, p.σ)); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> halved(Dists.Cauchy(0.0, p.σ)); skip = [:moments], broken = [:wrong_types]),
     Family(:continuous, [:HalfStudentT], params(ν = shape, σ = scale), p -> (HalfStudentT(p.ν, p.σ),),
-        p -> halved(p.σ * Dists.TDist(p.ν)); skip = [:moments, :asparams, :refcdf], broken = [:wrong_types]),
+        p -> halved(p.σ * Dists.TDist(p.ν)); skip = [:moments, :refcdf], broken = [:wrong_types]),
     Family(:continuous, [:HalfLaplace], params(σ = scale), p -> (HalfLaplace(p.σ),),
-        p -> Dists.Exponential(p.σ); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> Dists.Exponential(p.σ); skip = [:moments], broken = [:wrong_types]),
     Family(:continuous, [:HalfLogistic], params(σ = scale), p -> (HalfLogistic(p.σ),),
-        p -> halved(Dists.Logistic(0.0, p.σ)); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> halved(Dists.Logistic(0.0, p.σ)); skip = [:moments], broken = [:wrong_types]),
     Family(:continuous, [:HalfGeneralizedNormal], params(β = positive(0.5, 10.0), σ = scale),
         p -> (HalfGeneralizedNormal(p.β, p.σ),),
-        p -> halved(Dists.PGeneralizedGaussian(0.0, p.σ, p.β)); skip = [:moments, :asparams], broken = [:wrong_types]),
+        p -> halved(Dists.PGeneralizedGaussian(0.0, p.σ, p.β)); skip = [:moments], broken = [:wrong_types]),
     ######## Discrete
     Family(:discrete, [:Bernoulli], params(p = probability),
         p -> (Bernoulli(p.p), Bernoulli(logitp = logit(p.p)), Bernoulli(probitp = norminvcdf(p.p))),
@@ -183,7 +183,7 @@ const FAMILIES = [
         p -> Dists.BetaBinomial(p.n, p.α, p.β)),
     Family(:discrete, [:Categorical], params(w = vectors(positive(1e-3, 10.0), 1, 8), c = between(-300.0, 300.0)),
         p -> (Categorical(p.w ./ sum(p.w)), Categorical(logp = log.(p.w) .+ p.c)),
-        p -> Dists.Categorical(p.w ./ sum(p.w)); skip = [:moments, :gradient, :asparams]),
+        p -> Dists.Categorical(p.w ./ sum(p.w)); skip = [:moments, :gradient]),
     Family(:discrete, [:Geometric], params(p = between(0.001, 0.95)),
         p -> (Geometric(p.p), Geometric(logitp = logit(p.p)), Geometric(probitp = norminvcdf(p.p)),
             Geometric(μ = p.p / (1 - p.p)), Geometric(logμ = logit(p.p))),
@@ -193,14 +193,14 @@ const FAMILIES = [
     Family(:discrete, [:Hypergeometric],
         params(s = Data.Integers(0, 40), f = Data.Integers(0, 40), t = between(0.0, 1.0)),
         p -> (n = floor(Int, p.t * (p.s + p.f)); (Hypergeometric(p.s, p.f, n), Hypergeometric(N = p.s + p.f, K = p.s, n = n))),
-        p -> Dists.Hypergeometric(p.s, p.f, floor(Int, p.t * (p.s + p.f))); skip = [:gradient, :asparams]),
+        p -> Dists.Hypergeometric(p.s, p.f, floor(Int, p.t * (p.s + p.f))); skip = [:gradient]),
     Family(:discrete, [:Skellam], params(λ1 = positive(0.05, 40.0), λ2 = positive(0.05, 40.0)),
         p -> (Skellam(p.λ1, p.λ2), Skellam(logλ1 = log(p.λ1), logλ2 = log(p.λ2))),
         p -> Dists.Skellam(p.λ1, p.λ2);
         point = (p, u) -> round(Int, p.λ1 - p.λ2 + sqrt(p.λ1 + p.λ2) * (8u - 4)), skip = [:smf]),
     Family(:discrete, [:DiscreteLaplace], params(μ = Data.Integers(-10, 10), σ = scale),
         p -> (DiscreteLaplace(p.μ, p.σ), DiscreteLaplace(μ = p.μ, λ = inv(p.σ)), DiscreteLaplace(μ = p.μ, p = exp(-inv(p.σ))));
-        skip = [:gradient, :asparams]),
+        skip = [:gradient]),
     Family(:discrete, [:StickBreakingPredictive], params(α = positive(0.1, 20.0), d = between(0.0, 0.8)),
         p -> (StickBreaking(p.α, p.d) ▷ StickBreakingDiscrete,); skip = [:moments, :gradient, :asparams, :smf]),
 ]
@@ -218,6 +218,9 @@ function variate(fam::Family, p, u)
 end
 variate(fam::Family{G,V,Nothing}, p, u) where {G,V} =
     applies(fam, :smf) ? invsmf(first(fam.variants(p)), u) : rand(Xoshiro(round(Int, u * GRID)), first(fam.variants(p)))
+
+with_params(d, θ) = MeasureTheory.ConstructionBase.constructorof(typeof(d))(θ)
+with_params(d::MB.Half, θ) = MB.Half(with_params(d.parent, θ))
 
 # Laws shared by continuous and discrete families
 function common_laws(fam::Family)
@@ -279,13 +282,12 @@ function common_laws(fam::Family)
             all(i -> gradient_matches_fd(v -> F(fam.variants(rebuild(v))[i], x), θ), eachindex(fam.variants(p)))
         end
     end
-    applies(fam, :asparams) && check("asparams is a bijection onto valid parameters", fam.params, vectors(between(-2.0, 2.0), 4)) do p, zs
+    applies(fam, :asparams) && check("asparams is a bijection onto valid parameters", fam.params, vectors(between(-2.0, 2.0), 8)) do p, zs
         all(fam.variants(p)) do d
-            fixed = haskey(p, :n) ? (n = p.n,) : (;)
-            t = isempty(fixed) ? asparams(d) : asparams(d, fixed)
+            t = asparams(d)
             z = zs[1:TV.dimension(t)]
             θ = TV.transform(t, z)
-            d′ = MeasureTheory.ConstructionBase.constructorof(typeof(d))(θ)
+            d′ = with_params(d, θ)
             isapprox(TV.inverse(t, θ), z; atol = 1e-6) && insupportof(d′, testvalue(d′))
         end
     end

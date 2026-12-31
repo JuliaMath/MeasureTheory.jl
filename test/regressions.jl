@@ -416,6 +416,23 @@ midpoint_integral(f, a, b, n) = sum(f, range(a + (b - a) / 2n; step = (b - a) / 
         @test_throws LinearAlgebra.SingularException insupportof(singular, [1.0, 2.0])
     end
 
+    @testset "Transforms for parameters" begin
+        # Measures keep parameters that are integers, types need a value for them
+        @test TV.transform(asparams(Binomial(10, 0.4)), [0.0]) == (n = 10, p = 0.5)
+        @test TV.transform(asparams(Hypergeometric(5, 6, 4)), Float64[]) == (ns = 5, nf = 6, n = 4)
+        @test TV.transform(asparams(LKJCholesky(3, 2.0)), [0.0]) == (k = 3, η = 1.0)
+        @test TV.transform(asparams(DiscreteLaplace(-4, 2.0)), [0.0]) == (μ = -4, σ = 1.0)
+        @test_throws "a value" asparams(Binomial{(:n, :p)})
+        @test_throws "a value" asparams(LKJCholesky{(:k, :η)})
+        @test_throws "a value" asparams(Uniform(0.0, 1.0))
+        @test TV.transform(asparams(HalfStudentT(3.0, 2.0)), [0.0, 0.0]) == (ν = 1.0, σ = 1.0)
+        S = [2.0 0.5; 0.5 1.0]
+        t = asparams(MvNormal(μ = [1.0, 2.0], Σ = cholesky(S)))
+        @test TV.dimension(t) == 5
+        @test TV.transform(t, TV.inverse(t, (μ = [1.0, 2.0], Σ = S))).Σ ≈ S
+        @test asparams(Normal{(:μ, :logσ)}, :logσ) == TV.asℝ
+    end
+
     @testset "Unbound type parameters" begin
         @test isempty(Test.detect_unbound_args(MeasureTheory))
     end
