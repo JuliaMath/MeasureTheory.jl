@@ -49,7 +49,7 @@ end
 
 @inline function MeasureBase.logdensity_def(::Logistic{()}, x::Real)
     (isnan(x) || isinf(x)) && return oftype(float(x), -Inf)
-    ax = ifelse(x < zero(x), -x, x)
+    ax = abs(float(x))
     return -ax - 2 * _log1pexp(-ax)
 end
 @inline MeasureBase.logdensity_def(::Logistic{()}, x) = -x - 2 * _log1pexp(-x)
@@ -80,9 +80,9 @@ Statistics.mean(d::Logistic) = mean(proxy(d))
 Statistics.var(d::Logistic) = var(proxy(d))
 Statistics.std(d::Logistic) = std(proxy(d))
 
-MeasureBase.smf(::Logistic{()}, x) = logistic(x)
-MeasureBase.csmf(::Logistic{()}, x) = logistic(-x)
-MeasureBase.logsmf(::Logistic{()}, x) = -LogExpFunctions.log1pexp(-x)
+MeasureBase.smf(::Logistic{()}, x) = logistic(float(x))
+MeasureBase.csmf(::Logistic{()}, x) = logistic(-float(x))
+MeasureBase.logsmf(::Logistic{()}, x) = -LogExpFunctions.log1pexp(-float(x))
 MeasureBase.logcsmf(::Logistic{()}, x) = -LogExpFunctions.log1pexp(x)
 
 function MeasureBase.invsmf(::Logistic{()}, p)

@@ -95,9 +95,9 @@ end
 @inline function MeasureBase.logdensity_def(d::InvChiSq{(:ν,)}, x::Real)
     x == Inf && return oftype(float(d.ν * x), -Inf)
     _x = _pos(x)
-    return -(d.ν / 2 + 1) * log(_x) - inv(2 * _x)
+    return -(d.ν / 2 + 1) * log(_x) - inv(_x) / 2
 end
-@inline MeasureBase.logdensity_def(d::InvChiSq{(:ν,)}, x) = -(d.ν / 2 + 1) * log(x) - inv(2 * x)
+@inline MeasureBase.logdensity_def(d::InvChiSq{(:ν,)}, x) = -(d.ν / 2 + 1) * log(x) - inv(x) / 2
 
 Base.rand(rng::AbstractRNG, T::Type, d::InvChiSq{(:ν,)}) =
     _rand_invgamma(rng, T, d.ν / 2, 0.5)
@@ -196,9 +196,9 @@ end
 @inline function MeasureBase.logdensity_def(d::Chi{(:ν,)}, x::Real)
     x == Inf && return oftype(float(d.ν * x), -Inf)
     _x = _pos(x)
-    return _xlogy(d.ν - 1, _x) - 0.5 * _x^2
+    return _xlogy(d.ν - 1, _x) - 0.5 * abs2(float(_x))
 end
-@inline MeasureBase.logdensity_def(d::Chi{(:ν,)}, x) = _xlogy(d.ν - 1, x) - 0.5 * x^2
+@inline MeasureBase.logdensity_def(d::Chi{(:ν,)}, x) = _xlogy(d.ν - 1, x) - 0.5 * abs2(float(x))
 
 Base.rand(rng::AbstractRNG, T::Type, d::Chi{(:ν,)}) = _rand_chi(rng, T, d.ν)
 
@@ -226,25 +226,25 @@ function MeasureBase.smf(d::Chi{(:ν,)}, x::Real)
     T = float(promote_type(typeof(d.ν), typeof(x)))
     isnan(x) && return T(NaN)
     _primal_val(x) <= 0 && return zero(T)
-    return convert(T, _gamma_smf(d.ν / 2, 2, x^2))
+    return convert(T, _gamma_smf(d.ν / 2, 2, abs2(float(x))))
 end
 function MeasureBase.csmf(d::Chi{(:ν,)}, x::Real)
     T = float(promote_type(typeof(d.ν), typeof(x)))
     isnan(x) && return T(NaN)
     _primal_val(x) <= 0 && return one(T)
-    return convert(T, _gamma_csmf(d.ν / 2, 2, x^2))
+    return convert(T, _gamma_csmf(d.ν / 2, 2, abs2(float(x))))
 end
 function MeasureBase.logsmf(d::Chi{(:ν,)}, x::Real)
     T = float(promote_type(typeof(d.ν), typeof(x)))
     isnan(x) && return T(NaN)
     _primal_val(x) <= 0 && return T(-Inf)
-    return convert(T, _gamma_logsmf(d.ν / 2, 2, x^2))
+    return convert(T, _gamma_logsmf(d.ν / 2, 2, abs2(float(x))))
 end
 function MeasureBase.logcsmf(d::Chi{(:ν,)}, x::Real)
     T = float(promote_type(typeof(d.ν), typeof(x)))
     isnan(x) && return T(NaN)
     _primal_val(x) <= 0 && return zero(T)
-    return convert(T, _gamma_logcsmf(d.ν / 2, 2, x^2))
+    return convert(T, _gamma_logcsmf(d.ν / 2, 2, abs2(float(x))))
 end
 function MeasureBase.invsmf(d::Chi{(:ν,)}, p::Real)
     T = float(promote_type(typeof(d.ν), typeof(p)))

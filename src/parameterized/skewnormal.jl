@@ -53,8 +53,9 @@ Base.rand(rng::AbstractRNG, ::Type{T}, ::SkewNormal{()}) where {T} = randn(rng, 
     weightedmeasure(static(float(logtwo) - float(log2π) / 2), LebesgueBase())
 
 @inline function MeasureBase.logdensity_def(d::SkewNormal{(:α,)}, x::Real)
-    (isnan(x) || isinf(x)) && return oftype(float(d.α * x), -Inf)
-    return -0.5 * x^2 + _probit_logp(d.α * x)
+    fx = float(x)
+    isfinite(fx) || return oftype(d.α * fx, -Inf)
+    return -0.5 * abs2(fx) + _probit_logp(d.α * fx)
 end
 @inline MeasureBase.logdensity_def(d::SkewNormal{(:α,)}, x) =
     -0.5 * x^2 + _probit_logp(d.α * x)
@@ -229,6 +230,7 @@ function _skewnormal_logcdf_std(z, α)
         else
             # α < 0, z <= 0: F(z; α) = 2*Φ(z) - F(z; |α|) ∈ [Φ(z), 2*Φ(z)] (<= 1 bit subtraction!)
             lp_norm = T(_probit_logp(fz))
+            isinf(_primal_val(lp_norm)) && return lp_norm
             lp_pos = _skewnormal_logcdf_std(fz, -fα)
             ratio = exp(min(zero(T), lp_pos - lp_norm))
             return convert(T, lp_norm + log(max(one(T), 2 * one(T) - ratio)))
@@ -332,8 +334,8 @@ function _skewnormal_inv_std(p, α; upper::Bool = false)
     end
 end
 
-MeasureBase.smf(::SkewNormal{()}, x) = Φ(x)
-MeasureBase.csmf(::SkewNormal{()}, x) = Φ(-x)
+MeasureBase.smf(::SkewNormal{()}, x) = Φ(float(x))
+MeasureBase.csmf(::SkewNormal{()}, x) = Φ(-float(x))
 MeasureBase.logsmf(::SkewNormal{()}, x::Real) = _probit_logp(x)
 MeasureBase.logcsmf(::SkewNormal{()}, x::Real) = _probit_log1mp(x)
 MeasureBase.invsmf(::SkewNormal{()}, p) = Φinv(p)

@@ -65,15 +65,19 @@ function MeasureBase.Adapt.adapt_structure(to, d::For)
 end
 
 @inline function _check_gen_for_length(mar, x)
-    if Base.IteratorSize(typeof(mar)) isa Union{Base.HasLength,Base.HasShape}
-        length(mar) == length(x) || throw(
-            ArgumentError(
-                "Variate doesn't match the structure of the marginals of a product measure",
-            ),
-        )
-    end
+    _count_iter(mar) == length(x) || throw(
+        ArgumentError(
+            "Variate doesn't match the structure of the marginals of a product measure",
+        ),
+    )
     return nothing
 end
+
+# Filtered generators don't know their length
+_count_iter(g::Base.Generator) = _count_iter(g.iter)
+_count_iter(itr) =
+    Base.IteratorSize(typeof(itr)) isa Union{Base.HasLength,Base.HasShape} ? length(itr) :
+    count(Returns(true), itr)
 
 @inline _for_apply_f_offset(f::F, inds::Tuple{A}, oinds::Tuple{Int}, k::Int) where {F,A} =
     f(@inbounds inds[1][oinds[1] + k])
@@ -373,6 +377,11 @@ end
 ) where {T,F,I<:Tuple{AbstractArray,Vararg{AbstractArray}}}
     MeasureBase.insupportof(MeasureBase.ProductMeasure(marginals(d)), x)
 end
+
+# Variates are arrays: anything else is outside the support, rather than an iterator to zip with the marginals
+MeasureBase.insupportof(::For, _) = false
+MeasureBase.insupportof(d::For, x::AbstractArray) =
+    invoke(MeasureBase.insupportof, Tuple{MeasureBase.AbstractProductMeasure,AbstractArray}, d, x)
 
 @inline function MeasureBase._relative_support(
     d::For{T,F,I},

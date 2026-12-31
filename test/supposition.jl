@@ -3,6 +3,8 @@ using Supposition: Data
 using ForwardDiff
 using LinearAlgebra
 
+include("supposition_compat.jl")
+
 @testset "Supposition property tests" begin
     any_f64 = Data.Floats{Float64}(; infs = true, nans = true)
     any_int = Data.Integers(-10_000, 10_000)
@@ -414,8 +416,7 @@ using LinearAlgebra
             expected_t = StudentT(ν, μ0, sqrt(s2 * (1 + inv(κ))))
             isapprox(logdensityof(d, (; μ, σ)), expected_ℓ; rtol = 1e-10, atol = 1e-10) &&
                 MeasureBase.mbind(Normal, d) == expected_t &&
-                (d ▷ Normal) == expected_t &&
-                pushfwd(Normal, d) == expected_t
+                (d ▷ Normal) == expected_t
         end
 
         @check max_examples = 100 db = false function discrete_logexpfunctions_and_ad(

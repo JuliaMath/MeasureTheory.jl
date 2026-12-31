@@ -237,6 +237,16 @@ function MeasureTheory._orderstat_logS(
     return MeasureTheory._orderstat_logS_generic(μ, x)
 end
 
+function MeasureTheory._orderstat_cdf_logdiff(a::D, b::D, p::D, n::Int, r::Int) where {TAG,D<:Dual{TAG}}
+    av, bv, pv = ForwardDiff.value(a), ForwardDiff.value(b), ForwardDiff.value(p)
+    ℓ = MeasureTheory._orderstat_cdf_logdiff(av, bv, pv, n, r)
+    MeasureTheory._primal_val(ℓ) > -Inf || return D(ℓ)
+    at_hi = exp(MeasureTheory._orderstat_beta_logpdf(av + pv, bv, n, r) - ℓ)
+    at_lo = exp(MeasureTheory._orderstat_beta_logpdf(av, bv + pv, n, r) - ℓ)
+    ∂a, ∂p = ForwardDiff.partials(a), ForwardDiff.partials(p)
+    return Dual{TAG}(ℓ, at_hi * (∂a + ∂p) - at_lo * ∂a)
+end
+
 function MeasureTheory._orderstat_beta_logit(a::Int, b::Int, lμ::Dual{TAG}) where {TAG}
     a == 1 && b == 1 && return lμ
     val = ForwardDiff.value(lμ)

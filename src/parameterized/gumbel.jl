@@ -45,8 +45,9 @@ for N in [(:μ,), (:σ,), (:μ, :σ)]
 end
 
 @inline function MeasureBase.logdensity_def(d::Gumbel{()}, x::Real)
-    (isnan(x) || isinf(x)) && return oftype(float(x), -Inf)
-    return -exp(-x) - x
+    fx = float(x)
+    isfinite(fx) || return oftype(fx, -Inf)
+    return -exp(-fx) - fx
 end
 @inline MeasureBase.logdensity_def(d::Gumbel{()}, x) = -exp(-x) - x
 
@@ -64,7 +65,7 @@ MeasureBase.insupportof(::Gumbel, x) = _isfinite_real(x)
 function MeasureBase.smf(::Gumbel{()}, x)
     T = float(typeof(x))
     isnan(x) && return T(NaN)
-    exp(-exp(-x))
+    exp(-exp(-float(x)))
 end
 
 function MeasureBase.invsmf(::Gumbel{()}, p)

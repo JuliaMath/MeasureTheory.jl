@@ -23,7 +23,7 @@ Inverse-gamma distribution on `(0, ∞)` (`1 / X ~ Gamma(k = k, λ = σ)`) suppo
   (`k = 2 + 1/ϕ`, `σ = μ * (1 + 1/ϕ)`)
 - Legacy `InverseGamma(shape = ...)` / `InverseGamma(shape = ..., σ = ...)`
 
-Keyword aliases: `α` / `alpha` → `k`, `scale` → `σ`, `rate` → `λ`.
+Keyword aliases: `α` / `alpha` → `k`, `scale` / `β` / `beta` / `θ` / `theta` → `σ`, `rate` → `λ`.
 """ InverseGamma
 
 @kwstruct InverseGamma()
@@ -42,6 +42,10 @@ Keyword aliases: `α` / `alpha` → `k`, `scale` → `σ`, `rate` → `λ`.
     α     => k
     alpha => k
     scale => σ
+    β     => σ
+    beta  => σ
+    θ     => σ
+    theta => σ
     rate  => λ
 ]
 

@@ -53,7 +53,7 @@ MeasureBase.testvalue(::Type{T}, ::Geometric) where {T} = 0
     _geom_valid_params(d) && _is_int(x) && x >= 0
 
 @inline MeasureBase.logdensity_def(::Geometric{()}, y) =
-    -(_nonneg(y) + 1) * static(float(logtwo))
+    -_succ(_nonneg(y)) * static(float(logtwo))
 
 @inline function MeasureBase.logdensity_def(d::Geometric{(:p,)}, y)
     _y = _nonneg(y)
@@ -76,7 +76,7 @@ end
 @inline function MeasureBase.logdensity_def(d::Geometric{(:μ,)}, y)
     _y = _nonneg(y)
     μ = _nonneg(d.μ)
-    return μ <= one(μ) ? (_xlogy(_y, μ) - (_y + 1) * log1p(μ)) :
+    return μ <= one(μ) ? (_xlogy(_y, μ) - _succ(_y) * log1p(μ)) :
            (-_mul_logp(_y, log1p(inv(μ))) - log1p(μ))
 end
 
@@ -143,7 +143,7 @@ function MeasureBase.smf(d::Geometric, x::Real)
     x < zero(x) && return zero(T)
     isinf(x) && return one(T)
     isinf(γ) && return one(T)
-    k = floor(x)
+    k = T(floor(x))
     return convert(T, -expm1(-(k + 1) * γ))
 end
 
@@ -154,7 +154,7 @@ function _tail_smf(d::Geometric, x::Real)
     x < zero(x) && return one(T)
     isinf(x) && return zero(T)
     isinf(γ) && return zero(T)
-    k = floor(x)
+    k = T(floor(x))
     return convert(T, exp(-(k + 1) * γ))
 end
 

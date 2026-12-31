@@ -99,11 +99,12 @@ function _erfcx_diff_pos(b1::T, a2::T) where {T}
         c2pi = 2 / sqrt(T(π))
         return δ * (c2pi - s1 + (2 * c2pi / 3) * s2 - s1 * (a2^2 + b1^2) / 2)
     elseif _primal_val(b1) > 20 && _primal_val(δ) < 1e-3 * _primal_val(b1)
-        p = b1 * a2
-        s2 = b1^2 + p + a2^2
-        c1 = inv(p)
-        c3 = s2 / (2 * p^3)
-        c5 = 3 * (b1^4 + b1^3 * a2 + b1^2 * a2^2 + b1 * a2^3 + a2^4) / (4 * p^5)
+        # in terms of ρ = a2 / b1, so that powers of b1 cannot overflow
+        ρ = a2 / b1
+        w = inv(ρ * b1^2)
+        c1 = w
+        c3 = evalpoly(ρ, (1, 1, 1)) * w^2 / (2 * ρ)
+        c5 = 3 * evalpoly(ρ, (1, 1, 1, 1, 1)) * w^3 / (4 * ρ^2)
         return (δ / sqrt(T(π))) * (c1 - c3 + c5)
     end
     R = float(typeof(_primal_val(zero(T))))
@@ -127,6 +128,8 @@ function _invgauss_logsmf_pair(μ, λ, x)
         ls = -z1^2 / 2 - T(logtwo) + log(SpecialFunctions.erfcx(a1) + SpecialFunctions.erfcx(a2))
         lc = LogExpFunctions.log1mexp(min(ls, -T(floatmin(R))))
         return (ls, lc)
+    elseif isinf(_primal_val(r))
+        return (zero(T), T(-Inf))
     else
         b1 = z1 * inv_rt2
         lc = -z1^2 / 2 - T(logtwo) + log(_erfcx_diff_pos(b1, a2))
@@ -202,11 +205,13 @@ function _invgauss_inv_logit(μ, λ, l)
         δ *= 2.0
     end
     y = clamp(y0, lo, hi)
-    for _ in 1:36
+    scale = max(1.0, abs(lp_val))
+    g_prev = Inf
+    for _ in 1:200
         xy = exp(y)
         (ls, lc) = _invgauss_logsmf_pair(μp, λp, xy)
         gy = (ls - lc) - lp_val
-        abs(gy) <= 4 * eps(Float64) * max(1.0, abs(lp_val)) && break
+        abs(gy) <= 4 * eps(Float64) * scale && break
         if gy < 0.0
             lo = max(lo, y)
         else
@@ -216,8 +221,12 @@ function _invgauss_inv_logit(μ, λ, l)
         log_fy = (log(λp) - Float64(log2π) - 3.0 * y - λp * u^2) / 2.0
         gp = exp(y + log_fy - ls - lc)
         y_new = (isfinite(gp) && gp > 0.0) ? (y - gy / gp) : 0.5 * (lo + hi)
-        !(lo < y_new < hi) && (y_new = 0.5 * (lo + hi))
-        if abs(y_new - y) <= 2 * eps(Float64) * max(1.0, abs(y_new))
+        ytol = 2 * eps(Float64) * max(1.0, abs(y))
+        # Far in the left tail, `gp` can be inflated by rounding. So away from the root, bisect if Newton makes no progress.
+        stalled = abs(gy) > 1e-6 * scale && (abs(gy) > 0.5 * g_prev || abs(y_new - y) <= ytol)
+        (lo < y_new < hi && !stalled) || (y_new = 0.5 * (lo + hi))
+        g_prev = abs(gy)
+        if abs(y_new - y) <= ytol
             y = y_new
             break
         end

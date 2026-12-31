@@ -61,7 +61,7 @@ end
         # Avoid Dual ^ Dual `0.0 * log(0.0) = NaN` in ∂/∂β when differentiating jointly at x = 0
         _is_ad_dual(d.β) && return convert(T, -(abs(x)^_primal_val(d.β)))
     end
-    return -(abs(x)^d.β)
+    return -(abs(T(x))^d.β)
 end
 @inline MeasureBase.logdensity_def(d::GeneralizedNormal{(:β,)}, x) = -(abs(x)^d.β)
 
@@ -125,15 +125,15 @@ function MeasureBase.smf(d::GeneralizedNormal{(:β,)}, x::Real)
     _primal_iszero(x) && return convert(T, T(0.5) + (d.β / (2 * exp(loggamma(ib)))) * x)
     return convert(
         T,
-        _primal_val(x) > 0 ? T(0.5) * (one(T) + _gamma_smf(ib, one(ib), abs(x)^d.β)) :
-        T(0.5) * _gamma_csmf(ib, one(ib), abs(x)^d.β),
+        _primal_val(x) > 0 ? T(0.5) * (one(T) + _gamma_smf(ib, one(ib), abs(T(x))^d.β)) :
+        T(0.5) * _gamma_csmf(ib, one(ib), abs(T(x))^d.β),
     )
 end
 
 function MeasureBase.csmf(d::GeneralizedNormal{(:β,)}, x::Real)
     T = float(promote_type(typeof(d.β), typeof(x)))
     isnan(x) && return T(NaN)
-    return MeasureBase.smf(d, -x)
+    return MeasureBase.smf(d, -T(x))
 end
 
 function MeasureBase.invsmf(d::GeneralizedNormal{(:β,)}, p::Real)

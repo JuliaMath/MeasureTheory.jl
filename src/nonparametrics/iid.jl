@@ -128,7 +128,9 @@ end
 end
 
 @inline function MeasureBase.logdensity_def(d::IID, x::AbstractVector)
-    return _iid_logdensity_def(check_suffstat(d), d, x)
+    # The statistics need arrays of numbers, not for example a `Vector{Any}`
+    stat = eltype(x) <: Real ? check_suffstat(d) : NoSuffStat()
+    return _iid_logdensity_def(stat, d, x)
 end
 
 function _iid_logdensity_def(::NoSuffStat, d::IID, x::AbstractVector)

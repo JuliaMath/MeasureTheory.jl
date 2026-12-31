@@ -39,6 +39,10 @@ end
 
 @kwstruct NormalInvChiSq(μ, σ², κ, ν)
 
+function KeywordCalls._call_in_default_order(::Type{NormalInvChiSq}, ::NamedTuple{N}) where {N}
+    _throw_unknown_params(NormalInvChiSq, N)
+end
+
 MeasureBase.massof(::NormalInvChiSq) = static(1.0)
 
 function Base.rand(
@@ -116,10 +120,6 @@ function MeasureBase.mbind(::Type{Normal}, dist::NormalInvChiSq{(:μ, :σ², :κ
     (μ, σ², κ, ν) = paramsof(dist)
     σ = sqrt(σ² * (1 + inv(κ)))
     return StudentT(ν, μ, σ)
-end
-
-function MeasureBase.pushfwd(::Type{Normal}, dist::NormalInvChiSq{(:μ, :σ², :κ, :ν)})
-    return MeasureBase.mbind(Normal, dist)
 end
 
 @inline MeasureBase.getdof(::NormalInvChiSq) = static(2)

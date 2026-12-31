@@ -59,7 +59,8 @@ using MeasureTheory:
 
 const Dists = Distributions
 
-MeasureTheory.iid(μ::Dists.Distribution, n::Integer...) = asmeasure(μ)^n
+MeasureTheory.iid(μ::Dists.Distribution) = MeasureTheory.iid(asmeasure(μ))
+MeasureTheory.iid(μ::Dists.Distribution, n::Integer, ns::Integer...) = asmeasure(μ)^(n, ns...)
 
 function MeasureTheory.distproxy(d::AbstractMeasure)
     if applicable(proxy, d)

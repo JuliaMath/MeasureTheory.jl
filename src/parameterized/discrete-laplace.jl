@@ -92,7 +92,7 @@ end
     μ = _is_int(μ0) ? μ0 : 0
     p_s = (d.p isa Real && zero(d.p) <= d.p < one(d.p)) ? float(d.p) : oftype(float(d.p), 0.5)
     _x = x isa Real && isfinite(x) ? x : zero(p_s)
-    return log1p(-p_s) - log1p(p_s) + _xlogy(abs(_x - μ), p_s)
+    return log1p(-p_s) - log1p(p_s) + _xlogy(_absdiff(_x, μ), p_s)
 end
 
 @inline function MeasureBase.logdensity_def(d::DiscreteLaplace, x)
@@ -102,7 +102,7 @@ end
     λ_s = (λ0 isa Real && !isnan(λ0) && λ0 > zero(λ0)) ? λ0 : one(T)
     _x = x isa Real && isfinite(x) ? x : zero(T)
     log_norm = isinf(λ_s) ? zero(T) : (log(-expm1(-λ_s)) - _log1pexp(-λ_s))
-    return log_norm - _mul_nonneg_rate(abs(_x - μ), λ_s)
+    return log_norm - _mul_nonneg_rate(_absdiff(_x, μ), λ_s)
 end
 
 function Base.rand(rng::AbstractRNG, ::Type{T}, d::DiscreteLaplace) where {T}
@@ -145,11 +145,12 @@ function MeasureBase.smf(d::DiscreteLaplace, x::Real)
     isnan(x) && return T(NaN)
     x == -Inf && return zero(T)
     x == Inf && return one(T)
-    k = floor(x) - μ
-    isinf(λ) && return k < zero(k) ? zero(T) : one(T)
+    k = T(_absdiff(floor(x), μ))
+    below = floor(x) < μ
+    isinf(λ) && return below ? zero(T) : one(T)
     denom = one(T) + exp(-λ)
-    if k < zero(k)
-        return convert(T, exp(k * λ) / denom)
+    if below
+        return convert(T, exp(-k * λ) / denom)
     else
         return convert(T, one(T) - exp(-(k + 1) * λ) / denom)
     end
@@ -161,13 +162,14 @@ function _tail_smf(d::DiscreteLaplace, x::Real)
     isnan(x) && return T(NaN)
     x == -Inf && return one(T)
     x == Inf && return zero(T)
-    k = floor(x) - μ
-    isinf(λ) && return k < zero(k) ? one(T) : zero(T)
+    k = T(_absdiff(floor(x), μ))
+    below = floor(x) < μ
+    isinf(λ) && return below ? one(T) : zero(T)
     denom = one(T) + exp(-λ)
-    if k >= zero(k)
-        return convert(T, exp(-(k + 1) * λ) / denom)
+    if below
+        return convert(T, one(T) - exp(-k * λ) / denom)
     else
-        return convert(T, one(T) - exp(k * λ) / denom)
+        return convert(T, exp(-(k + 1) * λ) / denom)
     end
 end
 

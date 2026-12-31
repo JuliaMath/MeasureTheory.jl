@@ -22,9 +22,11 @@ Gamma distribution on `(0, ∞)` supporting seven parameterizations:
 - `Gamma(μ = μ, ϕ = ϕ)`: GLM mean `μ > 0` and dispersion `ϕ = 1/k > 0`
   (variance `ϕ * μ²`)
 
-Keyword aliases: `shape` / `α` / `alpha` → `k`, `scale` → `σ`, `rate` → `λ`.
-Conjugate prior for [`BetaAlphaSuffStat`](@ref), [`BetaBetaSuffStat`](@ref), and
-[`StickBreakingSuffStat`](@ref) via `gamma_prior | stat`.
+Keyword aliases: `shape` / `α` / `alpha` → `k`, `scale` / `θ` / `theta` → `σ`, `rate` → `λ`.
+There's no `β`, because it's a rate in some books and a scale in others.
+
+Conjugate prior for [`PoissonSuffStat`](@ref), [`BetaAlphaSuffStat`](@ref),
+[`BetaBetaSuffStat`](@ref), and [`StickBreakingSuffStat`](@ref) via `gamma_prior | stat`.
 """ Gamma
 
 @kwalias Gamma [
@@ -32,8 +34,16 @@ Conjugate prior for [`BetaAlphaSuffStat`](@ref), [`BetaBetaSuffStat`](@ref), and
     α     => k
     alpha => k
     scale => σ
+    θ     => σ
+    theta => σ
     rate  => λ
 ]
+
+function _unknown_params_hint(::Type{Gamma}, names)
+    (:β in names || :beta in names) || return ""
+    return " In some books β is a rate and in others a scale, so use λ for a rate or σ for a scale."
+end
+
 MeasureBase.mspace_flatsize(::Type{<:Gamma}) = ()
 MeasureBase.mspace_elsize(::Gamma) = ()
 MeasureBase.massof(::Gamma) = static(1.0)

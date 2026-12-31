@@ -90,6 +90,29 @@ end
     return 1
 end
 
+@inline _cat_in_range(x, K::Int) = x isa Real && !(x isa Bool) && isinteger(x) && 1 <= x <= K
+
+# The generic method validates and sums the weights twice: for the support, and for the density
+@inline function MeasureBase.logdensityof_impl(d::Categorical{(:p,)}, x)
+    (ok, tot) = _cat_p_valid_and_sum(d.p)
+    neginf = oftype(zero(promote_type(typeof(tot), MeasureBase._logd_numtype(x))), -Inf)
+    (ok && _cat_in_range(x, length(d.p))) || return neginf
+    pj = @inbounds d.p[trunc(Int, x)]
+    return _primal_val(pj) > 0 ? oftype(neginf, log(pj) - log(tot)) : neginf
+end
+
+@inline function MeasureBase.logdensityof_impl(d::Categorical{(:logp,)}, x)
+    lp = d.logp
+    Base.require_one_based_indexing(lp)
+    neginf = oftype(zero(promote_type(float(eltype(lp)), MeasureBase._logd_numtype(x))), -Inf)
+    _cat_in_range(x, length(lp)) || return neginf
+    # `logsumexp` is finite exactly when no entry is NaN or +Inf and some entry is finite
+    lse = LogExpFunctions.logsumexp(lp)
+    isfinite(_primal_val(lse)) || return neginf
+    v = @inbounds lp[trunc(Int, x)]
+    return isfinite(_primal_val(v)) ? oftype(neginf, v - lse) : neginf
+end
+
 @inline function MeasureBase.logdensity_def(d::Categorical{(:p,)}, x)
     p = d.p
     (ok, tot) = _cat_p_valid_and_sum(p)
@@ -115,9 +138,11 @@ function MeasureBase.batched_logdensity_def(d::Categorical{(:p,)}, X::AbstractAr
     end
     K = length(p)
     ltot = log(tot)
+    # capture a value of type `T` rather than `T` itself, which would defeat inference before Julia 1.11
+    neginf = oftype(zero(T), -Inf)
     return map(X) do x
         pj = @inbounds p[_cat_safe_index(x, K)]
-        _primal_val(pj) > 0 ? convert(T, log(pj) - ltot) : oftype(zero(T), -Inf)
+        _primal_val(pj) > 0 ? oftype(neginf, log(pj) - ltot) : neginf
     end
 end
 
@@ -152,9 +177,10 @@ function MeasureBase.batched_logdensity_def(d::Categorical{(:logp,)}, X::Abstrac
         fill!(out, oftype(zero(T), -Inf))
         return out
     end
+    neginf = oftype(zero(T), -Inf)
     return map(X) do x
         v = @inbounds lp[_cat_safe_index(x, K)]
-        isfinite(v) ? convert(T, v - lse) : oftype(zero(T), -Inf)
+        isfinite(v) ? oftype(neginf, v - lse) : neginf
     end
 end
 

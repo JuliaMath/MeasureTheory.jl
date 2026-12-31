@@ -55,6 +55,22 @@ function extend!(ccdf::StickCCDF{T}) where {T}
     return ccdf
 end
 
+# Mass left after the first `k ≥ 0` sticks
+@inline function _remaining_mass(ccdf::StickCCDF, k::Real)
+    pref = ccdf.prefix
+    k < length(pref) || return _realize_remaining_mass(ccdf, k)
+    return @inbounds pref[unsafe_trunc(Int, k) + 1]
+end
+
+# Once the mass underflows to zero it stays there, so no more sticks are realized
+@noinline function _realize_remaining_mass(ccdf::StickCCDF{T}, k::Real) where {T}
+    pref = ccdf.prefix
+    while length(pref) ≤ k && last(pref) > zero(T)
+        extend!(ccdf)
+    end
+    return k < length(pref) ? @inbounds(pref[unsafe_trunc(Int, k) + 1]) : zero(T)
+end
+
 """
     StickSequence{T<:AbstractFloat} <: AbstractInfiniteVector{T}
 
@@ -385,7 +401,9 @@ end
 
 @inline function MeasureBase.logdensity_def(sbd::StickBreakingDiscrete{T}, x) where {T}
     if x isa Real && isfinite(x) && isinteger(x) && x ≥ 1
-        return log(sbd.sticks[Int(x)])
+        ccdf = sbd.sticks.ccdf
+        after = _remaining_mass(ccdf, x)
+        return log(_remaining_mass(ccdf, x - 1) - after)
     end
     return T(-Inf)
 end
@@ -412,26 +430,14 @@ function MeasureBase.smf(sbd::StickBreakingDiscrete{T}, x::Real) where {T}
     isnan(x) && return T(NaN)
     x < 1 && return zero(T)
     isinf(x) && return one(T)
-    k = trunc(Int, floor(x))
-    ensure_samples!(sbd.sticks.ccdf, k + 1)
-    return one(T) - @inbounds sbd.sticks.ccdf.prefix[k + 1]
+    return one(T) - _remaining_mass(sbd.sticks.ccdf, floor(x))
 end
 
 function MeasureBase.smf(sbd::StickBreakingDiscrete{T}, x::Real, y::Real) where {T}
     (isnan(x) || isnan(y)) && return T(NaN)
-    x == y && return zero(T)
-    x > y && return -MeasureBase.smf(sbd, y, x)
-    kx = x < 1 ? 0 : (isinf(x) ? typemax(Int) : trunc(Int, floor(x)))
-    if isinf(y)
-        kx == typemax(Int) && return zero(T)
-        ensure_samples!(sbd.sticks.ccdf, kx + 1)
-        return @inbounds sbd.sticks.ccdf.prefix[kx + 1]
-    end
-    ky = y < 1 ? 0 : trunc(Int, floor(y))
-    kx == ky && return zero(T)
-    ensure_samples!(sbd.sticks.ccdf, ky + 1)
-    pref = sbd.sticks.ccdf.prefix
-    return @inbounds pref[kx + 1] - pref[ky + 1]
+    remaining(z) =
+        z < 1 ? one(T) : isinf(z) ? zero(T) : _remaining_mass(sbd.sticks.ccdf, floor(z))
+    return remaining(x) - remaining(y)
 end
 
 function MeasureBase.invsmf(sbd::StickBreakingDiscrete{T}, p::Real) where {T}
@@ -597,8 +603,8 @@ is_compatible_suffstat(::CountingBase, ::StickBreakingDiscreteSuffStat) = true
 
 iid_suffstat(::StickBreakingDiscrete) = StickBreakingDiscreteSuffStat(CountVector())
 
-function iid_suffstat(::StickBreakingDiscrete, x::AbstractVector{<:Integer})
-    return StickBreakingDiscreteSuffStat(getcounts(x))
+function iid_suffstat(::StickBreakingDiscrete, x::AbstractVector{<:Real})
+    return StickBreakingDiscreteSuffStat(getcounts(_as_integers(x)))
 end
 
 function MeasureBase.logdensity_def(
@@ -683,13 +689,12 @@ struct StickBreakingPredictive{T<:Real} <: AbstractMeasure
     sb::StickBreaking{T}
 end
 
+# A variate of `pushfwd(StickBreakingDiscrete, prior)`
+@inline MeasureBase.convert_realtype(::Type{T}, d::StickBreakingDiscrete) where {T<:Real} = d
+
 MeasureBase.mbind(::Type{StickBreakingDiscrete}, sb::StickBreaking) =
     StickBreakingPredictive(sb)
 MeasureBase.mbind(::Type{Categorical}, sb::StickBreaking) =
-    StickBreakingPredictive(sb)
-MeasureBase.pushfwd(::Type{StickBreakingDiscrete}, sb::StickBreaking) =
-    StickBreakingPredictive(sb)
-MeasureBase.pushfwd(::Type{Categorical}, sb::StickBreaking) =
     StickBreakingPredictive(sb)
 
 MeasureBase.mspace_flatsize(::Type{<:StickBreakingPredictive}) = ()
@@ -702,15 +707,38 @@ MeasureBase.testvalue(::Type{T}, ::StickBreakingPredictive) where {T} = 1
     return x isa Real && isfinite(x) && isinteger(x) && x ≥ 1
 end
 
-@inline function _stick_beta_params(sb::StickBreaking{T}, k::Int) where {T}
+@inline function _stick_beta_params(sb::StickBreaking{T}, k::Real) where {T}
     αk = sb.α + k * sb.d
     βk = one(T) - sb.d
     if k ≤ length(sb.dα_dβ)
-        dα, dβ = @inbounds sb.dα_dβ[k]
+        dα, dβ = @inbounds sb.dα_dβ[Int(k)]
         αk += dα
         βk += dβ
     end
     return αk, βk
+end
+
+# Log-probability of passing sticks `(m + 1):(m + n)`, all beyond the pseudo-counts, for `d > 0`:
+# `prod((a + i) / (b + i) for i in 0:(n - 1)) == B(a + n, b - a) / B(a, b - a)` where `b - a = (1 - d) / d`
+function _stick_log_tail_pass(::Type{F}, sb::StickBreaking, m::Int, n::Real) where {F}
+    d = F(sb.d)
+    α1 = F(sb.α) + (m + 1) * d
+    β = one(F) - d
+    if n ≤ 64
+        ℓ = zero(F)
+        for i in 0:(Int(n) - 1)
+            αi = α1 + i * d
+            ℓ += log(αi / (αi + β))
+        end
+        return ℓ
+    end
+    a, b = α1 / d, (α1 + β) / d
+    if n < a && a > 1e4
+        # `logbeta` would lose `O(1 / d)` to cancellation: take the difference of Stirling series instead
+        s(x) = (x + n - F(0.5)) * log1p(n / x) - n / (12 * x * (x + n))
+        return n * log(α1 / (α1 + β)) + (s(a) - s(b))
+    end
+    return logbeta(a + n, β / d) - logbeta(a, β / d)
 end
 
 # Avoid catastrophic cancellation in `log(α / (α + 1))` for large `α` while remaining safe for subnormals
@@ -719,29 +747,22 @@ end
 
 function MeasureBase.logdensity_def(pred::StickBreakingPredictive{T}, x) where {T}
     (x isa Real && isfinite(x) && isinteger(x) && x ≥ 1) || return float(T)(-Inf)
-    k = Int(x)
     sb = pred.sb
     F = float(T)
     m = length(sb.dα_dβ)
     ℓ = zero(F)
-
-    if iszero(sb.d) && k > m + 1
-        # Accumulate prefix 1:m, then evaluate constant-rate geometric tail in O(1)
-        for i in 1:m
-            αi, βi = _stick_beta_params(sb, i)
-            ℓ += log(F(αi)) - log(F(αi + βi))
-        end
-        α = F(sb.α)
-        log_ap1 = log1p(α)
-        n_tail_pass = k - m - 1
-        return ℓ + n_tail_pass * _stick_log_pass(α) - log_ap1
-    end
-
-    for i in 1:(k - 1)
+    # Pass the sticks with pseudo-counts one by one, and the rest of the tail in O(1)
+    for i in 1:(x > m ? m : Int(x) - 1)
         αi, βi = _stick_beta_params(sb, i)
         ℓ += log(F(αi)) - log(F(αi + βi))
     end
-    αk, βk = _stick_beta_params(sb, k)
+    if iszero(sb.d) && x > m + 1
+        # Constant-rate geometric tail
+        α = F(sb.α)
+        return ℓ + (x - m - 1) * _stick_log_pass(α) - log1p(α)
+    end
+    x > m + 1 && (ℓ += _stick_log_tail_pass(F, sb, m, x - (m + 1)))
+    αk, βk = _stick_beta_params(sb, x)
     return ℓ + log(F(βk)) - log(F(αk + βk))
 end
 
@@ -762,22 +783,19 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, pred::StickBreakingPredictive{S}
         αi, βi = _stick_beta_params(sb, i)
         rand(rng, F) * F(αi + βi) < F(βi) && return i
     end
+    # The remaining tail is Geometric on {m + 1, m + 2, ...}, with pass probability α / (α + 1) if d == 0.
+    # Otherwise it is a mixture: passing n sticks has probability E[Wⁿ], for W ~ Beta(α / d + m + 1, (1 - d) / d).
+    # Sampling W takes O(1), where stepping through sticks has an infinite expected number of steps for d ≥ 1/2.
     if iszero(sb.d)
-        # Remaining tail is Geometric on {m + 1, m + 2, ...} with pass prob α / (α + 1)
-        α = F(sb.α)
-        log_pass = _stick_log_pass(α)
-        raw_jump = floor(-randexp(rng, F) / log_pass)
-        max_jump = typemax(Int) - (m + 1)
-        jump = raw_jump ≥ F(max_jump) ? max_jump : Int(raw_jump)
-        return m + 1 + jump
+        log_pass = _stick_log_pass(F(sb.α))
     else
-        k = m + 1
-        while true
-            αk, βk = _stick_beta_params(sb, k)
-            rand(rng, F) * F(αk + βk) < F(βk) && return k
-            k += 1
-        end
+        d = F(sb.d)
+        log_pass = log1p(-_rand_beta(rng, F, (one(F) - d) / d, F(sb.α) / d + m + 1))
     end
+    raw_jump = floor(-randexp(rng, F) / log_pass)
+    max_jump = typemax(Int) - (m + 1)
+    jump = raw_jump ≥ F(max_jump) ? max_jump : Int(raw_jump)
+    return m + 1 + jump
 end
 
 @inline _is_unconditioned_gem(sb::StickBreaking) =
@@ -866,13 +884,13 @@ function iid_suffstat(p::StickBreakingPredictive)
     return StickBreakingPredictiveSuffStat()
 end
 
-function iid_suffstat(p::StickBreakingPredictive, xs::AbstractVector{<:Integer})
+function iid_suffstat(p::StickBreakingPredictive, xs::AbstractVector{<:Real})
     _is_unconditioned_gem(p.sb) || throw(
         ArgumentError(
             "StickBreakingPredictiveSuffStat requires an unconditioned zero-discount StickBreaking(α) prior",
         ),
     )
-    return StickBreakingPredictiveSuffStat(xs)
+    return StickBreakingPredictiveSuffStat(_as_integers(xs))
 end
 
 function MeasureBase.logdensity_def(

@@ -57,17 +57,25 @@ StudentT(ν, μ, σ) = StudentT((ν = ν, μ = μ, σ = σ))
 
 @inline function MeasureBase.logdensity_def(d::StudentT{(:ν,),Tuple{T}}, x::Number) where {T<:Number}
     ν = d.ν
-    return _xlog1py((ν + 1) / (-2), x^2 / ν)
+    return _xlog1py((ν + 1) / (-2), x * (x / ν))
 end
 
 @inline function MeasureBase.logdensity_def(d::StudentT{(:ν,)}, x)
     ν = d.ν
-    return (ν + 1) / (-2) * log1p(x^2 / ν)
+    return (ν + 1) / (-2) * log1p(x * (x / ν))
+end
+
+# log(Γ((ν + 1) / 2) / (Γ(ν / 2) √(π ν)))
+@inline function _tdist_lognorm(ν)
+    ν > 64 || return loggamma((ν + 1) / 2) - loggamma(ν / 2) - log(π * ν) / 2
+    # The `loggamma`s would cancel, so expand in 1 / ν instead. The next term is below 1 / ν^9.
+    T = float(typeof(ν))
+    r = inv(T(ν))
+    return r * evalpoly(r^2, map(T, (-1 / 4, 1 / 24, -1 / 20, 17 / 112))) - T(log2π) / 2
 end
 
 @inline function MeasureBase.basemeasure(d::StudentT{(:ν,)})
-    ℓ = loggamma((d.ν + 1) / 2) - loggamma(d.ν / 2) - log(π * d.ν) / 2
-    weightedmeasure(ℓ, LebesgueBase())
+    weightedmeasure(_tdist_lognorm(d.ν), LebesgueBase())
 end
 
 Base.rand(rng::AbstractRNG, T::Type, μ::StudentT{(:ν,)}) = _rand_tdist(rng, T, μ.ν)
