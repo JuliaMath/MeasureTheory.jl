@@ -293,6 +293,8 @@ end
         y = f(ForwardDiff.Dual(p, 1.0))
         approx(f(p), log(P); rtol = 1e-6) && approx(ForwardDiff.value(y), f(p)) && approx(only(ForwardDiff.partials(y)), g; rtol = 1e-6)
     end
+    counting = Data.SampledFrom((Poisson(3.0), Binomial(10, 0.3), Geometric(0.3), DiscreteLaplace(1, 2.0), Categorical([0.2, 0.5, 0.3])))
+    discrete_tail_laws("discrete: ", map(((n, r), d) -> (OrderStatistic(d, n, r),), ranks, counting))
     parents = (Normal(0.5, 1.5), Gamma(2.0, 1.0), Beta(2.0, 3.0), Cauchy(), HalfNormal(1.0), Categorical([0.2, 0.5, 0.3]),
         Poisson(3.0), NegativeBinomial(2.0, 0.3), Geometric(0.4), BetaBinomial(5, 1.0, 2.0), DiscreteLaplace(1, 2.0))
     check("total on arbitrary reals; draws in support", ranks, Data.SampledFrom(parents), any_real, seed) do (n, r), d, x, s
@@ -348,6 +350,10 @@ signed_scale = map((s, σ) -> s ? σ : -σ, Data.Booleans(), scale)
         t < 1e-9 || (ends[1] ≤ x ≤ ends[2] && (approx(smf(a, from, x), t) || (x in ends && smf(a, from, x) > t)))
     end
     counting = Data.SampledFrom((Poisson(3.0), Binomial(10, 0.3), Geometric(0.3), Bernoulli(0.2)))
+    discrete_tail_laws("affine: ", map(counting, location, signed_scale) do d, μ, σ
+        (affine((; μ, σ), d), affine((μ = μ, λ = inv(σ)), d))
+    end)
+    discrete_tail_laws("affine, on the integers: ", map((d, μ, σ) -> (affine((; μ, σ), d),), counting, Data.Integers(-5, 5), Data.SampledFrom((-1, 1))))
     check("affine: the quantile of a counting measure is the first point that reaches it", counting, location, signed_scale, between(1e-6, 1 - 1e-6), Data.Integers(0, 8), level) do d, μ, σ, p, j, u
         a = affine((; μ, σ), d)
         σ < 0 && d isa Union{Binomial,Bernoulli} && j > 1 && return true

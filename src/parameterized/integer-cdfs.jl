@@ -110,6 +110,20 @@ function _first_integer(reached::F, guess, lo::Int, hi::Int) where {F}
     return lo
 end
 
+"""
+    _exact_quantile(tail, compare, guess, p)
+
+The smallest integer `k` with `compare(tail(k), p)`, where `compare` is `≥` for a lower tail and `≤` for an upper one. The guess is a
+quantile that can be wrong because of rounding, but not at the ends of the support, where the smallest `k` would be a
+matter of rounding.
+"""
+@inline function _exact_quantile(tail::F, compare::C, guess::Integer, p) where {F,C}
+    reached(k) = compare(oftype(float(p), tail(k)), p)
+    !reached(-Inf) && reached(Inf) && p != tail(Inf) || return guess
+    return _first_integer(reached, guess, -typemax(Int), typemax(Int))
+end
+@inline _exact_quantile(tail, compare, guess, p) = guess
+
 ###############################################################################
 # Tails as sums of a density with a simple ratio
 

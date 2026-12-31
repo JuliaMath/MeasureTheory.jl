@@ -833,10 +833,6 @@ end
     return _has_atoms(parent(d)) ? _snap_to_atom(parent(d), c -> _maps_to(f, c, x), z) : z
 end
 
-# The mass of `{z}`
-@inline _atom_mass(m, z) = exp(_atom_logmass(m, z))
-@inline _atom_mass(m::AffinePushfwd, z) = _atom_mass(parent(m), _affine_1d_preimage(m, z))
-
 @inline _apply_or_noinv(f, z::MeasureBase.NoSMFInverse) = z
 @inline _apply_or_noinv(f, z) = f(z)
 
@@ -855,13 +851,7 @@ end
 @inline _is_increasing(f::_WithScale) = f.σ > 0
 @inline _is_increasing(f::_WithInverseScale) = f.λ > 0
 
-@inline function _tail_smf(parent_d, z)
-    cs = MeasureBase.csmf(parent_d, z)
-    cs isa Real && return cs
-    return _flip_smf(parent_d, smf(parent_d, z))
-end
-
-# The end of `{z : f(z) ≤ x}` for a parent with atoms, ignoring derivatives
+# The end of `{z : f(z) ≤ x}`, for a parent with atoms, without derivatives
 function _affine_1d_bound(d::AffinePushfwd, x)
     f, p_d, v = _primal_val ∘ getfield(d, :f), parent(d), _primal_val(x)
     z = _primal_val(_affine_1d_preimage(d, x))
@@ -884,91 +874,65 @@ function _affine_1d_bound(d::AffinePushfwd, x)
     return up ? prevfloat(z) : nextfloat(z)
 end
 
-# `b`, with the derivatives of `z`
-@inline _with_derivatives(b, z) = isfinite(b) ? z + (b - _primal_val(z)) : z
-
-function _affine_1d_smf(d::AffinePushfwd, x)
-    p_d, up = parent(d), _is_increasing(getfield(d, :f))
-    z = _affine_pullback(getfield(d, :f), x)
-    _has_atoms(p_d) || return up ? smf(p_d, z) : _tail_smf(p_d, z)
-    b = _affine_1d_bound(d, x)
-    zb = _with_derivatives(b, z)
-    up && return smf(p_d, zb)
-    # P(X ≥ b)
-    if _is_counting_int_1d(p_d)
-        isfinite(b) && return _tail_smf(p_d, zb - 1)
-        s0 = smf(p_d, 0)
-        s0 isa MeasureBase.NoSMF && return s0
-        T = float(typeof(s0))
-        return isnan(b) ? T(NaN) : b < zero(b) ? T(_flip_smf(p_d, zero(T))) : zero(T)
-    end
-    tail = _tail_smf(p_d, zb)
-    (tail isa MeasureBase.NoSMF || !isfinite(b)) && return tail
-    return tail + _atom_mass(p_d, b)
-end
-
-# The quantile under a decreasing map `f`. For integers, that's the largest `k` with `smf(d, f(k)) ≥ p`
-function _decreasing_invsmf(d::AffinePushfwd, p, tol = 8 * eps(float(_primal_val(p))))
+# The `c` with `{z : f(z) ≤ x} = {z ≤ c}`, or `{z > c}` if `f` is decreasing
+@inline function _affine_cut(d::AffinePushfwd, x)
     f, m = getfield(d, :f), parent(d)
-    z = invsmf(m, _flip_smf(m, p))
-    z isa MeasureBase.NoSMFInverse && return z
-    _is_counting_int_1d(m) && isfinite(z) || return f(z)
-    return f(_refine_quantile(k -> smf(d, f(k)), m, Int(_primal_val(z)), p, tol, -1))
+    z = _affine_pullback(f, x)
+    _has_atoms(m) || return z
+    c = _affine_1d_bound(d, x)
+    isfinite(c) || return z
+    if !_is_increasing(f)
+        c = _is_counting_int_1d(m) ? c - 1 : prevfloat(c)
+    end
+    # With the derivatives of `z`
+    return c + (z - _primal_val(z))
 end
 
-###############################################################################
-# smf
-
-@inline MeasureBase.smf(d::_ScalarAffine, x) = _affine_1d_smf(d, x)
-
-###############################################################################
-# csmf / logsmf / logcsmf / invcsmf / invlogsmf / invlogcsmf (atom-free 1D parents)
+# The upper tail of `m`, from the lower one if there's no method for it
+@inline _upper(F::Fn, m, z) where {Fn} = F(m, z)
+@inline _upper(::typeof(csmf), m, z) = _or_else(() -> _flip_smf(m, smf(m, z)), csmf(m, z))
+@inline _upper(::typeof(logcsmf), m, z) = _or_else(() -> MeasureBase._log_smf(_upper(csmf, m, z)), logcsmf(m, z))
+@inline _upper(::typeof(invcsmf), m, q) = _or_else(() -> invsmf(m, _flip_smf(m, q)), invcsmf(m, q))
+@inline _upper(::typeof(invlogcsmf), m, lq) = _or_else(() -> _upper(invcsmf, m, exp(lq)), invlogcsmf(m, lq))
+@inline _or_else(f::F, x) where {F} = x
+@inline _or_else(f::F, ::Union{MeasureBase.NoSMF,MeasureBase.NoSMFInverse}) where {F} = f()
 
 # A decreasing map swaps the tails
-@inline function _affine_tail(F::Fn, G::Gn, d::AffinePushfwd, x) where {Fn,Gn}
-    _has_atoms(parent(d)) && return MeasureBase.NoSMF()
-    f = getfield(d, :f)
-    z = _affine_pullback(f, x)
-    return _is_increasing(f) ? F(parent(d), z) : G(parent(d), z)
-end
-@inline function _affine_tail_quantile(F::Fn, G::Gn, d::AffinePushfwd, p) where {Fn,Gn}
-    _has_atoms(parent(d)) && return MeasureBase.NoSMFInverse()
-    f = getfield(d, :f)
-    return _apply_or_noinv(f, _is_increasing(f) ? F(parent(d), p) : G(parent(d), p))
-end
-
-@inline MeasureBase.csmf(d::_ScalarAffine, x) = _affine_tail(MeasureBase.csmf, smf, d, x)
-@inline MeasureBase.logsmf(d::_ScalarAffine, x) = _affine_tail(MeasureBase.logsmf, MeasureBase.logcsmf, d, x)
-@inline MeasureBase.logcsmf(d::_ScalarAffine, x) = _affine_tail(MeasureBase.logcsmf, MeasureBase.logsmf, d, x)
-@inline MeasureBase.invcsmf(d::_ScalarAffine, q) = _affine_tail_quantile(MeasureBase.invcsmf, invsmf, d, q)
-@inline MeasureBase.invlogsmf(d::_ScalarAffine, lp) =
-    _affine_tail_quantile(MeasureBase.invlogsmf, MeasureBase.invlogcsmf, d, lp)
-@inline MeasureBase.invlogcsmf(d::_ScalarAffine, lq) =
-    _affine_tail_quantile(MeasureBase.invlogcsmf, MeasureBase.invlogsmf, d, lq)
-
-###############################################################################
-# invsmf
-
-@inline function MeasureBase.invsmf(d::_ScalarAffine, p)
-    f = getfield(d, :f)
-    return _is_increasing(f) ? _apply_or_noinv(f, invsmf(parent(d), p)) : _decreasing_invsmf(d, p)
-end
-
-function MeasureBase.invsmf(d::_ScalarAffine, a::Real, Δp::Real)
-    p_d = parent(d)
-    f = getfield(d, :f)
-    z = _affine_pullback(f, a)
-    _has_atoms(p_d) || return _apply_or_noinv(f, invsmf(p_d, z, _is_increasing(f) ? Δp : -Δp))
-    if _is_increasing(f)
-        return _apply_or_noinv(f, invsmf(p_d, _with_derivatives(_affine_1d_bound(d, a), z), Δp))
+for (F, G) in ((:smf, :csmf), (:csmf, :smf), (:logsmf, :logcsmf), (:logcsmf, :logsmf))
+    @eval @inline function MeasureBase.$F(d::_ScalarAffine, x)
+        c = _affine_cut(d, x)
+        return _is_increasing(getfield(d, :f)) ? $F(parent(d), c) : _upper($G, parent(d), c)
     end
-    # The parent would count an atom at the other end of the interval
-    (isnan(a) || isnan(Δp)) && return f(NaN)
-    fa = smf(d, a)
-    fa isa MeasureBase.NoSMF && return MeasureBase.NoSMFInverse()
-    iszero(Δp) && return invsmf(d, fa)
-    m = dynamic(massof(p_d))
-    m_hi = m isa Real && isfinite(m) ? float(m) : one(float(fa))
-    target = clamp(fa + Δp, zero(float(fa)), m_hi)
-    return _decreasing_invsmf(d, target, 8 * eps(float(max(abs(fa), abs(Δp), abs(target)))))
+end
+
+@inline function MeasureBase.smf(d::_ScalarAffine, a, x)
+    p = smf(parent(d), _affine_cut(d, a), _affine_cut(d, x))
+    return p isa MeasureBase.NoSMF || _is_increasing(getfield(d, :f)) ? p : -p
+end
+
+for (F, G, tail, compare) in (
+    (:invsmf, :invcsmf, :csmf, :≥),
+    (:invcsmf, :invsmf, :smf, :≤),
+    (:invlogsmf, :invlogcsmf, :logcsmf, :≥),
+    (:invlogcsmf, :invlogsmf, :logsmf, :≤),
+)
+    @eval @inline function MeasureBase.$F(d::_ScalarAffine, p)
+        m = parent(d)
+        _is_increasing(getfield(d, :f)) && return _apply_or_noinv(getfield(d, :f), $F(m, p))
+        return _decreasing_quantile(c -> _upper($tail, m, c), $compare, d, _upper($G, m, p), p)
+    end
+end
+
+function MeasureBase.invsmf(d::_ScalarAffine, a::Real, p::Real)
+    m, c = parent(d), _affine_cut(d, a)
+    _is_increasing(getfield(d, :f)) && return _apply_or_noinv(getfield(d, :f), invsmf(m, c, p))
+    return _decreasing_quantile(z -> -smf(m, c, z), ≥, d, invsmf(m, c, -p), p)
+end
+
+# `f(z)` for the quantile `z` of the parent. On the integers, that can be off by one: `z` is the smallest one that
+# reaches a level, but under a decreasing `f` we need the largest one, and the tail of `f(z)` is the one above `z - 1`.
+@inline function _decreasing_quantile(tail::F, compare::C, d, z, p) where {F,C}
+    f = getfield(d, :f)
+    z isa Real && isfinite(z) && _is_counting_int_1d(parent(d)) || return _apply_or_noinv(f, z)
+    return f(-_exact_quantile(k -> tail(-k - 1), compare, -Int(_primal_val(z)), p))
 end

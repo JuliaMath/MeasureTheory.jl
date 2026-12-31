@@ -416,6 +416,20 @@ midpoint_integral(f, a, b, n) = sum(f, range(a + (b - a) / 2n; step = (b - a) / 
         @test_throws LinearAlgebra.SingularException insupportof(singular, [1.0, 2.0])
     end
 
+    @testset "Order statistics of discrete measures, far in the tail" begin
+        # The parent's probabilities are about 1e-305 here, and their squares underflow
+        for (d, ks) in ((Poisson(3.0), 205:216), (DiscreteLaplace(0, 1.0), 690:720), (DiscreteLaplace(0, 1.0), -720:-690)), k in ks
+            pmf(j) = exp(big(logdensityof(d, j)))
+            above, below = sum(pmf, (k + 1):(k + 500)), sum(pmf, (k - 500):(k - 1))
+            tail = min(above, below)
+            for n in (2, 5)
+                r = above < below ? 1 : n
+                # All of them are in the tail that starts at `k`, but not all of them after `k`
+                @test logdensityof(OrderStatistic(d, n, r), k) ≈ log((tail + pmf(k))^n - tail^n) rtol = 1e-10
+            end
+        end
+    end
+
     @testset "Transforms for parameters" begin
         # Measures keep parameters that are integers, types need a value for them
         @test TV.transform(asparams(Binomial(10, 0.4)), [0.0]) == (n = 10, p = 0.5)

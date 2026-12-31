@@ -222,3 +222,64 @@ function discrete_levels(d, xs, rng)
         min(a + rand(rng) * (b - a), 1.0)
     end
 end
+
+###############################################################################
+# Laws for measures with atoms
+
+# Points next to an atom that have no other atom in between
+before(k::Integer) = k - 1
+before(x) = prevfloat(x)
+after(k::Integer) = k + 1
+after(x) = nextfloat(x)
+
+"""
+Laws for both tails of measures with atoms. A quantile is the first atom that reaches a level, so it can be checked
+without a tolerance. Each value of `measures` is a collection of them.
+"""
+function discrete_tail_laws(label, measures)
+    lower = ("lower", smf, invsmf, MB.logsmf, MB.invlogsmf, ≥)
+    upper = ("upper", MB.csmf, MB.invcsmf, MB.logcsmf, MB.invlogcsmf, ≤)
+    for (tail, F, invF, logF, invlogF, reaches) in (lower, upper)
+        isfirst(F, k, p) = reaches(F(k), p) && !reaches(F(before(k)), p)
+        check("$(label)quantiles of the $tail tail are the first to reach their level", measures, loglevel) do ds, l
+            all(ds) do d
+                0 < exp(l) < 1 && !isfirst(k -> F(d, k), invF(d, exp(l)), exp(l)) && return false
+                isfirst(k -> logF(d, k), invlogF(d, l), l)
+            end
+        end
+        check("$(label)the $tail tail's probability and log agree", measures, loglevel) do ds, l
+            all(ds) do d
+                k = invlogF(d, l)
+                approx(F(d, k), exp(logF(d, k)); rtol = 1e-11, atol = floatmin())
+            end
+        end
+        check("$(label)the density adds up to the log of the $tail tail", measures, loglevel) do ds, l
+            all(ds) do d
+                k = invlogF(d, l)
+                (more, less) = tail == "lower" ? (k, before(k)) : (before(k), k)
+                approx(LEF.logaddexp(logF(d, less), logdensityof(d, k)), logF(d, more); rtol = 1e-10, atol = 1e-13)
+            end
+        end
+    end
+    check("$(label)both tails add up to one", measures, level) do ds, u
+        all(ds) do d
+            k = invsmf(d, u)
+            approx(smf(d, k) + MB.csmf(d, k), 1.0; atol = 1e-13)
+        end
+    end
+    check("$(label)intervals", measures, level, level) do ds, u, v
+        all(ds) do d
+            a, b = invsmf(d, u), invsmf(d, v)
+            q = smf(d, a, b)
+            approx(q, smf(d, b) - smf(d, a); atol = 1e-13) && approx(smf(d, a, invsmf(d, a, q)), q; atol = 1e-13)
+        end
+    end
+    check("$(label)quantiles agree at both ends", measures; examples = 20) do ds
+        all(ds) do d
+            lo, hi = invsmf(d, 0.0), invsmf(d, 1.0)
+            lo == MB.invcsmf(d, 1.0) == MB.invlogsmf(d, -Inf) == MB.invlogcsmf(d, 0.0) &&
+                hi == MB.invcsmf(d, 0.0) == MB.invlogsmf(d, 0.0) == MB.invlogcsmf(d, -Inf) &&
+                (isinf(lo) || insupportof(d, lo)) && !insupportof(d, before(lo)) && !insupportof(d, after(hi)) && smf(d, before(lo)) == 0 && smf(d, hi) == 1
+        end
+    end
+end

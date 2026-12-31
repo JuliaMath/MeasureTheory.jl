@@ -181,13 +181,21 @@ end
 # Log of the CDF of `Beta(a, b)` at `exp(logx)`, for values that can be too small for a float
 function _beta_rare_logcdf(a::Int, b::Int, logx)
     lx = _primal_val(logx)
-    lx < log(floatmin(lx)) && return a * logx - _beta_rare_shift(a, b, lx)
+    lx < log(floatmin(lx)) && return _beta_rare_logpower(a, b, logx)
     x = exp(logx)
     return _orderstat_cdf_logdiff(zero(x), -expm1(logx), x, a + b - 1, a)
 end
 
 # For small `x`, the CDF of `Beta(a, b)` is close to `exp(-shift) * x^a`
 _beta_rare_shift(a::Int, b::Int, ::T) where {T} = convert(T, logbeta(a, b) + log(a))
+_beta_rare_logpower(a::Int, b::Int, logx) = a * logx - _beta_rare_shift(a, b, float(_primal_val(logx)))
+# The log of its increase from `exp(logx)` to `exp(logx) + exp(logp)`
+function _beta_rare_logmass(a::Int, b::Int, logx, logp)
+    isfinite(logx) || return _beta_rare_logpower(a, b, logp)
+    δ = logp - logx
+    factor = δ < log(eps(_primal_val(δ))) ? log(a) + δ : LogExpFunctions.logexpm1(a * LogExpFunctions.log1pexp(δ))
+    return _beta_rare_logpower(a, b, logx) + factor
+end
 
 # The inverse, by Newton's method. The log CDF is concave in `logx` and below the straight line
 # that starts it off, so the steps go up and never too far. The last one has the derivatives.
@@ -293,6 +301,15 @@ function _orderstat_atomic_logmass(d::OrderStatistic, x, lp_atom)
     t isa MeasureBase.NoSMF && _throw_orderstat_needs_smf(d.μ)
     F, S = map(q -> clamp(q, zero(q), one(q)), t)
     p = exp(lp_atom)
+    # Powers of smaller probabilities can underflow
+    rare = sqrt(floatmin(_primal_val(p)))
+    if _primal_val(F) < rare
+        logF = first(_log_tails(d.μ, x))
+        below = lp_atom < logF ? logF + LogExpFunctions.log1mexp(lp_atom - logF) : oftype(logF, -Inf)
+        return convert(T, _beta_rare_logmass(r, n - r + 1, below, lp_atom))
+    elseif _primal_val(S + p) < rare
+        return convert(T, _beta_rare_logmass(n - r + 1, r, last(_log_tails(d.μ, x)), lp_atom))
+    end
     a = max(zero(F), F - p)
     return convert(T, _orderstat_log_betadiff(promote(a, S, p)..., lp_atom, n, r))
 end
@@ -411,11 +428,9 @@ _last(t::Tuple) = last(t)
 _last(t) = t
 
 MeasureBase.smf(d::OrderStatistic, x::Real) = _first(_tails(d, x))
-MeasureBase.csmf(d::OrderStatistic, x::Real) = _has_atoms(d.μ) ? MeasureBase.NoSMF() : _last(_tails(d, x))
-MeasureBase.logsmf(d::OrderStatistic, x::Real) =
-    _has_atoms(d.μ) ? MeasureBase.NoSMF() : _first(_log_tails(d, x))
-MeasureBase.logcsmf(d::OrderStatistic, x::Real) =
-    _has_atoms(d.μ) ? MeasureBase.NoSMF() : _last(_log_tails(d, x))
+MeasureBase.csmf(d::OrderStatistic, x::Real) = _last(_tails(d, x))
+MeasureBase.logsmf(d::OrderStatistic, x::Real) = _first(_log_tails(d, x))
+MeasureBase.logcsmf(d::OrderStatistic, x::Real) = _last(_log_tails(d, x))
 
 function MeasureBase.smf(d::OrderStatistic, x::Real, y::Real)
     d.n == 1 && return smf(d.μ, x, y)
@@ -424,19 +439,12 @@ function MeasureBase.smf(d::OrderStatistic, x::Real, y::Real)
     return first(tx) > 0.5 && first(ty) > 0.5 ? last(tx) - last(ty) : first(ty) - first(tx)
 end
 
-function _orderstat_refine_discrete(d::OrderStatistic, x0, target::Real, tol::Real = zero(float(target)))
-    _has_atoms(d.μ) && x0 isa Integer || return x0
-    return oftype(x0, _refine_quantile(k -> smf(d, k), d.μ, Int(x0), target, tol, 1))
-end
-
-MeasureBase.invsmf(d::OrderStatistic, p::Real) =
-    _orderstat_refine_discrete(d, _from_tails(d, p, one(p) - p), p)
-MeasureBase.invcsmf(d::OrderStatistic, q::Real) =
-    _has_atoms(d.μ) ? MeasureBase.NoSMFInverse() : _from_tails(d, one(q) - q, q)
+MeasureBase.invsmf(d::OrderStatistic, p::Real) = _exact_quantile(x -> smf(d, x), ≥, _from_tails(d, p, one(p) - p), p)
+MeasureBase.invcsmf(d::OrderStatistic, q::Real) = _exact_quantile(x -> csmf(d, x), ≤, _from_tails(d, one(q) - q, q), q)
 MeasureBase.invlogsmf(d::OrderStatistic, lp::Real) =
-    _has_atoms(d.μ) ? MeasureBase.NoSMFInverse() : _from_log_tails(d, lp, _log1mexp(lp))
+    _exact_quantile(x -> logsmf(d, x), ≥, _from_log_tails(d, lp, _log1mexp(lp)), lp)
 MeasureBase.invlogcsmf(d::OrderStatistic, lq::Real) =
-    _has_atoms(d.μ) ? MeasureBase.NoSMFInverse() : _from_log_tails(d, _log1mexp(lq), lq)
+    _exact_quantile(x -> logcsmf(d, x), ≤, _from_log_tails(d, _log1mexp(lq), lq), lq)
 
 # `NaN` for a positive argument, which isn't the log of a probability
 _log1mexp(lp) = lp <= 0 ? LogExpFunctions.log1mexp(float(lp)) : oftype(float(lp), NaN)
@@ -447,15 +455,10 @@ function MeasureBase.invsmf(d::OrderStatistic, a::Real, Δp::Real)
     t isa MeasureBase.NoSMF && return MeasureBase.NoSMFInverse()
     p, q = t
     unit(p) = clamp(p, zero(p), one(p))
-    if !_has_atoms(d.μ)
-        iszero(Δp) && return a
-        return _from_tails(d, unit(p + Δp), unit(q - Δp))
-    end
-    iszero(Δp) && return invsmf(d, p)
-    target = unit(p + Δp)
-    x0 = invsmf(d, target)
-    (iszero(target) || isone(target)) && return x0
-    return _orderstat_refine_discrete(d, x0, target, 4 * eps(max(abs(p), abs(oftype(p, Δp)), target)))
+    slack = 1 + 4 * eps(float(_primal_val(p)))
+    -p * slack ≤ Δp ≤ q * slack || return oftype(float(a), NaN)
+    iszero(Δp) && !_has_atoms(d.μ) && return a
+    return _exact_quantile(x -> smf(d, a, x), ≥, _from_tails(d, unit(p + Δp), unit(q - Δp)), Δp)
 end
 
 @inline MeasureBase.getdof(d::OrderStatistic) = MeasureBase.getdof(d.μ)
