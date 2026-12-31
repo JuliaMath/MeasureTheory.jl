@@ -291,6 +291,22 @@ function common_laws(fam::Family)
     end
 end
 
+"Values that are uniform if `xs` are draws from `d`. Measures without `smf` use their density or the reference."
+levels(fam::Family, p, d, xs, rng) =
+    fam.kind === :discrete ? discrete_levels(d, xs, rng) :
+    applies(fam, :smf) ? [smf(d, Float64(x)) for x in xs] : [Dists.cdf(fam.ref(p), Float64(x)) for x in xs]
+
+const DRAWS = 4000
+draw_laws(fam::Family) =
+    check("single draws, Float32 draws and powers have the right distribution", fam.params, seed; examples = min(EXAMPLES, 10)) do p, s
+        rng = Xoshiro(s)
+        all(fam.variants(p)) do d
+            looks_uniform(levels(fam, p, d, [rand(rng, d) for _ in 1:DRAWS], rng)) &&
+                looks_uniform(levels(fam, p, d, [rand(rng, Float32, d) for _ in 1:DRAWS], rng)) &&
+                looks_uniform(levels(fam, p, d, rand(rng, d^DRAWS), rng))
+        end
+    end
+
 function continuous_laws(fam::Family)
     applies(fam, :smf) && begin
         check("smf is a CDF on arbitrary reals", fam.params, any_real, any_real) do p, x, y
@@ -375,6 +391,7 @@ for fam in FAMILIES
     label = string(first(fam.names), keys(Supposition.example(fam.params)))
     @testset "$label" begin
         common_laws(fam)
+        draw_laws(fam)
         fam.kind === :continuous ? continuous_laws(fam) : discrete_laws(fam)
     end
 end

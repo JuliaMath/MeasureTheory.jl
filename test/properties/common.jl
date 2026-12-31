@@ -154,3 +154,34 @@ function bijection_laws(t, z; d = nothing, flat = identity, rtol = 1e-5, atol = 
     J = isempty(z) ? 0.0 : first(logabsdet(ForwardDiff.jacobian(v -> flat(TV.transform(t, v)), z)))
     return (d === nothing || insupportof(d, y)) && isapprox(TV.inverse(t, y), z; rtol, atol) && approx(ℓ, J; rtol, atol)
 end
+
+###############################################################################
+# Do draws have the right distribution?
+
+"""
+Could `us` be independent draws from `StdUniform()`? The largest distance `D` between their empirical
+CDF and `u -> u` satisfies `P(D > ε) ≤ 2exp(-2nε²)` for every `n` (Massart 1990), so a right sampler
+fails with probability at most 1e-12. With `n = 4000`, a CDF that is wrong by 0.12 at any point fails
+nearly always.
+"""
+function looks_uniform(us)
+    n, v = length(us), sort!(collect(Float64, us))
+    all(u -> 0 ≤ u ≤ 1, v) || return false
+    D = maximum(i -> max(i / n - v[i], v[i] - (i - 1) / n), 1:n; init = 0.0)
+    return 2exp(-2n * D^2) > 1e-12
+end
+
+"""
+A uniform value for each of the integer draws `xs` from `d`: one between `F(x - 1)` and `F(x)`, where `F` adds up
+the density. Only 10^4 values are told apart, because some tails are heavy.
+"""
+function discrete_levels(d, xs, rng)
+    lo = Int(minimum(xs))
+    hi = Int(min(maximum(xs), lo + 10^4))
+    # Nothing is known about the values below the smallest draw, except that they should be rare
+    F = cumsum([sum(k -> densityof(d, k), (lo - 1000):(lo - 1)); [densityof(d, k) for k in lo:hi]])
+    return map(xs) do x
+        a, b = x > hi ? (F[end], 1.0) : (F[Int(x) - lo + 1], F[Int(x) - lo + 2])
+        min(a + rand(rng) * (b - a), 1.0)
+    end
+end

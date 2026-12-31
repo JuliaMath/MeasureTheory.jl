@@ -30,21 +30,24 @@ TransformVariables.TransformTuple{@NamedTuple{Î¼::TransformVariables.Identity, Ï
 """
 function asparams end
 
-# Adapt support for ParameterizedMeasure families (including Cholesky factors)
-_adapt_param(to, x) = MeasureBase.Adapt.adapt(to, x)
-function _adapt_param(to, C::Cholesky)
-    return Cholesky(
-        MeasureBase.Adapt.adapt(to, getfield(C, :factors)),
-        getfield(C, :uplo),
-        getfield(C, :info),
-    )
+###############################################################################
+# What every `MeasureFamily` has in common
+
+@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::MeasureFamily)
+    T = MeasureBase.get_precision(ctx)
+    return _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
 end
 
-function _adapt_parameterized(to, d::P) where {P<:ParameterizedMeasure}
-    nt = paramsof(d)
-    adapted_vals = map(v -> _adapt_param(to, v), values(nt))
-    return constructorof(P)(NamedTuple{keys(nt)}(adapted_vals))
+# Measures can be variates too, for example of `pushfwd(Normal, prior)`
+@inline MeasureBase.convert_realtype(::Type{T}, d::MeasureFamily) where {T<:Real} = d
+
+function MeasureBase.Adapt.adapt_structure(to, d::P) where {P<:MeasureFamily}
+    return constructorof(P)(map(x -> _adapt_param(to, x), paramsof(d)))
 end
+
+_adapt_param(to, x) = MeasureBase.Adapt.adapt(to, x)
+_adapt_param(to, C::Cholesky) =
+    Cholesky(MeasureBase.Adapt.adapt(to, getfield(C, :factors)), getfield(C, :uplo), getfield(C, :info))
 
 # Shared flat-batch column helpers for 1D array-variate measures `(k, batch_dims...)`
 @inline _mv_as_columns(x::AbstractVecOrMat) = x

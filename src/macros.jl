@@ -3,6 +3,14 @@ using KeywordCalls
 using ConstructionBase
 export @parameterized, @half
 
+"""
+    MeasureFamily{N} <: ParameterizedMeasure{N}
+
+A measure declared by [`@parameterized`](@ref), with parameters named `N`. Its sampler is
+`Base.rand(rng::AbstractRNG, ::Type{T}, d)`, and it's also used for `rand(d^n)`.
+"""
+abstract type MeasureFamily{N} <: ParameterizedMeasure{N} end
+
 function _parameterized_macro(__module__, expr)
     Meta.isexpr(expr, :call) || return nothing
     μ_sym = expr.args[1]
@@ -12,22 +20,10 @@ function _parameterized_macro(__module__, expr)
 
     μ = esc(μ_sym)
     q = quote
-        struct $μ{N,T} <: MeasureBase.ParameterizedMeasure{N}
+        struct $μ{N,T} <: MeasureFamily{N}
             par::NamedTuple{N,T}
 
             $μ{N,T}(nt::NamedTuple{N,T}) where {N,T<:Tuple} = new{N,T}(nt)
-        end
-
-        @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::$μ)
-            T = MeasureBase.get_precision(ctx)
-            _convert_realtype(T, rand(MeasureBase.get_rng(ctx), T, d))
-        end
-
-        # Measures can be variates too, for example of `pushfwd(Normal, prior)`
-        @inline MeasureBase.convert_realtype(::Type{T}, d::$μ) where {T<:Real} = d
-
-        function MeasureBase.Adapt.adapt_structure(to, d::$μ)
-            return _adapt_parameterized(to, d)
         end
 
         # `@kwstruct` adds a method for each set of names the measure has
@@ -48,15 +44,13 @@ end
 """
     @parameterized <declaration>
 
-Declare a `ParameterizedMeasure` family and its positional default constructor.
-For example,
+Declare a family of measures and its positional constructor. For example,
 
     @parameterized Normal(μ, σ)
 
-defines `struct Normal{N,T} <: ParameterizedMeasure{N}`, bridges
-`MeasureBase.rand_impl(::GenContext, ::Normal)`, and defines the positional
-constructor `Normal(μ, σ) = Normal((μ = μ, σ = σ))`. Use `KeywordCalls.@kwstruct`
-to register each supported parameter tuple.
+defines `struct Normal{N,T} <: MeasureFamily{N}` and the constructor
+`Normal(μ, σ) = Normal((μ = μ, σ = σ))`. Use `KeywordCalls.@kwstruct` to register each
+set of parameter names.
 """
 macro parameterized(expr)
     q = _parameterized_macro(__module__, expr)
