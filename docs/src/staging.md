@@ -4,7 +4,7 @@ CurrentModule = MeasureTheory
 
 # Faster Log-Densities
 
-A sampler or an optimizer evaluates the same log-density thousands of times, with the same data and new parameters. Much of the work is the same each time. `MeasureTheory.Symbolic` finds out which part of it depends only on the data, does that part once, and generates code for the rest. The result is the same as that of `logdensityof`.
+A sampler or an optimizer evaluates the same log-density thousands of times, with the same data and new parameters. Much of the work is the same each time. `MeasureTheory.Symbolic` finds out which part of it depends only on the data, does that part once, and generates code for the rest. The result agrees with `logdensityof` up to floating-point rounding.
 
 ## A model
 
@@ -69,7 +69,7 @@ julia> ℓ(a = 2.0, b = 2.0, σ = 1.5)
 -40.756798502619205
 ```
 
-ForwardDiff can differentiate the bound function. For this model the data enter only through a fixed-size summary, so computing each gradient and Hessian takes the same amount of work for any number of observations. Here we use ten steps of Newton's method to find the maximum.
+ForwardDiff can differentiate the bound function. As long as the triangular summary is accurate, the work per gradient and Hessian is independent of the number of observations. Here we use ten steps of Newton's method to find the maximum.
 
 ```jldoctest staging
 julia> using ForwardDiff
@@ -127,6 +127,7 @@ For a single evaluation, making the plan and compiling the generated code can co
 ## Binding and evaluating a plan
 
 The plan aims to reproduce `logdensityof` up to rounding. For example, if an observation is outside the support, the generated formula may be invalid. The plan falls back to the original definition when a support check fails or the computed value or any of its derivatives is nonfinite. In linear regression, a QR factorization may lose precision when the fitted values are large relative to the noise and the residuals. The plan checks for this cancellation and can evaluate the original sum over observations. To compare with the definition directly, use `optimize = false` when compiling the plan.
+
 If the observations have the wrong size or type, you usually get an error when binding the data.
 
 ```jldoctest staging
@@ -221,4 +222,4 @@ StagedPlan(1 loop per evaluation)
 
 The conditions are checked with the original input types. In the formula, the symbols for the parameters and data represent floating-point numbers. The formula must agree with `logdensityof` wherever it gives a finite value. Check that on ordinary data, at support boundaries, and with the element types you expect to use.
 
-All the functions are listed in the [API of `Symbolic`](api_symbolic.md).
+See the [Symbolic API](api_symbolic.md) for the public functions and [Staging internals](staging_internals.md) for how a plan is built and evaluated.

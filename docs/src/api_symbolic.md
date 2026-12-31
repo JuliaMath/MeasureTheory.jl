@@ -4,7 +4,7 @@ CurrentModule = MeasureTheory
 
 # Symbolic API
 
-See [Faster Log-Densities](staging.md) for an introduction.
+See [Faster Log-Densities](staging.md) for a worked example. For the implementation of a plan, see [Staging internals](staging_internals.md).
 
 ## Common tasks
 
