@@ -103,6 +103,7 @@ You can also write `mbind(Normal, post)`. To type `▷` in the Julia REPL, enter
 - [Processes](https://juliamath.github.io/MeasureTheory.jl/dev/processes/), including Markov chains and autoregressive sequences
 - [Bayesian nonparametrics](https://juliamath.github.io/MeasureTheory.jl/dev/nonparametrics/), such as Dirichlet and Pitman-Yor processes
 - [Transforms](https://juliamath.github.io/MeasureTheory.jl/dev/vartransform/) between measures, and between parameters and unconstrained space
+- [Faster log-densities](docs/src/staging.md) on this branch. Fit a growth model, reuse summaries across evaluations, and check the result against the original model.
 
 ## Why measures?
 
