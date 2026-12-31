@@ -40,7 +40,7 @@ MeasureBase.mspace_flatsize(::Type{<:SnedecorF}) = ()
 MeasureBase.mspace_elsize(::SnedecorF) = ()
 MeasureBase.massof(::SnedecorF) = static(1.0)
 
-Base.rand(rng::AbstractRNG, T::Type, d::SnedecorF) = _rand_fdist(rng, T, d.ν1, d.ν2)
+Base.rand(rng::AbstractRNG, ::Type{T}, d::SnedecorF) where {T} = _rand_fdist(rng, T, d.ν1, d.ν2)
 
 MeasureBase.insupportof(::SnedecorF, x) = _ispos_real(x)
 

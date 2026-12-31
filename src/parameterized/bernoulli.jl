@@ -60,15 +60,15 @@ end
 @inline _rand_u01(rng::AbstractRNG, ::Type{T}) where {T<:AbstractFloat} = rand(rng, T)
 @inline _rand_u01(rng::AbstractRNG, ::Type) = rand(rng)
 
-Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{()}) = _rand_u01(rng, T) < 0.5
+Base.rand(rng::AbstractRNG, ::Type{T}, d::Bernoulli{()}) where {T} = _rand_u01(rng, T) < 0.5
 
-Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{(:p,)}) = _rand_u01(rng, T) < d.p
+Base.rand(rng::AbstractRNG, ::Type{T}, d::Bernoulli{(:p,)}) where {T} = _rand_u01(rng, T) < d.p
 
-function Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{(:logitp,)})
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::Bernoulli{(:logitp,)}) where {T}
     _rand_u01(rng, T) < logistic(d.logitp)
 end
 
-function Base.rand(rng::AbstractRNG, T::Type, d::Bernoulli{(:probitp,)})
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::Bernoulli{(:probitp,)}) where {T}
     _rand_u01(rng, T) < Φ(d.probitp)
 end
 

@@ -88,14 +88,14 @@ function _dirichlet_rand!(x::AbstractVector{T}, rng::AbstractRNG, α::AbstractVe
         a = convert(W, α[i])
         if a < 1
             e = randexp(rng, W)
-            xi = _log_gamma_draw(rng, 1 + a) - e / a
+            xi = log(_gamma_draw(rng, 1 + a)) - e / a
             x[i] = convert(T, xi)
             if x[i] == -Inf
                 key = log(e) - log(a)
                 key < key_k && ((k, key_k) = (i, key))
             end
         else
-            x[i] = convert(T, _log_gamma_draw(rng, a))
+            x[i] = convert(T, log(_gamma_draw(rng, a)))
         end
     end
     m = maximum(x)

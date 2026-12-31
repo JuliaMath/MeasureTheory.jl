@@ -205,7 +205,7 @@ function MeasureTheory._orderstat_logF(
     x::Dual{TAG},
 ) where {TAG}
     if !_has_dual_tag(μ, TAG) &&
-       MeasureBase._atom_free(MeasureBase.rootmeasure(μ)) == true
+       !MeasureTheory._has_atoms(μ)
         val = ForwardDiff.value(x)
         lF = MeasureTheory._orderstat_logF(μ, val)
         ld = MeasureTheory.DensityInterface.logdensityof(μ, val)
@@ -220,7 +220,7 @@ function MeasureTheory._orderstat_logS(
     x::Dual{TAG},
 ) where {TAG}
     if !_has_dual_tag(μ, TAG) &&
-       MeasureBase._atom_free(MeasureBase.rootmeasure(μ)) == true
+       !MeasureTheory._has_atoms(μ)
         val = ForwardDiff.value(x)
         lS = MeasureTheory._orderstat_logS(μ, val)
         ld = MeasureTheory.DensityInterface.logdensityof(μ, val)

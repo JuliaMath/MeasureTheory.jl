@@ -217,8 +217,17 @@ import StatsFuns
 @inline _probit_log1mp(z::Real) = StatsFuns.normlogccdf(z)
 @inline _probit_log1mp(z) = log(Φ(-z))
 
-# Pure-Julia log-space Marsaglia–Tsang draw of log(G) for G ~ Gamma(a, 1), a >= 1
-function _log_gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+# `rootmeasure(m)`, from its type if possible. The way to the root goes through the weights of
+# every base measure, and those can be expensive, like `loggamma(k)` for a `Gamma`.
+@inline function _root(m::M) where {M}
+    R = Base.promote_op(rootmeasure, M)
+    return Base.issingletontype(R) ? R.instance : rootmeasure(m)
+end
+
+@inline _has_atoms(m) = !(MeasureBase._atom_free(_root(m)) == true)
+
+# Marsaglia–Tsang draw from Gamma(a, 1) for a ≥ 1
+function _gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
     d = a - one(T) / 3
     c = inv(sqrt(9 * d))
     while true
@@ -227,18 +236,30 @@ function _log_gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
         v > 0 || continue
         u = rand(rng, T)
         if u < 1 - z^4 * (T(331) / T(10000)) || log(u) < z^2 / 2 + d - d * v + d * log(v)
-            return log(d) + log(v)
+            return d * v
         end
     end
 end
 
-# Draw log(G) for any shape a > 0 (using Ahrens–Dieter boost for 0 < a < 1)
+# A shape a < 1 is boosted: if G ~ Gamma(1 + a, 1) and E ~ Exponential(), then G * exp(-E / a) is a
+# draw from Gamma(a, 1)
+@inline function _gamma_any(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
+    a < one(T) || return _gamma_draw(rng, a)
+    e = randexp(rng, T)
+    return _gamma_draw(rng, one(T) + a) * exp(-e / a)
+end
+
+# `log` of such a draw. Draws with a small shape underflow, but their logs don't.
 @inline function _log_gamma_any(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
-    if a < one(T)
-        e = randexp(rng, T)
-        return _log_gamma_draw(rng, one(T) + a) - e / a
-    end
-    return _log_gamma_draw(rng, a)
+    a < one(T) || return log(_gamma_draw(rng, a))
+    e = randexp(rng, T)
+    return log(_gamma_draw(rng, one(T) + a)) - e / a
+end
+
+# G1 / G2 for G1 ~ Gamma(a, 1) and G2 ~ Gamma(b, 1), which may both underflow if a or b is small
+@inline function _gamma_ratio(rng::AbstractRNG, a::T, b::T) where {T<:AbstractFloat}
+    a < one(T) || b < one(T) || return _gamma_draw(rng, a) / _gamma_draw(rng, b)
+    return exp(_log_gamma_any(rng, a) - _log_gamma_any(rng, b))
 end
 
 @inline _isopen_unit(x) = x isa Real && zero(x) < x < one(x)

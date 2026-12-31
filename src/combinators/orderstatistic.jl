@@ -100,14 +100,14 @@ MeasureBase.insupportof(d::OrderStatistic, x) = MeasureBase.insupportof(d.μ, x)
 
 function MeasureBase.basemeasure(d::OrderStatistic)
     bm = MeasureBase.basemeasure(d.μ)
-    if MeasureBase._atom_free(MeasureBase.rootmeasure(d.μ)) == true
+    if !_has_atoms(d.μ)
         return weightedmeasure(-logbeta(d.r, d.n - d.r + 1), bm)
     end
     return MeasureBase.rootmeasure(d.μ)
 end
 
 function MeasureBase.localmeasure(d::OrderStatistic, x)
-    rm_all = MeasureBase.rootmeasure(d.μ)
+    rm_all = _root(d.μ)
     if MeasureBase._atom_free(rm_all) == true || rm_all isa MeasureBase.CountingBase
         return d
     end
@@ -237,7 +237,7 @@ _orderstat_beta_logpdf(F, G, n::Int, r::Int) = _xlogy(r - 1, F) + _xlogy(n - r, 
 @inline _snap_to_atom(d::OrderStatistic, hits::F, z) where {F} = _snap_to_atom(d.μ, hits, z)
 
 function MeasureBase.logdensity_def(d::OrderStatistic, x)
-    rm_all = MeasureBase.rootmeasure(d.μ)
+    rm_all = _root(d.μ)
     if MeasureBase._atom_free(rm_all) == true
         ld_base = MeasureBase.logdensity_def(d.μ, x)
         extra = _orderstat_cont_extra(d.μ, x, d.r - 1, d.n - d.r)
@@ -255,7 +255,7 @@ function MeasureBase.logdensityof_impl(d::OrderStatistic, x)
     if !MeasureBase.insupportof(d.μ, x)
         return oftype(zero(R), -Inf)
     end
-    rm_all = MeasureBase.rootmeasure(d.μ)
+    rm_all = _root(d.μ)
     if MeasureBase._atom_free(rm_all) == true
         extra = _orderstat_cont_extra(d.μ, x, d.r - 1, d.n - d.r)
         return ld_μ - logbeta(d.r, d.n - d.r + 1) + extra
@@ -303,8 +303,8 @@ function _orderstat_draw(rng::AbstractRNG, ::Type{T}, d::OrderStatistic) where {
         end
         return partialsort!(draws, d.r)
     end
-    lg1 = _log_gamma_draw(rng, FT(d.r))
-    lg2 = _log_gamma_draw(rng, FT(d.n - d.r + 1))
+    lg1 = log(_gamma_draw(rng, FT(d.r)))
+    lg2 = log(_gamma_draw(rng, FT(d.n - d.r + 1)))
     ltot = LogExpFunctions.logaddexp(lg1, lg2)
     if lg1 <= lg2
         li = MeasureBase.invlogsmf(d.μ, lg1 - ltot)
@@ -345,7 +345,7 @@ function MeasureBase.smf(d::OrderStatistic, x::Real)
 end
 
 function MeasureBase.csmf(d::OrderStatistic, x::Real)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(d.μ)) == true || return MeasureBase.NoSMF()
+    _has_atoms(d.μ) && return MeasureBase.NoSMF()
     c = MeasureBase.csmf(d.μ, x)
     if !(c isa MeasureBase.NoSMF)
         T = float(promote_type(typeof(c), typeof(x)))
@@ -369,7 +369,7 @@ function MeasureBase.csmf(d::OrderStatistic, x::Real)
 end
 
 function MeasureBase.logsmf(d::OrderStatistic, x::Real)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(d.μ)) == true || return MeasureBase.NoSMF()
+    _has_atoms(d.μ) && return MeasureBase.NoSMF()
     s = smf(d.μ, x)
     s isa MeasureBase.NoSMF && return s
     T = float(promote_type(typeof(s), typeof(x)))
@@ -392,7 +392,7 @@ function MeasureBase.logsmf(d::OrderStatistic, x::Real)
 end
 
 function MeasureBase.logcsmf(d::OrderStatistic, x::Real)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(d.μ)) == true || return MeasureBase.NoSMF()
+    _has_atoms(d.μ) && return MeasureBase.NoSMF()
     c = MeasureBase.csmf(d.μ, x)
     if !(c isa MeasureBase.NoSMF)
         T = float(promote_type(typeof(c), typeof(x)))
@@ -438,7 +438,7 @@ function MeasureBase.smf(d::OrderStatistic, x::Real, y::Real)
 end
 
 function _orderstat_refine_discrete(d::OrderStatistic, x0, target::Real, tol::Real = zero(float(target)))
-    if MeasureBase._atom_free(MeasureBase.rootmeasure(d.μ)) == true || !(x0 isa Integer)
+    if !_has_atoms(d.μ) || !(x0 isa Integer)
         return x0
     end
     tf = float(target)
@@ -478,7 +478,7 @@ function MeasureBase.invsmf(d::OrderStatistic, p::Real)
 end
 
 function MeasureBase.invcsmf(d::OrderStatistic, q::Real)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(d.μ)) == true || return MeasureBase.NoSMFInverse()
+    _has_atoms(d.μ) && return MeasureBase.NoSMFInverse()
     T = float(typeof(q))
     probe = invsmf(d.μ, T(0.5))
     probe isa MeasureBase.NoSMFInverse && return MeasureBase.NoSMFInverse()
@@ -498,7 +498,7 @@ function MeasureBase.invcsmf(d::OrderStatistic, q::Real)
 end
 
 function MeasureBase.invlogsmf(d::OrderStatistic, lp::Real)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(d.μ)) == true || return MeasureBase.NoSMFInverse()
+    _has_atoms(d.μ) && return MeasureBase.NoSMFInverse()
     T = float(typeof(lp))
     probe = invsmf(d.μ, T(0.5))
     probe isa MeasureBase.NoSMFInverse && return MeasureBase.NoSMFInverse()
@@ -530,7 +530,7 @@ function MeasureBase.invlogsmf(d::OrderStatistic, lp::Real)
 end
 
 function MeasureBase.invlogcsmf(d::OrderStatistic, lq::Real)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(d.μ)) == true || return MeasureBase.NoSMFInverse()
+    _has_atoms(d.μ) && return MeasureBase.NoSMFInverse()
     T = float(typeof(lq))
     probe = invsmf(d.μ, T(0.5))
     probe isa MeasureBase.NoSMFInverse && return MeasureBase.NoSMFInverse()
@@ -567,7 +567,7 @@ function MeasureBase.invsmf(d::OrderStatistic, a::Real, Δp::Real)
     probe isa MeasureBase.NoSMFInverse && return probe
     Tnan = float(promote_type(typeof(a), typeof(Δp)))
     (isnan(a) || isnan(Δp)) && return invsmf(d.μ, Tnan(NaN))
-    if MeasureBase._atom_free(MeasureBase.rootmeasure(d.μ)) == true
+    if !_has_atoms(d.μ)
         fa = smf(d, a)
         iszero(Δp) && return a
         T = float(promote_type(typeof(fa), typeof(Δp)))

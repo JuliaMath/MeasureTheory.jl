@@ -78,7 +78,7 @@ end
     weightedmeasure(_tdist_lognorm(d.ν), LebesgueBase())
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::StudentT{(:ν,)}) = _rand_tdist(rng, T, μ.ν)
+Base.rand(rng::AbstractRNG, ::Type{T}, μ::StudentT{(:ν,)}) where {T} = _rand_tdist(rng, T, μ.ν)
 
 @half StudentT
 

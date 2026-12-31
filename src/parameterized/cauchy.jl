@@ -36,7 +36,7 @@ MeasureBase._symmetric_about_zero(d::Cauchy) = MeasureBase._symmetric_about_zero
     return -log1p(abs2(float(x)))
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::Cauchy{()}) = randn(rng, T) / randn(rng, T)
+Base.rand(rng::AbstractRNG, ::Type{T}, μ::Cauchy{()}) where {T} = randn(rng, T) / randn(rng, T)
 
 Base.rand(::ConstantRNG, ::Type{T}, ::Cauchy{()}) where {T} = zero(T)
 

@@ -55,13 +55,13 @@ MeasureBase.proxy(::Gamma{()}) = Exponential()
 @inline MeasureBase.logdensity_def(::Gamma{()}, x::Real) = x == Inf ? oftype(float(x), -Inf) : -_pos(x)
 @inline MeasureBase.logdensity_def(::Gamma{()}, x) = -_pos(x)
 @inline MeasureBase.basemeasure(::Gamma{()}) = LebesgueBase()
-Base.rand(rng::AbstractRNG, T::Type, ::Gamma{()}) = rand(rng, T, Exponential())
+Base.rand(rng::AbstractRNG, ::Type{T}, ::Gamma{()}) where {T} = rand(rng, T, Exponential())
 
 @kwstruct Gamma(k)
 
 Gamma(k) = Gamma((k = k,))
 
-Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k,)}) = _rand_gamma(rng, T, d.k)
+Base.rand(rng::AbstractRNG, ::Type{T}, d::Gamma{(:k,)}) where {T} = _rand_gamma(rng, T, d.k)
 
 @inline function MeasureBase.logdensity_def(d::Gamma{(:k,)}, x)
     x isa Real && x == Inf && return oftype(float(d.k * x), -Inf)
@@ -89,11 +89,11 @@ function MeasureBase.proxy(d::Gamma{(:k, :σ)})
     affine((σ = d.σ,), Gamma((k = d.k,)))
 end
 
-Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k, :σ)}) = rand(rng, T, proxy(d))
+Base.rand(rng::AbstractRNG, ::Type{T}, d::Gamma{(:k, :σ)}) where {T} = rand(rng, T, proxy(d))
 
 @kwstruct Gamma(k, λ)
 
-Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k, :λ)}) = rand(rng, T, proxy(d))
+Base.rand(rng::AbstractRNG, ::Type{T}, d::Gamma{(:k, :λ)}) where {T} = rand(rng, T, proxy(d))
 
 @useproxy Gamma{(:k, :λ)}
 function MeasureBase.proxy(d::Gamma{(:k, :λ)})
@@ -116,7 +116,7 @@ end
     return _xlogy(d.k - 1, _x) - _mul_nonneg_rate(_x, exp(-d.logσ))
 end
 
-Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k, :logσ)}) =
+Base.rand(rng::AbstractRNG, ::Type{T}, d::Gamma{(:k, :logσ)}) where {T} =
     rand(rng, T, Gamma((k = d.k,))) * exp(d.logσ)
 
 @kwstruct Gamma(k, logλ)
@@ -135,7 +135,7 @@ end
     return _xlogy(d.k - 1, _x) - _mul_nonneg_rate(_x, exp(d.logλ))
 end
 
-Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:k, :logλ)}) =
+Base.rand(rng::AbstractRNG, ::Type{T}, d::Gamma{(:k, :logλ)}) where {T} =
     rand(rng, T, Gamma((k = d.k,))) * exp(-d.logλ)
 
 for M_glog in (Gamma{(:k, :logσ)}, Gamma{(:k, :logλ)})
@@ -155,7 +155,7 @@ MeasureBase.insupportof(::Gamma, x) = _ispos_real(x)
 
 @kwstruct Gamma(μ, ϕ)
 
-function Base.rand(rng::AbstractRNG, T::Type, d::Gamma{(:μ, :ϕ)})
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::Gamma{(:μ, :ϕ)}) where {T}
     rand(rng, T, Gamma((k = inv(d.ϕ), σ = d.μ * d.ϕ)))
 end
 

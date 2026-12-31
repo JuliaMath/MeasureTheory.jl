@@ -9,7 +9,7 @@
     FT = _sampler_float(T)
     rng isa ConstantRNG && return FT(k) * FT(σ)
     W = promote_type(FT, Float64)
-    return convert(FT, W(σ) * exp(_log_gamma_any(rng, W(k))))
+    return convert(FT, W(σ) * _gamma_any(rng, W(k)))
 end
 
 @inline function _rand_invgamma(rng::AbstractRNG, ::Type{T}, k::Real, σ::Real = 1) where {T}
@@ -18,7 +18,7 @@ end
     FT = _sampler_float(T)
     rng isa ConstantRNG && return FT(σ) / max(FT(k), FT(0.5))
     W = promote_type(FT, Float64)
-    return convert(FT, W(σ) * exp(-_log_gamma_any(rng, W(k))))
+    return convert(FT, W(σ) / _gamma_any(rng, W(k)))
 end
 
 @inline function _rand_chisq(rng::AbstractRNG, ::Type{T}, ν::Real) where {T}
@@ -26,7 +26,7 @@ end
     FT = _sampler_float(T)
     rng isa ConstantRNG && return FT(ν)
     W = promote_type(FT, Float64)
-    return convert(FT, 2 * exp(_log_gamma_any(rng, W(ν) / 2)))
+    return convert(FT, 2 * _gamma_any(rng, W(ν) / 2))
 end
 
 @inline function _rand_chi(rng::AbstractRNG, ::Type{T}, ν::Real) where {T}
@@ -39,9 +39,8 @@ end
     FT = _sampler_float(T)
     rng isa ConstantRNG && return FT(α / (α + β))
     W = promote_type(FT, Float64)
-    la = _log_gamma_any(rng, W(α))
-    lb = _log_gamma_any(rng, W(β))
-    return convert(FT, logistic(la - lb))
+    r = _gamma_ratio(rng, W(β), W(α))
+    return convert(FT, inv(1 + r))
 end
 
 @inline function _rand_beta_open(rng::AbstractRNG, ::Type{T}, α::Real, β::Real) where {T}
@@ -56,9 +55,7 @@ end
     FT = _sampler_float(T)
     rng isa ConstantRNG && return one(FT)
     W = promote_type(FT, Float64)
-    la = _log_gamma_any(rng, W(ν1) / 2)
-    lb = _log_gamma_any(rng, W(ν2) / 2)
-    return convert(FT, (W(ν2) / W(ν1)) * exp(la - lb))
+    return convert(FT, (W(ν2) / W(ν1)) * _gamma_ratio(rng, W(ν1) / 2, W(ν2) / 2))
 end
 
 @inline function _rand_tdist(rng::AbstractRNG, ::Type{T}, ν::Real) where {T}

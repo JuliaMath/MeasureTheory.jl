@@ -67,7 +67,7 @@ function MeasureBase.testvalue(::Type{T}, s::Sorted) where {T}
         end
     end
     x0 = testvalue(T, s.μ)
-    if s.n > 1 && x0 isa AbstractFloat && MeasureBase._atom_free(MeasureBase.rootmeasure(s.μ)) == true
+    if s.n > 1 && x0 isa AbstractFloat && !_has_atoms(s.μ)
         x0f = FT(x0)
         for step in (one(FT), inv(FT(2 * s.n)), FT(1 // 1024))
             cand = FT[x0f + (i - 1) * step for i in 1:s.n]

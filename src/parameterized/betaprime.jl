@@ -79,8 +79,7 @@ function Base.rand(rng::AbstractRNG, ::Type{T}, μ::BetaPrime) where {T}
     (α > 0 && β > 0) ||
         throw(DomainError((α, β), "BetaPrime shape parameters (α, β) must be positive"))
     W = float(promote_type(FT, typeof(α), typeof(β)))
-    val = exp(_log_gamma_any(rng, convert(W, α)) - _log_gamma_any(rng, convert(W, β)))
-    return convert(FT, val)
+    return convert(FT, _gamma_ratio(rng, convert(W, α), convert(W, β)))
 end
 
 MeasureBase.insupportof(::BetaPrime, x) = _ispos_real(x)

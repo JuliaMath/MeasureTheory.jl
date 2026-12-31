@@ -41,7 +41,7 @@ end
 end
 @inline MeasureBase.logdensity_def(d::ChiSq{(:ν,)}, x) = _xlogy(d.ν / 2 - 1, x) - x / 2
 
-Base.rand(rng::AbstractRNG, T::Type, d::ChiSq{(:ν,)}) = _rand_chisq(rng, T, d.ν)
+Base.rand(rng::AbstractRNG, ::Type{T}, d::ChiSq{(:ν,)}) where {T} = _rand_chisq(rng, T, d.ν)
 
 Statistics.mean(d::ChiSq{(:ν,)}) = float(d.ν)
 Statistics.var(d::ChiSq{(:ν,)}) = 2 * float(d.ν)
@@ -99,7 +99,7 @@ end
 end
 @inline MeasureBase.logdensity_def(d::InvChiSq{(:ν,)}, x) = -(d.ν / 2 + 1) * log(x) - inv(x) / 2
 
-Base.rand(rng::AbstractRNG, T::Type, d::InvChiSq{(:ν,)}) =
+Base.rand(rng::AbstractRNG, ::Type{T}, d::InvChiSq{(:ν,)}) where {T} =
     _rand_invgamma(rng, T, d.ν / 2, 0.5)
 
 function Statistics.mean(d::InvChiSq{(:ν,)})
@@ -200,7 +200,7 @@ end
 end
 @inline MeasureBase.logdensity_def(d::Chi{(:ν,)}, x) = _xlogy(d.ν - 1, x) - 0.5 * abs2(float(x))
 
-Base.rand(rng::AbstractRNG, T::Type, d::Chi{(:ν,)}) = _rand_chi(rng, T, d.ν)
+Base.rand(rng::AbstractRNG, ::Type{T}, d::Chi{(:ν,)}) where {T} = _rand_chi(rng, T, d.ν)
 
 function Statistics.mean(d::Chi{(:ν,)})
     T = float(typeof(d.ν))

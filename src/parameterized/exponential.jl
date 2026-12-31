@@ -31,14 +31,14 @@ MeasureBase.basemeasure(::Exponential) = LebesgueBase()
     return -x
 end
 
-Base.rand(rng::AbstractRNG, T::Type, μ::Exponential{()}) = randexp(rng, T)
+Base.rand(rng::AbstractRNG, ::Type{T}, μ::Exponential{()}) where {T} = randexp(rng, T)
 
 ##########################
 # Scale β
 
 @kwstruct Exponential(β)
 
-function Base.rand(rng::AbstractRNG, T::Type, d::Exponential{(:β,)})
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::Exponential{(:β,)}) where {T}
     randexp(rng, T) * d.β
 end
 
@@ -52,7 +52,7 @@ end
 
 @kwstruct Exponential(logβ)
 
-function Base.rand(rng::AbstractRNG, T::Type, d::Exponential{(:logβ,)})
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::Exponential{(:logβ,)}) where {T}
     randexp(rng, T) * exp(d.logβ)
 end
 
@@ -66,7 +66,7 @@ end
 
 @kwstruct Exponential(λ)
 
-function Base.rand(rng::AbstractRNG, T::Type, d::Exponential{(:λ,)})
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::Exponential{(:λ,)}) where {T}
     randexp(rng, T) / d.λ
 end
 
@@ -80,7 +80,7 @@ end
 
 @kwstruct Exponential(logλ)
 
-function Base.rand(rng::AbstractRNG, T::Type, d::Exponential{(:logλ,)})
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::Exponential{(:logλ,)}) where {T}
     randexp(rng, T) * exp(-d.logλ)
 end
 

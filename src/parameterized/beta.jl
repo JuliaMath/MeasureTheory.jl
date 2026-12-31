@@ -303,7 +303,7 @@ end
     weightedmeasure(ℓ, LebesgueBase())
 end
 
-function Base.rand(rng::AbstractRNG, T::Type, μ::Beta)
+function Base.rand(rng::AbstractRNG, ::Type{T}, μ::Beta) where {T}
     (α, β) = _beta_ab(μ)
     return _rand_beta(rng, T, α, β)
 end

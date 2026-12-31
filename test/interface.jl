@@ -375,6 +375,23 @@ has_transport(μ) = !(MeasureBase.preferred_stdmeasure(μ) <: MeasureBase.NoStdT
 has_transport(::LKJCholesky) = false
 normal_like(μ) = testvalue(μ) isa Real ? Normal() : Normal()^MeasureBase.getdof(μ)
 
+draw(μ, rng) = rand(rng, μ)
+function allocations(f::F, a, b) where {F}
+    f(a, b)
+    return @allocated f(a, b)
+end
+
+"A measure that counts how often its base measure is computed, which can be expensive"
+struct CountedBase <: AbstractMeasure
+    n::Base.RefValue{Int}
+end
+function MeasureBase.basemeasure(d::CountedBase)
+    d.n[] += 1
+    return weightedmeasure(0.0, MeasureBase.LebesgueBase())
+end
+MeasureBase.logdensity_def(::CountedBase, x) = -abs(x)
+MeasureBase.insupportof(::CountedBase, x) = x isa Real
+
 @testset "MeasureBase interface" begin
     @testset "Measures" begin
         foreach(test_interface, MEASURES)
@@ -395,6 +412,27 @@ normal_like(μ) = testvalue(μ) isa Real ? Normal() : Normal()^MeasureBase.getdo
         test_interface(μ)
         has_invsmf && test_smf(μ)
         source === nothing || test_transport(μ, source)
+    end
+    @testset "Scalar measures don't allocate" begin
+        for μ in [MEASURES; SCALAR_MEASURES]
+            massof(μ) isa Real && massof(μ) == 1 && testvalue(μ) isa Real || continue
+            # This has to normalize its weights
+            μ isa Categorical{(:logp,)} && continue
+            @testset "$μ" begin
+                @test allocations(draw, μ, Xoshiro(1)) == 0
+                @test allocations(logdensityof, μ, rand(Xoshiro(1), μ)) == 0
+            end
+        end
+    end
+    @testset "Scaling a measure doesn't compute its base measure more often" begin
+        counted = CountedBase(Ref(0))
+        logdensityof(counted, 0.3)
+        n = counted.n[]
+        for f in ((σ = 2.0,), (λ = 2.0,), (μ = 1.0, σ = 2.0))
+            counted.n[] = 0
+            logdensityof(AffinePushfwd(f, counted), 0.3)
+            @test counted.n[] == n
+        end
     end
     @testset "proxy always returns an AbstractMeasure" begin
         for μ in [MEASURES; SCALAR_MEASURES]

@@ -1123,7 +1123,7 @@ end
 @inline _has_atomic_root(m) =
     MeasureBase._atomic_draw(m) ||
     (MeasureBase._has_basemeasure(typeof(m)) &&
-     MeasureBase._root_kind(rootmeasure(m)) isa MeasureBase._AtomicRoot)
+     MeasureBase._root_kind(_root(m)) isa MeasureBase._AtomicRoot)
 
 @inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::AffinePushfwd)
     T = MeasureBase.get_precision(ctx)
@@ -1329,7 +1329,7 @@ end
 @inline _is_counting_int_root(d::AffinePushfwd{(:μ, :σ),M,<:Tuple{Integer,Integer}}) where {M} =
     _is_counting_int_root(parent(d))
 @inline _is_counting_int_root(::Any) = false
-@inline _is_counting_int_1d(m) = _is_counting_int_root(rootmeasure(m))
+@inline _is_counting_int_1d(m) = _is_counting_int_root(_root(m))
 
 ###############################################################################
 # Atoms
@@ -1338,8 +1338,6 @@ end
 
 # An affine map moves atoms, but doesn't remove them
 MeasureBase._atom_free(d::AffinePushfwd) = MeasureBase._atom_free(parent(d))
-
-@inline _has_atoms(m) = !(MeasureBase._atom_free(rootmeasure(m)) == true)
 
 # The atom of `m` for which `hits` is true, or `z` if there's none
 @inline _snap_to_atom(m, hits::F, z) where {F} = z
@@ -1481,7 +1479,7 @@ end
 
 @inline function _affine_1d_csmf(d::AffinePushfwd, x)
     p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
+    _has_atoms(p_d) && return MeasureBase.NoSMF()
     z = _affine_1d_pullback(getfield(d, :f), x)
     c = MeasureBase.csmf(p_d, z)
     c isa MeasureBase.NoSMF && return c
@@ -1490,21 +1488,21 @@ end
 
 @inline function _affine_1d_logsmf(d::AffinePushfwd, x)
     p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
+    _has_atoms(p_d) && return MeasureBase.NoSMF()
     z = _affine_1d_pullback(getfield(d, :f), x)
     return _affine_1d_pos_scale(d) ? MeasureBase.logsmf(p_d, z) : MeasureBase.logcsmf(p_d, z)
 end
 
 @inline function _affine_1d_logcsmf(d::AffinePushfwd, x)
     p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMF()
+    _has_atoms(p_d) && return MeasureBase.NoSMF()
     z = _affine_1d_pullback(getfield(d, :f), x)
     return _affine_1d_pos_scale(d) ? MeasureBase.logcsmf(p_d, z) : MeasureBase.logsmf(p_d, z)
 end
 
 @inline function _affine_1d_invcsmf(d::AffinePushfwd, q)
     p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMFInverse()
+    _has_atoms(p_d) && return MeasureBase.NoSMFInverse()
     ci = MeasureBase.invcsmf(p_d, q)
     ci isa MeasureBase.NoSMFInverse && return ci
     f = getfield(d, :f)
@@ -1514,7 +1512,7 @@ end
 
 @inline function _affine_1d_invlogsmf(d::AffinePushfwd, lp)
     p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMFInverse()
+    _has_atoms(p_d) && return MeasureBase.NoSMFInverse()
     f = getfield(d, :f)
     return _affine_1d_pos_scale(d) ? _apply_or_noinv(f, MeasureBase.invlogsmf(p_d, lp)) :
            _apply_or_noinv(f, MeasureBase.invlogcsmf(p_d, lp))
@@ -1522,7 +1520,7 @@ end
 
 @inline function _affine_1d_invlogcsmf(d::AffinePushfwd, lq)
     p_d = parent(d)
-    MeasureBase._atom_free(MeasureBase.rootmeasure(p_d)) == true || return MeasureBase.NoSMFInverse()
+    _has_atoms(p_d) && return MeasureBase.NoSMFInverse()
     f = getfield(d, :f)
     return _affine_1d_pos_scale(d) ? _apply_or_noinv(f, MeasureBase.invlogcsmf(p_d, lq)) :
            _apply_or_noinv(f, MeasureBase.invlogsmf(p_d, lq))

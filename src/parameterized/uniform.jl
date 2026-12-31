@@ -29,7 +29,7 @@ MeasureBase.insupportof(::Uniform{()}, x) = in𝕀(x)
 
 MeasureBase.logdensity_def(::Uniform{()}, x) = 0.0
 
-Base.rand(rng::AbstractRNG, T::Type, ::Uniform{()}) = rand(rng, T)
+Base.rand(rng::AbstractRNG, ::Type{T}, ::Uniform{()}) where {T} = rand(rng, T)
 
 ###############################################################################
 # Uniform(a, b)

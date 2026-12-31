@@ -77,7 +77,7 @@ end
     return -(α + 1) * log(_x) - inv(_x)
 end
 
-function Base.rand(rng::AbstractRNG, T::Type, μ::InverseGamma{(:k,)})
+function Base.rand(rng::AbstractRNG, ::Type{T}, μ::InverseGamma{(:k,)}) where {T}
     return _rand_invgamma(rng, T, μ.k, one(μ.k))
 end
 
@@ -100,7 +100,7 @@ end
     return -(d.k + 1) * log(_x) - _mul_nonneg_rate(inv(_x), exp(d.logσ))
 end
 
-Base.rand(rng::AbstractRNG, T::Type, d::InverseGamma{(:k, :logσ)}) =
+Base.rand(rng::AbstractRNG, ::Type{T}, d::InverseGamma{(:k, :logσ)}) where {T} =
     rand(rng, T, InverseGamma((k = d.k,))) * exp(d.logσ)
 
 MeasureBase.proxy(d::InverseGamma{(:k, :logλ)}) =
@@ -116,7 +116,7 @@ end
     return -(d.k + 1) * log(_x) - _mul_nonneg_rate(inv(_x), exp(-d.logλ))
 end
 
-Base.rand(rng::AbstractRNG, T::Type, d::InverseGamma{(:k, :logλ)}) =
+Base.rand(rng::AbstractRNG, ::Type{T}, d::InverseGamma{(:k, :logλ)}) where {T} =
     rand(rng, T, InverseGamma((k = d.k,))) * exp(-d.logλ)
 
 for M_iglog in (InverseGamma{(:k, :logσ)}, InverseGamma{(:k, :logλ)})
@@ -150,7 +150,7 @@ end
     return -(k + 1) * log(_x) - σ / _x
 end
 
-function Base.rand(rng::AbstractRNG, T::Type, d::InverseGamma{(:μ, :ϕ)})
+function Base.rand(rng::AbstractRNG, ::Type{T}, d::InverseGamma{(:μ, :ϕ)}) where {T}
     (k, σ) = _invgamma_k_sigma(d)
     return _rand_invgamma(rng, T, k, σ)
 end
