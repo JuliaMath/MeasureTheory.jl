@@ -76,17 +76,25 @@ The [rain gauge page](https://juliamath.github.io/MeasureTheory.jl/dev/rain-gaug
 
 ## Closed forms when they exist
 
-With a [conjugate prior](https://juliamath.github.io/MeasureTheory.jl/dev/conjugate/), `|` gives the exact posterior, and `▷` gives the predictive distribution:
+Suppose we have three measurements from a normal distribution with unknown mean and variance. What can we predict about the next one?
+
+Start with a [conjugate prior](https://juliamath.github.io/MeasureTheory.jl/dev/conjugate/). The `|` operator updates it with the data, giving us the posterior distribution `post` over the mean and variance.
 
 ```julia-repl
 julia> prior = NormalInvChiSq(μ = 0.0, σ² = 1.0, κ = 1.0, ν = 2.0);
 
 julia> post = prior | suffstat(iid(Normal()), [1.2, 0.7, 2.1])
 NormalInvChiSq(μ = 1.0, σ² = 0.868, κ = 4.0, ν = 5.0)
+```
 
-julia> post ▷ Normal
+`post ▷ Normal` gives the distribution of the next measurement. Imagine drawing parameters from `post`, then taking one more measurement from the corresponding normal distribution. Here MeasureTheory averages over `post` exactly and returns a Student's *t* distribution.
+
+```julia-repl
+julia> predictive = post ▷ Normal
 StudentT(ν = 5.0, μ = 1.0, σ = 1.04163)
 ```
+
+You can also write `mbind(Normal, post)`. To type `▷` in the Julia REPL, enter `\triangleright` and press Tab.
 
 ## What else is there?
 
