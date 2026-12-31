@@ -5,7 +5,7 @@ DocTestSetup = :(using MeasureTheory)
 
 # Bayesian Nonparametrics & Sufficient Statistics
 
-`MeasureTheory.jl` includes a cohesive toolkit for Bayesian nonparametrics, designed around lazy infinite sequences, numerically stable recurrences, online sufficient statistics, conjugate `|` conditioning, and analytical `▷` (`mbind`) marginalization.
+This page is about models whose number of parameters grows with the data, such as mixtures with an unknown number of components. The tools for them are infinite sequences that are computed when they're needed, sufficient statistics that can add and remove a point in ``O(1)`` time, `prior | stat` for posteriors, and `prior ▷ likelihood` for marginal distributions.
 
 ---
 
@@ -18,11 +18,11 @@ $$f(x \mid \alpha) = \alpha x^{\alpha - 1}.$$
 Working directly with `Beta(α = α)` (the compile-time `Beta{(:α,)}` specialization of [`Beta`](@ref)) unlocks several advantages:
 - **Fast density & CDF**: $\log f(x \mid \alpha) = \log\alpha + (\alpha - 1)\log x$ and $F(x \mid \alpha) = x^\alpha$ without special functions.
 - **Single-exponential sampling**: $X = \exp(-E / \alpha)$ for $E \sim \mathrm{Exponential}()$, avoiding two Gamma draws.
-- **Exact `Gamma` conjugacy**: With a shape-rate prior $\alpha \sim \mathrm{Gamma}(k, \lambda)$ and observations $x_1, \dots, x_n \stackrel{\text{iid}}{\sim} \mathrm{Beta}(\alpha = \alpha)$,
+- **A `Gamma` conjugate prior**: With $\alpha \sim \mathrm{Gamma}(k, \lambda)$ and observations $x_1, \dots, x_n \stackrel{\text{iid}}{\sim} \mathrm{Beta}(\alpha = \alpha)$,
 
 $$f(\alpha \mid x_{1:n}) \propto \alpha^{k - 1} e^{-\lambda \alpha} \prod_{i=1}^n \alpha x_i^{\alpha - 1} = \alpha^{(k + n) - 1} \exp\!\left(-(\lambda - \textstyle\sum_{i=1}^n \log x_i)\alpha\right),$$
 
-so $(\alpha \mid x_{1:n}) \sim \mathrm{Gamma}(k + n,\; \lambda - \sum_{i=1}^n \log x_i)$:
+so $(\alpha \mid x_{1:n}) \sim \mathrm{Gamma}(k + n,\; \lambda - \sum_{i=1}^n \log x_i)$. The prior can have any of the parameterizations of [`Gamma`](@ref), and the posterior has the same one:
 
 ```jldoctest
 julia> s_beta = suffstat(iid(Beta(α = 2.0)), [0.5, 0.25, 0.8]);
@@ -63,7 +63,7 @@ julia> seq[1:5]
 
 [`iid`](@ref) unifies countable cylinder-set product measures with finite power-measure sugar:
 
-- `iid(μ)` constructs [`IID`](@ref)`(μ)`, whose draws `rand(rng, iid(μ))` are lazy [`IIDSample`](@ref) sequences and whose `logdensityof(iid(μ), x_prefix)` evaluates the finite-dimensional cylinder density on any prefix `x_prefix` (automatically summarizing via [`suffstat`](@ref) in $O(1)$ once a sufficient statistic is available!).
+- `iid(μ)` constructs [`IID`](@ref)`(μ)`, whose draws `rand(rng, iid(μ))` are lazy [`IIDSample`](@ref) sequences and whose `logdensityof(iid(μ), xs)` is the density of the first `length(xs)` values. `xs` can also be a sufficient statistic, and then this takes $O(1)$ time.
 - `iid(μ, n...)` and curried `iid(n...)` construct finite `PowerMeasure`s `μ^n`.
 
 ```jldoctest
@@ -92,7 +92,7 @@ where $B_k \sim \mathrm{Beta}(\alpha + k d,\; 1 - d)$ for concentration $\alpha$
 
 [`StickBreaking`](@ref)`(α, d = 0)` is the measure over such stick weight sequences:
 - `rand(rng, StickBreaking(α, d))` returns a lazy [`StickSequence`](@ref).
-- `logdensityof(StickBreaking(α, d), w_prefix)` evaluates the exact Lebesgue cylinder-set log-density of any finite prefix `[w₁, ..., w_K]` with $w_k > 0$ and $\sum_{k=1}^K w_k < 1$, including the change-of-variables Jacobian $-\sum_{k=1}^K \log R_k$:
+- `logdensityof(StickBreaking(α, d), [w₁, ..., w_K])` is the log-density of the first $K$ weights, which must be positive and have a sum below 1. It includes the Jacobian of the change of variables, $-\sum_{k=1}^K \log R_k$.
 
 ```jldoctest
 julia> sb = StickBreaking(2.0);
@@ -105,11 +105,14 @@ julia> logdensityof(sb, w) ≈ expected
 true
 ```
 
-### Sample-and-Search Stick Choice (`StickBreakingDiscrete`)
+!!! warning "Sequences with a large discount are long"
+    With $d = 0$, the remaining mass shrinks by a constant factor per stick, on average. With $d > 0$, it only shrinks like $k^{1 - 1/d}$: for $d = 0.9$, about 13% of the mass is left after a million sticks. A draw from such sticks can take a lot of memory, and is an error if it would need more than $2^{27}$ sticks. [`PitmanYorProcess`](@ref)`(α, d)` without a base measure doesn't need the sticks.
+
+### Choosing a Stick (`StickBreakingDiscrete`)
 
 Given `sticks::StickSequence`, [`StickBreakingDiscrete`](@ref)`(sticks)`—also constructed directly via `Categorical(sticks)`—is the discrete distribution $P(X = k \mid S) = W_k$ on $\{1, 2, \dots\}$.
 
-Rather than flipping a coin at every stick $1, 2, \dots, k$, sampling uses **sample and search**: draw $U = 1 - U_0 \in (0, 1]$ (for $U_0 \sim \mathrm{Uniform}[0, 1)$), lazily extend $R$ only if $U$ falls beyond the currently cached tail, and locate $X = \max\{k : R_k \ge U\}$ via $O(\log K)$ binary search (`searchsortedlast`).
+Rather than flipping a coin at every stick $1, 2, \dots, k$, a draw takes a $U \sim \mathrm{Uniform}(0, 1)$ and searches for $X = \max\{k : R_k \ge U\}$, which takes $O(\log K)$ time. The sequence $R$ is extended only if $U$ is below its last value so far. `smf`, `invsmf` and the other functions of a CDF work the same way.
 
 ### The Stick-Breaking Posterior
 
@@ -136,7 +139,7 @@ Integrating out $S \sim \mathrm{StickBreaking}$ via `sb ▷ StickBreakingDiscret
 
 $$P(X = k) = \frac{\beta_k}{\alpha_k + \beta_k} \prod_{i=1}^{k-1} \frac{\alpha_i}{\alpha_i + \beta_i}.$$
 
-When $d = 0$, the unobserved tail beyond the conditioned prefix is an exact geometric distribution with pass probability $\alpha / (\alpha + 1)$, enabling $O(1)$ tail density evaluation and $O(1)$ geometric-jump sampling. For an unconditioned prior ($d = 0$, empty prefix), independent draws from this marginalized predictive—`iid(StickBreaking(α) ▷ StickBreakingDiscrete)` (*fresh* sticks per draw)—have likelihood $\prod_{i=1}^N \alpha^{X_i - 1} / (\alpha + 1)^{X_i}$, summarized by [`StickBreakingPredictiveSuffStat`](@ref)`(N, ∑(X_i - 1))` with exact [`BetaPrime`](@ref) conjugacy on $\alpha$:
+When $d = 0$, the unobserved tail beyond the conditioned prefix is a geometric distribution with pass probability $\alpha / (\alpha + 1)$, enabling $O(1)$ tail density evaluation and $O(1)$ geometric-jump sampling. For an unconditioned prior ($d = 0$, empty prefix), independent draws from this marginalized predictive—`iid(StickBreaking(α) ▷ StickBreakingDiscrete)` (*fresh* sticks per draw)—have likelihood $\prod_{i=1}^N \alpha^{X_i - 1} / (\alpha + 1)^{X_i}$, summarized by [`StickBreakingPredictiveSuffStat`](@ref)`(N, ∑(X_i - 1))` with [`BetaPrime`](@ref) as the conjugate prior of $\alpha$:
 
 ```jldoctest
 julia> fresh_pred = iid(StickBreaking(2.0) ▷ StickBreakingDiscrete);
@@ -173,9 +176,9 @@ julia> round(logdensityof(joint_pred, [1, 2, 1]); digits = 6)
 
 - `dp = DirichletProcess(α)` and `py = PitmanYorProcess(α, d)` define exchangeable partition measures over integer cluster assignments $(z_1, z_2, \dots)$.
 - `rand(rng, dp)` returns a lazy [`InfiniteAssignment`](@ref) generated sequentially from the Chinese Restaurant / Pitman-Yor urn.
-- `logdensityof(dp, z)` evaluates Pitman's exact **Exchangeable Partition Probability Function** ([`log_eppf`](@ref)) on canonical assignment prefixes (`z₁ = 1`, `1 ≤ z_i ≤ 1 + max_{j < i} z_j`).
+- `logdensityof(dp, z)` evaluates Pitman's **Exchangeable Partition Probability Function** ([`log_eppf`](@ref)) on canonical assignment prefixes (`z₁ = 1`, `1 ≤ z_i ≤ 1 + max_{j < i} z_j`).
 - `dp | counts` (where `counts` is a [`CountVector`](@ref)) is the one-step conditional distribution over [`OldCat`](@ref)`(j)` ($P = (c_j - d)/(n + \alpha)$) and [`NewCat`](@ref) ($P = (\alpha + K d)/(n + \alpha)$).
-- [`expected_distinct`](@ref)`(proc, n)` computes the exact expected number of occupied clusters in $n$ draws.
+- [`expected_distinct`](@ref)`(proc, n)` computes the expected number of occupied clusters in $n$ draws.
 
 ```jldoctest
 julia> py = PitmanYorProcess(1.5, 0.25);
@@ -205,17 +208,17 @@ Sampling `G = rand(rng, dp)` returns an [`AtomicMeasure`](@ref) pairing lazy `G.
 
 ## 7. Online Sufficient Statistics & Conjugate Conditioning
 
-Collapsed Gibbs samplers and streaming Bayesian inference require $O(1)$ cavity updates—removing a single data point from a cluster ([`delete`](@ref)) and inserting it into a candidate cluster ([`insert`](@ref))—alongside `merge` and conjugate posterior updates (`prior | stat`):
+A collapsed Gibbs sampler takes a point out of its cluster ([`delete`](@ref)) and puts it into another one ([`insert`](@ref)), so both need to be fast. They take $O(1)$ time. `merge` combines the statistics of two sets of data, and `prior | stat` is the posterior. A prior keeps its parameterization, so `Gamma(k, σ)` becomes another `Gamma(k, σ)`:
 
 | Sufficient Statistic | Likelihood Family | Conjugate Prior(s) (`prior \| stat`) | Marginal Predictive |
 |:---|:---|:---|:---|
-| [`BetaAlphaSuffStat`](@ref) | `iid(Beta(α = α))` | `Gamma(k, λ)`, `Gamma(k, σ)` | — |
-| [`BetaBetaSuffStat`](@ref) | `iid(Beta(β = β))` | `Gamma(k, λ)`, `Gamma(k, σ)` | — |
+| [`BetaAlphaSuffStat`](@ref) | `iid(Beta(α = α))` | [`Gamma`](@ref) | — |
+| [`BetaBetaSuffStat`](@ref) | `iid(Beta(β = β))` | [`Gamma`](@ref) | — |
 | [`NormalSuffStat`](@ref) | `iid(Normal(...))` (all 11 forms) | [`NormalInvChiSq`](@ref), `(μ = Lebesgue(), σ = ScaleFree())` | `post ▷ Normal` $\to$ [`StudentT`](@ref) |
 | [`BernoulliSuffStat`](@ref) | `iid(Bernoulli(...))` | [`Beta`](@ref) | `post ▷ Bernoulli` |
 | [`PoissonSuffStat`](@ref) | `iid(Poisson(...))` | [`Gamma`](@ref) | `post ▷ Poisson` $\to$ [`NegativeBinomial`](@ref) |
 | [`CategoricalSuffStat`](@ref) | `iid(Categorical(...))` | [`Dirichlet`](@ref) | `post ▷ Categorical`, [`logpredictive`](@ref), [`log_dirichlet_multinomial`](@ref) |
-| [`StickBreakingSuffStat`](@ref) | `StickBreaking(α)` prefix (`d = 0` only) | `Gamma(k, λ)`, `Gamma(k, σ)` | — |
+| [`StickBreakingSuffStat`](@ref) | `StickBreaking(α)` prefix (`d = 0` only) | [`Gamma`](@ref) | — |
 | [`StickBreakingDiscreteSuffStat`](@ref) | `iid(StickBreakingDiscrete(S))` (shared `S`) | `StickBreaking(α, d)` | `post ▷ StickBreakingDiscrete` |
 | [`StickBreakingPredictiveSuffStat`](@ref) | `iid(StickBreaking(α) ▷ StickBreakingDiscrete)` (fresh sticks) | [`BetaPrime`](@ref)`(a, b)` | — |
 

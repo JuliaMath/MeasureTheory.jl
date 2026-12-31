@@ -98,17 +98,10 @@ Base.eltype(v::AbstractInfiniteVector) = eltype(typeof(v))
 
 Return the currently realized finite prefix `Vector` of a lazy infinite sequence `v`.
 """
-function prefix(v::AbstractInfiniteVector)
-    throw(MethodError(prefix, (v,)))
-end
+function prefix end
 
-function default_element(v::AbstractInfiniteVector, index::Int)
-    throw(MethodError(default_element, (v, index)))
-end
-
-function default_element(v::AbstractInfiniteVector)
-    return default_element(v, length(prefix(v)) + 1)
-end
+"The element at `index`, which is the next one, for the default method of [`extend!`](@ref)"
+function default_element end
 
 """
     extend!(v::AbstractInfiniteVector)
@@ -234,7 +227,7 @@ end
 
 function InfiniteVector(make_default::F) where {F<:Function}
     firstval = make_default(1)
-    T = _elementtype(Core.Compiler.return_type(make_default, Tuple{Int}), firstval)
+    T = _elementtype(Base.promote_op(make_default, Int), firstval)
     return InfiniteVector(make_default, T[firstval])
 end
 
@@ -292,7 +285,7 @@ struct InfiniteSampleVector{S,M<:AbstractInfiniteVector,P} <: AbstractInfiniteVe
     ) where {T,M<:AbstractInfiniteVector}
         forked = sample_xoshiro(rng)
         first_sample = isnothing(sample) ? rand(forked, T, measures[1]) : sample
-        S = _elementtype(Core.Compiler.return_type(rand, Tuple{Random.Xoshiro,Type{T},eltype(M)}), first_sample)
+        S = _elementtype(Base.promote_op(rand, Random.Xoshiro, Type{T}, eltype(M)), first_sample)
         return new{S,M,T}(forked, measures, S[first_sample])
     end
 end
@@ -352,7 +345,7 @@ Broadcast.materialize(biv::BroadcastedInfiniteVector) = biv
 @inline _infvec_eltype(arg) = typeof(arg)
 
 function Broadcast.broadcasted(::InfiniteVectorStyle, f, args...)
-    T = Core.Compiler.return_type(f, Tuple{map(_infvec_eltype, args)...})
+    T = Base.promote_op(f, map(_infvec_eltype, args)...)
     return BroadcastedInfiniteVector{Core.Typeof(f),typeof(args),T}(f, args)
 end
 

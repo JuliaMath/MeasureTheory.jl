@@ -45,11 +45,17 @@ end
 in𝕀(x) = x isa Real && static(0.0) ≤ x ≤ static(1.0)
 inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 
-@inline _isfinite_real(x) = x isa Real && isfinite(x)
-@inline _ispos_real(x) = x isa Real && zero(x) < x < Inf
-@inline _isnonneg_real(x) = x isa Real && zero(x) ≤ x < Inf
-@inline _isnonneg_int(x) = x isa Real && isfinite(x) && isinteger(x) && x ≥ 0
-@inline _is_int(x) = x isa Real && !(x isa Bool) && isfinite(x) && isinteger(x)
+# The type of draws for `rand(rng, T, d)`
+@inline _float_type(::Type{T}) where {T<:AbstractFloat} = T
+@inline _float_type(::Type) = Float64
+
+# These compare values without derivatives, because the comparisons of dual numbers can depend on their partials
+@inline _isfinite_real(x) = x isa Real && isfinite(_primal_val(x))
+@inline _ispos_real(x) = x isa Real && 0 < _primal_val(x) < Inf
+@inline _isnonneg_real(x) = x isa Real && 0 ≤ _primal_val(x) < Inf
+@inline _isopen_unit(x) = x isa Real && 0 < _primal_val(x) < 1
+@inline _isnonneg_int(x) = _isnonneg_real(x) && isinteger(_primal_val(x))
+@inline _is_int(x) = !(x isa Bool) && _isfinite_real(x) && isinteger(_primal_val(x))
 
 # `abs(x - y)`, exact and without wrapping for machine integers
 @inline _absdiff(x, y) = abs(x - y)
@@ -60,24 +66,42 @@ inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 @inline _succ(x) = x + 1
 @inline _succ(x::Base.BitInteger) = ifelse(x == typemax(x), x, x + one(x))
 
-@inline _pos(x::Real) = ifelse(x > zero(x) && isfinite(x), x, one(x))
+# These move a number outside of the support to a point where the formula for the density has a value. The result is a
+# floating-point number, because the formulas can overflow for a machine integer. `Inf` isn't moved, because the formulas
+# don't throw there, and comparing with it makes a logarithm that follows several times slower.
+@inline _pos(x::Real) = ifelse(0 < _primal_val(x), float(x), one(float(x)))
 @inline _pos(x) = x
 
-@inline _nonneg(x::Real) = ifelse(x ≥ zero(x) && isfinite(x), x, zero(x))
+@inline _nonneg(x::Real) = ifelse(0 ≤ _primal_val(x), x, zero(x))
 @inline _nonneg(x) = x
 
-@inline _unit(x::Real) = isfinite(x) ? clamp(x, zero(x), one(x)) : zero(x)
+@inline _unit(x::Real) = (v = _primal_val(x); ifelse(0 ≤ v ≤ 1, float(x), v > 1 ? one(float(x)) : zero(float(x))))
 @inline _unit(x) = x
 
-@inline _finite(x::Real) = isfinite(x) ? x : zero(x)
+@inline _finite(x::Real) = ifelse(_isfinite_real(x), float(x), zero(float(x)))
 @inline _finite(x) = x
 
 @inline function _clamp_count(y::Real, n::Real)
     nd = Static.dynamic(n)
     P = promote_type(typeof(y), typeof(nd))
-    isfinite(y) ? clamp(P(y), zero(P), max(zero(P), P(nd))) : zero(P)
+    isfinite(y) ? clamp(P(floor(y)), zero(P), max(zero(P), P(nd))) : zero(P)
 end
 @inline _clamp_count(y, n) = y
+
+@inline _finite_count(y::Real) = isfinite(y) ? y : zero(y)
+@inline _finite_count(y) = y
+
+# log(n! / (k! (n - k)!)), without the cancellation between factorials
+@inline _logchoose(n, k) = -log1p(n) - logbeta(n - k + 1, k + 1)
+
+# log(a (a + 1) ⋯ (a + k - 1)), without the cancellation in `loggamma(a + k) - loggamma(a)` for a large `a`
+@inline function _log_rising(a, loga, k)
+    ℓ = float(loga)
+    iszero(k) && return zero(ℓ)
+    isone(k) && return ℓ
+    a < 100 && return ℓ + loggamma(a + k) - loggamma(a + 1)
+    return ℓ + loggamma(k - 1) - logbeta(k - 1, a + 1)
+end
 
 # Discrete measures also have integers stored as floating-point numbers in their support
 _as_integers(x::AbstractVector{<:Integer}) = x
@@ -87,6 +111,18 @@ _as_integers(x::AbstractVector) = Int.(x)
     iszero(k) && isinf(lp) ? zero(promote_type(typeof(k), typeof(lp))) : k * lp
 end
 @inline _mul_logp(k, lp) = k * lp
+
+"`log(x / y)`, also if `x / y` underflows"
+@inline function _logratio(x, y)
+    r = x / y
+    return _is_tiny(r) ? log(x) - log(y) : log(r)
+end
+
+"`log(1 + x^2 / ν)`, also if `x^2` is too large for a floating-point number"
+@inline function _log1p_square(x, ν = true)
+    y = x * (x / ν)
+    return isinf(_primal_val(y)) ? 2 * log(abs(x)) - log(ν) : log1p(y)
+end
 
 @inline _is_ad_dual(::Any) = false
 @inline _is_ad_dual_type(::Type) = false
@@ -152,21 +188,11 @@ function func_string(f, types)
     end
 end
 
-function getL(C::Cholesky)
-    Cfactors = getfield(C, :factors)
-    Cuplo    = getfield(C, :uplo)
-
-    LowerTriangular(Cuplo === 'L' ? Cfactors : copy(Cfactors'))
-end
-
-function getU(C::Cholesky)
-    Cfactors = getfield(C, :factors)
-    Cuplo    = getfield(C, :uplo)
-
-    UpperTriangular(Cuplo === 'U' ? Cfactors : copy(Cfactors'))
-end
-
-const Triangular = Union{L,U} where {L<:LowerTriangular,U<:UpperTriangular}
+# These are views of the factorization. Which half of the matrix it uses is only known at run time, so there are two
+# possible types.
+getL(C::Cholesky) = _uses_lower(C) ? LowerTriangular(getfield(C, :factors)) : LowerTriangular(getfield(C, :factors)')
+getU(C::Cholesky) = _uses_lower(C) ? UpperTriangular(getfield(C, :factors)') : UpperTriangular(getfield(C, :factors))
+@inline _uses_lower(C::Cholesky) = getfield(C, :uplo) === 'L'
 
 @inline _convert_realtype(::Type{T}, x) where {T<:AbstractFloat} = MeasureBase.convert_realtype(T, x)
 @inline _convert_realtype(::Type, x) = x
@@ -241,6 +267,8 @@ end
     return _gamma_draw(rng, one(T) + a) * exp(-e / a)
 end
 
+@inline _gamma_any(::ConstantRNG, a::AbstractFloat) = a
+
 # `log` of such a draw. Draws with a small shape underflow, but their logs don't.
 @inline function _log_gamma_any(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
     a < one(T) || return log(_gamma_draw(rng, a))
@@ -253,8 +281,7 @@ end
     a < one(T) || b < one(T) || return _gamma_draw(rng, a) / _gamma_draw(rng, b)
     return exp(_log_gamma_any(rng, a) - _log_gamma_any(rng, b))
 end
-
-@inline _isopen_unit(x) = x isa Real && zero(x) < x < one(x)
+@inline _gamma_ratio(::ConstantRNG, a::AbstractFloat, b::AbstractFloat) = a / b
 
 @inline function _open_unit(x::Real)
     fx = float(x)

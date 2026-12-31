@@ -1,70 +1,34 @@
 # Pure-Julia RNG-respecting samplers for parametric distributions (no Distributions.jl dependency)
 
-@inline _sampler_float(::Type{T}) where {T<:AbstractFloat} = T
-@inline _sampler_float(::Type) = Float64
+# These draws are made with at least the precision of Float64, and converted at the end
 
-@inline function _rand_gamma(rng::AbstractRNG, ::Type{T}, k::Real, σ::Real = 1) where {T}
-    (_ispos_real(k) && _ispos_real(σ)) ||
-        throw(DomainError((k, σ), "Gamma parameters (k, σ) must be positive and finite"))
-    FT = _sampler_float(T)
-    rng isa ConstantRNG && return FT(k) * FT(σ)
-    W = promote_type(FT, Float64)
-    return convert(FT, W(σ) * _gamma_any(rng, W(k)))
+@inline function _rand_gamma(rng::AbstractRNG, ::Type{T}, k::Real, σ::Real = true) where {T<:AbstractFloat}
+    W = promote_type(T, Float64)
+    return convert(T, W(σ) * _gamma_any(rng, W(k)))
 end
 
-@inline function _rand_invgamma(rng::AbstractRNG, ::Type{T}, k::Real, σ::Real = 1) where {T}
-    (_ispos_real(k) && _ispos_real(σ)) ||
-        throw(DomainError((k, σ), "InverseGamma parameters (k, σ) must be positive and finite"))
-    FT = _sampler_float(T)
-    rng isa ConstantRNG && return FT(σ) / max(FT(k), FT(0.5))
-    W = promote_type(FT, Float64)
-    return convert(FT, W(σ) / _gamma_any(rng, W(k)))
+@inline _rand_chisq(rng::AbstractRNG, ::Type{T}, ν::Real) where {T<:AbstractFloat} = _rand_gamma(rng, T, ν / 2, 2)
+
+@inline function _rand_gamma_ratio(rng::AbstractRNG, ::Type{T}, a::Real, b::Real) where {T<:AbstractFloat}
+    W = promote_type(T, Float64)
+    return convert(T, _gamma_ratio(rng, W(a), W(b)))
 end
 
-@inline function _rand_chisq(rng::AbstractRNG, ::Type{T}, ν::Real) where {T}
-    _ispos_real(ν) || throw(DomainError(ν, "ChiSq degrees of freedom ν must be positive and finite"))
-    FT = _sampler_float(T)
-    rng isa ConstantRNG && return FT(ν)
-    W = promote_type(FT, Float64)
-    return convert(FT, 2 * _gamma_any(rng, W(ν) / 2))
+@inline _rand_chi(rng::AbstractRNG, ::Type{T}, ν) where {T<:AbstractFloat} = sqrt(_rand_chisq(rng, T, ν))
+
+@inline function _rand_beta(rng::AbstractRNG, ::Type{T}, α::Real, β::Real) where {T<:AbstractFloat}
+    W = promote_type(T, Float64)
+    return convert(T, inv(1 + _gamma_ratio(rng, W(β), W(α))))
 end
 
-@inline function _rand_chi(rng::AbstractRNG, ::Type{T}, ν::Real) where {T}
-    return sqrt(_rand_chisq(rng, T, ν))
+@inline function _rand_beta_open(rng::AbstractRNG, ::Type{T}, α::Real, β::Real) where {T<:AbstractFloat}
+    b = _rand_beta(rng, T, α, β)
+    return clamp(b, nextfloat(zero(b)), prevfloat(one(b)))
 end
 
-@inline function _rand_beta(rng::AbstractRNG, ::Type{T}, α::Real, β::Real) where {T}
-    (_ispos_real(α) && _ispos_real(β)) ||
-        throw(DomainError((α, β), "Beta shape parameters (α, β) must be positive and finite"))
-    FT = _sampler_float(T)
-    rng isa ConstantRNG && return FT(α / (α + β))
-    W = promote_type(FT, Float64)
-    r = _gamma_ratio(rng, W(β), W(α))
-    return convert(FT, inv(1 + r))
-end
-
-@inline function _rand_beta_open(rng::AbstractRNG, ::Type{T}, α::Real, β::Real) where {T}
-    FT = _sampler_float(T)
-    b = _rand_beta(rng, FT, α, β)
-    return clamp(b, nextfloat(zero(FT)), prevfloat(one(FT)))
-end
-
-@inline function _rand_fdist(rng::AbstractRNG, ::Type{T}, ν1::Real, ν2::Real) where {T}
-    (_ispos_real(ν1) && _ispos_real(ν2)) ||
-        throw(DomainError((ν1, ν2), "SnedecorF degrees of freedom (ν1, ν2) must be positive and finite"))
-    FT = _sampler_float(T)
-    rng isa ConstantRNG && return one(FT)
-    W = promote_type(FT, Float64)
-    return convert(FT, (W(ν2) / W(ν1)) * _gamma_ratio(rng, W(ν1) / 2, W(ν2) / 2))
-end
-
-@inline function _rand_tdist(rng::AbstractRNG, ::Type{T}, ν::Real) where {T}
-    _ispos_real(ν) || throw(DomainError(ν, "StudentT degrees of freedom ν must be positive and finite"))
-    FT = _sampler_float(T)
-    rng isa ConstantRNG && return zero(FT)
-    z = randn(rng, FT)
-    w = _rand_chisq(rng, FT, ν)
-    return z * sqrt(FT(ν) / w)
+@inline function _rand_tdist(rng::AbstractRNG, ::Type{T}, ν::Real) where {T<:AbstractFloat}
+    W = promote_type(T, Float64)
+    return convert(T, randn(rng, W) / sqrt(_rand_chisq(rng, W, ν) / W(ν)))
 end
 
 # Lewandowski, Kurowicka & Joe (2009), Eq. (17): log normalizing constant of LKJ(k, η)
@@ -84,27 +48,25 @@ function _lkj_logc0(k::Integer, η::Real)
     return -loginvconst
 end
 
-# Direct O(k²) canonical partial-correlation Cholesky sampler (Stan's lkj_corr_cholesky_rng, no matrix Cholesky needed)
-function _rand_lkj_cholesky(rng::AbstractRNG, ::Type{T}, k::Integer, η::Real) where {T}
-    (k >= 0 && _ispos_real(η)) ||
-        throw(DomainError((k, η), "LKJCholesky requires integer k ≥ 0 and η > 0"))
-    FT = _sampler_float(T)
-    if rng isa ConstantRNG
-        return Cholesky(UpperTriangular(Matrix{FT}(I, k, k)), 'U', 0)
-    end
-    U = zeros(FT, k, k)
-    k == 0 && return Cholesky(UpperTriangular(U), 'U', 0)
-    U[1, 1] = one(FT)
-    @inbounds for j in 2:k
-        r = one(FT)
+# The onion method. In the upper factor, each column is a unit vector. Its last entry `u` is positive, with a beta
+# distribution for `u^2`, and the direction of the others is uniform. So the column is a vector of normal variates and the
+# square root of a chi-squared variate, scaled to norm 1.
+function _rand_lkj_cholesky(rng::AbstractRNG, ::Type{T}, k::Integer, η::Real) where {T<:AbstractFloat}
+    U = zeros(T, k, k)
+    for j in 1:k
+        s = zero(T)
         for i in 1:(j - 1)
-            α_i = float(η) + (k - 1 - i) / 2
-            b_ij = _rand_beta_open(rng, FT, α_i, α_i)
-            c_ij = 2 * b_ij - one(FT)
-            U[i, j] = c_ij * r
-            r *= sqrt(max(floatmin(FT), 4 * b_ij * (one(FT) - b_ij)))
+            z = randn(rng, T)
+            @inbounds U[i, j] = z
+            s += z^2
         end
-        U[j, j] = r
+        # `max` keeps `u` positive for a tiny `η`
+        g = max(_rand_chisq(rng, T, 2 * η + (k - j)), floatmin(T))
+        c = inv(sqrt(s + g))
+        for i in 1:(j - 1)
+            @inbounds U[i, j] = clamp(U[i, j] * c, -prevfloat(one(T)), prevfloat(one(T)))
+        end
+        U[j, j] = j == 1 ? one(T) : sqrt(g) * c
     end
     return Cholesky(UpperTriangular(U), 'U', 0)
 end
@@ -185,66 +147,55 @@ function _rand_binomial(rng::AbstractRNG, n_in::Real, p_in::Real)::Int
     return _binom_inner(rng, n, p)
 end
 
-# Sequential conditional-binomial Multinomial sampler into preallocated `out`
-function _rand_multinomial!(
-    out::AbstractVector{Int},
-    rng::AbstractRNG,
-    n::Int,
-    probs::AbstractVector{<:Real},
-)
-    k = length(probs)
-    length(out) == k || throw(DimensionMismatch("Multinomial output length mismatch"))
-    fill!(out, 0)
-    (n == 0 || k == 0) && return out
-    rem_p = 0.0
-    @inbounds for j in eachindex(probs)
-        pj = Float64(probs[j])
-        (isfinite(pj) && pj >= 0.0) ||
-            throw(DomainError(probs, "Multinomial probabilities must be finite and non-negative"))
-        rem_p += pj
+# Given the counts of the categories before it, each count is binomial. Category `i` has the probability
+# `weight(i) / total`.
+function _rand_multinomial!(weight::F, rng::AbstractRNG, x::AbstractVector{Int}, n::Int, total::Float64) where {F}
+    fill!(x, 0)
+    last_possible = firstindex(x)
+    for i in eachindex(x)
+        iszero(n) && return x
+        w = weight(i)
+        iszero(w) && continue
+        x[i] = _rand_binomial(rng, n, min(w / total, 1.0))
+        n -= x[i]
+        total = max(total - w, 0.0)
+        last_possible = i
     end
-    rem_p > 0.0 || throw(DomainError(probs, "Multinomial probabilities must have positive sum"))
-    rem_n = n
-    @inbounds for j in 1:(k - 1)
-        rem_n <= 0 && break
-        pj = Float64(probs[j])
-        if pj > 0.0
-            if pj >= rem_p
-                out[j] = rem_n
-                rem_n = 0
-                break
-            end
-            cj = _rand_binomial(rng, rem_n, clamp(pj / rem_p, 0.0, 1.0))
-            out[j] = cj
-            rem_n -= cj
-            rem_p = max(0.0, rem_p - pj)
-        end
-    end
-    if rem_n > 0
-        @inbounds out[k] = rem_n
-    end
-    return out
+    # Because of rounding, some can be left
+    iszero(n) || (x[last_possible] += n)
+    return x
 end
 
-# NegativeBinomial sampler (MeasureTheory convention: count probability p_succ ∈ [0, 1), mean r * p_succ / (1 - p_succ))
-function _rand_negbinom(rng::AbstractRNG, r::Real, p_succ::Real)::Int
-    (_ispos_real(r) && _isfinite_real(p_succ) && 0 <= p_succ < 1) ||
-        throw(DomainError((r, p_succ), "NegativeBinomial requires r > 0 and p ∈ [0, 1)"))
-    iszero(p_succ) && return 0
-    mean_rate = Float64(p_succ) / (1.0 - Float64(p_succ))
-    rng isa ConstantRNG && return trunc(Int, floor(Float64(r) * mean_rate))
-    λ = _rand_gamma(rng, Float64, Float64(r), mean_rate)
-    return _rand_poisson(rng, λ)
+# The most likely category, as in `testvalue`
+function _rand_multinomial!(weight::F, ::ConstantRNG, x::AbstractVector{Int}, n::Int, total::Float64) where {F}
+    fill!(x, 0)
+    isempty(x) || (x[argmax(weight, eachindex(x))] = n)
+    return x
 end
 
-function _rand_negbinom_mean(rng::AbstractRNG, r::Real, λ_mean::Real)::Int
-    (_ispos_real(r) && _isnonneg_real(λ_mean)) ||
-        throw(DomainError((r, λ_mean), "NegativeBinomial requires r > 0 and mean λ ≥ 0"))
-    iszero(λ_mean) && return 0
-    rng isa ConstantRNG && return trunc(Int, floor(Float64(λ_mean)))
-    λ = _rand_gamma(rng, Float64, Float64(r), Float64(λ_mean) / Float64(r))
-    return _rand_poisson(rng, λ)
+"""
+    _rand_columns(draw!, ctx, sz, T, sz_variate)
+
+`sz` draws of a measure whose variates are arrays of size `sz_variate`, from a function `draw!(rng, x)` that writes one of
+them
+"""
+function _rand_columns(draw!::F, ctx, sz, ::Type{T}, sz_variate) where {F,T}
+    batch = MeasureBase.asnonstatic(sz)
+    X = Array{T}(undef, sz_variate..., batch...)
+    leading = map(_ -> Colon(), sz_variate)
+    for i in CartesianIndices(batch)
+        draw!(get_rng(ctx), view(X, leading..., i))
+    end
+    return MeasureBase._on_compute_unit(ctx, X)
 end
+
+# A mixture of Poissons with a gamma distributed rate. `odds` is the mean divided by `r`.
+function _rand_negbinom(rng::AbstractRNG, r::Real, odds::Real)::Int
+    return _rand_poisson(rng, _rand_gamma(rng, Float64, r, odds))
+end
+
+# The number of whole periods in an exponential waiting time with rate `γ`
+@inline _rand_geometric(rng::AbstractRNG, γ::Real) = _to_int(floor(randexp(rng) / γ))
 
 # Hypergeometric sampler without replacement (ns successes, nf failures, n draws)
 function _rand_hypergeometric(rng::AbstractRNG, ns::Int, nf::Int, n::Int)::Int

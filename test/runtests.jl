@@ -1109,8 +1109,10 @@ end
     @test ForwardDiff.derivative(x -> logdensity_def(Exponential(logλ = 2.0), x), 0.0) ≈ -exp(2.0)
     @test logdensityof(Poisson(logλ = -Inf), 0) == 0.0
     @test logdensityof(Poisson(logλ = -Inf), 1) == -Inf
-    @test logdensity_def(Normal(σ² = 1e308), 2e154) ≈ -2.0
-    @test logdensity_def(Normal(τ = 1e-308), 2e154) ≈ -2.0
+    # The split of the density between `logdensity_def` and the base measure isn't fixed, but this difference is
+    for d in (Normal(σ² = 1e308), Normal(τ = 1e-308))
+        @test logdensity_def(d, 2e154) - logdensity_def(d, 0.0) ≈ -2.0
+    end
     @test isfinite(MeasureBase.logdensity_rel_def(Normal(0.0, 1e-200), Normal(0.0, 1e200), 0.0))
     @test MeasureBase.logdensity_rel_def(Normal(1e200, 1e200), Normal(0.0, 1e200), 1e200) ≈ 0.5
 
@@ -2704,7 +2706,7 @@ end
     @test mean(bp_mn) ≈ 2.5 && mean(bp_ab) ≈ 2.5
     @test var(bp_mn) ≈ var(bp_ab)
     @test logdensityof(bp_mn, 1.7) ≈ logdensityof(bp_ab, 1.7)
-    @test isnan(mean(BetaPrime(2.0, 0.8))) && isnan(var(BetaPrime(2.0, 1.8)))
+    @test mean(BetaPrime(2.0, 0.8)) == Inf && var(BetaPrime(2.0, 1.8)) == Inf
 
     bb_mn = BetaBinomial(n = 12, μ = 0.25, ν = 16.0)
     bb_lmn = BetaBinomial(n = 12, logitμ = StatsFuns.logit(0.25), df = 16.0)
@@ -3003,7 +3005,8 @@ end
     @test std(Chi(1e10)) > 0 && isfinite(std(Chi(1e17)))
     @test std(Weibull(1e8)) > 0 && std(Frechet(1e8)) > 0 && std(LogLogistic(1e8)) > 0
     @test ForwardDiff.derivative(x -> logdensityof(Pareto(2.0, 1.5), x), 1.5) ≈ -3.0 / 1.5
-    @test isnan(MeasureBase.transport_from_std(MeasureBase.StdExponential, Weibull(), 0.0))
+    # The quantile is 0, which isn't in the support, but transports only give points of the support
+    @test insupportof(Weibull(), MeasureBase.transport_from_std(MeasureBase.StdExponential, Weibull(), 0.0))
     vm_f32_draws = [rand(MeasureBase.GenContext{Float32}(Xoshiro(i)), VonMises()) for i in 1:200]
     @test all(x -> x isa Float32 && insupportof(VonMises(), x), vm_f32_draws)
     @test insupportof(VonMises(0.2, 1e18), rand(Xoshiro(1), VonMises(0.2, 1e18)))
@@ -3092,9 +3095,10 @@ end
     # - Geometric: 3-arg invsmf negative Δq, a = ±Inf, extreme upper tail q = 1 - 2*eps(), large y & large μ, link saturation convolve
     g05 = Geometric(0.5)
     @test invsmf(g05, 5, smf(g05, 5, 3)) == 3
-    @test invsmf(g05, Inf, 1.0) == Inf
+    # There isn't that much mass on this side of the starting point
+    @test isnan(invsmf(g05, Inf, 1.0))
     @test invsmf(g05, Inf, -0.25) == 1
-    @test invsmf(Geometric(0.0), -1, 1.5) == Inf
+    @test isnan(invsmf(Geometric(0.0), -1, 1.5))
     @test smf(Geometric(0.99), invsmf(Geometric(0.99), 1 - 2 * eps(Float64))) >= 1 - 2 * eps(Float64)
     @test smf(Geometric(0.99), invsmf(Geometric(0.99), 1 - 2 * eps(Float64)) - 1) < 1 - 2 * eps(Float64)
     @test invsmf(g05, 50, smf(g05, 50, 55)) == 55
@@ -3133,7 +3137,7 @@ end
     @test invsmf(du_big, 10, smf(du_big, 10, 15)) == 15
     hg_zero = Hypergeometric(0, 0, 0)
     @test rand(hg_zero) == 0 && invsmf(hg_zero, 0.5) == 0 && mean(hg_zero) == 0.0
-    @test MeasureBase.logdensity_def(hg1, nothing) isa Float64
+    @test_throws ArgumentError logdensityof(hg1, nothing)
     hg_tail = Hypergeometric(100, 100, 50)
     @test invsmf(hg_tail, 48, 0.0) == 48
     @test smf(hg_tail, 47, 48) > 0.0
@@ -3303,6 +3307,7 @@ end
 
 include("interface.jl")
 include("supposition.jl")
+include("known_values.jl")
 include("nonparametrics.jl")
 include("regressions.jl")
 include("properties.jl")
@@ -3426,10 +3431,12 @@ include("properties.jl")
     @test rand(Xoshiro(5), StickBreaking(1e22) ▷ StickBreakingDiscrete) ≥ 1
 
     sbd_smf = Categorical(rand(Xoshiro(19), StickBreaking(3.0)))
-    test_smf(sbd_smf)
-    k_top = invsmf(sbd_smf, 1.0)
-    _ = smf(sbd_smf, k_top + 50)
-    @test invsmf(sbd_smf, 1.0) == k_top
+    @test all(k -> invsmf(sbd_smf, smf(sbd_smf, k)) == k, 1:12)
+    # Sticks that are made later don't change a quantile
+    @test invsmf(sbd_smf, 1.0) == Inf
+    k_high = invsmf(sbd_smf, 0.999)
+    _ = smf(sbd_smf, k_high + 50)
+    @test invsmf(sbd_smf, 0.999) == k_high
 
     asgn_b = Assignment(3)
     @test_throws BoundsError asgn_b[0]

@@ -1,3 +1,7 @@
+```@meta
+CurrentModule = MeasureTheory
+```
+
 # MeasureTheory API
 
 ## Parameterized Distributions API
@@ -112,9 +116,28 @@ Pages = [
 ]
 ```
 
-## Macros API
+## Declaring New Families
+
+See [Adding a New Measure](@ref) for an example.
 
 ```@autodocs
 Modules = [MeasureTheory]
 Pages = ["macros.jl"]
+```
+
+```@docs
+@delegate
+cdfrule
+fromsource
+foldedtails
+tails
+fromtails
+tologit
+solve_logit
+support_ends
+valid_params
+scaleof
+standard_moments
+standard_folded_mean
+sampler
 ```

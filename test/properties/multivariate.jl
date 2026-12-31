@@ -53,7 +53,7 @@ for (name, variants, ref) in (
             k = size(L, 1)
             all(variants(ν, zeros(k), L)) do d
                 v = fill(float(x), k)
-                rejects_wrong_types(d) && !insupportof(d, zeros(k + 1)) && (abs(x) > 1e300 || insupportof(d, v) == isfinite(x)) && safe_density(d, v)
+                wrong_types_are_errors(d) && !insupportof(d, zeros(k + 1)) && (abs(x) > 1e300 || insupportof(d, v) == isfinite(x)) && safe_density(d, v)
             end
         end
         check("gradient in (μ, σ) matches finite differences", degrees, factor, coords, coords) do ν, L, m, z
@@ -116,7 +116,7 @@ covers!(:Dirichlet, :DirichletMultinomial, :Multinomial)
         v = α ./ sum(α)
         v[1] = float(x)
         d = Dirichlet(α)
-        rejects_wrong_types(d) && !insupportof(d, v[1:(end - 1)]) && safe_density(d, v)
+        wrong_types_are_errors(d) && !insupportof(d, v[1:(end - 1)]) && safe_density(d, v)
     end
 end
 
@@ -153,7 +153,7 @@ compositions(n, k) = k == 1 ? [[n]] : [vcat(i, c) for i in 0:n for c in composit
                 y = rand(Xoshiro(s), d)
                 z = float.(y)
                 z[1] = x
-                sum(y) == n && insupportof(d, y) && isfinite(logdensityof(d, y)) && rejects_wrong_types(d) && safe_density(d, z)
+                sum(y) == n && insupportof(d, y) && isfinite(logdensityof(d, y)) && wrong_types_are_errors(d) && safe_density(d, z)
             end
         end
     end
@@ -180,7 +180,7 @@ covers!(:LKJCholesky)
         all(variants(k, η)) do d
             C = rand(Xoshiro(s), d)
             insupportof(d, C) && isfinite(logdensityof(d, C)) && diag(C.L * C.L') ≈ ones(k)
-        end && rejects_wrong_types(LKJCholesky(k, η))
+        end && wrong_types_are_errors(LKJCholesky(k, η))
     end
 end
 
@@ -224,7 +224,7 @@ for (name, W, ref, variants) in (
             X = Matrix(1.0I, k, k)
             X[1, end] = x
             all(variants(k + 1.5, L)) do d
-                rejects_wrong_types(d) && safe_density(d, X) && (k == 1 || abs(x) < 1e-3 || !insupportof(d, X)) &&
+                wrong_types_are_errors(d) && safe_density(d, X) && (k == 1 || abs(x) < 1e-3 || !insupportof(d, X)) &&
                     !insupportof(d, -Matrix(1.0I, k, k)) && !insupportof(d, Matrix(1.0I, k + 1, k + 1))
             end
         end
@@ -262,7 +262,7 @@ covers!(:NormalInvChiSq)
     check("draws and support", ps, seed, any_real) do p, s, x
         d = build(p)
         y = rand(Xoshiro(s), d)
-        insupportof(d, y) && isfinite(logdensityof(d, y)) && rejects_wrong_types(d) &&
+        insupportof(d, y) && isfinite(logdensityof(d, y)) && wrong_types_are_errors(d) &&
             safe_density(d, (μ = 0.0, σ = x)) && safe_density(d, (μ = x, σ = 1.0))
     end
 end

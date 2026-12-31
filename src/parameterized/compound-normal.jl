@@ -152,11 +152,12 @@ function _cn_draw!(out::AbstractVector{T}, rng::AbstractRNG, μ, τ, σ) where {
     return out
 end
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::CompoundNormal) where {T}
+function MeasureBase.rand_impl(ctx::GenContext, d::CompoundNormal)
+    T = get_precision(ctx)
+    rng = get_rng(ctx)
     _cn_params_ok(d) ||
         throw(DomainError((_cn_μ(d), d.τ, d.σ, d.n), "CompoundNormal requires finite μ, τ > 0, σ > 0, and integer n >= 0"))
-    FT = T <: AbstractFloat ? T : Float64
-    out = Vector{FT}(undef, Int(d.n))
+    out = Vector{T}(undef, Int(d.n))
     return _cn_draw!(out, rng, _cn_μ(d), d.τ, d.σ)
 end
 
@@ -186,7 +187,7 @@ function MeasureBase.batched_rand_impl(
 end
 
 function MeasureBase.testvalue(::Type{T}, d::CompoundNormal) where {T}
-    FT = T <: AbstractFloat ? T : Float64
+    FT = _float_type(T)
     return fill(convert(FT, _cn_μ(d)), _cn_safe_n(d))
 end
 

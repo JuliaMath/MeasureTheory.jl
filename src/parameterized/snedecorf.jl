@@ -2,7 +2,7 @@
 
 export SnedecorF
 
-@parameterized SnedecorF(ν1, ν2)
+@parameterized SnedecorF(ν1, ν2) <: ScalarFamily
 
 @doc """
     SnedecorF(ν1, ν2)
@@ -22,85 +22,31 @@ Keyword aliases: `df1` / `nu1` → `ν1`, `df2` / `nu2` → `ν2`.
     nu2 => ν2
 ]
 
-@inline function MeasureBase.logdensity_def(d::SnedecorF{(:ν1, :ν2)}, y)
-    ν1, ν2 = d.ν1, d.ν2
-    _y = _pos(y)
-    ν1ν2 = ν1 / ν2
-    p = ν1ν2 * _y
-    log1p_p = p isa Real && isinf(p) ? log(ν1ν2) + log(_y) : log1p(p)
-    return (_xlogy(ν1, ν1ν2) + _xlogy(ν1 - 2, _y) - (ν1 + ν2) * log1p_p) / 2
-end
-
-@inline function MeasureBase.basemeasure(d::SnedecorF{(:ν1, :ν2)})
-    ℓ = -logbeta(d.ν1 / 2, d.ν2 / 2)
-    weightedmeasure(ℓ, LebesgueBase())
-end
-
-MeasureBase.mspace_flatsize(::Type{<:SnedecorF}) = ()
-MeasureBase.mspace_elsize(::SnedecorF) = ()
 MeasureBase.massof(::SnedecorF) = static(1.0)
-
-Base.rand(rng::AbstractRNG, ::Type{T}, d::SnedecorF) where {T} = _rand_fdist(rng, T, d.ν1, d.ν2)
-
 MeasureBase.insupportof(::SnedecorF, x) = _ispos_real(x)
+MeasureBase.testvalue(::Type{T}, ::SnedecorF) where {T} = one(T)
 
-function Statistics.mean(d::SnedecorF{(:ν1, :ν2)})
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2)))
-    ν2 = T(d.ν2)
-    return ν2 > 2 ? ν2 / (ν2 - 2) : T(NaN)
+# X * ν1 / ν2 has this distribution
+@inline _odds(d::SnedecorF) = BetaPrime(d.ν1 / 2, d.ν2 / 2)
+valid_params(d::SnedecorF) = _ispos_real(d.ν1) && _ispos_real(d.ν2)
+
+@inline MeasureBase.basemeasure(d::SnedecorF) = weightedmeasure(-logbeta(d.ν1 / 2, d.ν2 / 2), LebesgueBase())
+
+@inline function MeasureBase.logdensity_def(d::SnedecorF, x)
+    ν1, ν2 = d.ν1, d.ν2
+    _x = _pos(x)
+    c = ν1 / ν2
+    r = c * _x
+    log1p_r = r isa Real && isinf(r) ? log(c) + log(_x) : log1p(r)
+    return (_xlogy(ν1, c) + _xlogy(ν1 - 2, _x) - (ν1 + ν2) * log1p_r) / 2
 end
 
-function Statistics.var(d::SnedecorF{(:ν1, :ν2)})
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2)))
-    ν1, ν2 = T(d.ν1), T(d.ν2)
-    return ν2 > 4 ? 2 * ν2^2 * (ν1 + ν2 - 2) / (ν1 * (ν2 - 2)^2 * (ν2 - 4)) : T(NaN)
-end
-Statistics.std(d::SnedecorF) = sqrt(var(d))
+Statistics.mean(d::SnedecorF) = fromsource(d, mean(_odds(d)))
+Statistics.var(d::SnedecorF) = std(d)^2
+Statistics.std(d::SnedecorF) = fromsource(d, std(_odds(d)))
 
-function MeasureBase.smf(d::SnedecorF{(:ν1, :ν2)}, x::Real)
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(x)))
-    isnan(x) && return T(NaN)
-    _primal_val(x) <= 0 && return zero(T)
-    isinf(_primal_val(x)) && return one(T)
-    return convert(T, first(_betaratio_tails(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, x)))
-end
-
-function MeasureBase.csmf(d::SnedecorF{(:ν1, :ν2)}, x::Real)
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(x)))
-    isnan(x) && return T(NaN)
-    _primal_val(x) <= 0 && return one(T)
-    isinf(_primal_val(x)) && return zero(T)
-    return convert(T, last(_betaratio_tails(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, x)))
-end
-
-function MeasureBase.invsmf(d::SnedecorF{(:ν1, :ν2)}, p::Real)
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(p)))
-    (isnan(p) || _primal_val(p) < 0 || _primal_val(p) > 1) && return T(NaN)
-    iszero(_primal_val(p)) && return zero(T)
-    isone(_primal_val(p)) && return T(Inf)
-    y, c = _mt_beta_quantiles(d.ν1 / 2, d.ν2 / 2, p, one(p) - p)
-    return convert(T, _mt_capped((d.ν2 * y) / (d.ν1 * c)))
-end
-
-function MeasureBase.invcsmf(d::SnedecorF{(:ν1, :ν2)}, q::Real)
-    T = float(promote_type(typeof(d.ν1), typeof(d.ν2), typeof(q)))
-    (isnan(q) || _primal_val(q) < 0 || _primal_val(q) > 1) && return T(NaN)
-    iszero(_primal_val(q)) && return T(Inf)
-    isone(_primal_val(q)) && return zero(T)
-    y, c = _mt_beta_quantiles(d.ν1 / 2, d.ν2 / 2, one(q) - q, q)
-    return convert(T, _mt_capped((d.ν2 * y) / (d.ν1 * c)))
-end
-
-MeasureBase.preferred_stdmeasure(::Type{<:SnedecorF}) = MeasureBase.StdLogistic
-
-@inline MeasureBase.transport_to_std(
-    ::Type{MeasureBase.StdLogistic},
-    d::SnedecorF{(:ν1, :ν2)},
-    x,
-) = MeasureBase._nan_outside(d, x, _betaratio_to_stdlogistic(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, x))
-
-@inline MeasureBase.transport_from_std(
-    ::Type{MeasureBase.StdLogistic},
-    d::SnedecorF{(:ν1, :ν2)},
-    l,
-) = _betaratio_from_stdlogistic(d.ν1 / 2, d.ν2 / 2, d.ν1, d.ν2, l)
+MeasureBase.preferred_stdmeasure(::Type{<:SnedecorF}) = StdLogistic
+support_ends(::SnedecorF) = (0, Inf)
+cdfrule(d::SnedecorF) = ImageOf(_odds(d))
+@inline tosource(d::SnedecorF, x) = max(x, zero(x)) * (d.ν1 / d.ν2)
+@inline fromsource(d::SnedecorF, z) = z * (d.ν2 / d.ν1)

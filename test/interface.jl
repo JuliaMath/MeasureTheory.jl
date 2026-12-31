@@ -370,6 +370,10 @@ const NOT_APPLICABLE = Dict(
 
 typename(μ) = nameof(typeof(μ))
 
+# With a `csmf`, `test_smf` converts `Inf` to the type of a quantile, which is an error for an integer. The tail laws in
+# properties/univariate.jl cover these measures.
+has_real_quantiles(μ) = !(invsmf(μ, 0.5) isa Integer)
+
 has_transport(μ) = !(MeasureBase.preferred_stdmeasure(μ) <: MeasureBase.NoStdTransport)
 # `test_transport` can't compare Cholesky factors, so the property tests check this one
 has_transport(::LKJCholesky) = false
@@ -398,7 +402,7 @@ MeasureBase.insupportof(::CountedBase, x) = x isa Real
         foreach(test_interface, SCALAR_MEASURES)
     end
     @testset "CDFs" begin
-        foreach(test_smf, SCALAR_MEASURES)
+        foreach(test_smf, filter(has_real_quantiles, SCALAR_MEASURES))
     end
     @testset "Transports" begin
         for μ in unique(typename, filter(has_transport, [MEASURES; SCALAR_MEASURES]))
@@ -410,7 +414,7 @@ MeasureBase.insupportof(::CountedBase, x) = x isa Real
     end
     @testset "$name" for (name, (μ, has_invsmf, source)) in COMBINATORS
         test_interface(μ)
-        has_invsmf && test_smf(μ)
+        has_invsmf && has_real_quantiles(μ) && test_smf(μ)
         source === nothing || test_transport(μ, source)
     end
     @testset "Scalar measures don't allocate" begin

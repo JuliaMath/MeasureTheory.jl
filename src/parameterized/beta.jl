@@ -4,7 +4,7 @@ export Beta
 
 import StatsFuns
 
-@parameterized Beta(α, β)
+@parameterized Beta(α, β) <: ScalarFamily
 
 @doc """
     Beta()
@@ -51,236 +51,56 @@ Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` → `β`, `df` / `nu` / `�
     kappa => ν
 ]
 
-@inline _beta_float_type(::Type{T}) where {T<:AbstractFloat} = T
-@inline _beta_float_type(::Type) = Float64
-
-@inline _beta_ab(::Beta{()}) = (1.0, 1.0)
 @inline _beta_ab(d::Beta{(:α,)}) = (d.α, one(d.α))
 @inline _beta_ab(d::Beta{(:β,)}) = (one(d.β), d.β)
 @inline _beta_ab(d::Beta{(:α, :β)}) = (d.α, d.β)
 @inline _beta_ab(d::Beta{(:μ, :ν)}) = (d.μ * d.ν, (one(d.μ) - d.μ) * d.ν)
 @inline _beta_ab(d::Beta{(:logitμ, :ν)}) = (logistic(d.logitμ) * d.ν, logistic(-d.logitμ) * d.ν)
 
-MeasureBase.mspace_flatsize(::Type{<:Beta}) = ()
-MeasureBase.mspace_elsize(::Beta) = ()
 MeasureBase.massof(::Beta) = static(1.0)
-
 MeasureBase.insupportof(::Beta, x) = in𝕀(x)
 MeasureBase.insupportof(::Beta) = in𝕀
 
-###############################################################################
-# Beta() == Beta(1, 1)
+valid_params(d::Beta) = all(_ispos_real, _beta_ab(d))
+support_ends(::Beta) = (0, 1)
 
-@inline MeasureBase.logdensity_def(::Beta{()}, x) = zero(MeasureBase._logd_numtype(x))
-@inline MeasureBase.basemeasure(::Beta{()}) = LebesgueBase()
-
-Base.rand(rng::AbstractRNG, ::Type{T}, ::Beta{()}) where {T} = rand(rng, _beta_float_type(T))
-
-MeasureBase.smf(::Beta{()}, x::Real) = smf(MeasureBase.StdUniform(), x)
-MeasureBase.csmf(::Beta{()}, x::Real) = csmf(MeasureBase.StdUniform(), x)
-MeasureBase.logsmf(::Beta{()}, x::Real) = MeasureBase.logsmf(MeasureBase.StdUniform(), x)
-MeasureBase.logcsmf(::Beta{()}, x::Real) = MeasureBase.logcsmf(MeasureBase.StdUniform(), x)
-MeasureBase.invsmf(::Beta{()}, p) = invsmf(MeasureBase.StdUniform(), p)
-MeasureBase.invcsmf(::Beta{()}, q) = invcsmf(MeasureBase.StdUniform(), q)
-MeasureBase.invlogsmf(::Beta{()}, lp) = MeasureBase.invlogsmf(MeasureBase.StdUniform(), lp)
-MeasureBase.invlogcsmf(::Beta{()}, lq) = MeasureBase.invlogcsmf(MeasureBase.StdUniform(), lq)
-
-MeasureBase.preferred_stdmeasure(::Type{<:Beta{()}}) = MeasureBase.StdUniform
-@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdUniform}, d::Beta{()}, x)
-    MeasureBase._nan_outside(d, x, float(_unit(x)))
-end
-@inline function MeasureBase.transport_from_std(::Type{MeasureBase.StdUniform}, ::Beta{()}, u)
-    MeasureBase._nan_outside(MeasureBase.StdUniform(), u, float(_unit(u)))
-end
-
-Statistics.mean(::Beta{()}) = 0.5
-Statistics.var(::Beta{()}) = 1 / 12
-Statistics.std(::Beta{()}) = sqrt(1 / 12)
+# Beta() is Uniform()
+MeasureBase.proxy(::Beta{()}) = Uniform()
+@delegate Beta{()}
+@inline _beta_ab(::Beta{()}) = (1.0, 1.0)
 
 ###############################################################################
-# Beta(α = α) == Beta(α, 1) (unit power-law specialization)
+# With one parameter, X = exp(-Z / α) or X = 1 - exp(-Z / β) for a standard exponential Z
 
-@inline function MeasureBase.logdensity_def(d::Beta{(:α,)}, x)
-    return _xlogy(d.α - 1, _unit(x))
-end
+@inline MeasureBase.basemeasure(d::Beta{(:α,)}) = weightedmeasure(log(d.α), LebesgueBase())
+@inline MeasureBase.logdensity_def(d::Beta{(:α,)}, x) = _xlogy(d.α - 1, _unit(x))
+cdfrule(::Beta{(:α,)}) = ReversedImageOf(StdExponential())
+@inline tosource(d::Beta{(:α,)}, x) = -d.α * log(clamp(x, zero(x), one(x)))
+@inline fromsource(d::Beta{(:α,)}, z) = exp(-z / d.α)
 
-@inline function MeasureBase.basemeasure(d::Beta{(:α,)})
-    return weightedmeasure(log(d.α), LebesgueBase())
-end
+@inline MeasureBase.basemeasure(d::Beta{(:β,)}) = weightedmeasure(log(d.β), LebesgueBase())
+@inline MeasureBase.logdensity_def(d::Beta{(:β,)}, x) = _xlog1py(d.β - 1, -_unit(x))
+cdfrule(::Beta{(:β,)}) = ImageOf(StdExponential())
+@inline tosource(d::Beta{(:β,)}, x) = -d.β * log1p(-clamp(x, zero(x), one(x)))
+@inline fromsource(d::Beta{(:β,)}, z) = -expm1(-z / d.β)
 
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::Beta{(:α,)}) where {T}
-    FT = _beta_float_type(T)
-    return exp(-randexp(rng, FT) / FT(d.α))
-end
-
-function MeasureBase.smf(d::Beta{(:α,)}, x::Real)
-    T = float(promote_type(typeof(d.α), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    x ≥ one(x) && return one(T)
-    return T(x)^T(d.α)
-end
-
-function MeasureBase.csmf(d::Beta{(:α,)}, x::Real)
-    T = float(promote_type(typeof(d.α), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return one(T)
-    x ≥ one(x) && return zero(T)
-    return -expm1(T(d.α) * log(T(x)))
-end
-
-function MeasureBase.logsmf(d::Beta{(:α,)}, x::Real)
-    T = float(promote_type(typeof(d.α), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return T(-Inf)
-    x ≥ one(x) && return zero(T)
-    return T(d.α) * log(T(x))
-end
-
-function MeasureBase.logcsmf(d::Beta{(:α,)}, x::Real)
-    T = float(promote_type(typeof(d.α), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    x ≥ one(x) && return T(-Inf)
-    return LogExpFunctions.log1mexp(T(d.α) * log(T(x)))
-end
-
-function MeasureBase.invsmf(d::Beta{(:α,)}, p::Real)
-    T = float(promote_type(typeof(d.α), typeof(p)))
-    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
-    iszero(p) && return zero(T)
-    isone(p) && return one(T)
-    return T(p)^inv(T(d.α))
-end
-
-function MeasureBase.invcsmf(d::Beta{(:α,)}, q::Real)
-    T = float(promote_type(typeof(d.α), typeof(q)))
-    (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
-    iszero(q) && return one(T)
-    isone(q) && return zero(T)
-    return exp(log1p(-T(q)) / T(d.α))
-end
-
-function MeasureBase.invlogsmf(d::Beta{(:α,)}, lp::Real)
-    T = float(promote_type(typeof(d.α), typeof(lp)))
-    (isnan(lp) || lp > zero(lp)) && return T(NaN)
-    lp == -Inf && return zero(T)
-    iszero(lp) && return one(T)
-    return exp(T(lp) / T(d.α))
-end
-
-function MeasureBase.invlogcsmf(d::Beta{(:α,)}, lq::Real)
-    T = float(promote_type(typeof(d.α), typeof(lq)))
-    (isnan(lq) || lq > zero(lq)) && return T(NaN)
-    lq == -Inf && return one(T)
-    iszero(lq) && return zero(T)
-    return exp(LogExpFunctions.log1mexp(T(lq)) / T(d.α))
-end
-
-MeasureBase.preferred_stdmeasure(::Type{<:Beta{(:α,)}}) = MeasureBase.StdUniform
-@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdUniform}, d::Beta{(:α,)}, x)
-    MeasureBase._nan_outside(d, x, float(_unit(x))^d.α)
-end
-@inline function MeasureBase.transport_from_std(::Type{MeasureBase.StdUniform}, d::Beta{(:α,)}, u)
-    MeasureBase._nan_outside(MeasureBase.StdUniform(), u, MeasureBase._unit_interior(u)^inv(d.α))
-end
-
-Statistics.mean(d::Beta{(:α,)}) = d.α / (d.α + 1)
-Statistics.var(d::Beta{(:α,)}) = d.α / ((d.α + 1)^2 * (d.α + 2))
+MeasureBase.preferred_stdmeasure(::Type{<:Union{Beta{()},Beta{(:α,)},Beta{(:β,)}}}) = StdUniform
 
 ###############################################################################
-# Beta(β = β) == Beta(1, β)
+# Two parameters
 
-@inline function MeasureBase.logdensity_def(d::Beta{(:β,)}, x)
-    return _xlog1py(d.β - 1, -_unit(x))
+@inline function MeasureBase.basemeasure(d::Beta)
+    (α, β) = _beta_ab(d)
+    return weightedmeasure(-logbeta(α, β), LebesgueBase())
 end
 
-@inline function MeasureBase.basemeasure(d::Beta{(:β,)})
-    return weightedmeasure(log(d.β), LebesgueBase())
+# The same, without the cancellation if `α` or `β` is tiny
+@inline function MeasureBase.basemeasure(d::Beta{(:logitμ, :ν)})
+    (α, β) = _beta_ab(d)
+    ν = d.ν
+    ℓ = log(ν) - _log1pexp(-d.logitμ) - _log1pexp(d.logitμ) + loggamma(ν + 1) - loggamma(α + 1) - loggamma(β + 1)
+    return weightedmeasure(ℓ, LebesgueBase())
 end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, d::Beta{(:β,)}) where {T}
-    FT = _beta_float_type(T)
-    return -expm1(-randexp(rng, FT) / FT(d.β))
-end
-
-function MeasureBase.smf(d::Beta{(:β,)}, x::Real)
-    T = float(promote_type(typeof(d.β), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    x ≥ one(x) && return one(T)
-    return -expm1(T(d.β) * log1p(-T(x)))
-end
-
-function MeasureBase.csmf(d::Beta{(:β,)}, x::Real)
-    T = float(promote_type(typeof(d.β), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return one(T)
-    x ≥ one(x) && return zero(T)
-    return exp(T(d.β) * log1p(-T(x)))
-end
-
-function MeasureBase.logsmf(d::Beta{(:β,)}, x::Real)
-    T = float(promote_type(typeof(d.β), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return T(-Inf)
-    x ≥ one(x) && return zero(T)
-    return LogExpFunctions.log1mexp(T(d.β) * log1p(-T(x)))
-end
-
-function MeasureBase.logcsmf(d::Beta{(:β,)}, x::Real)
-    T = float(promote_type(typeof(d.β), typeof(x)))
-    isnan(x) && return T(NaN)
-    x ≤ zero(x) && return zero(T)
-    x ≥ one(x) && return T(-Inf)
-    return T(d.β) * log1p(-T(x))
-end
-
-function MeasureBase.invsmf(d::Beta{(:β,)}, p::Real)
-    T = float(promote_type(typeof(d.β), typeof(p)))
-    (isnan(p) || p < zero(p) || p > one(p)) && return T(NaN)
-    iszero(p) && return zero(T)
-    isone(p) && return one(T)
-    return -expm1(log1p(-T(p)) / T(d.β))
-end
-
-function MeasureBase.invcsmf(d::Beta{(:β,)}, q::Real)
-    T = float(promote_type(typeof(d.β), typeof(q)))
-    (isnan(q) || q < zero(q) || q > one(q)) && return T(NaN)
-    iszero(q) && return one(T)
-    isone(q) && return zero(T)
-    return one(T) - T(q)^inv(T(d.β))
-end
-
-function MeasureBase.invlogsmf(d::Beta{(:β,)}, lp::Real)
-    T = float(promote_type(typeof(d.β), typeof(lp)))
-    (isnan(lp) || lp > zero(lp)) && return T(NaN)
-    lp == -Inf && return zero(T)
-    iszero(lp) && return one(T)
-    return -expm1(LogExpFunctions.log1mexp(T(lp)) / T(d.β))
-end
-
-function MeasureBase.invlogcsmf(d::Beta{(:β,)}, lq::Real)
-    T = float(promote_type(typeof(d.β), typeof(lq)))
-    (isnan(lq) || lq > zero(lq)) && return T(NaN)
-    lq == -Inf && return one(T)
-    iszero(lq) && return zero(T)
-    return -expm1(T(lq) / T(d.β))
-end
-
-MeasureBase.preferred_stdmeasure(::Type{<:Beta{(:β,)}}) = MeasureBase.StdUniform
-@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdUniform}, d::Beta{(:β,)}, x)
-    MeasureBase._nan_outside(d, x, -expm1(d.β * log1p(-float(_unit(x)))))
-end
-@inline function MeasureBase.transport_from_std(::Type{MeasureBase.StdUniform}, d::Beta{(:β,)}, u)
-    MeasureBase._nan_outside(MeasureBase.StdUniform(), u, -expm1(log1p(-MeasureBase._unit_interior(u)) / d.β))
-end
-
-Statistics.mean(d::Beta{(:β,)}) = inv(d.β + 1)
-Statistics.var(d::Beta{(:β,)}) = d.β / ((d.β + 1)^2 * (d.β + 2))
-
-###############################################################################
-# General two-parameter Beta: (α, β), (μ, ν), (logitμ, ν)
 
 @inline function MeasureBase.logdensity_def(d::Beta, x)
     (α, β) = _beta_ab(d)
@@ -288,143 +108,34 @@ Statistics.var(d::Beta{(:β,)}) = d.β / ((d.β + 1)^2 * (d.β + 2))
     return _xlogy(α - 1, _x) + _xlog1py(β - 1, -_x)
 end
 
-@inline function MeasureBase.basemeasure(d::Beta)
+function MeasureBase.rand_impl(ctx::GenContext, d::Beta)
+    T = get_precision(ctx)
+    _check_params(d)
+    return _rand_beta_open(get_rng(ctx), T, _beta_ab(d)...)
+end
+
+function Statistics.mean(d::Beta)
     (α, β) = _beta_ab(d)
-    ℓ = -logbeta(α, β)
-    weightedmeasure(ℓ, LebesgueBase())
+    return α / (α + β)
 end
-
-@inline function MeasureBase.basemeasure(d::Beta{(:logitμ, :ν)})
-    (α, β) = _beta_ab(d)
-    ℓ =
-        log(d.ν) - LogExpFunctions.log1pexp(-d.logitμ) -
-        LogExpFunctions.log1pexp(d.logitμ) + loggamma(d.ν + one(d.ν)) -
-        loggamma(α + one(α)) - loggamma(β + one(β))
-    weightedmeasure(ℓ, LebesgueBase())
-end
-
-function Base.rand(rng::AbstractRNG, ::Type{T}, μ::Beta) where {T}
-    (α, β) = _beta_ab(μ)
-    return _rand_beta(rng, T, α, β)
-end
-
-function MeasureBase.smf(d::Beta, x::Real)
-    (α, β) = _beta_ab(d)
-    T = float(promote_type(typeof(α), typeof(β), typeof(x)))
-    isnan(x) && return T(NaN)
-    _primal_val(x) <= 0 && return zero(T)
-    _primal_val(x) >= 1 && return one(T)
-    return convert(T, first(_mt_beta_tails(α, β, x)))
-end
-
-function MeasureBase.csmf(d::Beta, x::Real)
-    (α, β) = _beta_ab(d)
-    T = float(promote_type(typeof(α), typeof(β), typeof(x)))
-    isnan(x) && return T(NaN)
-    _primal_val(x) <= 0 && return one(T)
-    _primal_val(x) >= 1 && return zero(T)
-    return convert(T, last(_mt_beta_tails(α, β, x)))
-end
-
-function MeasureBase.logsmf(d::Beta, x::Real)
-    (α, β) = _beta_ab(d)
-    if !_is_ad_dual(α) && !_is_ad_dual(β) && !_is_ad_dual(x)
-        return StatsFuns.betalogcdf(α, β, x)
-    end
-    T = float(promote_type(typeof(α), typeof(β), typeof(x)))
-    isnan(x) && return T(NaN)
-    _primal_val(x) <= 0 && return T(-Inf)
-    _primal_val(x) >= 1 && return zero(T)
-    p, q = _mt_beta_tails(α, β, x)
-    return convert(T, _primal_val(p) <= _primal_val(q) ? log(p) : log1p(-q))
-end
-
-function MeasureBase.logcsmf(d::Beta, x::Real)
-    (α, β) = _beta_ab(d)
-    if !_is_ad_dual(α) && !_is_ad_dual(β) && !_is_ad_dual(x)
-        return StatsFuns.betalogccdf(α, β, x)
-    end
-    T = float(promote_type(typeof(α), typeof(β), typeof(x)))
-    isnan(x) && return T(NaN)
-    _primal_val(x) <= 0 && return zero(T)
-    _primal_val(x) >= 1 && return T(-Inf)
-    p, q = _mt_beta_tails(α, β, x)
-    return convert(T, _primal_val(q) <= _primal_val(p) ? log(q) : log1p(-p))
-end
-
-function MeasureBase.invsmf(d::Beta, p)
-    (α, β) = _beta_ab(d)
-    T = float(promote_type(typeof(α), typeof(β), typeof(p)))
-    (isnan(p) || _primal_val(p) < 0 || _primal_val(p) > 1) && return T(NaN)
-    iszero(_primal_val(p)) && return zero(T)
-    isone(_primal_val(p)) && return one(T)
-    return convert(T, first(_mt_beta_quantiles(α, β, p, one(p) - p)))
-end
-
-function MeasureBase.invcsmf(d::Beta, q)
-    (α, β) = _beta_ab(d)
-    T = float(promote_type(typeof(α), typeof(β), typeof(q)))
-    (isnan(q) || _primal_val(q) < 0 || _primal_val(q) > 1) && return T(NaN)
-    iszero(_primal_val(q)) && return one(T)
-    isone(_primal_val(q)) && return zero(T)
-    return convert(T, first(_mt_beta_quantiles(α, β, one(q) - q, q)))
-end
-
-function MeasureBase.invlogsmf(d::Beta, lp)
-    (α, β) = _beta_ab(d)
-    if !_is_ad_dual(α) && !_is_ad_dual(β) && !_is_ad_dual(lp)
-        return StatsFuns.betainvlogcdf(α, β, lp)
-    end
-    T = float(promote_type(typeof(α), typeof(β), typeof(lp)))
-    (isnan(lp) || _primal_val(lp) > 0) && return T(NaN)
-    _primal_val(lp) == -Inf && return zero(T)
-    iszero(_primal_val(lp)) && return one(T)
-    p = exp(lp)
-    q = -expm1(lp)
-    return convert(T, first(_mt_beta_quantiles(α, β, p, q)))
-end
-
-function MeasureBase.invlogcsmf(d::Beta, lq)
-    (α, β) = _beta_ab(d)
-    if !_is_ad_dual(α) && !_is_ad_dual(β) && !_is_ad_dual(lq)
-        return StatsFuns.betainvlogccdf(α, β, lq)
-    end
-    T = float(promote_type(typeof(α), typeof(β), typeof(lq)))
-    (isnan(lq) || _primal_val(lq) > 0) && return T(NaN)
-    _primal_val(lq) == -Inf && return one(T)
-    iszero(_primal_val(lq)) && return zero(T)
-    q = exp(lq)
-    p = -expm1(lq)
-    return convert(T, first(_mt_beta_quantiles(α, β, p, q)))
-end
-
-Statistics.mean(d::Beta{(:α, :β)}) = d.α / (d.α + d.β)
-Statistics.mean(d::Beta{(:μ, :ν)}) = d.μ
+Statistics.mean(d::Beta{(:μ, :ν)}) = float(d.μ)
 Statistics.mean(d::Beta{(:logitμ, :ν)}) = logistic(d.logitμ)
-
-function Statistics.var(d::Beta{(:α, :β)})
-    T = float(promote_type(typeof(d.α), typeof(d.β)))
-    α, β = T(d.α), T(d.β)
+function Statistics.var(d::Beta)
+    (α, β) = map(float, _beta_ab(d))
     s = α + β
-    return (α * β) / (s^2 * (s + one(T)))
+    return (α / s) * (β / s) / (s + 1)
 end
-Statistics.var(d::Beta{(:μ, :ν)}) = d.μ * (one(d.μ) - d.μ) / (d.ν + one(d.ν))
-Statistics.var(d::Beta{(:logitμ, :ν)}) =
-    logistic(d.logitμ) * logistic(-d.logitμ) / (d.ν + one(d.ν))
-
 Statistics.std(d::Beta) = sqrt(var(d))
 
-MeasureBase.preferred_stdmeasure(::Type{<:Beta}) = MeasureBase.StdLogistic
+MeasureBase.preferred_stdmeasure(::Type{<:Beta}) = StdLogistic
+cdfrule(::Beta) = FromTails()
+@inline tails(d::Beta, x) = _mt_beta_tails(_beta_ab(d)..., x, one(x) - x)
+@inline logtails(d::Beta, x) = _beta_logtails(_beta_ab(d)..., x, one(x) - x)
+@inline fromtails(d::Beta, p, q) = first(_beta_fromtails(_beta_ab(d)..., p, q))
 
-@inline function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::Beta, x)
-    (α, β) = _beta_ab(d)
-    return MeasureBase._nan_outside(d, x, _beta_to_stdlogistic(α, β, x))
-end
-@inline function MeasureBase.transport_from_std(
-    ::Type{MeasureBase.StdLogistic},
-    d::Beta,
-    l,
-)
-    (α, β) = _beta_ab(d)
-    return _beta_from_stdlogistic(α, β, l)
+@inline function _beta_logtails(α, β, x, y)
+    F, S = _mt_beta_tails(α, β, x, y)
+    _is_tiny(F) && return (_log_beta_lower(α, β, x, y), log1p(-F))
+    _is_tiny(S) && return (log1p(-S), _log_beta_lower(β, α, y, x))
+    return _logs_of_tails(F, S)
 end

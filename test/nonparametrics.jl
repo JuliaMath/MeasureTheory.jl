@@ -82,8 +82,6 @@ end
         c_lp = Categorical(logp = lp)
         test_interface(c_p)
         test_interface(c_lp)
-        test_smf(c_p)
-        test_smf(c_lp)
 
         for k in 1:3
             @test logdensityof(c_p, k) ≈ log(p[k])
@@ -184,9 +182,10 @@ end
             @test logdensityof(iid(d), Any[-5, 1]) == -Inf
         end
         # Wrong types are errors
-        @test_throws MethodError logdensityof(iid(Poisson(2.0)), ["a"])
-        @test_throws MethodError logdensityof(iid(Poisson(2.0)), [1, missing])
-        @test_throws TypeError logdensityof(iid(Bernoulli(0.3)), [1, missing])
+        @test_throws "each element is a real number" logdensityof(iid(Poisson(2.0)), ["a"])
+        for d in (Poisson(2.0), Bernoulli(0.3), Normal()), x in ([1, missing], Any[1, "a"], 1.0, "a", nothing, [[1.0], [2.0]])
+            @test_throws ArgumentError logdensityof(iid(d), x)
+        end
 
         # The statistic's large sums nearly cancel, so it needs more precision than the data
         for T in (Float16, Float32)
