@@ -15,6 +15,42 @@ using Random
         @test normalize_and_mass(Normal(0.0, 1.0)) == (Normal(0.0, 1.0), 1.0)
     end
 
+    @testset "trace_call never decides a branch on a symbolic value" begin
+        x, y = variable(:x), variable(:y)
+        @test_throws SymbolicComparisonError trace_call(i -> i == 1 ? 2 : 3, x)
+        @test_throws SymbolicComparisonError trace_call(i -> 1.0 == i ? 2 : 3, x)
+        @test_throws SymbolicComparisonError trace_call(i -> i != 1 ? 2 : 3, x)
+        @test_throws SymbolicComparisonError trace_call(i -> 2i + 1 == 0 ? 2 : 3, x)
+        @test_throws SymbolicComparisonError trace_call((i, j) -> i == j ? 2 : 3, x, y)
+        @test trace_call((i, j) -> i == j ? 2 : 3, x, x) == 2
+        @test trace_call(i -> 2i + 1, x) == 2x + 1
+        @test trace_call(i -> get(Dict{Any,Int}(x => 1, 1 => 2), i, 0), x) == 1
+        # A traced function can call the optimizer, which compares expressions
+        bind = i -> SymBind(Normal(i, 1.0), @λ z -> Normal(z, 1.0))
+        @test alphaequiv(trace_call(i -> simplify(bind(i)), x), simplify(bind(x)))
+        # Outside a trace, `==` compares expressions
+        @test x != 1 && 1 != x && x != y && 2x + 1 == 2x + 1
+    end
+
+    @testset "Markov chains and mixtures lift to Scan and Superpose" begin
+        t, x = variable(:t), variable(:x)
+        linear = tosym(markov_chain(Normal(), x -> Normal(0.8x, 0.5), 3))
+        @test linear isa Scan
+        @test linear.index_set == 2:3
+        @test alphaequiv(linear.kernel, Lambda((t, x), Normal(0.8x, 0.5)))
+        @test tosym(markov_chain(Normal(), x -> Normal(0.8x, 0.5), 1)) == Power(Normal(), 1)
+
+        # A transition that branches on the state stays opaque
+        branching = i -> i == 1 ? Normal(-1.0, 0.5) : Normal(2.0, 0.5)
+        kernel = tosym(markov_chain(Dirac(1), branching, 3)).kernel
+        @test alphaequiv(kernel, Lambda((t, x), SymCall(branching, Any[x])))
+
+        for m in (mixture([0.4, 0.6], [Normal(), Normal(2.0, 1.0)]), contaminate(Normal(), Normal(2.0, 1.0), 0.6))
+            @test tosym(m) isa Superpose
+            @test logdensityof(materialize(tosym(m)), 0.3) ≈ logdensityof(m, 0.3)
+        end
+    end
+
     @testset "Slice A: Transparent IndexedProduct, binder inspection, IID Power & finite projections" begin
         n = variable(:n)
         μ = variable(:μ)

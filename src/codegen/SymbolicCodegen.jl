@@ -23,6 +23,7 @@ export SORT_MEASURE, SORT_KERNEL, SORT_QUERY, SORT_REDUCTION
 export Variable, variable, var_id, var_name
 export Lambda, @λ, Apply, OpaqueMap, LetTerm
 export SymCall, GetIndex, symgetindex, symview, GetField, symfield, TupleTerm, NamedTupleTerm, IfTerm
+export trace_call, untraced, is_tracing, SymbolicComparisonError
 export symeq, symgt, symge, symlt, symle, symand, symor, symin
 export freevars, substitute, symrename, beta_reduce, alphacanonicalize, alphaequiv
 export AbstractMonoid, SumMonoid, ProdMonoid, MaxMonoid, MinMonoid, LogSumExpMonoid, AllTrueMonoid

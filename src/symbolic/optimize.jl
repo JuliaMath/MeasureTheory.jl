@@ -455,6 +455,7 @@ function optimize(
         timer = false,
     ),
 )
+    is_tracing() && return untraced(() -> optimize(raw_query; theories, objective, budget))
     t0 = tosym(raw_query)
     # Fixed-point structural normalization (bounded to 4 passes)
     t = t0
