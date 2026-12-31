@@ -84,6 +84,7 @@ end
 # Everything here uses both tails (or their logs), see `tails.jl`.
 
 @inline _orderstat_shapes(d::OrderStatistic) = (d.r, d.n - d.r + 1)
+@inline _component_tails(d::OrderStatistic, x) = _tails(d, x)
 
 @inline function _tails(d::OrderStatistic, x)
     t = _tails(d.μ, x)

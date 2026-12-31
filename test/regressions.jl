@@ -669,6 +669,11 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         # Equal probabilities can still have different derivatives.
         @test ForwardDiff.derivative(p -> mean(convolve(Binomial(3, p), Binomial(2, 0.3))), 0.3) ≈ 3
         @test ForwardDiff.derivative(p -> mean(convolve(Binomial(3, 0.3), Binomial(2, p))), 0.3) ≈ 2
+        # The inner derivative at zero vanishes, but its derivative does not.
+        for d in (Beta(2, 3), Normal())
+            at(t) = smf(d, 0.5 + t^2)
+            @test ForwardDiff.derivative(t -> ForwardDiff.derivative(at, t), 0.0) ≈ 2 * densityof(d, 0.5)
+        end
     end
 
     @testset "Order statistics of mixtures" begin
@@ -685,6 +690,8 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         # One empty component can also change the derivative of a nonempty tail.
         mixed(p) = mixture((0.5, 0.5), (Binomial(5, p), Binomial(3, 0.5)))
         @test ForwardDiff.derivative(p -> logcsmf(OrderStatistic(mixed(p), 1, 1), 0), 0.0) ≈ 2.5 / (7/16)
+        nested(p) = mixture((0.5, 0.5), (OrderStatistic(Binomial(5, p), 2, 2), Binomial(3, p)))
+        @test ForwardDiff.derivative(p -> csmf(OrderStatistic(nested(p), 1, 1), 0), 0.0) ≈ (2 * 5 + 3) / 2
         parts = (Dists.Normal(0.0, 1.0), Dists.Normal(1.0, 2.0))
         F(x) = 0.3 * Dists.cdf(parts[1], x) + 0.7 * Dists.cdf(parts[2], x)
         f(x) = 0.3 * Dists.pdf(parts[1], x) + 0.7 * Dists.pdf(parts[2], x)

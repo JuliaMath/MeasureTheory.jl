@@ -33,7 +33,7 @@ const _Dual = ForwardDiff.Dual
 @inline _add_partials(::Nothing, ::Nothing) = nothing
 
 @inline function _scaled_partials(::Type{Dual{T}}, ∂, x::Dual{T}) where {T}
-    ForwardDiff.Partials(map(t -> iszero(t) ? zero(t * one(∂)) : t * ∂, ForwardDiff.partials(x).values))
+    ForwardDiff.Partials(map(t -> _zero_with_partials(t) ? zero(t * one(∂)) : t * ∂, ForwardDiff.partials(x).values))
 end
 @inline _scaled_partials(::Type{<:Dual}, ∂, ::Real) = nothing
 
@@ -101,12 +101,7 @@ for M in (Normal{()}, Normal{(:σ²,)}, Normal{(:τ,)}, Normal{(:μ, :logσ)})
         val = ForwardDiff.value(x)
         s0 = smf(μ, val)
         d0 = ForwardDiff.value(TAG, densityof(μ, val))
-        dx_term = Dual{TAG}(
-            zero(ForwardDiff.value(TAG, s0)),
-            ForwardDiff.Partials(
-                map(t -> iszero(t) ? zero(t * one(d0)) : t * d0, ForwardDiff.partials(x).values),
-            ),
-        )
+        dx_term = Dual{TAG}(zero(ForwardDiff.value(TAG, s0)), _scaled_partials(Dual{TAG}, d0, x))
         return s0 + dx_term
     end
 end
