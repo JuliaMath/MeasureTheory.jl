@@ -3406,10 +3406,12 @@ include("symbolic/slices_tests.jl")
 include("symbolic/reductions_tests.jl")
 include("symbolic/measure_staging_tests.jl")
 include("symbolic/staged_runner_tests.jl")
+include("symbolic/soundness_tests.jl")
 include("regressions.jl")
 include("numeric_tails.jl")
 include("device_arrays.jl")
 include("properties.jl")
+include("symbolic/properties.jl")
 
 @testset "v0.20 extension decoupling and review regression suite" begin
     # 1. Standalone subprocess verification: core MeasureTheory loads zero weakdeps
