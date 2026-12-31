@@ -91,13 +91,17 @@ function _expand_joint(::Val{:tuple}, m, x)
         _is_tuple(x, 2), expand_logdensity(m.base, first_point) + expand_logdensity(second, second_point), m, x,
     )
 end
+# The kernel sees just the fields drawn from the base, even if it uses
+# the entire argument (for instance, its length).
+function _merged_points(m, x)
+    part(ns) = NamedTupleTerm(ns, Any[_field(x, n) for n in ns])
+    return part(_names(m.base)), part(_names(m.kernel.body))
+end
 function _expand_joint(::Val{:merge}, m, x)
     names = _names(m)
     names === nothing && return LogDensity(m, x)
-    part(ns) = NamedTupleTerm(ns, Any[_field(x, n) for n in ns])
-    first_point = part(_names(m.base))
+    first_point, second_point = _merged_points(m, x)
     second = fold_scalar_constants(beta_reduce(m.kernel(first_point)))
-    second_point = part(_names(m.kernel.body))
     return _guarded(
         _has_names(x, names), expand_logdensity(m.base, first_point) + expand_logdensity(second, second_point), m, x,
     )
@@ -117,16 +121,6 @@ _has_names(x, names) = Any[SymCall(has_names, Any[x, names])]
 _has_names(x::NamedTupleTerm, names) = Any[x.names === names]
 @inline is_tuple_of(x, n) = x isa Tuple && length(x) == n
 @inline has_names(x, names) = x isa NamedTuple && keys(x) === names
-
-# The names in a variate, or `nothing` if they aren't known
-_names(_) = nothing
-_names(m::NamedProduct) = m.names
-_names(m::Union{Scale,Weight,LogWeight,RestrictTerm}) = _names(m.base)
-function _names(m::Joint)
-    m.combinator === :merge && m.kernel isa Lambda || return nothing
-    a, b = _names(m.base), _names(m.kernel.body)
-    return a === nothing || b === nothing || !isdisjoint(a, b) ? nothing : (a..., b...)
-end
 
 ###############################################################################
 # Arrays
