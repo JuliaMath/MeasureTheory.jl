@@ -381,10 +381,11 @@ function Random.rand!(rng::AbstractRNG, d::For, x::AbstractArray{T}) where {T}
     size(x) == _iterator_dims(mar) ||
         throw(DimensionMismatch("expected an array of size $(_iterator_dims(mar)), got $(size(x))"))
     ctx = MeasureBase.GenContext{T <: AbstractFloat ? T : Float64}(rng)
-    @inbounds for (i, m) in zip(eachindex(x), mar)
-        x[i] = MeasureBase.rand_impl(ctx, m)
-    end
-    return x
+    return _map!(m -> MeasureBase.rand_impl(ctx, m), x, mar)
 end
+
+# `map!` is faster, but only takes arrays
+_map!(f::F, x, itr::AbstractArray) where {F} = map!(f, x, itr)
+_map!(f::F, x, itr) where {F} = copyto!(x, Iterators.map(f, itr))
 
 Random.rand!(d::For, x::AbstractArray) = rand!(Random.default_rng(), d, x)
