@@ -2,9 +2,23 @@
 
 const AffineMultivariate = Union{MvNormal,MvStudentT}
 
+@inline function _check_param_dims(::Type{<:AffineMultivariate}, par)
+    A = last(par)
+    A isa UniformScaling && throw(ArgumentError("Use a matrix with a specified size, e.g. 4.0I(3) instead of 4.0I"))
+    haskey(par, :μ) && par.μ isa AbstractVector || return
+    # A scale maps to the variate space and an inverse scale maps out of it.
+    A isa Union{AbstractMatrix,Factorization} || return
+    n = size(A, haskey(par, :λ) ? 2 : 1)
+    length(par.μ) == n || throw(DimensionMismatch("the location has length $(length(par.μ)), expected $n"))
+    return
+end
+
 @inline _with_proxy(f::F, d::AffineMultivariate) where {F} =
     with_affine_params(par -> f(affine(par, _affine_parent(d, _source_size(par)))), paramsof(d))
 @inline MeasureBase.proxy(d::AffineMultivariate) = _with_proxy(identity, d)
+# The root here always carries the variate size or the affine map.
+@inline _root(d::AffineMultivariate) = rootmeasure(d)
+@inline _parent_logdensity(m::AffineMultivariate, z) = MeasureBase.logdensityof_impl(m, z)
 supportdim(d::AffineMultivariate) = with_affine_params(_source_size, paramsof(d))
 # A number as `σ` or `λ` doesn't say how long a variate is, but `μ` does
 @inline _source_size(par) = (k = supportdim(par); k === () ? size(par.μ) : k)
@@ -18,7 +32,7 @@ MeasureBase.mspace_elsize(d::AffineMultivariate) = _variate_size(paramsof(d))
 MeasureBase.preferred_stdmeasure(::Type{<:MvNormal}) = StdNormal
 MeasureBase.preferred_stdmeasure(::Type{<:MvStudentT}) = StdLogistic
 
-@inline _logdensityof_variate(d::AffineMultivariate, x) = _with_proxy(p -> MeasureBase.logdensityof_impl(p, x), d)
+@inline _logdensityof_variate(d::AffineMultivariate, x) = _with_proxy(p -> _parent_logdensity(p, x), d)
 @inline MeasureBase.batched_logdensity_def(d::AffineMultivariate, X::AbstractArray) =
     _with_proxy(p -> MeasureBase.batched_logdensity_def(p, X), d)
 @inline MeasureBase.batched_logdensityof_impl(d::AffineMultivariate, X::AbstractArray) =

@@ -53,7 +53,7 @@ MeasureBase._symmetric_about_zero(::StudentT{(:ν,)}) = True()
 valid_params(d::StudentT{(:ν,)}) = _ispos_real(d.ν)
 
 @inline MeasureBase.basemeasure(d::StudentT{(:ν,)}) = weightedmeasure(_tdist_lognorm(d.ν), LebesgueBase())
-@inline MeasureBase.logdensity_def(d::StudentT{(:ν,)}, x) = (d.ν + 1) / (-2) * _log1p_square(x, d.ν)
+@inline MeasureBase.logdensity_def(d::StudentT{(:ν,)}, x) = (float(d.ν) + 1) / (-2) * _log1p_square(x, d.ν)
 
 # log(Γ((ν + 1) / 2) / (Γ(ν / 2) √(π ν)))
 @inline function _tdist_lognorm(ν)
@@ -74,7 +74,7 @@ _loggamma_halfstep(ν::Union{Float16,Float32}) = oftype(ν, _loggamma_halfstep(F
 function MeasureBase.rand_impl(ctx::GenContext, d::StudentT{(:ν,)})
     T = get_precision(ctx)
     _check_params(d)
-    return _into_support(d, _rand_tdist(get_rng(ctx), T, d.ν))
+    return _between_support_ends(d, _rand_tdist(get_rng(ctx), T, d.ν))
 end
 
 function standard_moments(d::StudentT)
@@ -116,22 +116,26 @@ end
         P = 2 * exp(_tdist_lognorm(ν)) * a
         return (P, one(P) - P)
     end
-    # Far out, `u` and its derivative underflow
-    if _primal_val(a2) * eps(typeof(_primal_val(a2)))^2 > _primal_val(ν)
-        Q = 2 * exp(_tdist_logtail(ν, a))
-        return (one(Q) - Q, Q)
+    if !_is_far_out(ν, a)
+        Q, P = _mt_beta_tails(ν / 2, oftype(ν, 0.5), inv(1 + a2 / ν), inv(1 + ν / a2))
+        _is_lost(Q) || return (P, Q)
     end
-    Q, P = _mt_beta_tails(ν / 2, oftype(ν, 0.5), ν / (ν + a2), a2 / (ν + a2))
-    return (P, Q)
+    Q = 2 * exp(_tdist_logtail(ν, a))
+    return (one(Q) - Q, Q)
 end
 
-@inline foldedlogtail(d::StudentT{(:ν,)}, a, Q) = _is_tiny(Q) ? _tdist_logtail(d.ν, a) + oftype(Q, logtwo) : log(Q)
+# The derivative of a small `Q` can underflow, but not that of its log
+@inline foldedlogtail(d::StudentT{(:ν,)}, a, Q) =
+    _is_lost(Q) || _is_far_out(d.ν, a) ? _tdist_logtail(d.ν, a) + oftype(Q, logtwo) : log(Q)
+
+# Where `u = ν / (ν + a²)` or its derivative could underflow
+@inline _is_far_out(ν, a) = (a_ = float(_primal_val(a)); a_^2 * eps(typeof(a_))^2 > _primal_val(ν))
 
 @inline function fromfolded(d::StudentT{(:ν,)}, P_, Q_)
     ν, P, Q = promote(float(d.ν), P_, Q_)
     P < sqrt(eps(typeof(_primal_val(P)))) / 8 && return P / (2 * exp(_tdist_lognorm(ν)))
     half = oftype(ν, 0.5)
-    u, c = _beta_fromtails(ν / 2, half, Q, P)
+    u, c = _incbeta_fromtails(ν / 2, half, Q, P)
     # A small `u` is (Q B(ν/2, 1/2) ν/2)^(2/ν), which can underflow
     _is_tiny(u) && return sqrt(ν) * exp(-(log(Q) + log(ν / 2) + logbeta(ν / 2, half)) / ν)
     return sqrt(ν * (c / u))

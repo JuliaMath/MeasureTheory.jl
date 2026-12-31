@@ -47,10 +47,35 @@ From here, you can pass `logdensityof(posterior)` to an optimizer or a sampler.
 
 ## Installation
 
-In the Julia REPL, press `]` and run
+The experimental `cas` branch requires Julia 1.13 or later and the unreleased Metatheory 3. For an isolated environment, start Julia with `julia --project=.` in an empty directory, press `]` and run
 
 ```
-pkg> add MeasureTheory
+pkg> add https://github.com/JuliaSymbolics/Metatheory.jl#ale/3.0
+pkg> add https://github.com/JuliaMath/MeasureTheory.jl#cas
+```
+
+Examples that use additional packages require those packages in your environment. For example, run `add ForwardDiff` to follow [the rain gauge example](@ref "Example: A Rain Gauge"). See [Working with other packages](@ref) for the available extensions.
+
+## Upgrading from 0.19
+
+Version 0.20 uses MeasureBase 0.15. The following changes affect common model code.
+
+| In 0.19 | In 0.20 |
+|:---|:---|
+| `prior ⊙ ℓ` for a likelihood `ℓ` | `mintegrate(ℓ, prior)` gives the unnormalized posterior. The operator `ν ⊙ f` now pulls a measure back along a function. |
+| `params(d)` | `paramsof(d)` retrieves the parameters of a family. |
+| `insupport(d, x)` | `insupportof(d, x)` tests whether the value is in the support. |
+| `Chain(transition, initial)` for a trajectory | `markov_chain(transition, initial, n)` describes a finite trajectory of `n` values, including the initial one. See [Markov chains](@ref). |
+| `TV` and `transform` from MeasureTheory | Install TransformVariables, then use `import TransformVariables as TV` and `TV.transform(t, z)`. |
+
+If you used `NegativeBinomial(r, p)`, check whether you relied on its density or on its old sampler. In 0.19 the two used opposite conventions for `p`. Both now use the probability of the event being counted, as in the old density. To reproduce the old sampler's distribution, use `NegativeBinomial(r, 1 - p)`.
+
+```jldoctest home
+julia> mean(NegativeBinomial(2.0, 0.75))
+6.0
+
+julia> paramsof(Normal(1.0, 2.0))
+(μ = 1.0, σ = 2.0)
 ```
 
 ## Why measures?
@@ -82,8 +107,8 @@ Our paper [Applied Measure Theory for Probabilistic Modeling](https://doi.org/10
 
 | Function | Result |
 |:---|:---|
-| `logdensityof(μ, x)`, `densityof(μ, x)` | density at `x` |
-| `logdensity_rel(μ, ν, x)` | density relative to another measure |
+| `logdensityof(μ, x)`, `densityof(μ, x)` | log-density and density at `x` |
+| `logdensity_rel(μ, ν, x)` | log-density relative to another measure |
 | `rand(μ)`, `rand(μ^n)` | one draw, or `n` of them |
 | `mean(μ)`, `var(μ)`, `std(μ)` | moments, if they have a formula |
 | `smf(μ, x)`, `csmf(μ, x)` | probability up to `x`, and above `x` |
@@ -118,7 +143,7 @@ Some features become available when you load another package:
 
 | Package | What it adds |
 |:---|:---|
-| [ForwardDiff](https://github.com/JuliaDiff/ForwardDiff.jl) | exact derivatives of special functions, such as cumulative probabilities |
+| [ForwardDiff](https://github.com/JuliaDiff/ForwardDiff.jl) | automatic differentiation of densities, cumulative probabilities and quantiles |
 | [TransformVariables](https://github.com/tpapp/TransformVariables.jl) | [`as`](@ref) and [`asparams`](@ref), see [Transforms](@ref) |
 | [Distributions](https://github.com/JuliaStats/Distributions.jl) | [`distproxy`](@ref) converts a measure to a distribution |
 | [InfiniteArrays](https://github.com/JuliaArrays/InfiniteArrays.jl) | infinite sequences with `μ^ℵ₀` |

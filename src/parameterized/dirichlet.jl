@@ -234,7 +234,7 @@ function _dirichlet_to_stdlogistic!(l::AbstractVector{T}, α, sticks, x::Abstrac
         s = rest + T(x[i])
         z = _primal_iszero(s) ? zero(T) : clamp(T(x[i]) / s, zero(T), one(T))
         c = _primal_iszero(s) ? one(T) : clamp(rest / s, zero(T), one(T))
-        l[i] = _logit_of_tails(_mt_beta_tails(αs[i], βs[i], z, c)...)
+        l[i] = _logit_of_tails(_incbeta_tails(αs[i], βs[i], z, c)...)
     end
     return l
 end
@@ -244,7 +244,7 @@ function _dirichlet_from_stdlogistic!(x::AbstractVector{T}, α, sticks, l::Abstr
     αs, βs = sticks
     rest = one(T)
     @inbounds for i in eachindex(l)
-        z, c = _beta_fromtails(αs[i], βs[i], logistic(T(l[i])), logistic(-T(l[i])))
+        z, c = _incbeta_fromtails(αs[i], βs[i], logistic(T(l[i])), logistic(-T(l[i])))
         x[i] = rest * z
         rest *= c
     end

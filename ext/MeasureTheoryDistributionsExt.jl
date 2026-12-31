@@ -6,6 +6,7 @@ using MeasureBase: MeasureBase, AbstractMeasure, asmeasure, proxy
 using MeasureTheory
 using MeasureTheory:
     FairCoin,
+    _scale,
     category_probs,
     concentration,
     coprob,
@@ -98,7 +99,8 @@ MeasureTheory.distproxy(d::Skellam) = Dists.Skellam(MeasureTheory._skellam_rates
 
 # Vectors and matrices
 MeasureTheory.distproxy(d::CompoundNormal) = Dists.MvNormal(collect(mean(d)), Symmetric(cov(d)))
-MeasureTheory.distproxy(d::MvNormal) = Dists.MvNormal(collect(float.(mean(d))), Symmetric(Matrix(float.(cov(d)))))
+MeasureTheory.distproxy(d::MvNormal) = _mvnormal(d)
+_mvnormal(d) = Dists.MvNormal(collect(float.(mean(d))), Symmetric(Matrix(float.(cov(d)))))
 function MeasureTheory.distproxy(d::MvStudentT)
     k = MeasureTheory.supportdim(d)
     MeasureBase.mspace_elsize(d) == k || throw(ArgumentError("Distributions.jl has no singular MvStudentT"))
@@ -116,10 +118,11 @@ MeasureTheory.distproxy(d::InverseWishart) = Dists.InverseWishart(float(d.ν), M
 
 # Measures made from others
 MeasureTheory.distproxy(d::MeasureBase.Half) = Dists.truncated(distproxy(MeasureBase.unhalf(d)); lower = 0)
-MeasureTheory.distproxy(d::AffinePushfwd{(:μ,),<:Any,<:Tuple{Real}}) = distproxy(parent(d)) + d.μ
-MeasureTheory.distproxy(d::AffinePushfwd{(:σ,),<:Any,<:Tuple{Real}}) = d.σ * distproxy(parent(d))
-MeasureTheory.distproxy(d::AffinePushfwd{(:λ,),<:Any,<:Tuple{Real}}) = inv(d.λ) * distproxy(parent(d))
-MeasureTheory.distproxy(d::AffinePushfwd{(:μ, :σ),<:Any,<:Tuple{Real,Real}}) = d.σ * distproxy(parent(d)) + d.μ
-MeasureTheory.distproxy(d::AffinePushfwd{(:μ, :λ),<:Any,<:Tuple{Real,Real}}) = inv(d.λ) * distproxy(parent(d)) + d.μ
+MeasureTheory.distproxy(d::AffinePushfwd) = _image(d, distproxy(parent(d)))
+_image(d, ::Dists.AbstractMvNormal) = _mvnormal(d)
+_image(d, D) = _shifted(d.f, _scaled(d.f, D))
+_scaled(f, D) = _scale(f, 1) * D
+_scaled(::AffineTransform{(:μ,)}, D) = D
+_shifted(f, D) = haskey(paramsof(f), :μ) ? D + f.μ : D
 
 end # module MeasureTheoryDistributionsExt

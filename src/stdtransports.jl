@@ -7,12 +7,12 @@
 
 @inline _mt_gamma_logpdf(α::Real, x::Real) = (α - 1) * log(x) - x - loggamma(α)
 @inline _mt_beta_logpdf(α::Real, β::Real, x::Real, y::Real = 1 - x) =
-    (α - 1) * log(x) + (β - 1) * log(y) - logbeta(α, β)
+    (α - 1) * _log_of_part(x, y) + (β - 1) * _log_of_part(y, x) - logbeta(α, β)
 
 @inline _mt_gamma_cdf_pair(α::Real, x::Real) = _mt_gamma_cdf_pair_impl(_mt_dualtag(α, x), α, x)
 @inline function _mt_gamma_cdf_pair_impl(::Type{Nothing}, α::Real, x::Real)
     T = float(promote_type(typeof(α), typeof(x)))
-    (isnan(α) || isnan(x) || α <= 0) && return (T(NaN), T(NaN))
+    (!isfinite(α) || isnan(x) || α <= 0) && return (T(NaN), T(NaN))
     x <= 0 && return (zero(T), one(T))
     isinf(x) && return (one(T), zero(T))
     p, q = SpecialFunctions.gamma_inc(Float64(α), Float64(x))
@@ -23,29 +23,42 @@ end
 @inline _mt_gamma_quantile(α::Real, p::Real, upper::Bool) = _mt_gamma_quantile_impl(_mt_dualtag(α, p), α, p, upper)
 @inline function _mt_gamma_quantile_impl(::Type{Nothing}, α::Real, p::Real, upper::Bool)
     T = float(promote_type(typeof(α), typeof(p)))
-    (isnan(α) || isnan(p) || α <= 0 || p < 0 || p > 1) && return T(NaN)
+    (!isfinite(α) || isnan(p) || α <= 0 || p < 0 || p > 1) && return T(NaN)
     iszero(p) && return upper ? T(Inf) : zero(T)
     isone(p) && return upper ? zero(T) : T(Inf)
     tails = (Float64(p), 1.0 - Float64(p))
     return T(SpecialFunctions.gamma_inc_inv(Float64(α), (upper ? reverse(tails) : tails)...))
 end
 
-@inline _mt_beta_cdf_pair(α::Real, β::Real, x::Real) =
-    _mt_beta_cdf_pair_impl(_mt_dualtag(α, β, x), α, β, x)
+@inline function _mt_beta_cdf_pair(α::Real, β::Real, x::Real)
+    if _beta_gamma_limit(α, β)
+        return _mt_gamma_cdf_pair(α, -_beta_gamma_scale(α, β) * log1p(-x))
+    end
+    return _mt_beta_cdf_pair_impl(_mt_dualtag(α, β, x), α, β, x)
+end
 @inline function _mt_beta_cdf_pair_impl(::Type{Nothing}, α::Real, β::Real, x::Real)
     T = float(promote_type(typeof(α), typeof(β), typeof(x)))
-    (isnan(α) || isnan(β) || isnan(x) || α <= 0 || β <= 0) && return (T(NaN), T(NaN))
+    (!isfinite(α) || !isfinite(β) || isnan(x) || α <= 0 || β <= 0) && return (T(NaN), T(NaN))
     x <= 0 && return (zero(T), one(T))
     x >= 1 && return (one(T), zero(T))
     p, q = SpecialFunctions.beta_inc(Float64(α), Float64(β), Float64(x))
     return (T(p), T(q))
 end
 
-@inline _mt_beta_quantile_pair(α::Real, β::Real, p::Real) =
-    _mt_beta_quantile_pair_impl(_mt_dualtag(α, β, p), α, β, p)
+@inline function _mt_beta_quantile_pair(α::Real, β::Real, p::Real)
+    # beta_inc_inv solves for x, then subtracts it from 1. With a large first
+    # shape even a lower quantile can round to 1. Solve for 1 - x directly
+    # when that subtraction would cost about twelve bits or more.
+    a, b = _primal_val(α), _primal_val(β)
+    if isfinite(a) && b > 0 && a > 4096.0 * max(1, b)
+        y = solve_logit(Beta(β, α), log1p(-p) - log(p), b / a)
+        return (one(y) - y, y)
+    end
+    return _mt_beta_quantile_pair_impl(_mt_dualtag(α, β, p), α, β, p)
+end
 @inline function _mt_beta_quantile_pair_impl(::Type{Nothing}, α::Real, β::Real, p::Real)
     T = float(promote_type(typeof(α), typeof(β), typeof(p)))
-    (isnan(α) || isnan(β) || isnan(p) || α <= 0 || β <= 0 || p < 0 || p > 1) &&
+    (!isfinite(α) || !isfinite(β) || isnan(p) || α <= 0 || β <= 0 || p < 0 || p > 1) &&
         return (T(NaN), T(NaN))
     iszero(p) && return (zero(T), one(T))
     isone(p) && return (one(T), zero(T))

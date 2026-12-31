@@ -34,9 +34,9 @@ Pareto(k) = Pareto((k = k,))
 ]
 
 @inline _pareto_ka(::Pareto{()}) = (1, true)
-@inline _pareto_ka(d::Pareto{(:k,)}) = (d.k, true)
-@inline _pareto_ka(d::Pareto{(:k, :a)}) = (d.k, d.a)
-valid_params(d::Pareto) = all(_ispos_real, _pareto_ka(d))
+@inline _pareto_ka(d::Pareto{(:k,)}) = (float(d.k), true)
+@inline _pareto_ka(d::Pareto{(:k, :a)}) = map(_numtype(d), (d.k, d.a))
+valid_params(d::Pareto) = _both(_ispos_real, _pareto_ka(d))
 
 MeasureBase.massof(::Pareto) = static(1.0)
 MeasureBase.insupportof(d::Pareto, x) = _isfinite_real(x) && x ≥ last(_pareto_ka(d))
@@ -50,7 +50,7 @@ MeasureBase.basemeasure(::Pareto{()}) = LebesgueBase()
 
 @inline function MeasureBase.logdensity_def(d::Pareto, x)
     (k, a) = _pareto_ka(d)
-    return -(k + 1) * log(_pos(x) / a)
+    return -(k + 1) * _logratio(_pos(x), a)
 end
 
 function MeasureBase.testvalue(::Type{T}, d::Pareto) where {T}
@@ -73,8 +73,8 @@ cdfrule(::Pareto) = ImageOf(StdExponential())
 @inline function tosource(d::Pareto, x)
     (k, a) = _pareto_ka(d)
     r = (max(x, a) - a) / a
-    # `log1p` is accurate close to `a`
-    return k * (r < 1 ? log1p(r) : log(x) - log(oftype(r, a)))
+    # `log1p` is accurate close to `a`, but `r` can overflow
+    return k * (isfinite(r) ? log1p(r) : log(x) - log(oftype(r, a)))
 end
 @inline function fromsource(d::Pareto, z)
     (k, a) = _pareto_ka(d)
@@ -114,7 +114,7 @@ Lomax(k) = Lomax((k = k,))
 ]
 
 @inline shapeof(::Lomax{()}) = 1
-@inline shapeof(d::Lomax) = d.k
+@inline shapeof(d::Lomax) = _to_numtype(d, d.k)
 valid_params(d::Lomax) = _ispos_real(shapeof(d)) && valid_scale(scaleof(d))
 
 MeasureBase.massof(::Lomax) = static(1.0)
@@ -124,7 +124,12 @@ MeasureBase.basemeasure(::Lomax{()}) = LebesgueBase()
 @inline MeasureBase.basemeasure(d::Lomax) =
     weightedmeasure(log(shapeof(d)) - logscale(scaleof(d)), LebesgueBase())
 
-@inline MeasureBase.logdensity_def(d::Lomax, x) = -(shapeof(d) + 1) * log1p(unscaled(scaleof(d), float(_nonneg(x))))
+@inline function MeasureBase.logdensity_def(d::Lomax, x)
+    y = float(_nonneg(x))
+    s = scaleof(d)
+    z = unscaled(s, y)
+    return -(shapeof(d) + 1) * (isinf(_primal_val(z)) ? log(y) - logscale(s) : log1p(z))
+end
 
 function Statistics.mean(d::Lomax)
     T = _numtype(d)

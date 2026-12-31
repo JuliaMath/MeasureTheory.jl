@@ -39,7 +39,7 @@ Frechet(k, μ, σ) = Frechet((k = k, μ = μ, σ = σ))
 ]
 
 @inline shapeof(::Frechet{()}) = 1
-@inline shapeof(d::Frechet) = d.k
+@inline shapeof(d::Frechet) = _to_numtype(d, d.k)
 valid_params(d::Frechet) = _ispos_real(shapeof(d)) && valid_scale(scaleof(d)) && _isfinite_real(locationof(d))
 
 MeasureBase.massof(::Frechet) = static(1.0)
@@ -59,17 +59,17 @@ function MeasureBase.testvalue(::Type{T}, d::Frechet) where {T}
     return _convert_realtype(T, float(locationof(d) + scalevalue(scaleof(d))))
 end
 
-# E[((X - μ) / σ)^m] = Γ(1 - m / k)
+# E[((X - μ) / σ)^m] = Γ(1 - m / k). In Float32, `1 - m / k` would lose digits close to `k = m`.
 function Statistics.mean(d::Frechet)
     T = _numtype(d)
-    t = inv(T(shapeof(d)))
+    t = inv(first(_widened(shapeof(d))))
     t < 1 || return T(Inf)
     return T(locationof(d) + scaled(scaleof(d), SpecialFunctions.gamma(1 - t)))
 end
 Statistics.var(d::Frechet) = std(d)^2
 function Statistics.std(d::Frechet)
     T = _numtype(d)
-    t = inv(T(shapeof(d)))
+    t = inv(first(_widened(shapeof(d))))
     2t < 1 || return T(Inf)
     return T(scaled(scaleof(d), SpecialFunctions.gamma(1 - t) * sqrt(expm1(_loggamma_curvature(1 - t, t)))))
 end
@@ -77,8 +77,8 @@ end
 MeasureBase.preferred_stdmeasure(::Type{<:Frechet}) = StdExponential
 support_ends(d::Frechet) = (locationof(d), Inf)
 cdfrule(::Frechet) = ReversedImageOf(StdExponential())
-@inline tosource(d::Frechet, x) = exp(logtosource(d, x))
+@inline tosource(d::Frechet, x) = _frechet_ratio(d, x)^-shapeof(d)
 @inline fromsource(d::Frechet, z) = fromlogsource(d, log(z))
-@inline logtosource(d::Frechet, x) =
-    -shapeof(d) * log(unscaled(scaleof(d), max(x - locationof(d), zero(x - locationof(d)))))
+@inline logtosource(d::Frechet, x) = -shapeof(d) * log(_frechet_ratio(d, x))
+@inline _frechet_ratio(d, x) = unscaled(scaleof(d), max(x - locationof(d), zero(x - locationof(d))))
 @inline fromlogsource(d::Frechet, lz) = locationof(d) + scaled(scaleof(d), exp(-lz / shapeof(d)))

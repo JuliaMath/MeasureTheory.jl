@@ -82,7 +82,7 @@ julia> logdensityof(transfer, [11.2, 9.8, 17.5, 33.0])
 
 With several arrays, as in `For(f, xs, ys)`, the function gets one element of each, like in `map`. With integers it gets indices, so `For((i, j) -> Normal(i - j, 1), 2, 3)` has 2×3 matrices as its variates.
 
-`For` never stores the individual measures. Evaluating its log-density is a loop, and it doesn't allocate memory.
+`For` constructs each measure as needed. In this example the log-density can be evaluated in a single loop without allocating an array of measures.
 
 To fit the line instead of assuming it, make the measure a function of its parameters. [`likelihoodof`](@ref) then turns the function and some data into a likelihood:
 
@@ -108,7 +108,7 @@ julia> densityof(any_request, 20.0), densityof(any_request, 150.0)
 (0.03147319278483774, 0.0008961672979964367)
 ```
 
-By Bayes' rule, a request that took 50 ms was probably one for the database:
+A 50 ms response increases the probability of a database request from 20% to about 38%. Bayes' rule divides the database component's weighted density by the mixture density.
 
 ```jldoctest combinators
 julia> 0.2 * densityof(database, 50.0) / densityof(any_request, 50.0)
@@ -179,7 +179,7 @@ julia> densityof(answered, 100) ≈ densityof(database, 100) / smf(database, 200
 true
 ```
 
-Either limit can be infinite. Truncation needs a continuous measure, but you can censor discrete ones too.
+Either limit can be infinite. Truncation needs a continuous measure with an interval probability. You can censor discrete measures too. At an upper limit `b`, censoring combines the mass already at `b` with the probability above `b`.
 
 ## [Order](@id order)
 
@@ -192,7 +192,7 @@ julia> invsmf(cached, 0.5), invsmf(page, 0.5)
 (18.360303744254477, 32.701876051749664)
 ```
 
-[`Sorted`](@ref) describes all `n` values in increasing order. This is useful for parameters like the cut points of an ordinal regression, or the means of a mixture, where it says which component is which. Three values can come in 6 different orders, which all give the same sorted values. So the density is 6 times as high as for three independent draws, and zero if the values aren't in order:
+[`Sorted`](@ref) describes all `n` values in increasing order. This is useful for parameters like the cut points of an ordinal regression, or the means of a mixture, where it says which component is which. Three distinct values can come in six different orders, which all give the same sorted values. At such a point the density is six times as high as for three independent draws. It is zero if the values are out of order.
 
 ```jldoctest combinators
 julia> cuts = Sorted(Normal(), 3);
@@ -202,6 +202,15 @@ true
 
 julia> densityof(cuts, [0.2, -1.0, 0.9])
 0.0
+```
+
+For discrete draws, some values can tie. Only the distinct arrangements contribute. There are three ways to draw two zeros and a one.
+
+```jldoctest combinators
+julia> coin = Bernoulli(0.4);
+
+julia> densityof(Sorted(coin, 3), [false, false, true]) ≈ 3 * 0.6^2 * 0.4
+true
 ```
 
 ## [Sums](@id sums)
@@ -234,7 +243,7 @@ These sums have closed forms:
 | `NegativeBinomial` or `Geometric` + `NegativeBinomial` or `Geometric` | `NegativeBinomial` | same probability |
 | `Dirac(a)` + any measure | the measure, shifted by `a` | |
 
-Any other sum has draws, a mean and a variance, but no density:
+For a sum without a closed form, you can still draw from it and compute moments when the components have them.
 
 ```jldoctest combinators
 julia> total = convolve(cached, Uniform(1.0, 5.0));

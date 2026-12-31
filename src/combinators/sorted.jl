@@ -26,8 +26,7 @@ struct Sorted{M} <: AbstractMeasure
     function Sorted{M}(μ::M, n::Integer) where {M}
         (!(n isa Bool) && n >= 0) ||
             throw(ArgumentError("Sorted requires a non-negative integer length n, got $n"))
-        MeasureBase.mspace_elsize(μ) === () ||
-            throw(ArgumentError("Sorted requires a scalar measure, got $(nameof(typeof(μ)))"))
+        _check_scalar_measure(:Sorted, μ)
         return new{M}(μ, Int(n))
     end
 end
@@ -36,20 +35,17 @@ Pretty.tile(d::Sorted) = Pretty.list_layout([Pretty.tile(d.μ), Pretty.tile(d.n)
 
 Sorted(μ::M, n::Integer) where {M} = Sorted{M}(μ, n)
 
+# The log of the number of orders that ties have in common
 @inline function _sorted_tie_logfact(x::AbstractVector)
-    n = length(x)
-    n ≤ 1 && return 0.0
-    acc = 0.0
-    run = 1
-    @inbounds for i in 2:n
-        if x[i] == x[i - 1]
-            run += 1
-        else
-            run > 1 && (acc += loggamma(run + 1))
-            run = 1
-        end
+    acc, run = 0.0, 1
+    isempty(x) && return acc
+    prev = first(x)
+    for xi in Iterators.drop(x, 1)
+        # `log(2) + log(3) + …`, one factor for each tie
+        run = xi == prev ? run + 1 : 1
+        run > 1 && (acc += log(run))
+        prev = xi
     end
-    run > 1 && (acc += loggamma(run + 1))
     return acc
 end
 
@@ -96,36 +92,26 @@ MeasureBase.mspace_elsize(d::Sorted) = (d.n,)
 MeasureBase.Adapt.adapt_structure(to, d::Sorted) =
     Sorted(MeasureBase.Adapt.adapt(to, d.μ), d.n)
 
-function _sorted_batch_ties(X::AbstractVector, ::Type{R}) where {R<:Real}
-    return R(_sorted_tie_logfact(X))
-end
-
+# The same for each column of `X`
 function _sorted_batch_ties(X::AbstractArray, ::Type{R}) where {R<:Real}
-    n = size(X, 1)
-    if n <= 1
-        return FillArrays.Zeros{R}(Base.tail(size(X)))
-    end
-    if MeasureBase._is_host_array(X)
-        Xc = reshape(X, n, :)
-        ties = R[R(_sorted_tie_logfact(@view(Xc[:, j]))) for j in axes(Xc, 2)]
-        return reshape(ties, Base.tail(size(X)))
-    end
-    eq_adj = selectdim(X, 1, 1:(n - 1)) .== selectdim(X, 1, 2:n)
-    any(eq_adj) || return zero(R)
-    Xc_host = Array(reshape(X, n, :))
-    ties = R[R(_sorted_tie_logfact(@view(Xc_host[:, j]))) for j in axes(Xc_host, 2)]
-    out = similar(X, R, Base.tail(size(X)))
-    copyto!(out, reshape(ties, Base.tail(size(X))))
-    return out
+    MeasureBase._is_host_array(X) && return _sorted_tie_logfacts(X, R)
+    # Ties are rare, so look for them on the device before copying
+    any(selectdim(X, 1, 1:(size(X, 1) - 1)) .== selectdim(X, 1, 2:size(X, 1))) || return zero(R)
+    ties = _sorted_tie_logfacts(Array(X), R)
+    return ties isa AbstractArray ? copyto!(similar(X, R, size(ties)), ties) : ties
+end
+_sorted_tie_logfacts(x::AbstractVector, ::Type{R}) where {R} = R(_sorted_tie_logfact(x))
+function _sorted_tie_logfacts(X::AbstractArray, ::Type{R}) where {R}
+    size(X, 1) <= 1 && return FillArrays.Zeros{R}(Base.tail(size(X)))
+    columns = reshape(X, size(X, 1), :)
+    return reshape(R[_sorted_tie_logfact(@view(columns[:, j])) for j in axes(columns, 2)], Base.tail(size(X)))
 end
 
-@inline _sorted_batch_mask(X::AbstractVector) = issorted(X)
-function _sorted_batch_mask(X::AbstractArray)
-    n = size(X, 1)
-    n <= 1 && return true
-    ord = all(selectdim(X, 1, 1:(n - 1)) .<= selectdim(X, 1, 2:n); dims = 1)
-    return reshape(ord, Base.tail(size(X)))
-end
+# Which columns of `X` are sorted. These keep the first dimension, except for a single vector.
+@inline _sorted_columns(x::AbstractVector) = issorted(x)
+_sorted_columns(X::AbstractArray) = all(selectdim(X, 1, 1:(size(X, 1) - 1)) .<= selectdim(X, 1, 2:size(X, 1)); dims = 1)
+@inline _all_in_columns(f::F, x::AbstractVector) where {F} = all(f, x)
+_all_in_columns(f::F, X::AbstractArray) where {F} = all(f, X; dims = 1)
 
 function MeasureBase.batched_logdensity_def(s::Sorted, X::AbstractArray)
     n = s.n
@@ -145,7 +131,7 @@ function MeasureBase.batched_logdensityof_impl(s::Sorted, X::AbstractArray)
     logfact = R(loggamma(n + 1))
     ties = _sorted_batch_ties(X, R)
     ℓ = (ℓ_parent .+ logfact) .- ties
-    ord = _sorted_batch_mask(X)
+    ord = _drop_first_dim(_sorted_columns(X))
     return ifelse.(ord, ℓ, oftype.(ℓ, -Inf))
 end
 
@@ -188,133 +174,35 @@ end
     return MeasureBase.NoStdTransport{Sorted{M}}
 end
 
-function MeasureBase.transport_to_std(
-    ::Type{MeasureBase.StdExponential},
-    d::Sorted,
-    x::AbstractVector,
-)
-    n = d.n
-    length(x) == n || MeasureBase._throw_size_mismatch()
-    E = map(xi -> MeasureBase.transport_to_std(MeasureBase.StdExponential, d.μ, xi), x)
-    T = float(eltype(E))
-    insupportof(d, x) || return fill(T(NaN), n)
-    out = similar(E, T, n)
-    n == 0 && return out
-    out[1] = n * E[1]
-    @inbounds for i in 2:n
-        out[i] = (n - i + 1) * max(zero(T), E[i] - E[i - 1])
-    end
-    return out
+# Transport (Rényi 1953): if `H(x) = -log(P(X > x))`, the values of `H` are sorted draws from an exponential distribution, and
+# the distances between those are independent. This uses the tails and not the transport of the parent, which can decrease.
+
+@inline _sorted_hazard(μ, x) = _sorted_hazard(_log_tails(μ, x), insupportof(μ, x))
+@inline _sorted_hazard(::MeasureBase.NoSMF, _) = throw(ArgumentError("the transport of a Sorted measure needs `smf`"))
+@inline _sorted_hazard((lp, lq)::Tuple, supported) = supported == true ? -lq : oftype(lq, NaN)
+@inline _from_sorted_hazard(μ, h) = _from_log_tails(μ, _log1mexp(-h), -h)
+
+function MeasureBase.batched_transport_to_std(::Type{S}, d::Sorted, X::AbstractArray) where {S<:MeasureBase.StdMeasure}
+    _check_sorted_transport(d)
+    ndims(X) ≥ 1 && size(X, 1) == d.n || MeasureBase._throw_size_mismatch()
+    H = broadcast(Base.Fix1(_sorted_hazard, d.μ), X)
+    ok = _sorted_columns(X) .& _all_in_columns(!isnan, H)
+    E = _sorted_spacing.(ok, d.n:-1:1, d.n, H, circshift(H, 1))
+    return S === MeasureBase.StdExponential ? E : MeasureBase.stdconvert(S, MeasureBase.StdExponential, E)
 end
 
-function MeasureBase.transport_from_std(
-    ::Type{MeasureBase.StdExponential},
-    d::Sorted,
-    e::AbstractVector,
-)
-    n = d.n
-    length(e) == n || MeasureBase._throw_std_length_mismatch()
-    if n == 0
-        x0 = MeasureBase.transport_from_std(
-            MeasureBase.StdExponential,
-            d.μ,
-            zero(float(eltype(e))),
-        )
-        return similar(e, float(typeof(x0)), 0)
-    end
-    valid = all(ei -> !isnan(ei) && ei ≥ zero(ei), e)
-    acc = float(e[1]) / n
-    x1 = MeasureBase.transport_from_std(MeasureBase.StdExponential, d.μ, acc)
-    T = float(typeof(x1))
-    valid || return fill(T(NaN), n)
-    out = Vector{T}(undef, n)
-    out[1] = x1
-    @inbounds for i in 2:n
-        acc += float(e[i]) / (n - i + 1)
-        out[i] = MeasureBase.transport_from_std(MeasureBase.StdExponential, d.μ, acc)
-    end
-    return out
+function MeasureBase.batched_transport_from_std(::Type{S}, d::Sorted, Z::AbstractArray) where {S<:MeasureBase.StdMeasure}
+    _check_sorted_transport(d)
+    ndims(Z) ≥ 1 && size(Z, 1) == d.n || MeasureBase._throw_std_length_mismatch()
+    E = S === MeasureBase.StdExponential ? Z : MeasureBase.stdconvert(MeasureBase.StdExponential, S, Z)
+    H = cumsum(_nan_unless.(_all_in_columns(≥(0), E), E ./ (d.n:-1:1)); dims = 1)
+    return broadcast(Base.Fix1(_from_sorted_hazard, d.μ), H)
 end
 
-function MeasureBase.batched_transport_to_std(
-    ::Type{S},
-    d::Sorted,
-    X::AbstractArray,
-) where {S<:MeasureBase.StdMeasure}
-    if MeasureBase.preferred_stdmeasure(typeof(d)) !== MeasureBase.StdExponential
-        throw(ArgumentError("Measures of type $(typeof(d)) have no transport via standard measures"))
-    end
-    if X isa AbstractVector
-        e = MeasureBase.transport_to_std(MeasureBase.StdExponential, d, X)
-        return S === MeasureBase.StdExponential ? e :
-               MeasureBase.stdconvert(S, MeasureBase.StdExponential, e)
-    end
-    n = d.n
-    ndims(X) >= 1 && size(X, 1) == n || MeasureBase._throw_size_mismatch()
-    E = broadcast(
-        xi -> MeasureBase.transport_to_std(MeasureBase.StdExponential, d.μ, xi),
-        X,
-    )
-    T = float(eltype(E))
-    trail = Base.tail(size(X))
-    n == 0 && return similar(E, T, 0, trail...)
-    Ec = reshape(E, n, :)
-    out = similar(E, T, size(Ec))
-    if n == 1
-        out .= Ec
-    else
-        selectdim(out, 1, 1) .= n .* selectdim(Ec, 1, 1)
-        for i in 2:n
-            selectdim(out, 1, i) .=
-                (n - i + 1) .* max.(zero(T), selectdim(Ec, 1, i) .- selectdim(Ec, 1, i - 1))
-        end
-    end
-    ord = reshape(_sorted_batch_mask(X), 1, size(Ec, 2))
-    any_nan = any(isnan.(Ec); dims = 1)
-    bad = (.!ord) .| any_nan
-    out .= ifelse.(bad, T(NaN), out)
-    res = reshape(out, n, trail...)
-    return S === MeasureBase.StdExponential ? res :
-           MeasureBase.stdconvert(S, MeasureBase.StdExponential, res)
-end
+MeasureBase.transport_to_std(S::Type{MeasureBase.StdExponential}, d::Sorted, x::AbstractVector) = MeasureBase.batched_transport_to_std(S, d, x)
+MeasureBase.transport_from_std(S::Type{MeasureBase.StdExponential}, d::Sorted, z::AbstractVector) = MeasureBase.batched_transport_from_std(S, d, z)
 
-function MeasureBase.batched_transport_from_std(
-    ::Type{S},
-    d::Sorted,
-    Z::AbstractArray,
-) where {S<:MeasureBase.StdMeasure}
-    if MeasureBase.preferred_stdmeasure(typeof(d)) !== MeasureBase.StdExponential
-        throw(ArgumentError("Measures of type $(typeof(d)) have no transport via standard measures"))
-    end
-    if Z isa AbstractVector
-        e = S === MeasureBase.StdExponential ? Z :
-            MeasureBase.stdconvert(MeasureBase.StdExponential, S, Z)
-        return MeasureBase.transport_from_std(MeasureBase.StdExponential, d, e)
-    end
-    n = d.n
-    ndims(Z) >= 1 && size(Z, 1) == n || MeasureBase._throw_std_length_mismatch()
-    E = S === MeasureBase.StdExponential ? Z :
-        MeasureBase.stdconvert(MeasureBase.StdExponential, S, Z)
-    TE = float(eltype(E))
-    trail = Base.tail(size(E))
-    if n == 0
-        x0 = MeasureBase.transport_from_std(MeasureBase.StdExponential, d.μ, zero(TE))
-        return similar(E, float(typeof(x0)), 0, trail...)
-    end
-    Ec = reshape(E, n, :)
-    valid = all((.!isnan.(Ec)) .& (Ec .>= zero(TE)); dims = 1)
-    acc = similar(E, TE, size(Ec))
-    selectdim(acc, 1, 1) .= selectdim(Ec, 1, 1) ./ n
-    for i in 2:n
-        selectdim(acc, 1, i) .=
-            selectdim(acc, 1, i - 1) .+ selectdim(Ec, 1, i) ./ (n - i + 1)
-    end
-    acc_safe = ifelse.(valid, acc, zero(TE))
-    Yc = broadcast(
-        ei -> MeasureBase.transport_from_std(MeasureBase.StdExponential, d.μ, ei),
-        acc_safe,
-    )
-    TY = float(eltype(Yc))
-    Yc_out = ifelse.(valid, Yc, TY(NaN))
-    return reshape(Yc_out, n, trail...)
-end
+# Of `k` draws that are left, the next one has the hazard `h`. `max`, because rounding can change the order of ties.
+@inline _sorted_spacing(ok, k, n, h, previous) = _nan_unless(ok, k * (k == n ? h : max(h - previous, zero(h))))
+_check_sorted_transport(d) = MeasureBase.preferred_stdmeasure(typeof(d)) === MeasureBase.StdExponential ||
+    throw(ArgumentError("There's no transport for `$d`, because there's none for `$(d.μ)`"))

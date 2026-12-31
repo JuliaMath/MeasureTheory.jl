@@ -246,10 +246,8 @@ function MeasureBase.logdensity_def(
     ℓ = zero(T)
     rem = one(T)
     m = length(sb.dα_dβ)
-    n = length(x)
-    @inbounds for k in 1:n
-        xk = T(x[k])
-        next_rem = rem - xk
+    for (k, xk) in enumerate(x)
+        next_rem = rem - T(xk)
         safe_rem = _pos(rem)
         bk = _unit(next_rem / safe_rem)
         if k ≤ m
@@ -374,7 +372,7 @@ function suffstat(sb::StickBreaking, weights::AbstractVector{<:Real})
 end
 
 @inline gamma_exponents(s::StickBreakingSuffStat) = (s.num_breaks, -s.∑logq)
-MeasureBase.condition(prior::Gamma, s::StickBreakingSuffStat) = _gamma_posterior(prior, gamma_exponents(s))
+MeasureBase.condition(prior::GammaLike, s::StickBreakingSuffStat) = _gamma_posterior(prior, gamma_exponents(s))
 
 ###############################################################################
 # StickBreakingDiscrete (StickChoice) & Categorical dispatch
@@ -608,7 +606,8 @@ function quantile_guess(d::StickBreakingPredictive, l)
     sb = d.sb
     m = length(sb.dα_dβ)
     # The log of the probability of passing the sticks after the first `m`
-    ℓ = min(-_log1pexp(l) - _log_passed(d, m), zero(l))
+    log_above = level_logupper(l)
+    ℓ = min(log_above - _log_passed(d, m), zero(log_above))
     iszero(sb.d) && return m + ℓ / _stick_log_pass(sb.α)
     # It's about `-(1 - d) / d * log(1 + n / a)`
     a = sb.α / sb.d + m + 1

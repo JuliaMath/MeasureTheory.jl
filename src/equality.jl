@@ -1,5 +1,5 @@
-# Two measures or statistics are equal if they are of the same kind and have equal parameters. By default they would be
-# different if a parameter is another array with the same content, or another type of number.
+# Two measures, statistics or affine transforms are equal if they are of the same kind and have equal parameters. By default
+# they would be different if a parameter is another array with the same content, or another type of number.
 
 const ComparedByValue = Union{
     MeasureFamily,
@@ -9,6 +9,19 @@ const ComparedByValue = Union{
     StickBreakingIIDPredictive,
     AbstractProcess,
     MixtureProcess,
+    AffineTransform,
+    AffinePushfwd,
+    SubspaceLebesgue,
+    Convolution,
+    MissingAtRandom,
+    CensoredMeasure,
+    OrderStatistic,
+    Sorted,
+    For,
+    MarkovChain,
+    Autoregressive,
+    InfiniteIID,
+    InfiniteGaussianProcess,
     AbstractSuffStat,
 }
 

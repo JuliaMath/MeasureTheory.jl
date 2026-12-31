@@ -114,6 +114,8 @@ using Random: Xoshiro
             (Kumaraswamy(1000.0f0, 1000.0f0), Kumaraswamy(1000.0, 1000.0)),
             (LogLogistic(1000.0f0), LogLogistic(1000.0)),
             (Frechet(1000.0f0), Frechet(1000.0)),
+            (Frechet(2.0002f0), Frechet(Float64(2.0002f0))),
+            (LogLogistic(2.0002f0), LogLogistic(Float64(2.0002f0))),
         )
             @test var(d) isa Float32
             @test var(d) ≈ var(d64) rtol = 1e-4
@@ -164,6 +166,131 @@ using Random: Xoshiro
         for f in (mean, var, std)
             @test_throws "not known analytically" f(LKJCholesky(3, 2.0))
             @test f(HalfNormal(2.0f0)) isa Float32
+        end
+    end
+
+    # SpecialFunctions' incomplete beta function can be 0 for probabilities below 1e-243, and the inverses of the incomplete
+# gamma and beta functions can be far off, throw an error, or take a minute
+@testset "Probabilities close to the smallest number" begin
+    d = NegativeBinomial(25.7078, 0.21451)
+    @test csmf(d, 485) ≈ csmf(d, 486) + densityof(d, 486) rtol = 1e-11
+    @test csmf(d, 486) ≈ 5.384694152627486e-287 rtol = 1e-11
+    @test csmf(d, 519) ≈ 2.2630257548070414e-308 rtol = 1e-11
+    @test invcsmf(d, 2.2648e-308) == 519
+    tails = ((smf, invsmf, logsmf, invlogsmf), (csmf, invcsmf, logcsmf, invlogcsmf))
+    @testset "$d" for d in (
+        Beta(34.0, 660.0), BetaPrime(660.0, 34.0), SnedecorF(30.0, 800.0), StudentT(3.0), StudentT(200.0),
+        Gamma(25.0), Gamma(1150.0), InverseGamma(25.0, 2.0), Chi(50.0), GeneralizedNormal(3.0),
+        Poisson(700.0), Poisson(3.0), Binomial(2000, 0.3), NegativeBinomial(300.0, 0.6), BetaBinomial(1000, 300.0, 200.0),
+    )
+        for (F, invF, logF, invlogF) in tails, l in (-708.0, -706.0, -700.0, -660.0, -600.0, -300.0)
+            x = invlogF(d, l)
+            isfinite(x) && !(0 < abs(x) < 1e-300) || continue
+            @test F(d, x) ≈ exp(logF(d, x)) rtol = 1e-9
+            if x isa AbstractFloat
+                insupportof(d, x) && @test logF(d, x) ≈ l rtol = 1e-9
+                @test invF(d, exp(l)) ≈ x rtol = 1e-9
+            else
+                @test invF(d, F(d, x)) == x
+            end
+        end
+    end
+end
+
+@testset "Far tails with huge parameters" begin
+    # From continued fractions with 512 bits. `x` has a rounding error, which costs about `atol` here.
+    for (k, x, l) in (
+        (1e6, 1.037e6, -672.6013652173214), (1e9, 1.0010119288512539e9, -516.0405064942379),
+        (1e12, 1.00005e12, -1254.7896960551589), (1e15, 1.0000012649110641e15, -804.6077674689136),
+    )
+        @test logcsmf(Gamma(k), x) ≈ l atol = 1e-14 * sqrt(k)
+        l > -700 && @test csmf(Gamma(k), x) ≈ exp(l) rtol = 1e-12 + 1e-14 * sqrt(k)
+    end
+    for (k, x, l) in (
+        (1e6, 963000.0, -706.3977427221753), (1e9, 9.989880711487461e8, -516.7313150457057),
+        (1e12, 9.9995e11, -1254.873029348681), (1e15, 9.999987350889359e14, -804.6091167058049),
+    )
+        @test logsmf(Gamma(k), x) ≈ l atol = 1e-14 * sqrt(k)
+    end
+    for (α, β, x, l) in (
+        (1e6, 1e6, 0.48868629432944133, -516.5165086280824), (1e9, 3e9, 0.24976037138112145, -617.236248530125),
+        (1e12, 2e12, 0.3333224467122543, -804.6171516191843),
+    )
+        @test logsmf(Beta(α, β), x) ≈ l atol = 1e-13 * sqrt(α)
+        @test logcsmf(Beta(β, α), 1 - x) ≈ l atol = 1e-13 * sqrt(α)
+    end
+    # The t distribution with many degrees of freedom is close to a normal one
+    for ν in (1e12, 6.740756647674904e15, 1e18), x in (20.0, 30.228538513183594, 37.0, 100.0)
+        @test logcsmf(StudentT(ν), x) ≈ logcsmf(Normal(), x) atol = 1e-9 + x^4 / ν
+    end
+    @test csmf(StudentT(6.740756647674904e15), 30.228538513183594) ≈ 4.995397454164784e-201 rtol = 1e-9
+end
+
+@testset "Derivatives and numbers of Float32 far out" begin
+    # The probability here is a normal number, but its derivative would underflow
+    for d in (StudentT(2.03), StudentT(2.03, -10.0, 0.05)), l in (-500.0, -600.0, -700.0, -709.09)
+        x = invlogsmf(d, l)
+        @test ForwardDiff.derivative(x -> logsmf(d, x), x) ≈ exp(logdensityof(d, x) - logsmf(d, x)) rtol = 1e-9
+    end
+    # The derivative of a quantile at the median, where the probability of being closer to zero is 0
+    @test ForwardDiff.derivative(z -> invsmf(GeneralizedNormal(2.0), z), 0.5) ≈ sqrt(π) rtol = 1e-9
+    for d in (NegativeBinomial(1.0, 0.01), NegativeBinomial(2.5, 0.01), Poisson(3.0), Geometric(0.3)), k in (1e300, floatmax())
+        @test (smf(d, k), csmf(d, k)) == (1, 0)
+        @test logcsmf(d, k) < -1e297
+    end
+    # A level that's smaller than `floatmin(Float32)`
+    @test invsmf(Gamma(2.0f0), 1.0f-40) ≈ 1.4142098f-20
+    @test invcsmf(Gamma(2.0f0), 1.0f-40) ≈ 96.68516f0
+    @test invcsmf(Gamma(0.5f0), 1.0f-40) ≈ 89.27963f0
+end
+
+@testset "Derivatives at a median of ±0.0: $d" for d in
+                                                  (Laplace(), Cauchy(), StudentT(3.0), GeneralizedNormal(1.5), Logistic(), Normal())
+    D = ForwardDiff.derivative
+    f = densityof(d, 0.0)
+    for x in (0.0, -0.0)
+        @test D(x -> smf(d, x), x) ≈ f
+        @test D(x -> csmf(d, x), x) ≈ -f
+        @test D(x -> logsmf(d, x), x) ≈ 2 * f
+        for a in (-1.0, 1.0)
+            @test D(x -> smf(d, a, x), x) ≈ f
+            @test D(x -> smf(d, x, a), x) ≈ -f
+        end
+    end
+    @test D(p -> invsmf(d, p), 0.5) ≈ inv(f)
+    @test D(p -> smf(d, invsmf(d, p)), 0.5) ≈ 1
+end
+
+@testset "Quantiles of intervals reach the mass of the interval" begin
+    # Rounding can make the two tails at a point add up to slightly more or less than one
+    d = Categorical(logp = [-306.908, -306.908])
+    @test smf(d, 1) == csmf(d, 1) == 0.5
+    for w in ([0.3, 0.4, 0.3], [0.1, 0.2, 0.3], [0.7, 0.1, 0.1], fill(0.1, 3)), c in (0.0, -306.908, 1e3), d in (Categorical(w), Categorical(logp = log.(w) .+ c))
+        for a in 0:3
+            for b in 1:3
+                # At level 0, the quantile is `a` itself
+                iszero(a) || @test smf(d, a, invsmf(d, a, smf(d, a, b))) == smf(d, a, b)
+            end
+            @test invsmf(d, a, csmf(d, a)) == 3
+            @test isnan(invsmf(d, a, csmf(d, a) + 1e-6))
+            @test isnan(invsmf(d, a, -smf(d, a) - 1e-6))
+        end
+    end
+end
+
+@testset "Printing" begin
+        sb = StickBreaking(2.0)
+        atoms = rand(Xoshiro(1), DirichletProcess(2.0, Normal()))
+        for (d, str) in (
+            (sb ▷ StickBreakingDiscrete, "StickBreakingPredictive(sb = StickBreaking(2.0),)"),
+            (sb ▷ (iid ∘ StickBreakingDiscrete), "StickBreakingIIDPredictive(StickBreaking(2.0))"),
+            (MixtureProcess(Exponential, Normal(), DirichletProcess(1.0)),
+                "MixtureProcess(Exponential, Normal(), DirichletProcess(α = 1.0,))"),
+            (atoms, "AtomicMeasure($(atoms.sticks), $(atoms.atoms))"),
+            (For(Poisson, 3), "For(Poisson, 3)"),
+            (For(Normal, [0.5, 1.5], 1:2), "For(Normal, [0.5, 1.5], 1:2)"),
+        )
+            @test sprint(show, d; context = :displaysize => (24, 200)) == str
         end
     end
 

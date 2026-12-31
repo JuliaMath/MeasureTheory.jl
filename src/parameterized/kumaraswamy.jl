@@ -50,7 +50,7 @@ end
 MeasureBase.preferred_stdmeasure(::Type{<:Kumaraswamy}) = StdExponential
 support_ends(::Kumaraswamy) = (0, 1)
 cdfrule(::Kumaraswamy) = ImageOf(StdExponential())
-@inline tosource(d::Kumaraswamy, x) = -d.β * log1mexp(d.α * log(clamp(x, zero(x), one(x))))
-@inline fromsource(d::Kumaraswamy, z) = (-expm1(-z / d.β))^inv(d.α)
+@inline tosource(d::Kumaraswamy, x) = -float(d.β) * log1mexp(d.α * log(clamp(x, zero(x), one(x))))
+@inline fromsource(d::Kumaraswamy, z) = exp(log1mexp(-z / d.β) / d.α)
 @inline logtosource(d::Kumaraswamy, x) = log(d.β) + d.α * log(max(x, zero(x)))
 @inline fromlogsource(d::Kumaraswamy, lz) = exp((lz - log(d.β)) / d.α)

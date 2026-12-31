@@ -29,7 +29,7 @@ julia> invsmf(battery, 0.9)
 7.672805801492002
 ```
 
-With three arguments, `smf` gives the probability of an interval, here from four to six years. `csmf` is the complement of `smf`. This is the probability to last for more than ten years:
+For `a ≤ b`, `smf(d, a, b)` gives the probability of the interval `(a, b]`. A reading equal to `a` is excluded and one equal to `b` is included. This matters for counts and other outcomes with positive probability at an endpoint. The second line uses `csmf`, the complement of the CDF, to find the probability of lasting more than ten years.
 
 ```jldoctest batteries
 julia> smf(battery, 4, 6)
@@ -53,7 +53,7 @@ true
 
 ## Choosing the parameters
 
-Most families accept several sets of parameters. For a `Gamma`, there are also the shape `k`, the scale `σ`, and the rate `λ`:
+Most families accept several sets of parameters. For `Gamma`, you can pair the shape `k` with either a scale `σ` or its reciprocal, the rate `λ`.
 
 ```jldoctest batteries
 julia> shape_and_rate = Gamma(k = 6.25, λ = 1.25);
@@ -69,10 +69,10 @@ Which ones are best depends on the model:
 
 - A scale, as in `Normal(μ, σ)`, is easy to understand, because it has the same unit as the data.
 - A precision, as in `Normal(μ = μ, τ = τ)`, has a `Gamma` as its [conjugate prior](@ref "Conjugate Updates").
-- A log-scale `logσ`, a log-rate `logλ`, or log-odds `logitp` can be any real number. That's useful for regression and for optimization, and there's no rounding if the parameter itself would be extremely small or large.
+- A log-scale `logσ`, a log-rate `logλ`, or log-odds `logitp` can be any real number. These often let a regression or optimizer work directly on the scale of its output.
 - Without parameters, as in `Normal()`, there's nothing to multiply or divide by, so it's a bit faster.
 
-The names of the parameters are a part of the measure's type, so Julia compiles the right formulas for them, and nothing has to be converted when you make the measure. The same name means the same thing in every family. [Parameter Names](@ref) explains all of them. Longer names work too:
+Julia uses the parameter names to choose the formula for a family. [Parameter Names](@ref) explains the usual conventions and the exceptions. Many families accept longer names too.
 
 ```jldoctest batteries
 julia> Normal(mean = 1.0, var = 4.0) === Normal(μ = 1.0, σ² = 4.0)
@@ -82,11 +82,20 @@ julia> StudentT(df = 4, location = 1.0, scale = 2.0) === StudentT(ν = 4, μ = 1
 true
 ```
 
-For a vector of free real numbers instead of these parameters, see [Transforms](@ref).
+### Valid inputs
+
+Keep the parameters in the domain given by the family's docstring. A successful constructor call alone doesn't guarantee that the parameters are valid. Some checks happen on construction, such as the factorization of a covariance matrix. Others happen when you draw. Outside the parameter domain, a density or CDF can throw an error or return an unreliable value, even a finite one. For optimization, use [Transforms](@ref) to keep parameters in their domains.
+
+For a valid distribution, a point outside the support has zero density. For instance, a negative lifetime is impossible under `battery`.
+
+```jldoctest batteries
+julia> insupportof(battery, -1.0), logdensityof(battery, -1.0)
+(false, -Inf)
+```
 
 ## Very small probabilities
 
-Far out in a tail, a probability can be so close to 1 that a `Float64` can't hold the difference, or so small that it's rounded to 0. The functions with `log` in their names still work there. There are four CDFs, `smf`, `csmf`, `logsmf` and `logcsmf`, and their inverses are `invsmf`, `invcsmf`, `invlogsmf` and `invlogcsmf`:
+Far out in a tail, a probability can be so close to 1 that a `Float64` can't hold the difference, or so small that it's rounded to 0. Using a tail or its logarithm directly avoids many such losses. The functions `smf`, `csmf`, `logsmf` and `logcsmf` have corresponding inverses `invsmf`, `invcsmf`, `invlogsmf` and `invlogcsmf`.
 
 ```jldoctest batteries
 julia> 1 - smf(battery, 40)
@@ -102,7 +111,9 @@ julia> invlogcsmf(battery, -1000)
 824.9700568034732
 ```
 
-Two families have no CDF: [`VonMises`](@ref) and [`Skellam`](@ref).
+For continuous families that use the incomplete gamma or beta functions, such as `Gamma`, `Beta` and `StudentT`, parts of the CDF and quantile calculation use `Float64`. A `BigFloat` result can therefore have only double precision.
+
+[`VonMises`](@ref) and [`Skellam`](@ref) have no CDF.
 
 ## Vectors
 
@@ -124,16 +135,20 @@ julia> logdensityof(d2, [1.7, -0.2]) ≈ logdensityof(d, [1.7, -0.2])
 true
 ```
 
-[`MvStudentT`](@ref), [`Wishart`](@ref) and [`InverseWishart`](@ref) have the same choices.
+[`MvStudentT`](@ref), [`Wishart`](@ref) and [`InverseWishart`](@ref) accept the same matrix keywords. In those families, `Σ` is the scatter matrix. For example, the covariance of a multivariate Student's t with `ν > 2` is `ν / (ν - 2) * Σ`.
 
-!!! warning "The second argument is a factor"
-    Without a keyword, the second argument is the factor `σ`, as in `Normal(μ, σ)`. In Distributions.jl, `MvNormal(μ, Σ)` takes a covariance matrix. For that, write `MvNormal(μ = μ, Σ = Σ)`.
+!!! warning "Matrix or factor?"
+    The positional forms `MvNormal(μ, σ)` and `MvStudentT(ν, μ, σ)` take a **factor**. The forms `Wishart(ν, Σ)` and `InverseWishart(ν, Σ)` take a **matrix**. In Distributions.jl, `MvNormal(μ, Σ)` takes a covariance matrix. To pass that same matrix here, write `MvNormal(μ = μ, Σ = Σ)`.
 
-If all elements have the same variance and the same correlation, use [`CompoundNormal`](@ref). It doesn't need a matrix, so it's fast for long vectors.
+For a common mean, equal variances and the same positive correlation between all pairs, [`CompoundNormal`](@ref) works without a matrix. In `CompoundNormal(μ, τ, σ, n)` the `n` coordinates share a random shift with standard deviation `τ`. Each also has independent noise with standard deviation `σ`. The variance of one coordinate is `τ^2 + σ^2` and the covariance of two different coordinates is `τ^2`.
+
+### Reusing array parameters
+
+Keep array parameters unchanged while you use a measure. To avoid repeating work, constructors can store a reference to the original array along with a summary such as a Cholesky factor or a sum of weights. Changing the array can make the summary stale. If you'll reuse a buffer, pass a copy, as in `Categorical(copy(weights))`. Construct a new measure when the parameters change.
 
 ## Many points at once
 
-`logdensities(d, X)` computes the log-densities of an array of points. It's faster than one point at a time, because it computes what's the same for all points only once:
+`logdensities(d, X)` computes the log-densities of an array of points. It can reuse computations that are common to all points.
 
 ```jldoctest batteries
 julia> logdensities(battery, [1.0, 5.0, 10.0])
@@ -194,7 +209,7 @@ true
 
 ## All families
 
-These are the sets of parameters that each family accepts by keyword, such as `Normal(μ = 1.0, τ = 4.0)`. The docstrings say what they mean, and which ones you can give without a name.
+These tables list the standard keyword forms, such as `Normal(μ = 1.0, τ = 4.0)`. Follow a family's link for positional arguments, aliases and older forms such as `InverseGamma(shape = 2.0)`. For `StickBreakingDiscrete` and `StickBreakingPredictive`, see [Bayesian Nonparametrics](@ref).
 
 ### Continuous
 
@@ -210,7 +225,7 @@ These are the sets of parameters that each family accepts by keyword, such as `N
 | [`Gumbel`](@ref) | $\mathbb{R}$ | `()`, `(μ)`, `(β)`, `(μ, β)` |
 | [`Uniform`](@ref) | $[a, b]$, by default $[0, 1]$ | `()`, `(a, b)` |
 | [`Arcsine`](@ref) | $(a, b)$, by default $(0, 1)$ | `()`, `(a, b)` |
-| [`TriangularDist`](@ref) | $[a, b]$, by default $[0, 1]$ | `()`, `(a, b)`, `(a, b, c)` |
+| [`TriangularDist`](@ref) | $(a, b)$ plus the mode $c$, by default $(0, 1)$ | `()`, `(a, b)`, `(a, b, c)` |
 | [`Kumaraswamy`](@ref) | $(0, 1)$ | `(α, β)` |
 | [`LogitNormal`](@ref) | $(0, 1)$ | `()`, `(μ_logit)`, `(σ_logit)`, `(μ_logit, σ_logit)`, `(μ_logit, λ_logit)`, `(μ_logit, σ²_logit)`, `(μ_logit, τ_logit)`, `(μ_logit, logσ_logit)` |
 | [`Beta`](@ref) | $[0, 1]$ | `()`, `(α)`, `(β)`, `(α, β)`, `(μ, ν)`, `(logitμ, ν)` |
@@ -233,9 +248,13 @@ These are the sets of parameters that each family accepts by keyword, such as `N
 | [`SnedecorF`](@ref) | $(0, \infty)$ | `(ν1, ν2)` |
 | [`VonMises`](@ref) | $[\mu - \pi, \mu + \pi]$ | `()`, `(κ)`, `(μ, κ)` |
 
+For `TriangularDist(a, b, c)` an endpoint has zero density unless it is the mode `c`. For `VonMises`, `var` is the circular variance, a dimensionless measure of dispersion between 0 and 1. Its square root is `std`.
+
 The measures `HalfNormal`, `HalfStudentT`, `HalfCauchy`, `HalfLaplace`, `HalfLogistic` and `HalfGeneralizedNormal` are these families folded at zero, on $[0, \infty)$. They accept the same parameters, except `μ`. `Fisk` is another name for [`LogLogistic`](@ref).
 
 ### Discrete
+
+In `Geometric(p)` and `NegativeBinomial(r, p)`, `p` is the probability of the event you count. A larger `p` gives a larger expected count. Distributions.jl uses the probability of stopping, so its corresponding parameter is `1 - p`.
 
 | Measure | Support | Parameters |
 |:---|:---|:---|

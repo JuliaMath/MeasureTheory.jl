@@ -2,45 +2,6 @@
 
 export OrderStatistic
 
-# 16-point Gauss–Legendre nodes and weights on [0, 1] (exact for degree <= 31 polynomials)
-const _GL16_U = (
-    0.0052995325041750336,
-    0.027712488463383712,
-    0.06718439880608413,
-    0.12229779582249849,
-    0.19106187779867812,
-    0.2709916111713863,
-    0.35919822461037054,
-    0.45249374508118127,
-    0.5475062549188187,
-    0.6408017753896295,
-    0.7290083888286137,
-    0.8089381222013219,
-    0.8777022041775015,
-    0.9328156011939159,
-    0.9722875115366163,
-    0.994700467495825,
-)
-
-const _GL16_LOGW = (
-    log(0.013576229705877047),
-    log(0.031126761969323946),
-    log(0.04757925584124639),
-    log(0.062314485627766936),
-    log(0.07479799440828837),
-    log(0.08457825969750127),
-    log(0.09130170752246179),
-    log(0.09472530522753425),
-    log(0.09472530522753425),
-    log(0.09130170752246179),
-    log(0.08457825969750127),
-    log(0.07479799440828837),
-    log(0.062314485627766936),
-    log(0.04757925584124639),
-    log(0.031126761969323946),
-    log(0.013576229705877047),
-)
-
 """
     OrderStatistic(μ::AbstractMeasure, n::Integer, r::Integer)
 
@@ -63,8 +24,7 @@ struct OrderStatistic{M<:AbstractMeasure} <: AbstractMeasure
     r::Int
 
     function OrderStatistic(μ::M, n::Integer, r::Integer) where {M<:AbstractMeasure}
-        (MeasureBase.mspace_ndims(M) == 0 || MeasureBase.mspace_elsize(μ) === ()) ||
-            throw(ArgumentError("OrderStatistic requires a scalar measure, got $(nameof(M))"))
+        _check_scalar_measure(:OrderStatistic, μ)
         (!(n isa Bool) && !(r isa Bool) && n >= 1 && 1 <= r <= n) ||
             throw(ArgumentError("OrderStatistic requires integers 1 <= r <= n, got n=$n, r=$r"))
         m = massof(μ)
@@ -77,13 +37,6 @@ struct OrderStatistic{M<:AbstractMeasure} <: AbstractMeasure
         return new{M}(μ, Int(n), Int(r))
     end
 end
-
-Base.:(==)(a::OrderStatistic, b::OrderStatistic) =
-    a.μ == b.μ && a.n == b.n && a.r == b.r
-Base.isequal(a::OrderStatistic, b::OrderStatistic) =
-    isequal(a.μ, b.μ) && a.n == b.n && a.r == b.r
-Base.hash(d::OrderStatistic, h::UInt) =
-    hash(d.r, hash(d.n, hash(d.μ, hash(:OrderStatistic, h))))
 
 MeasureBase.Adapt.adapt_structure(to, d::OrderStatistic) =
     OrderStatistic(MeasureBase.Adapt.adapt(to, d.μ), d.n, d.r)
@@ -128,42 +81,17 @@ end
 # Tails
 #
 # With `a = r` and `b = n - r + 1`, the CDF of `X₍ᵣ₎` at `x` is the CDF of `Beta(a, b)` at `F(x)`.
-# Everything here uses both tails (or their logs), which keeps the smaller one accurate.
+# Everything here uses both tails (or their logs), see `tails.jl`.
 
 @inline _orderstat_shapes(d::OrderStatistic) = (d.r, d.n - d.r + 1)
 
-# `P(X ≤ x)` and `P(X > x)`
-@inline function _tails(μ::AbstractMeasure, x)
-    p = smf(μ, x)
-    p isa MeasureBase.NoSMF && return p
-    # `1 - p` only loses digits above 1/2
-    q = _primal_val(p) > 0.5 ? MeasureBase.csmf(μ, x) : MeasureBase.NoSMF()
-    return promote(float(p), q isa MeasureBase.NoSMF ? one(p) - p : float(q))
-end
 @inline function _tails(d::OrderStatistic, x)
     t = _tails(d.μ, x)
     (t isa MeasureBase.NoSMF || d.n == 1) && return t
     isnan(x) && return map(p -> oftype(p, NaN), t)
-    return _mt_beta_tails(_orderstat_shapes(d)..., t...)
+    return _incbeta_tails(_orderstat_shapes(d)..., t...)
 end
 
-# Logs of both tails. The logs of very small ones come from `rare`, a tuple of functions.
-@inline function _log_tails((p, q)::Tuple{Any,Any}, rare)
-    return (_log_tail(p, q, first(rare)), _log_tail(q, p, last(rare)))
-end
-@inline function _log_tail(p, q, rare::F) where {F}
-    pv = _primal_val(p)
-    pv > 0.5 && return log1p(-q)
-    pv < floatmin(pv) || return log(p)
-    ℓ = rare()
-    return ℓ isa MeasureBase.NoSMF ? log(p) : oftype(log(p), ℓ)
-end
-
-@inline function _log_tails(μ::AbstractMeasure, x)
-    t = _tails(μ, x)
-    t isa MeasureBase.NoSMF && return t
-    return _log_tails(t, (() -> MeasureBase.logsmf(μ, x), () -> MeasureBase.logcsmf(μ, x)))
-end
 @inline function _log_tails(d::OrderStatistic, x)
     d.n == 1 && return _log_tails(d.μ, x)
     t = _tails(d.μ, x)
@@ -175,7 +103,7 @@ end
 # Logs of both tails of `Beta(a, b)` at `x`, from `(x, 1 - x)` and a function for the logs of these
 @inline function _beta_log_tails(a::Int, b::Int, (x, y)::Tuple{Any,Any}, logs::F) where {F}
     rare = (() -> _beta_rare_logcdf(a, b, first(logs())), () -> _beta_rare_logcdf(b, a, last(logs())))
-    return _log_tails(_mt_beta_tails(a, b, x, y), rare)
+    return _log_tails(_incbeta_tails(a, b, x, y), rare)
 end
 
 # Log of the CDF of `Beta(a, b)` at `exp(logx)`, for values that can be too small for a float
@@ -213,30 +141,15 @@ function _beta_rare_loginvcdf(a::Int, b::Int, lp)
     return logx + step(lp, logx)
 end
 
-# The point with tails `p` and `q`, from the smaller one
-@inline function _from_tails(μ::AbstractMeasure, p, q)
-    if _primal_val(q) < _primal_val(p)
-        x = MeasureBase.invcsmf(μ, q)
-        x isa MeasureBase.NoSMFInverse || return x
-    end
-    return invsmf(μ, p)
-end
 function _from_tails(d::OrderStatistic, p, q)
     0 <= p <= 1 || return invsmf(d.μ, oftype(float(p), NaN))
     (iszero(p) || iszero(q)) && return invsmf(d.μ, p)
     d.n == 1 && return _from_tails(d.μ, p, q)
-    return _from_tails(d.μ, _beta_fromtails(_orderstat_shapes(d)..., p, q)...)
+    # The probability for the parent is even smaller, so it could underflow
+    (_is_tiny(p) || _is_tiny(q)) && return _from_log_tails(d, log(p), log(q))
+    return _from_tails(d.μ, _incbeta_fromtails(_orderstat_shapes(d)..., p, q)...)
 end
 
-@inline function _from_log_tails(μ::AbstractMeasure, lp, lq)
-    if _primal_val(lq) < _primal_val(lp)
-        x = MeasureBase.invlogcsmf(μ, lq)
-    else
-        x = MeasureBase.invlogsmf(μ, lp)
-    end
-    x isa MeasureBase.NoSMFInverse || return x
-    return _from_tails(μ, exp(lp), exp(lq))
-end
 function _from_log_tails(d::OrderStatistic, lp, lq)
     lp <= 0 && lq <= 0 || return invsmf(d.μ, oftype(float(lp), NaN))
     (isinf(lp) || isinf(lq)) && return invsmf(d.μ, exp(lp))
@@ -255,7 +168,7 @@ function _beta_log_quantiles(a::Int, b::Int, lp, lq)
         ly = _beta_rare_loginvcdf(b, a, lq)
         return (LogExpFunctions.log1mexp(ly), ly)
     end
-    x, y = _beta_fromtails(a, b, exp(lp), exp(lq))
+    x, y = _incbeta_fromtails(a, b, exp(lp), exp(lq))
     return _log_tails((x, y), (() -> log(x), () -> log(y)))
 end
 
@@ -266,7 +179,7 @@ end
 @inline function _orderstat_cont_extra(d::OrderStatistic, x)
     t = _log_tails(d.μ, x)
     if t isa MeasureBase.NoSMF
-        d.n == 1 || _throw_orderstat_needs_smf(d.μ)
+        d.n == 1 || _throw_needs_smf(d.μ)
         return 0.0
     end
     logF, logS = t
@@ -274,22 +187,14 @@ end
     return (d.r == 1 ? zero(logF) : (d.r - 1) * logF) + (d.r == d.n ? zero(logS) : (d.n - d.r) * logS)
 end
 
-@noinline _throw_orderstat_needs_smf(μ) =
-    throw(ArgumentError("the density of an OrderStatistic needs `smf` for $(nameof(typeof(μ)))"))
-
-# Log of ∫_0^1 (a + u*p)^(r-1) * (b + (1-u)*p)^(n-r) du via 16-pt Gauss-Legendre in log-space
-function _orderstat_gl16_logint(a, b, p, a_pow::Int, b_pow::Int)
-    T = float(promote_type(typeof(a), typeof(b), typeof(p)))
-    acc = oftype(zero(T), -Inf)
-    @inbounds for i in 1:16
-        ui = T(_GL16_U[i])
-        t1 = a + ui * p
-        t2 = b + (one(T) - ui) * p
-        term1 = a_pow == 0 ? zero(T) : (t1 <= zero(t1) ? oftype(zero(T), -Inf) : a_pow * log(t1))
-        term2 = b_pow == 0 ? zero(T) : (t2 <= zero(t2) ? oftype(zero(T), -Inf) : b_pow * log(t2))
-        acc = LogExpFunctions.logaddexp(acc, T(_GL16_LOGW[i]) + term1 + term2)
-    end
-    return acc
+# Log of ∫₀¹ (a + u * p)^j * (b + (1 - u) * p)^k du
+function _orderstat_logint(a::T, b::T, p::T, j::Int, k::Int) where {T}
+    pow = Base.power_by_squaring
+    total = _integral_0_1(u -> pow(a + u * p, j) * pow(b + (1 - u) * p, k), T)
+    _primal_val(total) > sqrt(floatmin(_primal_val(total))) && return log(total)
+    # Some of the terms may underflow, but their logs don't
+    logterm(u, w) = log(T(w)) + _xlogy(j, a + T(u) * p) + _xlogy(k, b + (1 - T(u)) * p)
+    return LogExpFunctions.logsumexp(map(logterm, _GL16_U, _GL16_W))
 end
 
 function _orderstat_atomic_logmass(d::OrderStatistic, x, lp_atom)
@@ -298,7 +203,7 @@ function _orderstat_atomic_logmass(d::OrderStatistic, x, lp_atom)
     (isnan(lp_atom) || (isinf(lp_atom) && signbit(lp_atom))) && return oftype(zero(T), -Inf)
     n == 1 && return lp_atom
     t = _tails(d.μ, x)
-    t isa MeasureBase.NoSMF && _throw_orderstat_needs_smf(d.μ)
+    t isa MeasureBase.NoSMF && _throw_needs_smf(d.μ)
     F, S = map(q -> clamp(q, zero(q), one(q)), t)
     p = exp(lp_atom)
     # Powers of smaller probabilities can underflow
@@ -320,7 +225,7 @@ function _orderstat_log_betadiff(a, b, p, lp, n::Int, r::Int)
         ℓ = _orderstat_cdf_logdiff(a, b, p, n, r)
         _primal_val(ℓ) > -Inf && return ℓ
     end
-    return lp - logbeta(r, n - r + 1) + _orderstat_gl16_logint(a, b, p, r - 1, n - r)
+    return lp - logbeta(r, n - r + 1) + _orderstat_logint(a, b, p, r - 1, n - r)
 end
 
 # Quadrature is exact for polynomials up to degree 31, and accurate if the integrand varies little
@@ -340,8 +245,6 @@ end
 
 # Log density of Beta(r, n - r + 1) at F = 1 - G
 _orderstat_beta_logpdf(F, G, n::Int, r::Int) = _xlogy(r - 1, F) + _xlogy(n - r, G) - oftype(F, logbeta(r, n - r + 1))
-
-@inline _snap_to_atom(d::OrderStatistic, hits::F, z) where {F} = _snap_to_atom(d.μ, hits, z)
 
 function MeasureBase.logdensity_def(d::OrderStatistic, x)
     rm_all = _root(d.μ)
@@ -395,29 +298,20 @@ end
 @inline _orderstat_cast(::Type{V}, v) where {V<:Integer} = convert(V, round(V, v))
 @inline _orderstat_cast(::Type{V}, v) where {V} = convert(V, v)
 
-function _orderstat_draw(rng::AbstractRNG, ::Type{T}, d::OrderStatistic) where {T}
-    tv0 = testvalue(T, d.μ)
-    V = typeof(tv0)
-    OutT = (T <: AbstractFloat && !(V <: Integer)) ? T : V
+# `Beta(r, n - r + 1)` is the distribution of the level of an order statistic. A ratio of gamma variates gives both of its tails.
+@inline function MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::OrderStatistic)
+    rng, T = MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx)
     rng isa ConstantRNG && return MeasureBase.testvalue(T, d)
-    FT = T <: AbstractFloat ? T : Float64
-    probe = invsmf(d.μ, FT(0.5))
-    if probe isa MeasureBase.NoSMFInverse
-        ctx = MeasureBase.GenContext{FT}(rng)
-        draws = Vector{OutT}(undef, d.n)
-        @inbounds for i in 1:d.n
-            draws[i] = _orderstat_cast(OutT, MeasureBase.rand_impl(ctx, d.μ))
-        end
-        return partialsort!(draws, d.r)
-    end
-    lg1 = log(_gamma_draw(rng, FT(d.r)))
-    lg2 = log(_gamma_draw(rng, FT(d.n - d.r + 1)))
-    ltot = LogExpFunctions.logaddexp(lg1, lg2)
-    return _orderstat_cast(OutT, _from_log_tails(d.μ, lg1 - ltot, lg2 - ltot))
+    S = float(promote_type(T, Float64))
+    j, k = _orderstat_shapes(d)
+    a, b = _gamma_draw(rng, S(j)), _gamma_draw(rng, S(k))
+    x = _from_tails(d.μ, a / (a + b), b / (a + b))
+    x isa MeasureBase.NoSMFInverse && return partialsort!([MeasureBase.rand_impl(ctx, d.μ) for _ in 1:d.n], d.r)
+    return _convert_realtype(T, x)
 end
-
-@inline MeasureBase.rand_impl(ctx::MeasureBase.GenContext, d::OrderStatistic) =
-    _orderstat_draw(MeasureBase.get_rng(ctx), MeasureBase.get_precision(ctx), d)
+@inline MeasureBase.batched_rand_impl(ctx::MeasureBase.GenContext, d::OrderStatistic, sz::MeasureBase.SizeLike) =
+    MeasureBase._batched_rand_pointwise(ctx, d, sz)
+@inline MeasureBase.batched_rand_impl(ctx::MeasureBase.GenContext, d::OrderStatistic, ::Tuple{}) = MeasureBase.rand_impl(ctx, d)
 
 ###############################################################################
 # CDFs and quantiles
@@ -473,46 +367,13 @@ end
 end
 
 ###############################################################################
-# Transport, between the log-odds of the parent and those of the order statistic
+# Transport: the log-odds of the level. The transport of the parent isn't used, because it can decrease.
 
-function _orderstat_beta_logit(a::Int, b::Int, l::Real)
-    a == b == 1 && return l
-    lp, lq = _beta_log_tails(a, b, (logistic(l), logistic(-l)), () -> _log_odds_tails(l))
-    return lp - lq
+function MeasureBase.transport_to_std(::Type{MeasureBase.StdLogistic}, d::OrderStatistic, x)
+    t = _log_tails(d, x)
+    t isa MeasureBase.NoSMF && _throw_needs_smf(d.μ)
+    l = first(t) - last(t)
+    return insupportof(d, x) == true ? l : oftype(l, NaN)
 end
-function _orderstat_beta_inv_logit(a::Int, b::Int, l::Real)
-    a == b == 1 && return l
-    lp, lq = _beta_log_quantiles(a, b, _log_odds_tails(l)...)
-    return lp - lq
-end
+MeasureBase.transport_from_std(::Type{MeasureBase.StdLogistic}, d::OrderStatistic, l) = _from_log_tails(d, _log_odds_tails(float(l))...)
 _log_odds_tails(l) = (-LogExpFunctions.log1pexp(-l), -LogExpFunctions.log1pexp(l))
-
-function MeasureBase.transport_to_std(
-    ::Type{MeasureBase.StdLogistic},
-    d::OrderStatistic,
-    x,
-)
-    Sμ = MeasureBase.preferred_stdmeasure(typeof(d.μ))
-    zμ = MeasureBase.transport_to_std(Sμ, d.μ, x)
-    lμ = Sμ === MeasureBase.StdLogistic ? float(zμ) :
-         float(MeasureBase.stdconvert(MeasureBase.StdLogistic, Sμ, zμ))
-    T = typeof(lμ)
-    (isnan(lμ) || !MeasureBase.insupportof(d, x)) && return T(NaN)
-    return _orderstat_beta_logit(d.r, d.n - d.r + 1, lμ)
-end
-
-function MeasureBase.transport_from_std(
-    ::Type{MeasureBase.StdLogistic},
-    d::OrderStatistic,
-    l,
-)
-    Sμ = MeasureBase.preferred_stdmeasure(typeof(d.μ))
-    fl = float(l)
-    if isnan(fl)
-        return MeasureBase.transport_from_std(Sμ, d.μ, fl)
-    end
-    lμ = _orderstat_beta_inv_logit(d.r, d.n - d.r + 1, fl)
-    zμ = Sμ === MeasureBase.StdLogistic ? lμ :
-         MeasureBase.stdconvert(Sμ, MeasureBase.StdLogistic, lμ)
-    return MeasureBase.transport_from_std(Sμ, d.μ, zμ)
-end

@@ -30,13 +30,9 @@ MeasureBase.massof(::NormalInvChiSq) = static(1.0)
 
 MeasureBase.testvalue(::Type{T}, ::NormalInvChiSq) where {T} = (; μ = zero(T), σ = one(T))
 
-function MeasureBase.insupportof(
-    d::NormalInvChiSq,
-    x::NamedTuple{(:μ, :σ),Tuple{M,S}},
-) where {M<:Real,S<:Real}
-    isfinite(x.μ) && _ispos_real(x.σ)
-end
-MeasureBase.insupportof(::NormalInvChiSq, ::Any) = false
+@inline is_variate(::NormalInvChiSq, x) = x isa NamedTuple{(:μ, :σ)} && x.μ isa Real && x.σ isa Real
+describe_variate(::NormalInvChiSq) = "a named tuple of two real numbers `μ` and `σ`"
+MeasureBase.insupportof(d::NormalInvChiSq, x) = is_variate(d, x) && isfinite(x.μ) && _ispos_real(x.σ)
 
 # See Gelman et al BDA 2nd edition, section 3.3
 function MeasureBase.logdensity_def(
@@ -60,7 +56,6 @@ function MeasureBase.logdensity_def(
            (ν₀ + 2) * log(_σ) -
            (ν₀ * (s₀ / _σ)^2 + κ₀ * ((_μ - μ₀) / _σ)^2) / 2
 end
-MeasureBase.logdensity_def(::NormalInvChiSq, ::Any) = -Inf
 
 function MeasureBase.batched_logdensityof_impl(
     d::NormalInvChiSq{(:μ, :σ², :κ, :ν)},

@@ -88,7 +88,7 @@ end
 
 # The mean is √2 Γ((ν + 1) / 2) / Γ(ν / 2), and the variance is ν minus its square
 Statistics.mean(d::Chi) = sqrt(d.ν) * exp(_loggamma_halfstep(d.ν))
-Statistics.var(d::Chi) = -d.ν * expm1(2 * _loggamma_halfstep(d.ν))
+Statistics.var(d::Chi) = -float(d.ν) * expm1(2 * _loggamma_halfstep(d.ν))
 Statistics.std(d::Chi) = sqrt(var(d))
 
 support_ends(::Chi) = (0, Inf)

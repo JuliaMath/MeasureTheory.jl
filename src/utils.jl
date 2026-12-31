@@ -45,6 +45,12 @@ end
 in𝕀(x) = x isa Real && static(0.0) ≤ x ≤ static(1.0)
 inℝ₊(x) = x isa Real && static(0.0) ≤ x < Inf
 
+@inline _nan_unless(ok, x) = ifelse(ok, x, oftype(x, NaN))
+
+# A result for each column of an array, from an array whose first dimension has length 1. For a vector, it's a number.
+@inline _drop_first_dim(x::Number) = x
+_drop_first_dim(X::AbstractArray) = reshape(X, Base.tail(size(X)))
+
 # The type of draws for `rand(rng, T, d)`
 @inline _float_type(::Type{T}) where {T<:AbstractFloat} = T
 @inline _float_type(::Type) = Float64
@@ -92,7 +98,12 @@ end
 @inline _finite_count(y) = y
 
 # log(n! / (k! (n - k)!)), without the cancellation between factorials
-@inline _logchoose(n, k) = -log1p(n) - logbeta(n - k + 1, k + 1)
+@inline function _logchoose(n, k)
+    # Subtract before converting, but add 1 in floating point: n can be typemax(Int).
+    T = float(promote_type(typeof(n), typeof(k)))
+    (iszero(k) || k == n) && return zero(T)
+    return -log1p(T(n)) - logbeta(T(n - k) + 1, T(k) + 1)
+end
 
 # log(a (a + 1) ⋯ (a + k - 1)), without the cancellation in `loggamma(a + k) - loggamma(a)` for a large `a`
 @inline function _log_rising(a, loga, k)
@@ -112,10 +123,10 @@ _as_integers(x::AbstractVector) = Int.(x)
 end
 @inline _mul_logp(k, lp) = k * lp
 
-"`log(x / y)`, also if `x / y` underflows"
+"`log(x / y)`, even if the ratio underflows or overflows"
 @inline function _logratio(x, y)
     r = x / y
-    return _is_tiny(r) ? log(x) - log(y) : log(r)
+    return _is_tiny(r) || isinf(_primal_val(r)) ? log(x) - log(y) : log(r)
 end
 
 "`log(1 + x^2 / ν)`, also if `x^2` is too large for a floating-point number"
@@ -137,6 +148,18 @@ end
     T <: Number ? float(T)(-Inf) : -Inf
 end
 
+# The type of `f(a)` or `f(a, b)` for arguments of these types, or a supertype of it. An error in the call doesn't say
+# anything about its type, so that gives `Any`.
+@inline _inferred_type(f::F, ::Type{A}) where {F,A} = _or_any(Core.Compiler.return_type(f, Tuple{A}))
+@inline _inferred_type(f::F, ::Type{A}, ::Type{B}) where {F,A,B} = _or_any(Core.Compiler.return_type(f, Tuple{A,B}))
+@inline _inferred_type(f::F, ::Type{A}, ::Type{B}, ::Type{C}) where {F,A,B,C} =
+    _or_any(Core.Compiler.return_type(f, Tuple{A,B,C}))
+@inline _or_any(::Type{T}) where {T} = T
+@inline _or_any(::Type{Union{}}) = Any
+
+# The type of a log-density at `x`, from what Julia infers for it. If that isn't a type of numbers, the data decides.
+@inline _logdtype(::Type{R}, x) where {R} = R <: Real && isconcretetype(R) ? float(R) : MeasureBase._logd_numtype(x)
+
 _eltype(T) = eltype(T)
 
 @inline _call_gen(f, x) = f(x)
@@ -148,45 +171,6 @@ function _eltype(::Type{Base.Generator{I,F}}) where {I,F}
 end
 
 _eltype(::Type{Iterators.Zip{I}}) where {I<:Tuple} = Tuple{map(_eltype, fieldtypes(I))...}
-
-# Adapted from https://github.com/JuliaArrays/MappedArrays.jl/blob/46bf47f3388d011419fe43404214c1b7a44a49cc/src/MappedArrays.jl#L229
-function func_string(f, types)
-    name = string(nameof(f))
-    if startswith(name, '#')
-        # This is an anonymous function. See if it can be printed nicely
-        lwrds = code_lowered(f, types)
-        if length(lwrds) != 1
-            return string(f)
-        end
-        lwrd = lwrds[1]
-        c = lwrd.code
-        if length(c) == 2 && (
-            (isa(c[2], Expr) && c[2].head === :return) ||
-            (isdefined(Core, :ReturnNode) && isa(c[2], Core.ReturnNode))
-        )
-            # This is a single-line anonymous function, we should handle it
-            s = lwrd.slotnames[2:end]
-            result = ""
-            if length(s) == 1
-                result *= string(s[1])
-                result *= "->"
-            else
-                result *= "(" * join(string.(tuple(s...)), ", ") * ")"
-                result *= "->"
-            end
-            c1 = string(c[1])
-            for i in 1:length(s)
-                c1 = replace(c1, "_" * string(i + 1) => string(s[i]))
-            end
-            result *= c1
-            return result
-        else
-            return string(f)
-        end
-    else
-        return string(f)
-    end
-end
 
 # These are views of the factorization. Which half of the matrix it uses is only known at run time, so there are two
 # possible types.
@@ -242,7 +226,13 @@ end
 @inline _atom_logmass(μ::AbstractMeasure, x) =
     _has_atoms(μ) ? MeasureBase.logdensity_rel(μ, Dirac(x), x) : oftype(float(x), -Inf)
 
-@inline _has_atoms(m) = !(MeasureBase._atom_free(_root(m)) == true)
+# Whether a root measure has atoms, or may have some
+@inline _has_atoms(m) = _root_has_atoms(_root(m))
+@inline _root_has_atoms(r) = !(MeasureBase._atom_free(r) == true)
+@inline _root_has_atoms(r::MeasureBase.MeasureJoin) = any(_root_has_atoms, r.roots)
+@inline _root_has_atoms(r::MeasureBase.PowerMeasure) = _root_has_atoms(r.parent)
+@inline _root_has_atoms(r::MeasureBase.AbstractProductMeasure) = any(_root_has_atoms, marginals(r))
+_root_has_atoms(::MeasureBase.OpaqueRoot) = true
 
 # Marsaglia–Tsang draw from Gamma(a, 1) for a ≥ 1
 function _gamma_draw(rng::AbstractRNG, a::T) where {T<:AbstractFloat}
@@ -293,3 +283,27 @@ end
     )
 end
 @inline _open_unit(x) = x
+
+@inline function _check_scalar_measure(name, μ)
+    (MeasureBase.mspace_ndims(typeof(μ)) == 0 || MeasureBase.mspace_elsize(μ) === ()) ||
+        throw(ArgumentError("$name needs a measure on numbers, got $(nameof(typeof(μ)))"))
+    return nothing
+end
+
+# Nodes and weights of the Gauss-Legendre rule with 16 points on [0, 1]
+const _GL16_U = (
+    0.0052995325041750336, 0.027712488463383712, 0.06718439880608413, 0.12229779582249849,
+    0.19106187779867812, 0.2709916111713863, 0.35919822461037054, 0.45249374508118127,
+    0.5475062549188187, 0.6408017753896295, 0.7290083888286137, 0.8089381222013219,
+    0.8777022041775015, 0.9328156011939159, 0.9722875115366163, 0.994700467495825,
+)
+const _GL16_W = (
+    0.013576229705877047, 0.031126761969323946, 0.04757925584124639, 0.062314485627766936,
+    0.07479799440828837, 0.08457825969750127, 0.09130170752246179, 0.09472530522753425,
+    0.09472530522753425, 0.09130170752246179, 0.08457825969750127, 0.07479799440828837,
+    0.062314485627766936, 0.04757925584124639, 0.031126761969323946, 0.013576229705877047,
+)
+
+# ∫₀¹ f(u) du. This is exact for polynomials up to degree 31. Without a loop, the compiler can work out everything in `f`
+# that only depends on `u`.
+@inline _integral_0_1(f::F, ::Type{T}) where {F,T} = sum(map((u, w) -> T(w) * f(T(u)), _GL16_U, _GL16_W))

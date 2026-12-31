@@ -62,7 +62,7 @@ MeasureBase.proxy(::Gamma{()}) = Exponential()
 @inline shapeof(::Gamma{()}) = 1
 @inline shapeof(d::Gamma) = d.k
 @inline shapeof(d::Gamma{(:μ, :ϕ)}) = inv(d.ϕ)
-@inline scaleof(d::Gamma{(:μ, :ϕ)}) = Scale(d.μ * d.ϕ)
+@inline scaleof(d::Gamma{(:μ, :ϕ)}) = Scale(_to_numtype(d, d.μ) * d.ϕ)
 valid_params(d::Gamma) = _ispos_real(shapeof(d)) && valid_scale(scaleof(d))
 
 MeasureBase.basemeasure(::Gamma{()}) = LebesgueBase()
@@ -85,7 +85,7 @@ end
     return inv(d.ϕ) * (logr - r) - log(_pos(x))
 end
 
-Statistics.mean(d::Gamma) = float(scaled(scaleof(d), shapeof(d)))
+Statistics.mean(d::Gamma) = scaled(scaleof(d), _to_numtype(d, shapeof(d)))
 Statistics.mean(d::Gamma{(:μ, :ϕ)}) = float(d.μ)
 Statistics.var(d::Gamma) = float(scalesquared(scaleof(d)) * shapeof(d))
 Statistics.std(d::Gamma) = scaled(scaleof(d), sqrt(shapeof(d)))
@@ -98,17 +98,12 @@ cdfrule(d::Gamma) = ImageOf(Gamma(shapeof(d)))
 @inline fromsource(d::Gamma, z) = scaled(scaleof(d), z)
 
 cdfrule(::Gamma{(:k,)}) = FromTails()
-@inline tails(d::Gamma{(:k,)}, x) = _mt_gamma_cdf_pair(d.k, x)
-@inline fromtails(d::Gamma{(:k,)}, p, q) = _gamma_fromtails(d.k, p, q)
-@inline function logtails(d::Gamma{(:k,)}, x)
-    F, S = tails(d, x)
-    _is_tiny(F) && return (_log_gamma_lower(d.k, x), log1p(-F))
-    _is_tiny(S) && return (log1p(-S), _log_gamma_upper(d.k, x))
-    return _logs_of_tails(F, S)
-end
+@inline tails(d::Gamma{(:k,)}, x) = _incgamma_tails(d.k, x)
+@inline logtails(d::Gamma{(:k,)}, x) = _incgamma_logtails(d.k, x)
+@inline fromtails(d::Gamma{(:k,)}, p, q) = _incgamma_fromtails(d.k, p, q)
 
 function MeasureBase.rand_impl(ctx::GenContext, d::Gamma{(:k,)})
     T = get_precision(ctx)
     _check_params(d)
-    return _into_support(d, _rand_gamma(get_rng(ctx), T, d.k))
+    return _between_support_ends(d, _rand_gamma(get_rng(ctx), T, d.k))
 end

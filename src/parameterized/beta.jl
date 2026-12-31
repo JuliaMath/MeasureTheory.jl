@@ -53,7 +53,7 @@ Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` → `β`, `df` / `nu` / `�
 
 @inline _beta_ab(d::Beta{(:α,)}) = (d.α, one(d.α))
 @inline _beta_ab(d::Beta{(:β,)}) = (one(d.β), d.β)
-@inline _beta_ab(d::Beta{(:α, :β)}) = (d.α, d.β)
+@inline _beta_ab(d::Beta{(:α, :β)}) = map(_numtype(d), (d.α, d.β))
 @inline _beta_ab(d::Beta{(:μ, :ν)}) = (d.μ * d.ν, (one(d.μ) - d.μ) * d.ν)
 @inline _beta_ab(d::Beta{(:logitμ, :ν)}) = (logistic(d.logitμ) * d.ν, logistic(-d.logitμ) * d.ν)
 
@@ -61,7 +61,7 @@ MeasureBase.massof(::Beta) = static(1.0)
 MeasureBase.insupportof(::Beta, x) = in𝕀(x)
 MeasureBase.insupportof(::Beta) = in𝕀
 
-valid_params(d::Beta) = all(_ispos_real, _beta_ab(d))
+valid_params(d::Beta) = _both(_ispos_real, _beta_ab(d))
 support_ends(::Beta) = (0, 1)
 
 # Beta() is Uniform()
@@ -75,13 +75,13 @@ MeasureBase.proxy(::Beta{()}) = Uniform()
 @inline MeasureBase.basemeasure(d::Beta{(:α,)}) = weightedmeasure(log(d.α), LebesgueBase())
 @inline MeasureBase.logdensity_def(d::Beta{(:α,)}, x) = _xlogy(d.α - 1, _unit(x))
 cdfrule(::Beta{(:α,)}) = ReversedImageOf(StdExponential())
-@inline tosource(d::Beta{(:α,)}, x) = -d.α * log(clamp(x, zero(x), one(x)))
+@inline tosource(d::Beta{(:α,)}, x) = -float(d.α) * log(clamp(x, zero(x), one(x)))
 @inline fromsource(d::Beta{(:α,)}, z) = exp(-z / d.α)
 
 @inline MeasureBase.basemeasure(d::Beta{(:β,)}) = weightedmeasure(log(d.β), LebesgueBase())
 @inline MeasureBase.logdensity_def(d::Beta{(:β,)}, x) = _xlog1py(d.β - 1, -_unit(x))
 cdfrule(::Beta{(:β,)}) = ImageOf(StdExponential())
-@inline tosource(d::Beta{(:β,)}, x) = -d.β * log1p(-clamp(x, zero(x), one(x)))
+@inline tosource(d::Beta{(:β,)}, x) = -float(d.β) * log1p(-clamp(x, zero(x), one(x)))
 @inline fromsource(d::Beta{(:β,)}, z) = -expm1(-z / d.β)
 
 MeasureBase.preferred_stdmeasure(::Type{<:Union{Beta{()},Beta{(:α,)},Beta{(:β,)}}}) = StdUniform
@@ -129,13 +129,6 @@ Statistics.std(d::Beta) = sqrt(var(d))
 
 MeasureBase.preferred_stdmeasure(::Type{<:Beta}) = StdLogistic
 cdfrule(::Beta) = FromTails()
-@inline tails(d::Beta, x) = _mt_beta_tails(_beta_ab(d)..., x, one(x) - x)
-@inline logtails(d::Beta, x) = _beta_logtails(_beta_ab(d)..., x, one(x) - x)
-@inline fromtails(d::Beta, p, q) = first(_beta_fromtails(_beta_ab(d)..., p, q))
-
-@inline function _beta_logtails(α, β, x, y)
-    F, S = _mt_beta_tails(α, β, x, y)
-    _is_tiny(F) && return (_log_beta_lower(α, β, x, y), log1p(-F))
-    _is_tiny(S) && return (log1p(-S), _log_beta_lower(β, α, y, x))
-    return _logs_of_tails(F, S)
-end
+@inline tails(d::Beta, x) = _incbeta_tails(_beta_ab(d)..., x, one(x) - x)
+@inline logtails(d::Beta, x) = _incbeta_logtails(_beta_ab(d)..., x, one(x) - x)
+@inline fromtails(d::Beta, p, q) = first(_incbeta_fromtails(_beta_ab(d)..., p, q))

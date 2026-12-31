@@ -505,6 +505,12 @@ struct MixtureProcess{K,Prior<:AbstractMeasure,Proc<:AbstractMeasure} <: Abstrac
     end
 end
 
+# Without the type parameters, which say nothing new
+function Pretty.tile(d::Union{AtomicMeasure,MixtureProcess,StickBreakingIIDPredictive})
+    fields = [Pretty.literal(repr(getfield(d, i))) for i in 1:fieldcount(typeof(d))]
+    return Pretty.list_layout(fields; prefix = nameof(typeof(d)))
+end
+
 MixtureProcess(κ, proc::_RandomMeasureProcess) = MixtureProcess(κ, proc.base, _partition_process(proc))
 
 _partition_process(proc::DirichletProcess) = DirichletProcess(proc.α)

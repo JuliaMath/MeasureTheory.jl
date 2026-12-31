@@ -20,6 +20,8 @@ import TransformVariables as TV
 # This code is compiled once per measure type and hardly ever hot, so compile it quickly
 Base.Experimental.@optlevel 0
 
+using MeasureBase: csmf, invcsmf, logsmf, logcsmf, invlogsmf, invlogcsmf
+
 const X = randn(Xoshiro(1), 10, 3)
 const Σ = cholesky(X' * X)
 const Λ = cholesky(inv(Σ))
@@ -271,7 +273,9 @@ const SCALAR_MEASURES =
         [Beta(2.0, 3.0), Beta(μ = 0.35, ν = 8.0), Beta(logitμ = -0.4, ν = 8.0)]
         [BetaPrime(2.0, 4.0), BetaPrime(μ = 1.5, ν = 4.0)]
         [InverseGamma(), InverseGamma(2.5), InverseGamma(2.5, 1.8), InverseGamma(k = 2.5, λ = 0.8), InverseGamma(μ = 2.0, ϕ = 0.5)]
-        [ScaledInvChiSq(5.0, 1.5), SnedecorF(4.0, 6.0), HalfLaplace(1.5)]
+        [ScaledInvChiSq(5.0, 1.5), SnedecorF(4.0, 6.0)]
+        [HalfNormal(1.5), HalfCauchy(1.5), HalfLaplace(1.5), HalfStudentT(3.0, 1.5)]
+        [NegativeBinomial(3.5, 0.4), NegativeBinomial(r = 3.5, logitp = 0.3), NegativeBinomial(r = 3.5, λ = 2.0)]
         [OrderStatistic(Normal(0.5, 1.5), 5, 2), OrderStatistic(Uniform(-1.0, 2.0), 6, 6), OrderStatistic(Categorical([0.2, 0.5, 0.3]), 5, 3)]
         [Logistic(), Logistic(1.0, 2.0), Logistic(μ = -0.5, λ = 1.5), HalfLogistic(1.5)]
         [LogNormal(), LogNormal(μ = 3.0, ϕ = 0.25), LogNormal(μ_log = 0.4, σ_log = 0.8)]
@@ -318,6 +322,12 @@ const COMBINATORS = [
     "affine, Gamma" => (AffinePushfwd((μ = 1.0, σ = 2.0), Gamma(2.0, 1.0)), true, Normal()),
     "affine, Poisson" => (AffinePushfwd((μ = 1.0, σ = 2.0), Poisson(3.0)), true, nothing),
     "affine, vector" => (AffinePushfwd((μ = [1.0, 2.0], σ = LowerTriangular([1.0 0.0; 0.5 2.0])), Normal()^2), false, Normal()^2),
+    "affine, nested" => (AffinePushfwd((μ = 0.7,), AffinePushfwd((σ = 0.1,), Gamma(2.0))), true, Normal()),
+    "affine, nested, discrete" => (AffinePushfwd((μ = 0.7,), AffinePushfwd((σ = 0.1,), Poisson(3.0))), true, nothing),
+    "affine, dense" => (AffinePushfwd((σ = [2.0 0.3; -0.4 1.5],), MvNormal(σ = [1.0 0.2; 0.5 2.0])), false, Normal()^2),
+    "affine, vectors of counts" => (AffinePushfwd((σ = [0.1 0.2; 0.3 0.1],), Poisson(2.0)^2), false, nothing),
+    "affine, vector mixture" => (AffinePushfwd((σ = 2.0,), mixture((0.3, 0.7), (Normal()^2, Normal(1.0, 2.0)^2))), false, nothing),
+    "affine, zero_inflate" => (AffinePushfwd((σ = 2.0,), zero_inflate(Gamma(2.0), 0.3)), false, nothing),
     "half" => (HalfNormal(2.0), true, Normal()),
     "tvtransform" => (pushfwd(tvtransform(TV.asℝ₊), Normal()), false, Normal()),
     "power" => (N^3, false, Normal()^3),
@@ -325,10 +335,14 @@ const COMBINATORS = [
     "For" => (For(j -> Normal(j, 2.0), 1:3), false, Normal()^3),
     "For over an array" => (For(m -> Normal(m, 1.0), [1.0, 2.0]), false, Normal()^2),
     "For, two indices" => (For((i, j) -> Normal(i + j, 0.5), 2, 3), false, Normal()^(2, 3)),
+    "For, a constant weight" => (For(j -> Laplace(), 1:3), false, Normal()^3),
     "For, discrete" => (For(j -> Poisson(j), 1:3), false, nothing),
     "Sorted" => (Sorted(N, 3), false, Normal()^3),
+    "Sorted, for a decreasing transport" => (Sorted(InverseGamma(3.0), 3), false, Normal()^3),
     "Sorted, discrete" => (Sorted(Poisson(2.0), 3), false, nothing),
     "OrderStatistic" => (OrderStatistic(N, 5, 2), true, Normal()),
+    "OrderStatistic of a decreasing transport" => (OrderStatistic(Gumbel(1.0, 2.0), 5, 2), true, Normal()),
+    "OrderStatistic of a negative scale" => (OrderStatistic(AffinePushfwd((σ = -2.0,), Gamma(2.0)), 5, 4), true, Normal()),
     "OrderStatistic, discrete" => (OrderStatistic(Poisson(3.0), 5, 2), true, nothing),
     "MarkovChain" => (markov_chain(Normal(), x -> Normal(0.9x, 1.0), 4), false, nothing),
     "MarkovChain, discrete" => (markov_chain(Categorical([0.4, 0.6]), i -> Categorical([0.1 * i, 1 - 0.1 * i]), 4), false, nothing),
@@ -385,6 +399,38 @@ function allocations(f::F, a, b) where {F}
     return @allocated f(a, b)
 end
 
+is_family(μ) = μ isa MeasureTheory.MeasureFamily
+is_family(μ::MeasureBase.Half) = is_family(MeasureBase.unhalf(μ))
+
+# Quantiles of counts are integers, or infinite
+is_inferred(::Type{T}) where {T} = all(isconcretetype, Base.uniontypes(T))
+
+knows(moment, μ) =
+    try
+        moment(μ)
+        true
+    catch e
+        e isa Union{ArgumentError,MethodError} || rethrow()
+        false
+    end
+
+"The functions of `μ` whose results don't have an inferred type"
+function uninferred(μ)
+    rng = Xoshiro(1)
+    x, xs = rand(rng, μ), rand(rng, μ^3)
+    calls = Any[(rand, rng, μ), (rand, rng, μ^3), (logdensityof, μ^3, xs), (insupportof, μ, x)]
+    append!(calls, [(f, μ) for f in (mean, var, std) if knows(f, μ)])
+    if x isa Real && smf(μ, x) isa Real
+        append!(calls, [(F, μ, x) for F in (smf, csmf, logsmf, logcsmf)], [(F, μ, 0.3) for F in (invsmf, invcsmf)])
+        append!(calls, [(F, μ, -0.3) for F in (invlogsmf, invlogcsmf)], [(smf, μ, x, x), (invsmf, μ, x, 0.1)])
+    end
+    if has_transport(μ)
+        ν = normal_like(μ)
+        append!(calls, [(transport_to, ν, μ, x), (transport_to, μ, ν, rand(rng, ν))])
+    end
+    return [f for (f, args...) in calls if !is_inferred(Base.promote_op(f, map(typeof, args)...))]
+end
+
 "A measure that counts how often its base measure is computed, which can be expensive"
 struct CountedBase <: AbstractMeasure
     n::Base.RefValue{Int}
@@ -416,17 +462,46 @@ MeasureBase.insupportof(::CountedBase, x) = x isa Real
         test_interface(μ)
         has_invsmf && has_real_quantiles(μ) && test_smf(μ)
         source === nothing || test_transport(μ, source)
+        # A `MarkovChain` whose kernel isn't inferred can't say what its root measure is before it sees a value
+        x, root = rand(Xoshiro(1), μ), rootmeasure(μ)
+        root isa MeasureBase.OpaqueRoot || @test logdensity_rel(μ, root, x) ≈ logdensityof(μ, x)
+    end
+    # These kernels deliberately hide or vary the return type. Their base
+    # measures can depend on values, so test the laws without @inferred.
+    @testset "Value-dependent kernels" for μ in (
+        For(j -> Ref{Any}(Normal(j, 2.0))[], 1:3),
+        For(j -> j == 1 ? Normal() : Gamma(2.0), 1:3),
+        markov_chain(Normal(), x -> Ref{Any}(Normal(0.9x, 1.0))[], 4),
+    )
+        β = basemeasure(μ)
+        @test AbstractMeasure(μ) isa AbstractMeasure
+        @test basemeasure_depth(μ) ≥ 1
+        x = testvalue(Float64, μ)
+        @test logdensityof(μ, x) ≈ logdensity_def(μ, x) + logdensityof(β, x)
+        X = rand(Xoshiro(1), μ^3)
+        ℓ = map(x -> logdensityof(μ, x), X)
+        @test all(isfinite, ℓ)
+        @test logdensities(μ, X) ≈ ℓ
+        @test logdensityof(μ^3, X) ≈ sum(ℓ)
+        @test isempty(logdensities(μ, X[1:0]))
+        root = rootmeasure(μ)
+        root isa MeasureBase.OpaqueRoot || @test logdensity_rel(μ, root, x) ≈ logdensityof(μ, x)
     end
     @testset "Scalar measures don't allocate" begin
         for μ in [MEASURES; SCALAR_MEASURES]
             massof(μ) isa Real && massof(μ) == 1 && testvalue(μ) isa Real || continue
-            # This has to normalize its weights
-            μ isa Categorical{(:logp,)} && continue
             # Before Julia 1.11, `SpecialFunctions.besselix` allocates
             bessel = VERSION < v"1.11" && μ isa Union{VonMises,Skellam}
             @testset "$μ" begin
                 @test allocations(draw, μ, Xoshiro(1)) == 0
                 bessel || @test allocations(logdensityof, μ, rand(Xoshiro(1), μ)) == 0
+            end
+        end
+    end
+    @testset "Results of families have an inferred type" begin
+        for μ in filter(is_family, [MEASURES; SCALAR_MEASURES])
+            @testset "$μ" begin
+                @test uninferred(μ) == []
             end
         end
     end

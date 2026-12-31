@@ -48,7 +48,7 @@ MeasureBase.testvalue(::Type{T}, d::Categorical) where {T} = (w = _weights(d); i
 @inline function MeasureBase.logdensity_def(d::Categorical, x)
     T = _numtype(d, x)
     _is_category(d, x) && valid_params(d) || return T(-Inf)
-    return convert(T, @inbounds _category_logprob(d, _weights(d)[trunc(Int, x)], _logtotal(d)))
+    return convert(T, @inbounds _category_logprob(d, _weights(d)[trunc(Int, x)], _totals(d)))
 end
 
 function MeasureBase.rand_impl(ctx::GenContext, d::Categorical)
@@ -95,31 +95,31 @@ function _sum_above(d, k)
     return acc / total
 end
 
-_first_reached(::typeof(_lower), reached::R, d::Categorical, l, lo, hi) where {R} = _scan_up(reached, d, lo, hi)
-_first_reached(::typeof(_upper), reached::R, d::Categorical, l, lo, hi) where {R} = _scan_down(reached, d, lo, hi)
-_first_reached(::typeof(_loglower), reached::R, d::Categorical, l, lo, hi) where {R} =
-    _scan_up(reached ∘ log, d, lo, hi)
-_first_reached(::typeof(_logupper), reached::R, d::Categorical, l, lo, hi) where {R} =
-    _scan_down(reached ∘ log, d, lo, hi)
+@inline _first_reached(d::Categorical, l::Union{LowerLevel,LogLowerLevel}) = _scan_up(d, l)
+@inline _first_reached(d::Categorical, l::Union{UpperLevel,LogUpperLevel}) = _scan_down(d, l)
 
-function _scan_up(reached::R, d, lo, hi) where {R}
+@inline _to_tail(::Union{LowerLevel,UpperLevel}, p) = p
+@inline _to_tail(::Union{LogLowerLevel,LogUpperLevel}, p) = log(p)
+
+function _scan_up(d, l)
     total = _total(d)
     acc = zero(total)
-    for k in lo:(hi - 1)
+    for k in 1:_category_count(d)
         acc += _relative_weight(d, k)
-        reached(acc / total) && return k
+        is_reached(l, _to_tail(l, acc / total)) && return k
     end
-    return hi
+    # Because of rounding, the sum can be below the total
+    return last(support_ends(d))
 end
 
-function _scan_down(reached::R, d, lo, hi) where {R}
+function _scan_down(d, l)
     total = _total(d)
     acc = zero(total)
-    for k in hi:-1:(lo + 1)
+    for k in _category_count(d):-1:1
         acc += _relative_weight(d, k)
-        reached(acc / total) || return k
+        is_reached(l, _to_tail(l, acc / total)) || return k
     end
-    return lo
+    return first(support_ends(d))
 end
 
 quantile_guess(d::Categorical, l) = _category_count(d) / 2

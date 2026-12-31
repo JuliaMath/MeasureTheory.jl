@@ -5,7 +5,7 @@ DocTestSetup = :(using MeasureTheory)
 
 # Adding a New Measure
 
-This page adds the Gompertz distribution, a model of lifetimes for which the risk of dying grows exponentially with age. It has a shape ``η`` and a scale ``σ``, and the density
+This page adds the Gompertz distribution and then [a family of counts](@ref "A family of counts"). The Gompertz distribution models lifetimes for which the risk of dying grows exponentially with age. It has a shape ``η`` and a scale ``σ``, and the density
 
 ```math
 f(x) = \frac{η}{σ} \exp\!\left(\frac{x}{σ} - η \left(e^{x/σ} - 1\right)\right), \qquad x ≥ 0.
@@ -13,7 +13,7 @@ f(x) = \frac{η}{σ} \exp\!\left(\frac{x}{σ} - η \left(e^{x/σ} - 1\right)\rig
 
 ## A density
 
-[`@parameterized`](@ref) declares the type and its positional constructor. Each set of parameter names needs a `@kwstruct`. Then there are four methods to write:
+[`@parameterized`](@ref) declares the type and its positional constructor. Each set of parameter names needs a `@kwstruct`. Then there are four methods to write.
 
 ```jldoctest gompertz; output = false
 using MeasureBase, MeasureTheory
@@ -73,7 +73,7 @@ MeasureBase.preferred_stdmeasure(::Type{<:Gompertz}) = StdExponential
 
 ```
 
-Now there are draws, the CDF, its complement, their logs and inverses, and transports to other measures. All of them are accurate far out in the tails, where `1 - smf(d, x)` would round to zero:
+Now there are draws, the CDF, its complement, their logs and inverses, and transports to other measures. For a large `x`, `logcsmf(d, x)` gives a finite log-probability even when `1 - smf(d, x)` rounds to zero.
 
 ```jldoctest gompertz
 julia> using Random: Xoshiro
@@ -94,7 +94,7 @@ julia> transport_to(Normal(), d)(3.0)
 -0.5416774054183378
 ```
 
-Not every distribution is a function of a simpler one. [`cdfrule`](@ref) lists the other possibilities, among them a pair of tail probabilities, and measures on the integers. If there's a faster way to draw than through `fromsource` or the quantiles, write it as a method of `MeasureBase.rand_impl(ctx, d)`, as in `rand_impl(ctx::MeasureBase.GenContext, d::MyFamily) = d.σ * randn(ctx)`. `rand(d)`, `rand(d^n)` and every combination that includes `d` will use it.
+Not every distribution is a function of a simpler one. [`cdfrule`](@ref) lists the other possibilities, among them a pair of tail probabilities, and measures on the integers. If there's a faster way to draw than through `fromsource` or the quantiles, write it as a method of `MeasureBase.rand_impl(ctx, d)`, using `MeasureBase.get_rng(ctx)` for the random generator and `MeasureBase.get_precision(ctx)` for the requested floating-point type. `rand(d)`, `rand(d^n)` and every combination that includes `d` will use it.
 
 ## More than one parameterization
 
@@ -131,7 +131,7 @@ ERROR: ArgumentError: Gompertz doesn't accept the parameters (rate, η). It acce
 
 ## Another name for a known measure
 
-An Erlang distribution is a gamma distribution with an integer shape. With a `proxy` and [`@delegate`](@ref), it does everything that the gamma distribution does:
+An Erlang distribution is a gamma distribution with an integer shape. With a `proxy` and [`@delegate`](@ref), it can reuse the gamma distribution's methods.
 
 ```jldoctest gompertz; output = false
 @parameterized Erlang(n, λ) <: ScalarFamily
@@ -150,6 +150,86 @@ Erlang(n = 3, λ = 0.5)
 
 julia> logdensityof(e, 5.0), smf(e, 5.0), mean(e), var(e)
 (-2.0537128973715806, 0.4561868841166705, 6.0, 12.0)
+```
+
+## A family of counts
+
+Suppose a die has faces numbered from 1 to `n`. Face `k` comes up with probability ``2k / (n(n+1))``, so the highest face is `n` times as likely as the lowest. The base measure counts the faces. Supply a test value on the support, even when `n = 1`.
+
+```jldoctest die; output = false
+using MeasureTheory, MeasureBase, Statistics
+using MeasureBase: CountingBase
+using MeasureTheory: @kwstruct, ScalarFamily, IntegerTails, static
+
+@parameterized LoadedDie(n) <: ScalarFamily
+@kwstruct LoadedDie(n)
+
+MeasureBase.massof(::LoadedDie) = static(1.0)
+MeasureBase.basemeasure(::LoadedDie) = CountingBase()
+MeasureBase.testvalue(::Type{T}, ::LoadedDie) where {T} = 1
+MeasureTheory.valid_params(d::LoadedDie) = d.n isa Int && d.n ≥ 1
+MeasureBase.insupportof(d::LoadedDie, x) =
+    x isa Real && !(x isa Bool) && isinteger(x) && 1 ≤ x ≤ d.n
+function MeasureBase.logdensity_def(d::LoadedDie, x)
+    n = float(d.n)
+    return log(2 * max(float(x), 1)) - log(n) - log(n + 1)
+end
+
+# output
+
+```
+
+Use `IntegerTails()` for a family on consecutive integers. The rule needs the support endpoints and `tails(d, k)` giving ``(P(X ≤ k), P(X > k))`` for each integer from the first point through the second to last one. For a six-sided die, the first three probabilities add up to ``(1+2+3)/21 = 2/7``.
+
+Here we'll compute the tails from successive probability ratios. The ratio ``P(X = k + 1) / P(X = k)`` is ``(k + 1)/k`` for `1 ≤ k < n`. With [`pmf_ratio`](@ref) and the mean, `summed_logtails` chooses a direction and sums terms of the probability mass function. When you have a direct formula for both tails, you can supply it instead.
+
+```jldoctest die; output = false
+MeasureTheory.cdfrule(::LoadedDie) = IntegerTails()
+MeasureTheory.support_ends(d::LoadedDie) = (1, d.n)
+Statistics.mean(d::LoadedDie) = (2.0 * d.n + 1) / 3
+MeasureTheory.pmf_ratio(::LoadedDie, k) = 1 + 1 / k
+MeasureTheory.logtails(d::LoadedDie, k) = MeasureTheory.summed_logtails(d, k)
+MeasureTheory.tails(d::LoadedDie, k) = map(exp, MeasureTheory.logtails(d, k))
+MeasureTheory.quantile_guess(d::LoadedDie, level) =
+    d.n * sqrt(MeasureTheory.level_prob(level))
+
+# output
+
+```
+
+The quantile is the smallest integer at which the CDF reaches a given level. The search starts at [`quantile_guess`](@ref) and corrects the guess, so the approximation only affects how much work the search takes. For this die, `smf(d, k)` is ``k(k+1)/(n(n+1))``, roughly ``(k/n)^2``. Solving the approximation for `k` gives the guess above. The default guess uses `mean(d)` and `std(d)`. Define both or supply your own guess, because `invsmf` and the default integer sampler use it. On an unbounded support, compute a small upper tail directly to preserve accuracy even when the CDF rounds to one.
+
+```jldoctest die
+julia> die = LoadedDie(6);
+
+julia> smf(die, 3) ≈ 2 / 7
+true
+
+julia> invsmf(die, 0.5)
+5
+
+julia> all(k -> k in 1:6, rand(die^100))
+true
+```
+
+Check the CDF against the formula at every face, including the endpoints. At a jump, the CDF of the quantile can exceed the requested probability.
+
+```jldoctest die; output = false
+using Test
+using MeasureBase.Interface: test_interface
+
+test_interface(die)
+for k in 1:die.n
+    @test smf(die, k) ≈ k * (k + 1) / (die.n * (die.n + 1))
+    @test invsmf(die, smf(die, k)) == k
+end
+for p in (0.01, 0.25, 0.5, 0.9, 1.0)
+    k = invsmf(die, p)
+    @test smf(die, k - 1) < p ≤ smf(die, k)
+end
+
+# output
+
 ```
 
 ## Optional methods

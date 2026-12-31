@@ -22,10 +22,10 @@ number of successes in `n` draws without replacement from a finite population:
 @kwstruct Hypergeometric(N, K, n)
 
 @inline _hyper_params(d::Hypergeometric{(:ns, :nf, :n)}) = (d.ns, d.nf, d.n)
-@inline _hyper_params(d::Hypergeometric{(:N, :K, :n)}) = (d.K, d.N - d.K, d.n)
+@inline _hyper_params(d::Hypergeometric{(:N, :K, :n)}) = (d.K, _to_numtype(d, d.N) - d.K, d.n)
 
 @inline valid_params(d::Hypergeometric) =
-    ((ns, nf, n) = _hyper_params(d); all(_isnonneg_int, (ns, nf, n)) && n ≤ ns + nf)
+    ((ns, nf, n) = _hyper_params(d); all(_isnonneg_int, (ns, nf, n)) && (n ≤ ns || n - ns ≤ nf))
 
 MeasureBase.massof(::Hypergeometric) = static(1.0)
 MeasureBase.basemeasure(::Hypergeometric) = CountingBase()
@@ -47,7 +47,21 @@ end
     (ns, nf, n) = map(float, _hyper_params(d))
     (lo, hi) = support_ends(d)
     _x = clamp(_finite_count(x), lo, max(lo, hi))
-    return convert(_numtype(d, x), _logchoose(ns, _x) + _logchoose(nf, n - _x) - _logchoose(ns + nf, n))
+    T = _numtype(d, x)
+    total = ns + nf
+    if n > 4096 && n < total
+        return convert(T, _hyper_logpmf(ns, nf, n, float(_x)))
+    end
+    return convert(T, _logchoose(ns, _x) + _logchoose(nf, n - _x) - _logchoose(total, n))
+end
+
+# Draw each member of the population independently with probability p,
+# then condition on drawing exactly n. The powers of p and q cancel.
+function _hyper_logpmf(ns, nf, n, k)
+    total = ns + nf
+    p, q = n / total, (total - n) / total
+    return _log_binomial_term(ns, k, p, q) + _log_binomial_term(nf, n - k, p, q) -
+           _log_binomial_term(total, n, p, q)
 end
 
 function MeasureBase.rand_impl(ctx::GenContext, d::Hypergeometric)

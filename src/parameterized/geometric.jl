@@ -46,10 +46,15 @@ valid_params(d::Geometric) = (s = probof(d); valid_prob(s) && coprob(s) > 0)
     return convert(_numtype(d, y), _mul_logp(_nonneg(y), logprob(probof(d))))
 end
 
-function MeasureBase.rand_impl(ctx::GenContext, d::Geometric)
-    _check_params(d)
-    return _rand_geometric(get_rng(ctx), -logprob(probof(d)))
+MeasureBase.rand_impl(ctx::GenContext, d::Geometric) = rand_impl(ctx, GeometricSampler(d))
+
+# Most of the time goes into a logarithm that's the same for all draws
+struct GeometricSampler{T}
+    γ::T
+    GeometricSampler(d::Geometric) = (_check_params(d); γ = -logprob(probof(d)); new{typeof(γ)}(γ))
 end
+sampler(d::Geometric, n) = GeometricSampler(d)
+MeasureBase.rand_impl(ctx::GenContext, s::GeometricSampler) = _rand_geometric(get_rng(ctx), s.γ)
 
 Statistics.mean(d::Geometric) = _to_numtype(d, odds(probof(d)))
 Statistics.var(d::Geometric) = (m = mean(d); m * (1 + m))
@@ -57,7 +62,10 @@ Statistics.std(d::Geometric) = sqrt(var(d))
 
 support_ends(::Geometric) = (0, Inf)
 cdfrule(::Geometric) = IntegerTails()
-@inline tails(d::Geometric, k) = (lS = _geom_logcsmf(d, k); (-expm1(lS), exp(lS)))
-@inline logtails(d::Geometric, k) = (lS = _geom_logcsmf(d, k); (log1mexp(lS), lS))
-@inline _geom_logcsmf(d, k) = (float(k) + 1) * logprob(probof(d))
-@inline quantile_guess(d::Geometric, l) = -_log1pexp(l) / _primal_val(logprob(probof(d))) - 1
+@inline tails(d::Geometric, k) = (_lower(d, k), _upper(d, k))
+@inline logtails(d::Geometric, k) = (_loglower(d, k), _logupper(d, k))
+@inline _lower(d::Geometric, k) = -expm1(_logupper(d, k))
+@inline _upper(d::Geometric, k) = exp(_logupper(d, k))
+@inline _loglower(d::Geometric, k) = log1mexp(_logupper(d, k))
+@inline _logupper(d::Geometric, k) = (float(k) + 1) * logprob(probof(d))
+@inline quantile_guess(d::Geometric, l) = level_logupper(l) / _primal_val(logprob(probof(d))) - 1

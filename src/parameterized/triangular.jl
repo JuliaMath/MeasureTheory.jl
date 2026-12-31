@@ -28,8 +28,11 @@ TriangularDist(a, b) = TriangularDist((a = a, b = b))
 ]
 
 @inline _tri_abc(::TriangularDist{()}) = (0, 1, 0.5f0)
-@inline _tri_abc(d::TriangularDist{(:a, :b)}) = (d.a, d.b, (d.a + d.b) / 2)
-@inline _tri_abc(d::TriangularDist{(:a, :b, :c)}) = (d.a, d.b, d.c)
+@inline function _tri_abc(d::TriangularDist{(:a, :b)})
+    a, b = map(_numtype(d), (d.a, d.b))
+    return (a, b, a / 2 + b / 2)
+end
+@inline _tri_abc(d::TriangularDist{(:a, :b, :c)}) = map(_numtype(d), (d.a, d.b, d.c))
 
 MeasureBase.massof(::TriangularDist) = static(1.0)
 
@@ -74,7 +77,8 @@ end
 
 function Statistics.var(d::TriangularDist)
     (a, b, c) = map(_numtype(d), _tri_abc(d))
-    return (a^2 + b^2 + c^2 - a * b - a * c - b * c) / 18
+    u, v = c - a, b - c
+    return (u^2 + u * v + v^2) / 18
 end
 Statistics.std(d::TriangularDist) = sqrt(var(d))
 
@@ -85,22 +89,29 @@ cdfrule(::TriangularDist) = FromTails()
 # From the lower end to the mode, the probability is ((x - a) / (c - a))² times the one at the mode. Beyond the mode, that
 # one and the probability from there to `x` are added, which is accurate for `a == c` too. The upper tail is the same,
 # reflected.
-@inline function tails(d::TriangularDist, x)
-    (a, b, c) = _tri_abc(d)
-    return (_tri_lower(x - a, b - x, c - a, b - c, b - a), _tri_lower(b - x, x - a, b - c, c - a, b - a))
-end
+@inline tails(d::TriangularDist, x) = (_lower(d, x), _upper(d, x))
+@inline _lower(d::TriangularDist, x) = ((a, b, c) = _tri_abc(d); _tri_lower(x - a, b - x, c - a, b - c, b - a))
+@inline _upper(d::TriangularDist, x) = ((a, b, c) = _tri_abc(d); _tri_lower(b - x, x - a, b - c, c - a, b - a))
 @inline function _tri_lower(below, above, to_mode, from_mode, width)
     below ≤ to_mode && return (below / to_mode) * (below / width)
     return to_mode / width + ((below - to_mode) / width) * ((above + from_mode) / from_mode)
 end
 
-@inline function logtails(d::TriangularDist, x)
-    F, S = tails(d, x)
+@inline logtails(d::TriangularDist, x) = (_loglower(d, x), _logupper(d, x))
+function _loglower(d::TriangularDist, x)
+    F = _lower(d, x)
+    _is_tiny(F) || return _log_of_tail(_lower, _upper, d, x)
     (a, b, c) = _tri_abc(d)
-    _is_tiny(F) && x ≤ c && return (2 * log(x - a) - log(b - a) - log(c - a), log1p(-F))
-    _is_tiny(S) && x ≥ c && return (log1p(-S), 2 * log(b - x) - log(b - a) - log(b - c))
-    return _logs_of_tails(F, S)
+    return _tri_loglower(F, x - a, c - a, b - a)
 end
+function _logupper(d::TriangularDist, x)
+    S = _upper(d, x)
+    _is_tiny(S) || return _log_of_tail(_upper, _lower, d, x)
+    (a, b, c) = _tri_abc(d)
+    return _tri_loglower(S, b - x, b - c, b - a)
+end
+@inline _tri_loglower(p, below, to_mode, width) =
+    below ≤ to_mode ? 2 * log(below) - log(width) - log(to_mode) : log(p)
 
 @inline function fromtails(d::TriangularDist, p, q)
     (a, b, c) = _tri_abc(d)
@@ -110,6 +121,9 @@ end
 # The distance from the end with probability `p ≤ 1/2` between them
 @inline function _tri_distance(p, q, to_mode, from_mode, width)
     at_mode = to_mode / width
-    p ≤ at_mode && return sqrt(p * width * to_mode)
+    if p ≤ at_mode
+        r = p * at_mode
+        return _is_tiny(r) ? sqrt(p) * sqrt(to_mode) * sqrt(width) : sqrt(r) * width
+    end
     return to_mode + (p - at_mode) * width / (1 + sqrt(q * width / from_mode))
 end

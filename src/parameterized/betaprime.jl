@@ -37,13 +37,13 @@ Keyword aliases: `a` / `alpha` → `α`, `b` / `beta` / `betaPrime` → `β`,
     kappa     => ν
 ]
 
-@inline _betaprime_ab(d::BetaPrime{(:α, :β)}) = (d.α, d.β)
-@inline _betaprime_ab(d::BetaPrime{(:μ, :ν)}) = (d.μ * d.ν, d.ν + one(d.ν))
+@inline _betaprime_ab(d::BetaPrime{(:α, :β)}) = map(_numtype(d), (d.α, d.β))
+@inline _betaprime_ab(d::BetaPrime{(:μ, :ν)}) = (ν = _to_numtype(d, d.ν); (d.μ * ν, ν + one(ν)))
 
 MeasureBase.massof(::BetaPrime) = static(1.0)
 MeasureBase.insupportof(::BetaPrime, x) = _ispos_real(x)
 MeasureBase.testvalue(::Type{T}, ::BetaPrime) where {T} = one(T)
-valid_params(d::BetaPrime) = all(_ispos_real, _betaprime_ab(d))
+valid_params(d::BetaPrime) = _both(_ispos_real, _betaprime_ab(d))
 
 @inline MeasureBase.basemeasure(d::BetaPrime) = weightedmeasure(-logbeta(_betaprime_ab(d)...), LebesgueBase())
 
@@ -58,7 +58,7 @@ function MeasureBase.rand_impl(ctx::GenContext, d::BetaPrime)
     T = get_precision(ctx)
     _check_params(d)
     (α, β) = _betaprime_ab(d)
-    return _into_support(d, _rand_gamma_ratio(get_rng(ctx), T, α, β))
+    return _between_support_ends(d, _rand_gamma_ratio(get_rng(ctx), T, α, β))
 end
 
 function Statistics.mean(d::BetaPrime)
@@ -77,6 +77,6 @@ MeasureBase.preferred_stdmeasure(::Type{<:BetaPrime}) = StdLogistic
 support_ends(::BetaPrime) = (0, Inf)
 cdfrule(::BetaPrime) = FromTails()
 @inline _from_odds(x) = (y = inv(one(x) + x); (x * y, y))
-@inline tails(d::BetaPrime, x) = _mt_beta_tails(_betaprime_ab(d)..., _from_odds(x)...)
-@inline logtails(d::BetaPrime, x) = _beta_logtails(_betaprime_ab(d)..., _from_odds(x)...)
-@inline fromtails(d::BetaPrime, p, q) = /(_beta_fromtails(_betaprime_ab(d)..., p, q)...)
+@inline tails(d::BetaPrime, x) = _incbeta_tails(_betaprime_ab(d)..., _from_odds(x)...)
+@inline logtails(d::BetaPrime, x) = _incbeta_logtails(_betaprime_ab(d)..., _from_odds(x)...)
+@inline fromtails(d::BetaPrime, p, q) = /(_incbeta_fromtails(_betaprime_ab(d)..., p, q)...)

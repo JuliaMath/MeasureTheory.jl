@@ -13,7 +13,7 @@ unless it has its own.
 | `ReversedImageOf(μ)` | the same, with a decreasing function | `fromsource`, `tosource` |
 | `Folded()` | `d` is symmetric about zero, and we know the probability of being within a distance of zero | [`foldedtails`](@ref), `fromfolded` |
 | `FromTails()` | we know the probabilities below and above `x` | [`tails`](@ref), and [`fromtails`](@ref) or [`fromlogit`](@ref tologit) |
-| `IntegerTails()` | the same, for a measure on the integers | `tails` |
+| `IntegerTails()` | the same, for a measure on the integers | `tails`, plus `quantile_guess` or both `mean` and `std` |
 | `nothing` | the family has its own methods, or none | |
 
 All of them also need [`support_ends`](@ref), unless the support is the whole line. For transports, declare a
@@ -107,16 +107,29 @@ end
 "Whether the parameters of `d` are in their domain. Draws and quantiles on the integers check it."
 @inline valid_params(::MeasureFamily) = true
 
+# `all` over a tuple is a loop, which keeps draws from being inlined
+@inline _both(f::F, (a, b)::Tuple{Any,Any}) where {F} = f(a) && f(b)
+
 @inline _check_params(d) = valid_params(d) || _throw_invalid_params(d)
 @noinline _throw_invalid_params(d) =
     throw(DomainError(paramsof(d), "A parameter of $(nameof(typeof(d))) is out of its domain"))
 
 # Rounding can take a transported value or a draw to an end that isn't in the support
 @inline function _into_support(d, x)
+    lo, hi = map(_primal_val, support_ends(d))
+    lo < _primal_val(x) < hi && return x
+    return insupportof(d, x) || isnan(x) ? x : _between_support_ends(d, x)
+end
+# Without a branch, for draws, where an end of the support has probability zero
+@inline function _between_support_ends(d, x)
     T = typeof(_primal_val(x))
-    lo, hi = support_ends(d)
-    nudged = clamp(x, nextfloat(T(_primal_val(lo))), prevfloat(T(_primal_val(hi))))
-    return ifelse(insupportof(d, x) | isnan(x), x, nudged)
+    lo, hi = map(_primal_val, support_ends(d))
+    return clamp(x, _just_above(T(lo)), -_just_above(-T(hi)))
+end
+# One of the next two finite numbers. This takes less time than `nextfloat`.
+@inline function _just_above(x)
+    y = max(x, -floatmax(x))
+    return y + max(eps(typeof(y)) * abs(y), nextfloat(zero(y)))
 end
 
 @inline _is_tiny(p) = _primal_val(p) < floatmin(typeof(_primal_val(p)))
@@ -143,47 +156,109 @@ function fromsource end, function tosource end
 
 # At the lowest and the highest level, the quantile is an end of the support
 @inline function _with_ends(d, p, x, at_lo, at_hi)
+    min(at_lo, at_hi) < _primal_val(p) < max(at_lo, at_hi) && return x
     lo, hi = support_ends(d)
     T = typeof(x)
-    return ifelse(p == at_lo, convert(T, lo), ifelse(p == at_hi, convert(T, hi), x))
+    return p == at_lo ? convert(T, lo) : p == at_hi ? convert(T, hi) : x
 end
 
 # `tosource` can overflow for a machine integer
 @inline _tosource(d, x) = tosource(d, float(x))
 
-@inline _smf(r::ImageOf, d, x) = smf(r.source, _tosource(d, x))
-@inline _csmf(r::ImageOf, d, x) = csmf(r.source, _tosource(d, x))
-@inline _logsmf(r::ImageOf, d, x) = _source_logsmf(r.source, d, x)
-@inline _logcsmf(r::ImageOf, d, x) = logcsmf(r.source, _tosource(d, x))
+# At or beyond a support endpoint the CDF is constant. Neither the inverse
+# map nor the source CDF needs to be differentiable there. In particular,
+# evaluating a normal tail at Inf can give a NaN even in a second derivative.
+@inline function _image_cdf(f::F, d, x, below, above) where {F}
+    _is_ad_dual_type(_numtype(d, x)) || return f(x)
+    return _between_ends(f, FromTails(), d, x, below, above)
+end
+
+@inline function _smf(r::AnyImageOf, d, a, x)
+    T = _numtype(d, a, x)
+    if _is_ad_dual_type(T)
+        lo, hi = map(_primal_val, support_ends(d))
+        _primal_val(a) ≤ lo && return convert(T, smf(d, x))
+        _primal_val(x) ≥ hi && return convert(T, csmf(d, a))
+        _primal_val(x) ≤ lo && return convert(T, -smf(d, a))
+        _primal_val(a) ≥ hi && return convert(T, -csmf(d, x))
+    end
+    u, v = _tosource(d, a), _tosource(d, x)
+    return r isa ImageOf ? _source_smf(r.source, u, v) : _source_smf(r.source, v, u)
+end
+
+@inline _smf(r::ImageOf, d, x) = _image_cdf(z -> smf(r.source, _tosource(d, z)), d, x, 0, 1)
+@inline _csmf(r::ImageOf, d, x) = _image_cdf(z -> csmf(r.source, _tosource(d, z)), d, x, 1, 0)
+@inline _logsmf(r::ImageOf, d, x) = _image_cdf(z -> _source_logsmf(r.source, d, z), d, x, -Inf, 0)
+@inline _logcsmf(r::ImageOf, d, x) = _image_cdf(z -> _source_logcsmf(r.source, d, z), d, x, 0, -Inf)
 @inline _invsmf(r::ImageOf, d, p) = _with_ends(d, p, fromsource(d, invsmf(r.source, p)), 0, 1)
 @inline _invcsmf(r::ImageOf, d, q) = _with_ends(d, q, fromsource(d, invcsmf(r.source, q)), 1, 0)
 @inline _invlogsmf(r::ImageOf, d, lp) = _with_ends(d, lp, _source_invlogsmf(r.source, d, lp), -Inf, 0)
-@inline _invlogcsmf(r::ImageOf, d, lq) = _with_ends(d, lq, fromsource(d, invlogcsmf(r.source, lq)), 0, -Inf)
-@inline _smf(r::ImageOf, d, a, x) = smf(r.source, _tosource(d, a), _tosource(d, x))
-@inline _invsmf(r::ImageOf, d, a, p) = fromsource(d, invsmf(r.source, _tosource(d, a), p))
+@inline _invlogcsmf(r::ImageOf, d, lq) = _with_ends(d, lq, _source_invlogcsmf(r.source, d, lq), 0, -Inf)
+@inline _invsmf(r::ImageOf, d, a, p) = fromsource(d, _source_invsmf(r.source, _tosource(d, a), p))
 
-@inline _smf(r::ReversedImageOf, d, x) = csmf(r.source, _tosource(d, x))
-@inline _csmf(r::ReversedImageOf, d, x) = smf(r.source, _tosource(d, x))
-@inline _logsmf(r::ReversedImageOf, d, x) = logcsmf(r.source, _tosource(d, x))
-@inline _logcsmf(r::ReversedImageOf, d, x) = _source_logsmf(r.source, d, x)
+@inline _smf(r::ReversedImageOf, d, x) = _image_cdf(z -> csmf(r.source, _tosource(d, z)), d, x, 0, 1)
+@inline _csmf(r::ReversedImageOf, d, x) = _image_cdf(z -> smf(r.source, _tosource(d, z)), d, x, 1, 0)
+@inline _logsmf(r::ReversedImageOf, d, x) = _image_cdf(z -> _source_logcsmf(r.source, d, z), d, x, -Inf, 0)
+@inline _logcsmf(r::ReversedImageOf, d, x) = _image_cdf(z -> _source_logsmf(r.source, d, z), d, x, 0, -Inf)
 @inline _invsmf(r::ReversedImageOf, d, p) = _with_ends(d, p, fromsource(d, invcsmf(r.source, p)), 0, 1)
 @inline _invcsmf(r::ReversedImageOf, d, q) = _with_ends(d, q, fromsource(d, invsmf(r.source, q)), 1, 0)
-@inline _invlogsmf(r::ReversedImageOf, d, lp) = _with_ends(d, lp, fromsource(d, invlogcsmf(r.source, lp)), -Inf, 0)
+@inline _invlogsmf(r::ReversedImageOf, d, lp) = _with_ends(d, lp, _source_invlogcsmf(r.source, d, lp), -Inf, 0)
 @inline _invlogcsmf(r::ReversedImageOf, d, lq) = _with_ends(d, lq, _source_invlogsmf(r.source, d, lq), 0, -Inf)
-@inline _smf(r::ReversedImageOf, d, a, x) = smf(r.source, _tosource(d, x), _tosource(d, a))
-@inline _invsmf(r::ReversedImageOf, d, a, p) = fromsource(d, invsmf(r.source, _tosource(d, a), -p))
+@inline _invsmf(r::ReversedImageOf, d, a, p) = fromsource(d, _source_invsmf(r.source, _tosource(d, a), -p))
 
 # In the lower tail of the standard exponential, `log(1 - exp(-z)) ≈ log(z)`. That's also right if `z` underflows.
 @inline _source_logsmf(μ, d, x) = logsmf(μ, _tosource(d, x))
+@inline _source_logcsmf(μ, d, x) = logcsmf(μ, _tosource(d, x))
+# These have the same accuracy as MeasureBase's, in less time
+@inline _source_logsmf(::StdNormal, d, x) = StatsFuns.normlogcdf(_tosource(d, x))
+@inline _source_logcsmf(::StdNormal, d, x) = StatsFuns.normlogccdf(_tosource(d, x))
 @inline function _source_logsmf(μ::StdExponential, d, x)
     z = _tosource(d, x)
     return _is_tiny(z) ? logtosource(d, float(x)) : logsmf(μ, z)
 end
 @inline _source_invlogsmf(μ, d, lp) = fromsource(d, invlogsmf(μ, lp))
+@inline _source_invlogcsmf(μ, d, lq) = fromsource(d, invlogcsmf(μ, lq))
+# MeasureBase takes two Newton steps, which are only needed if the probability underflows
+@inline _source_invlogsmf(μ::StdNormal, d, lp) = fromsource(d, _stdnormal_invlogsmf(lp))
+@inline _source_invlogcsmf(μ::StdNormal, d, lq) = fromsource(d, -_stdnormal_invlogsmf(lq))
+@inline function _stdnormal_invlogsmf(lp)
+    p, q = _from_log_level(min(float(lp), zero(float(lp))))
+    (_is_tiny(p) || lp > zero(lp)) && return invlogsmf(StdNormal(), lp)
+    return p < q ? Φinv(p) : -Φinv(q)
+end
 @inline function _source_invlogsmf(μ::StdExponential, d, lp)
     z = invlogsmf(μ, lp)
     return _is_tiny(z) ? fromlogsource(d, oftype(z, lp)) : fromsource(d, z)
 end
+
+# The mass of an interval. MeasureBase always computes a series for a normal, but only a short interval needs it.
+@inline _source_smf(μ, a, x) = smf(μ, a, x)
+@inline function _source_smf(μ::StdNormal, a_, x_)
+    a, x = promote(float(a_), float(x_))
+    _is_plain_zero(a) && return SpecialFunctions.erf(x * invsqrt2) / 2
+    middle = (a + x) / 2
+    abs(x - a) * max(abs(middle), one(middle)) ≤ 0.1 && return smf(μ, a, x)
+    # Reflected into the lower half, where the difference doesn't cancel
+    return middle > zero(middle) ? Φ(-a) - Φ(-x) : Φ(x) - Φ(a)
+end
+
+# The other end of an interval. MeasureBase refines the result for a normal with a Newton step, but that takes most of the
+# time, and it's only needed if `p` or `Φ(a) + p` is much smaller than `Φ(a)`, so that rounding takes more than six bits.
+@inline _source_invsmf(μ, a, p) = invsmf(μ, a, p)
+@inline function _source_invsmf(μ::StdNormal, a_, p_)
+    a, p = promote(float(a_), float(p_))
+    _is_plain_zero(a) && abs(p) ≤ 1 / 2 && return sqrt(oftype(p, 2)) * SpecialFunctions.erfinv(2 * p)
+    # Reflected into the lower half
+    b, q = a > zero(a) ? (-a, -p) : (a, p)
+    F = Φ(b)
+    s, c = F + q, (one(F) - F) - q
+    64 * abs(q) ≥ F && 64 * s ≥ F && c > zero(c) || return invsmf(μ, a, p)
+    x = s < c ? Φinv(s) : -Φinv(c)
+    return a > zero(a) ? -x : x
+end
+
+# Not true for a dual number, whose derivative would get lost
+@inline _is_plain_zero(a) = !_is_ad_dual_type(typeof(a)) && iszero(a)
 
 # Transports increase, except that those between a reversed image and the standard exponential decrease
 @inline _to_std(::Type{S}, r::ImageOf, d, x) where {S} = transport_to_std(S, r.source, _masked_tosource(d, x))
@@ -225,6 +300,11 @@ them should have a small relative error. `foldedlogtail` is `log(Q)`, also if `Q
 function foldedtails end, function fromfolded end
 
 @inline foldedlogtail(d, a, Q) = log(Q)
+@inline foldedlower(d, a) = first(foldedtails(d, a))
+
+# For a dual number with value -0.0, `abs` and `copysign` would flip the derivative
+@inline _magnitude(x) = x < zero(x) ? -x : x
+@inline _with_side(p, x) = x < zero(x) ? -p : p
 
 @inline _smf(::Folded, d, x) = _upto(d, float(x))
 @inline _csmf(::Folded, d, x) = _upto(d, -float(x))
@@ -234,14 +314,14 @@ function foldedtails end, function fromfolded end
 @inline function _upto(d, x)
     T = _numtype(d, x)
     isfinite(x) || return x < zero(x) ? zero(T) : x > zero(x) ? one(T) : T(NaN)
-    P, Q = foldedtails(d, x < zero(x) ? -x : x)
+    P, Q = foldedtails(d, _magnitude(x))
     return convert(T, x < zero(x) ? Q / 2 : (one(T) + P) / 2)
 end
 
 @inline function _logupto(d, x)
     T = _numtype(d, x)
     isfinite(x) || return x < zero(x) ? T(-Inf) : x > zero(x) ? zero(T) : T(NaN)
-    a = x < zero(x) ? -x : x
+    a = _magnitude(x)
     P, Q = foldedtails(d, a)
     return convert(T, x < zero(x) ? foldedlogtail(d, a, Q) - logtwo : log1p(-Q / 2))
 end
@@ -254,26 +334,34 @@ end
 @inline function _from_lower(d, p_)
     p = float(p_)
     T = _numtype(d, p)
-    zero(p) ≤ p ≤ one(p) || return T(NaN)
-    q = one(p) - p
-    p < q && return convert(T, iszero(p) ? T(-Inf) : -fromfolded(d, q - p, 2p))
-    return convert(T, iszero(q) ? T(Inf) : fromfolded(d, p - q, 2q))
+    return zero(p) ≤ p ≤ one(p) ? convert(T, _from_both(d, p, one(p) - p)) : T(NaN)
+end
+
+# The point with probability `p` below and `q` above it
+@inline function _from_both(d, p, q)
+    p < q && return iszero(p) ? oftype(p, -Inf) : -fromfolded(d, one(p) - 2p, 2p)
+    return iszero(q) ? oftype(q, Inf) : fromfolded(d, one(q) - 2q, 2q)
 end
 
 # Masses of intervals are accurate close to zero too, where the probability below a point is close to 1/2
 @inline function _smf(::Folded, d, a, x)
     a, x = float(a), float(x)
+    # Half measures start at zero
+    _is_plain_zero(a) & isfinite(x) || return _folded_smf(d, a, x)
+    return _with_side(foldedlower(d, _magnitude(x)), x) / 2
+end
+@noinline function _folded_smf(d, a, x)
     (isfinite(a) & isfinite(x)) || return smf(d, x) - smf(d, a)
-    (Pa, Qa), (Px, Qx) = foldedtails(d, abs(a)), foldedtails(d, abs(x))
-    (a < zero(a)) == (x < zero(x)) || return copysign(Px, x) / 2 - copysign(Pa, a) / 2
+    (Pa, Qa), (Px, Qx) = foldedtails(d, _magnitude(a)), foldedtails(d, _magnitude(x))
+    (a < zero(a)) == (x < zero(x)) || return _with_side(Px, x) / 2 - _with_side(Pa, a) / 2
     outward = Pa < Qa ? Px - Pa : Qa - Qx
-    return (x < zero(x) ? -outward : outward) / 2
+    return _with_side(outward, x) / 2
 end
 
 @inline function _invsmf(::Folded, d, a, p)
     a, p = float(a), float(p)
     isfinite(a) || return a < zero(a) ? invsmf(d, p) : invcsmf(d, -p)
-    P, Q = foldedtails(d, abs(a))
+    P, Q = _is_plain_zero(a) ? (zero(a), one(a)) : foldedtails(d, _magnitude(a))
     outward = a < zero(a) ? -2p : 2p
     # Below zero, the point is on the other side
     P, Q = P + outward, Q - outward
@@ -294,8 +382,16 @@ end
     T = _numtype(d, lp)
     lp ≤ zero(lp) || return T(NaN)
     lp == -Inf && return T(-Inf)
-    # The log-odds, which are accurate for `p` close to 0 and close to 1
-    return iszero(lp) ? T(Inf) : convert(T, fromlogit(d, lp - log1mexp(lp)))
+    p, q = _from_log_level(lp)
+    _is_tiny(p) && return convert(T, fromlogit(d, lp - log1mexp(lp)))
+    return convert(T, _from_both(d, p, q))
+end
+
+# `(exp(l), 1 - exp(l))`. If the smaller one is accurate, then so is the other one.
+@inline function _from_log_level(l)
+    l < -oftype(l, logtwo) && return (p = exp(l); (p, one(p) - p))
+    q = -expm1(l)
+    return (one(q) - q, q)
 end
 
 # The log-odds of the probability below `x` are accurate for a small `x`, and don't overflow for a large one
@@ -332,6 +428,12 @@ logs. The smaller one should have a small relative error.
 function tails end
 
 @inline logtails(d, x) = _logs_of_tails(tails(d, x)...)
+
+# The log of `p(d, x)`, where `q(d, x)` is 1 minus that
+@inline function _log_of_tail(p::F, q::G, d, x) where {F,G}
+    y = p(d, x)
+    return 2 * y < one(y) ? log(y) : log1p(-q(d, x))
+end
 @inline _logs_of_tails(F, S) = F ≤ S ? (log(F), log1p(-F)) : (log1p(-S), log(S))
 
 """
@@ -341,29 +443,37 @@ The point with probability `p` below and `q = 1 - p` above it.
 """
 function fromtails end
 
-@inline _smf(r::AnyTails, d, x) = _between_ends(z -> first(tails(d, z)), r, d, x, 0, 1)
-@inline _csmf(r::AnyTails, d, x) = _between_ends(z -> last(tails(d, z)), r, d, x, 1, 0)
-@inline _logsmf(r::AnyTails, d, x) = _between_ends(z -> first(logtails(d, z)), r, d, x, -Inf, 0)
-@inline _logcsmf(r::AnyTails, d, x) = _between_ends(z -> last(logtails(d, z)), r, d, x, 0, -Inf)
+@inline _smf(r::AnyTails, d, x) = _between_ends(z -> _lower(d, z), r, d, x, 0, 1)
+@inline _csmf(r::AnyTails, d, x) = _between_ends(z -> _upper(d, z), r, d, x, 1, 0)
+@inline _logsmf(r::AnyTails, d, x) = _between_ends(z -> _loglower(d, z), r, d, x, -Inf, 0)
+@inline _logcsmf(r::AnyTails, d, x) = _between_ends(z -> _logupper(d, z), r, d, x, 0, -Inf)
+
+# A family has its own methods of these if one of the two takes less time than both
+@inline _lower(d, x) = first(tails(d, x))
+@inline _upper(d, x) = last(tails(d, x))
+@inline _loglower(d, x) = first(logtails(d, x))
+@inline _logupper(d, x) = last(logtails(d, x))
 
 @inline function _between_ends(f::F, r, d, x, below, above) where {F}
     T = _numtype(d, x)
     lo, hi = support_ends(d)
-    isnan(x) && return T(NaN)
-    _is_below(r, x, lo) && return T(below)
-    _primal_val(x) ≥ hi && return T(above)
-    return convert(T, f(_tails_point(r, x)))
+    isnan(x) && return _to_type(T, map(Returns(NaN), below))
+    _is_below(r, x, lo) && return _to_type(T, below)
+    _primal_val(x) ≥ _primal_val(hi) && return _to_type(T, above)
+    return _to_type(T, f(_tails_point(r, x)))
 end
+@inline _to_type(::Type{T}, y::Number) where {T} = convert(T, y)
+@inline _to_type(::Type{T}, (p, q)::Tuple{Any,Any}) where {T} = (convert(T, p), convert(T, q))
 
-@inline _is_below(::FromTails, x, lo) = x ≤ lo
+@inline _is_below(::FromTails, x, lo) = _primal_val(x) ≤ _primal_val(lo)
 @inline _is_below(::IntegerTails, x, lo) = _primal_val(x) < lo
 @inline _tails_point(::FromTails, x) = float(x)
 @inline _tails_point(::IntegerTails, x) = _lattice_point(x)
 
 @inline _invsmf(::FromTails, d, p) = _between_levels(p -> fromtails(d, p, one(p) - p), d, p, 0, 1)
 @inline _invcsmf(::FromTails, d, q) = _between_levels(q -> fromtails(d, one(q) - q, q), d, q, 1, 0)
-@inline _invlogsmf(::FromTails, d, lp) = _between_levels(lp -> _fromlogtail(d, lp, log1mexp(lp)), d, lp, -Inf, 0)
-@inline _invlogcsmf(::FromTails, d, lq) = _between_levels(lq -> _fromlogtail(d, log1mexp(lq), lq), d, lq, 0, -Inf)
+@inline _invlogsmf(::FromTails, d, lp) = _between_levels(lp -> _fromlogtail(d, lp, false), d, lp, -Inf, 0)
+@inline _invlogcsmf(::FromTails, d, lq) = _between_levels(lq -> _fromlogtail(d, lq, true), d, lq, 0, -Inf)
 
 # At the lowest and the highest level, the quantile is an end of the support
 @inline function _between_levels(f::F, d, p, at_lo, at_hi) where {F}
@@ -375,9 +485,13 @@ end
     return convert(T, f(float(p)))
 end
 
-@inline function _fromlogtail(d, lp, lq)
-    p, q = exp(lp), exp(lq)
-    return _is_tiny(min(p, q)) ? fromlogit(d, lp - lq) : fromtails(d, p, q)
+@inline function _fromlogtail(d, l, is_upper)
+    p, q = _from_log_level(l)
+    if _is_tiny(min(p, q))
+        logit = l - log1mexp(l)
+        return fromlogit(d, is_upper ? -logit : logit)
+    end
+    return is_upper ? fromtails(d, q, p) : fromtails(d, p, q)
 end
 
 @inline function _tologit(::FromTails, d, x)
@@ -439,7 +553,8 @@ function solve_logit(d::P, l, guess, link::F = identity) where {P<:MeasureFamily
     lo, hi = map(Float64, support_ends(d64))
     cdfrule(d) isa Folded && (lo = 0.0)
     point = iszero(lo) ? exp : identity
-    y, lo, hi = map(iszero(lo) ? log : identity, (Float64(_primal_val(guess)), lo, hi))
+    y, bottom, top = map(iszero(lo) ? log : identity, (Float64(_primal_val(guess)), lo, hi))
+    lo, hi = bottom, top
     y = clamp(y, nextfloat(lo), prevfloat(hi))
     reach = 2 * max(1.0, abs(y))
     linked_l = link(l64)
@@ -460,8 +575,9 @@ function solve_logit(d::P, l, guess, link::F = identity) where {P<:MeasureFamily
         last_error = abs(error)
         moved = abs(next - y)
         y = next
-        # After a step of Newton's method, the error is about the square of that step
-        moved ≤ (newton ? 1e-9 : 2eps()) * max(1.0, abs(y)) && break
+        # After a step of Newton's method, the error is about the square of that step, relative to the distance from an end
+        width = min(max(1.0, abs(y)), top - y, y - bottom)
+        moved ≤ max(newton ? 1e-9 * width : 0.0, 2eps(y)) && break
     end
     T = _numtype(d, l)
     _is_ad_dual_type(T) || return convert(T, point(y))
@@ -511,18 +627,22 @@ It needs a method of `MeasureBase.rand_impl(ctx::GenContext, s)`. Without a meth
 
 @inline function _rand(r::AnyImageOf, ctx, d)
     _check_params(d)
-    return _draw_from_source(d, rand_impl(ctx, r.source))
+    return _between_support_ends(d, _unchecked_draw(r, ctx, d))
 end
+@inline _unchecked_draw(r::AnyImageOf, ctx, d) = _from_draw(d, _source_draw(ctx, r.source))
+@inline _unchecked_draw(::Any, ctx, d) = rand_impl(ctx, d)
+@inline _source_draw(ctx, μ) = rand_impl(ctx, μ)
+@inline _source_draw(ctx, μ::MeasureFamily) = _unchecked_draw(drawrule(μ), ctx, μ)
 # A probability needs the precision of Float64, because its distance from 1 matters too
 @inline function _rand(::ViaLogit, ctx, d)
     _check_params(d)
     T = get_precision(ctx)
-    return _into_support(d, _convert_realtype(T, invsmf(d, rand(get_rng(ctx), promote_type(T, Float64)))))
+    return _between_support_ends(d, _convert_realtype(T, invsmf(d, rand(get_rng(ctx), promote_type(T, Float64)))))
 end
 @inline _rand(::IntegerTails, ctx, d) = _to_int(invsmf(d, rand(get_rng(ctx))))
 @inline _rand(::Nothing, ctx, d) = MeasureBase._rand_default(ctx, d, ())
 
-@inline _draw_from_source(d, z::T) where {T} = _into_support(d, _convert_realtype(T, fromsource(d, z)))
+@inline _from_draw(d, z::T) where {T} = _convert_realtype(T, fromsource(d, z))
 
 # MeasureBase sends many draws from a standard measure through the quantile function. That's needed on devices, and it
 # gives static arrays for static sizes. Otherwise, a family's own sampler is faster, or many draws from the source.
@@ -540,5 +660,5 @@ end
 @inline _batched_rand(::AnyImageOf, ctx, d, ::Tuple{}) = rand_impl(ctx, d)
 @inline function _draws_from_source(r, ctx, d, sz)
     _check_params(d)
-    return _draw_from_source.(Ref(d), batched_rand_impl(ctx, r.source, sz))
+    return (z -> _between_support_ends(d, _from_draw(d, z))).(batched_rand_impl(ctx, r.source, sz))
 end

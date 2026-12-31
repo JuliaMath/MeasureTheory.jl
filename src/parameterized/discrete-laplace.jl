@@ -93,8 +93,8 @@ cdfrule(::DiscreteLaplace) = IntegerTails()
         return (cotail(lS), tail(lS))
     end
 end
-@inline function quantile_guess(d::DiscreteLaplace, l)
-    s = probof(d)
+@inline function quantile_guess(d::DiscreteLaplace, level)
+    s, l = probof(d), level_logit(level)
     distance = (_log1pexp(abs(l)) - _primal_val(log1p(prob(s)))) / -_primal_val(logprob(s))
     return _center(d) + (l < 0 ? -max(distance, 0) : max(distance - 1, 0))
 end

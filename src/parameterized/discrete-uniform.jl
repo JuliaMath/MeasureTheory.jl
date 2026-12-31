@@ -64,8 +64,9 @@ Statistics.std(d::DiscreteUniform) = sqrt(var(d))
 
 support_ends(d::DiscreteUniform) = map(_to_int, _du_ab(d))
 cdfrule(::DiscreteUniform) = IntegerTails()
-@inline function tails(d::DiscreteUniform, k)
-    (lo, hi) = support_ends(d)
-    return (_count_up_to(k, lo) / _du_count(d), float(_absdiff(hi, k)) / _du_count(d))
-end
-@inline quantile_guess(d::DiscreteUniform, l) = first(support_ends(d)) + _du_count(d) * logistic(l) - 1
+@inline tails(d::DiscreteUniform, k) = (_lower(d, k), _upper(d, k))
+@inline _lower(d::DiscreteUniform, k) = _count_up_to(k, first(support_ends(d))) / _du_count(d)
+@inline _upper(d::DiscreteUniform, k) = float(_absdiff(last(support_ends(d)), k)) / _du_count(d)
+@inline _loglower(d::DiscreteUniform, k) = _log_of_tail(_lower, _upper, d, k)
+@inline _logupper(d::DiscreteUniform, k) = _log_of_tail(_upper, _lower, d, k)
+@inline quantile_guess(d::DiscreteUniform, l) = first(support_ends(d)) + _du_count(d) * level_prob(l) - 1

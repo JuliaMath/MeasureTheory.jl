@@ -57,8 +57,8 @@ MeasureBase.insupportof(::InverseGamma, x) = _ispos_real(x)
 # Every parameterization is a shape and a scale. With mean μ and squared coefficient of variation ϕ, they're
 # k = 2 + 1/ϕ and σ = μ (1 + 1/ϕ).
 @inline shapeof(::InverseGamma{()}) = 1
-@inline shapeof(d::InverseGamma) = d.k
-@inline shapeof(d::Union{InverseGamma{(:shape,)},InverseGamma{(:shape, :σ)}}) = d.shape
+@inline shapeof(d::InverseGamma) = _to_numtype(d, d.k)
+@inline shapeof(d::Union{InverseGamma{(:shape,)},InverseGamma{(:shape, :σ)}}) = _to_numtype(d, d.shape)
 @inline shapeof(d::InverseGamma{(:μ, :ϕ)}) = 2 + inv(d.ϕ)
 @inline scaleof(d::InverseGamma{(:μ, :ϕ)}) = Scale(d.μ * (1 + inv(d.ϕ)))
 valid_params(d::InverseGamma) = _ispos_real(shapeof(d)) && valid_scale(scaleof(d))

@@ -33,12 +33,18 @@ valid_params(d::SnedecorF) = _ispos_real(d.ν1) && _ispos_real(d.ν2)
 @inline MeasureBase.basemeasure(d::SnedecorF) = weightedmeasure(-logbeta(d.ν1 / 2, d.ν2 / 2), LebesgueBase())
 
 @inline function MeasureBase.logdensity_def(d::SnedecorF, x)
-    ν1, ν2 = d.ν1, d.ν2
+    ν1, ν2 = map(_numtype(d), (d.ν1, d.ν2))
     _x = _pos(x)
     c = ν1 / ν2
     r = c * _x
-    log1p_r = r isa Real && isinf(r) ? log(c) + log(_x) : log1p(r)
-    return (_xlogy(ν1, c) + _xlogy(ν1 - 2, _x) - (ν1 + ν2) * log1p_r) / 2
+    # log(r / (1 + r)) as -log1p(1 / r) when r is large. Multiplying
+    # rounded differences of logs by a large ν1 would lose the whole density.
+    logx = log(_x)
+    if _primal_val(r) > 1
+        log1p_r = isinf(_primal_val(r)) ? log(c) + logx : log1p(r)
+        return -(ν1 * log1p(inv(r)) + ν2 * log1p_r) / 2 - logx
+    end
+    return (ν1 * log(c) + (ν1 - 2) * logx - (ν1 + ν2) * log1p(r)) / 2
 end
 
 Statistics.mean(d::SnedecorF) = fromsource(d, mean(_odds(d)))

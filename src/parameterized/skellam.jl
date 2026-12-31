@@ -28,13 +28,13 @@ Keyword aliases: `μ1` / `mu1` → `λ1`, `μ2` / `mu2` → `λ2`,
     logμ2 => logλ2
 ]
 
-@inline _skellam_rates(d::Skellam) = (d.λ1, d.λ2)
+@inline _skellam_rates(d::Skellam) = map(_numtype(d), (d.λ1, d.λ2))
 @inline _skellam_rates(d::Skellam{(:logλ1, :logλ2)}) = (exp(d.logλ1), exp(d.logλ2))
 @inline _skellam_lograte(d::Skellam, ::Val{1}) = log(d.λ1)
 @inline _skellam_lograte(d::Skellam, ::Val{2}) = log(d.λ2)
 @inline _skellam_lograte(d::Skellam{(:logλ1, :logλ2)}, ::Val{1}) = d.logλ1
 @inline _skellam_lograte(d::Skellam{(:logλ1, :logλ2)}, ::Val{2}) = d.logλ2
-@inline valid_params(d::Skellam) = all(_isnonneg_real, _skellam_rates(d))
+@inline valid_params(d::Skellam) = _both(_isnonneg_real, _skellam_rates(d))
 
 # Olver's 3-term uniform asymptotic expansion (DLMF 10.41.3) for log(e^(-z) * I_ν(z)), ν >= 50, z > 0
 function _olver_log_besselix(ν, z)

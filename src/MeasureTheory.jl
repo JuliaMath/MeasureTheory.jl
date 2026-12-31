@@ -74,6 +74,7 @@ using MeasureBase:
     logπ,
     log2π,
     invπ,
+    invsqrt2,
     Φ,
     Φinv
 
@@ -138,14 +139,17 @@ include("const.jl")
 include("combinators/for.jl")
 
 include("macros.jl")
+include("combinators/affine-transform.jl")
+include("combinators/subspace-lebesgue.jl")
 include("combinators/affine.jl")
+include("combinators/affine-density.jl")
+include("combinators/affine-cdf.jl")
 include("combinators/convolve.jl")
 include("combinators/weighted.jl")
 include("combinators/transforms.jl")
 include("combinators/chain.jl")
 
 include("distributions.jl")
-include("smart-constructors.jl")
 
 include("scalefree.jl")
 
@@ -211,6 +215,7 @@ include("parameterized/discrete-laplace.jl")
 include("samplers.jl")
 
 include("combinators/ifelse.jl")
+include("combinators/tails.jl")
 include("combinators/decorators.jl")
 include("combinators/sorted.jl")
 include("combinators/orderstatistic.jl")

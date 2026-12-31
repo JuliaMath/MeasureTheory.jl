@@ -1404,7 +1404,7 @@ end
     d_type = @inferred For(Normal, mus, sigs)
     @test d_type isa For{Normal{(:μ, :σ),Tuple{Float64,Float64}},Type{Normal}}
     @test_throws DimensionMismatch For(Normal, [1.0, 2.0], [1.0, 2.0, 3.0])
-    @test_throws ArgumentError For(identity, ())
+    @test_throws ArgumentError For(identity)
 
     fg = @inferred For(i -> Normal(σ = i), (j^2 for j in 1:3))
     @test fg isa For{Normal{(:σ,),Tuple{Int}}}
@@ -2023,7 +2023,7 @@ end
     @test sum(p_tr) ≈ 1.0 && all(>(0), p_tr)
     tp_cat_lp = asparams(d_cat_lp)
     @test TV.dimension(tp_cat_lp) == 3
-    @test_throws MethodError as(d_cat)
+    @test_throws ArgumentError as(d_cat)
 
     # ForwardDiff.Dual probabilities & logits (auto-normalized without Float64 cast or tight sum-to-1 rejection!)
     g_cat_p = ForwardDiff.gradient(p -> logdensityof(Categorical(p), 2), probs)
@@ -3316,6 +3316,8 @@ include("symbolic/measure_staging_tests.jl")
 include("symbolic/staged_runner_tests.jl")
 include("symbolic/soundness_tests.jl")
 include("regressions.jl")
+include("numeric_tails.jl")
+include("device_arrays.jl")
 include("properties.jl")
 include("symbolic/properties.jl")
 
