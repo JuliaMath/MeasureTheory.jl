@@ -84,6 +84,33 @@ end
     t, w, X = map(variable, (:t, :w, :X))
     s = StageEnv(model_args = [n, m], conditioned = [x, y, z], eval_vars = [c])
 
+    @testset "dot products inside nonlinear predictors and conditions" begin
+        # Every product is -0.0, but dot on these arrays gives +0.0.
+        rows, b, ys = zeros(UInt8, 2, 2), [-2.0, -2.0], [-3.0, -3.0]
+        senv = StageEnv(model_args = [n, X], conditioned = [y], eval_vars = [β, c])
+        regression = IndexedProduct(1:n, @λ i -> Normal(exp(c / dot(symview(X, i, :), β)), 1.0))
+        runner = StagedRunner(compile_measure_logdensity(regression, y, senv))
+        @test runner(; n = 2, X = rows, y = ys, β = b, c = 1.0) == -Inf
+        @test runner(; n = 2, X = rows, y = ys, β = b, c = -1.0) ≈ logdensityof(Normal()^2, ys)
+
+        # A comparison can hide both a change of sign and the NaN from inexact(::Integer).
+        branch = IndexedProduct(1:n, @λ i -> Normal(IfTerm(symgt(c / dot(X[i, :], β), 0.0), 1.0, 2.0), 1.0))
+        choose = StagedRunner(compile_measure_logdensity(branch, y, senv))
+        expected = logdensityof(Normal(1.0, 1.0)^2, ys)
+        @test choose(; n = 2, X = rows, y = ys, β = b, c = 1.0) ≈ expected
+        @test choose(; n = 2, X = Int8[1 0; 1 0], y = ys, β = Int8[1, 2], c = 1.0) ≈ expected
+
+        product = IndexedProduct(1:n, @λ i -> Normal(exp(c / (X[i, :]' * β)), 1.0))
+        @test staged_logdensity(product, y, senv; n = 2, X = rows, y = ys, β = b, c = 1.0) == -Inf
+
+        # A zero primal can have nonzero derivatives.
+        logits = IndexedProduct(1:n, @λ i -> Bernoulli(logitp = dot(symview(X, i, :), β)))
+        env = StageEnv(model_args = [n, X], conditioned = [y], eval_vars = [β])
+        score = StagedRunner(compile_measure_logdensity(logits, y, env))
+        ll = θ -> score(; n = 2, X = [1.0 2.0; 2.0 4.0], y = [true, false], β = θ)
+        @test ForwardDiff.gradient(ll, [2.0, -1.0]) ≈ [-0.5, -1.0]
+    end
+
     @testset "a sum over part of an array reads only that part" begin
         @test same_value(c * Sum(1:n, @λ i -> x[i]^2), s; n = 2, x = [1.0, 2.0, 3.0], c = 1.0)
         @test same_value(c * Sum(1:n, @λ i -> x[i] * y[i]), s; n = 2, x = [1.0, 2.0, 3.0], y = [1.0, 2.0], c = 1.0)

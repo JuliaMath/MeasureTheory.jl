@@ -267,7 +267,7 @@ using Random
 
     @testset "Direct Metatheory v3 @theory equality saturation & e-class coexistence" begin
         using MeasureTheory.SymbolicCodegen:
-            LINEAR_OP_THEORY, assemble_codegen_theory,
+            assemble_codegen_theory,
             l2_qr_design, l2_qr_eval_ssq, matched, symview
         using MeasureTheory.SymbolicCodegen.Metatheory: saturate!, in_same_class, SaturationParams
 
@@ -295,10 +295,6 @@ using Random
         # 7b. An element of a broadcast over `X * β` is a sum over the columns
         iv = variable(:i)
         bcast_i = GetIndex(SymCall(Base.Broadcast.materialize, Any[SymCall(Base.Broadcast.broadcasted, Any[+, 1.5, X_v * β_v])]), Any[iv])
-        g_bc = SC.term_graph(bcast_i)
-        rep_bc = saturate!(g_bc, LINEAR_OP_THEORY, SaturationParams(timeout = 8, timer = false))
-        rebuild!(g_bc)
-        @test rep_bc.reason === :saturated
         desug_bc = SC.desugar(bcast_i)
         @test desug_bc isa SymCall && desug_bc.op === (+) && any(a -> a isa Reduction, desug_bc.args)
 
@@ -306,6 +302,10 @@ using Random
         α_v, u_v, k_v = variable(:α), variable(:u), variable(:k)
         bcast(args...) = SymCall(Base.Broadcast.materialize, Any[SymCall(Base.Broadcast.broadcasted, Any[args...])])
         Xβ = X_v * β_v
+        # Applying inv inside the broadcast makes the sign of a zero product observable.
+        reciprocal = exp(bcast(inv, Xβ)[1])
+        kw = (X = zeros(UInt8, 2, 2), β = [-2.0, -2.0])
+        @test StagedRunner(compile_staged(reciprocal))(; kw...) == eval_scalar(reciprocal; kw...) == Inf
         @test SC.desugar(GetIndex(bcast(+, α_v, Xβ), Any[iv])) === nothing
         by_element = SC.scalar_broadcasts(Sum(1:n_v, @λ i -> bcast(+, α_v, bcast(*, 2.0, Xβ))[i]))
         @test by_element isa IfTerm && by_element.cond == SymCall(isa, Any[α_v, Number]) && by_element.else_branch == -Inf

@@ -3,11 +3,26 @@
 
 using Metatheory: @theory, EGraphs, RewriteRule, SaturationParams, saturate!
 
-"`dot` and elements of `X * β` as sums. See [`desugar`](@ref)."
-const LINEAR_OP_THEORY = @theory u v a i begin
-    dot(u, v) => _canonical(desugar(dot(representative(_egraph, u), representative(_egraph, v))))
-    adjoint(u) * v => _canonical(desugar(representative(_egraph, u)' * representative(_egraph, v)))
-    GetIndex(a, i) => _canonical(desugar(GetIndex(representative(_egraph, a), Any[representative(_egraph, i)])))
+# A sum of negative zero products can be -0.0 where dot gives +0.0.
+# For integer inputs the sum deliberately gives NaN. A reciprocal or comparison
+# can hide either discrepancy before the runner checks the final result.
+@inline _use_dot_sum(x) = usable(x) && !has_zero_value(x)
+
+function _guarded_dot(f, u, v)
+    s = desugar(SymCall(f, Any[u, v]))
+    s === nothing && return nothing
+    # Calling via _apply keeps the fallback out of this rewrite's own e-class.
+    original = SymCall(_apply, Any[f, u, v])
+    return IfTerm(SymCall(_use_dot_sum, Any[s]), s, original)
+end
+
+# Keep (X * β)[i] intact here. Replacing the product inside a broadcast can
+# change its sign before a nonlinear function runs. Linear summaries still use
+# desugar directly in _separate_desugared.
+"Dot products as sums with a fallback to the original operation."
+const LINEAR_OP_THEORY = @theory u v begin
+    dot(u, v) => _canonical(_guarded_dot(dot, representative(_egraph, u), representative(_egraph, v)))
+    adjoint(u) * v => _canonical(_guarded_dot(*, representative(_egraph, u)', representative(_egraph, v)))
 end
 
 """

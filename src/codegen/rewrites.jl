@@ -170,7 +170,7 @@ function _scalar_broadcasts!(guards, t::SymTerm, bound)
     found === nothing && return t
     element, scalars = found
     # The conditions are checked once, so they can't depend on a loop variable. Without
-    # them, `desugar` does the same.
+    # them, linear summaries can use `desugar` directly.
     (isempty(scalars) || any(s -> !isdisjoint(freevars(s), bound), scalars)) && return t
     for s in scalars
         g = SymCall(isa, Any[s, Number])
