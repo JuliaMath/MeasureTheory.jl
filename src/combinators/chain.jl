@@ -13,13 +13,9 @@ export MemoizedSequence, InfiniteIID, InfiniteGaussianProcess, MemoizedGPRealiza
 
 """
     MarkovChain(initial::AbstractMeasure, transition, n::Integer)
-    markov_chain(initial::AbstractMeasure, transition, n::Integer)
-    markov_chain(transition, initial::AbstractMeasure, n::Integer)
 
-First-order Markov trajectory measure of length `n >= 1`:
-`x[1] ~ initial` and `x[t] ~ transition(x[t - 1])` for `t = 2:n`.
-The `(transition, initial, n)` overload supports `do`-block syntax:
-`markov_chain(initial, n) do x ... end`.
+The measure of a sequence of `n` values. The first one is drawn from `initial`, and each later one from
+`transition(x)`, where `x` is the value before it. See [`markov_chain`](@ref).
 """
 struct MarkovChain{I<:AbstractMeasure,K} <: AbstractMeasure
     initial::I
@@ -33,11 +29,20 @@ struct MarkovChain{I<:AbstractMeasure,K} <: AbstractMeasure
 end
 
 """
-    markov_chain(initial::AbstractMeasure, transition, n::Integer)
     markov_chain(transition, initial::AbstractMeasure, n::Integer)
+    markov_chain(initial::AbstractMeasure, transition, n::Integer)
 
-Construct a [`MarkovChain`](@ref) measure of length `n >= 1`. Supports `do`-block
-syntax via `markov_chain(initial, n) do x ... end`.
+A [`MarkovChain`](@ref) with `n` values. The first one is drawn from `initial`, and each later one from
+`transition(x)`, where `x` is the value before it.
+
+```jldoctest
+julia> walk = markov_chain(Normal(0.0, 1.0), 3) do x
+           Normal(x, 0.5)
+       end;
+
+julia> logdensityof(walk, [0.2, 0.9, 0.7])
+-2.4505212384941277
+```
 """
 markov_chain(initial::AbstractMeasure, transition, n::Integer) =
     MarkovChain(initial, transition, n)
@@ -243,11 +248,9 @@ end
 
 """
     Autoregressive(kernel, prefix::AbstractVector, n::Integer)
-    autoregressive(kernel, prefix::AbstractVector, n::Integer)
 
-Autoregressive sequence measure generating `n >= 0` draws `x₁, ..., x_n` where
-each `x_t ~ kernel(vcat(prefix, x_{1:t-1}))`, with exact chain-rule log-density
-`∑_{t=1}^n logdensityof(kernel(vcat(prefix, x_{1:t-1})), x_t)`.
+The measure of a sequence of `n` values, where each one is drawn from `kernel(history)`. The history has all values
+before it, and starts with those in `prefix`. See [`autoregressive`](@ref).
 """
 struct Autoregressive{K,P<:AbstractVector} <: AbstractMeasure
     kernel::K
@@ -263,8 +266,17 @@ end
 """
     autoregressive(kernel, prefix::AbstractVector, n::Integer)
 
-Construct an [`Autoregressive`](@ref) sequence measure generating `n` steps
-conditioned on `prefix`.
+An [`Autoregressive`](@ref) measure with `n` values, where each one is drawn from `kernel(history)`. The history has
+all values before it, and starts with those in `prefix`, which aren't part of the result.
+
+```jldoctest
+julia> d = autoregressive([1.0, 2.0], 3) do history
+           Normal(2 * history[end] - history[end-1], 0.5)
+       end;
+
+julia> logdensityof(d, [3.2, 4.1, 5.3])
+-1.1173740579341844
+```
 """
 autoregressive(kernel, prefix::AbstractVector, n::Integer) =
     Autoregressive(kernel, prefix, n)
@@ -432,10 +444,15 @@ end
 """
     interpolate_kernels(k1, k2, λ)
 
-Construct the convexly interpolated transition kernel
-`ctx -> λ * k1(ctx) + (1 - λ) * k2(ctx)` using `MeasureBase.SuperpositionMeasure`,
-where `λ` is either a constant weight in `[0, 1]` (including `ForwardDiff.Dual`)
-or a context-dependent callable `λ(ctx) -> weight`.
+A function that maps `x` to the mixture of `k1(x)` with weight `λ`, and `k2(x)` with weight `1 - λ`. The weight is a
+number from 0 to 1, or a function of `x`.
+
+```jldoctest
+julia> k = interpolate_kernels(x -> Normal(x, 1.0), x -> Normal(0.0, 1.0), 0.75);
+
+julia> densityof(k(2.0), 1.0)
+0.24197072451914342
+```
 """
 function interpolate_kernels(k1, k2, λ::Real)
     _check_interpolation_weight(λ)
@@ -465,10 +482,7 @@ _check_interpolation_weight(λ) =
 """
     MemoizedSequence
 
-Lazily sampled, extensionally consistent realization of an [`InfiniteIID`](@ref)
-measure. Indexing `seq[i]` draws coordinate `i` on first access and caches it so
-repeated queries (`seq[10^9] == seq[10^9]`, or slice queries `seq[indices]`)
-always return the same value.
+A draw from [`InfiniteIID`](@ref). `x[i]` is drawn when you first ask for it, and stays the same from then on.
 """
 mutable struct MemoizedSequence{M<:AbstractMeasure,C<:MeasureBase.GenContext,V}
     const base::M
@@ -476,17 +490,15 @@ mutable struct MemoizedSequence{M<:AbstractMeasure,C<:MeasureBase.GenContext,V}
     const cache::Dict{Int,V}
 end
 
+Base.show(io::IO, x::MemoizedSequence) = print(io, "a draw from ", InfiniteIID(x.base), " (known values: ", length(x.cache), ")")
+
 """
     InfiniteIID(base::AbstractMeasure)
 
-Projective product measure `base^(⊗ ℤ)` specified by Kolmogorov's extension
-theorem through its finite-dimensional projections [`project_finite`](@ref).
-Sampling returns a persistent lazy [`MemoizedSequence`](@ref). Global
-`logdensityof` is intentionally refused because distinct i.i.d. infinite
-product measures are mutually singular (`P ⊥ Q`) by Kakutani's theorem and
-`ℝ^ℤ` admits no σ-finite translation-invariant Lebesgue/Counting reference
-measure; evaluate densities on finite projections
-`project_finite(μ, indices).measure` instead.
+An independent value from `base` for every integer. A draw is a [`MemoizedSequence`](@ref), which you can index with
+any integer.
+
+There's no density for infinitely many values. Use [`project_finite`](@ref) to get the measure of some of them.
 """
 struct InfiniteIID{M<:AbstractMeasure} <: AbstractMeasure
     base::M
@@ -549,12 +561,14 @@ end
 """
     InfiniteGaussianProcess(mean_fn, kernel_fn; jitter::Real = 1e-10)
 
-Projective Gaussian process specified by its consistent finite-dimensional
-`MvNormal` marginals ([`project_finite`](@ref)) at any finite index vector
-(stabilized by diagonal `jitter` when `jitter > 0`).
-Sampling returns an extensionally consistent callable / indexable
-[`MemoizedGPRealization`](@ref) that conditions each newly queried location on
-all previously realized locations.
+A Gaussian process, which is a measure on functions of a real number. `mean_fn(x)` is the mean at `x`, and
+`kernel_fn(x, y)` is the covariance of the values at `x` and `y`. A draw is a [`MemoizedGPRealization`](@ref), which
+you can call like a function.
+
+There's no density for a whole function. Use [`project_finite`](@ref) to get the measure of its values at given points.
+
+`jitter` is added to the variances, because rounding errors could otherwise make a covariance matrix unusable when some
+points are close to each other.
 """
 struct InfiniteGaussianProcess{MF,KF,TJ<:Real} <: AbstractMeasure
     mean_fn::MF
@@ -604,10 +618,8 @@ end
 """
     MemoizedGPRealization
 
-Callable and indexable lazy realization of an [`InfiniteGaussianProcess`](@ref).
-Evaluating `f(x)` or `f[xs]` draws from the Gaussian conditional given all
-previously queried locations (stabilized by diagonal `jitter` when `jitter > 0`)
-and caches `(x, f(x))` for extensional consistency.
+A draw from an [`InfiniteGaussianProcess`](@ref). `f(x)` is drawn when you first ask for it, given all the values that
+you've already seen, and stays the same from then on. `f[xs]` does this for several points.
 """
 struct MemoizedGPRealization{GP<:InfiniteGaussianProcess,RNG<:AbstractRNG,T<:AbstractFloat} <: Function
     gp::GP
@@ -618,6 +630,9 @@ struct MemoizedGPRealization{GP<:InfiniteGaussianProcess,RNG<:AbstractRNG,T<:Abs
     zs::Vector{T}
     rows::Vector{Vector{T}}
 end
+
+Base.show(io::IO, f::MemoizedGPRealization) = print(io, "a draw from ", f.gp, " (known values: ", length(f.xs), ")")
+Base.show(io::IO, ::MIME"text/plain", f::MemoizedGPRealization) = show(io, f)
 
 MeasureBase.insupportof(::InfiniteGaussianProcess, r::MemoizedGPRealization) =
     all(isfinite, r.xs) && all(isfinite, r.fs)
@@ -684,13 +699,24 @@ MeasureBase.testvalue(::Type{T}, gp::InfiniteGaussianProcess) where {T} =
     _make_gp_realization(MeasureBase.GenContext{T <: AbstractFloat ? T : Float64}(ConstantRNG()), gp)
 
 """
-    project_finite(inf::InfiniteIID, indices::AbstractVector{<:Integer})
-    project_finite(gp::InfiniteGaussianProcess, indices::AbstractVector{<:Real})
+    project_finite(μ::InfiniteIID, indices::AbstractVector{<:Integer})
+    project_finite(μ::InfiniteGaussianProcess, indices::AbstractVector{<:Real})
 
-Project a projective infinite stochastic measure onto the finite ordered set of
-distinct coordinates in `indices`, returning `(; distinct_indices, measure, slot_map)`
-where `slot_map[t]` gives the coordinate slot in `measure` corresponding to `indices[t]`
-(preserving deterministic sharing when indices repeat, e.g. `[1, 37, 1]`).
+The measure of the values at the given indices, as a named tuple with these fields:
+
+- `distinct_indices`: the indices without repetitions
+- `measure`: the measure of the values at `distinct_indices`
+- `slot_map`: the position in `distinct_indices` for each element of `indices`
+
+```jldoctest
+julia> p = project_finite(InfiniteIID(Normal()), [1, 37, 1]);
+
+julia> p.measure
+Normal() ^ 2
+
+julia> p.slot_map == [1, 2, 1]
+true
+```
 """
 function project_finite(inf::InfiniteIID, indices::AbstractVector{<:Integer})
     distinct = Int[]

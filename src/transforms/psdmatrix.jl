@@ -3,10 +3,8 @@ export PSDMatrix
 """
     PSDMatrix(p::Integer)
 
-`TransformVariables` bijection mapping ``p(p + 1)/2`` unconstrained real numbers
-onto ``p × p`` symmetric positive-definite matrices via Stan's Cholesky-factor
-covariance transform `X = L * L'` with `L[j, j] = exp(z_diag)`. Returned by
-`as(Wishart(...))` and `as(InverseWishart(...))`. Requires loading
-`TransformVariables` (e.g. `import TransformVariables as TV`).
+A transform from ``p (p + 1) / 2`` real numbers to symmetric positive definite matrices of size ``p × p``. The numbers
+make up a lower triangular matrix `L`, with the logarithms of its diagonal, and the result is `L * L'`. This is what you
+get from `as` for a [`Wishart`](@ref) or [`InverseWishart`](@ref), and it needs `import TransformVariables as TV`.
 """
 function PSDMatrix end

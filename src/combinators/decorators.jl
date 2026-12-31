@@ -24,10 +24,17 @@ end
 """
     mixture(weights, components)
 
-Construct the convex mixture `∑_k weights[k] * components[k]` as a
-`MeasureBase.SuperpositionMeasure` (`MeasureJoin` reference measure), supporting
-`ForwardDiff.Dual` weights, batched density evaluation and sampling, and mixed
-continuous + atomic components.
+A draw from one of the measures in `components`, where `weights` has the probability of each one. The weights must add
+up to 1. For other sums of measures, use `2μ + 3ν`.
+
+```jldoctest
+julia> d = mixture((0.3, 0.7), (Normal(-2.0, 1.0), Normal(2.0, 1.0)));
+
+julia> densityof(d, 1.0)
+0.17070906168698172
+```
+
+The components can also be discrete, or single points like `Dirac(0.0)`.
 """
 function mixture(weights, components)
     length(weights) == length(components) ||
@@ -44,9 +51,15 @@ _weighted_components(ws, μs::NTuple{N,Any}) where {N} =
     contaminate(μ::AbstractMeasure, ν::AbstractMeasure, ε::Real)
     contaminate(ν::AbstractMeasure, ε::Real)
 
-Mix measure `μ` with an `ε`-probability contamination / outlier measure `ν`:
-`(1 - ε) * μ + ε * ν`. The 2-argument form returns a curried decorator
-`μ -> contaminate(μ, ν, ε)` suitable for `|>` pipelines.
+A draw from `μ` that's replaced by one from `ν` with probability `ε`. If `ν` is wide, a few outliers in the data don't
+change much. The second form returns a function, for `μ |> contaminate(ν, ε)`.
+
+```jldoctest
+julia> d = Normal(0.0, 1.0) |> contaminate(Normal(0.0, 20.0), 0.05);
+
+julia> logdensityof(d, 10.0) > logdensityof(Normal(0.0, 1.0), 10.0)
+true
+```
 """
 function contaminate(μ::AbstractMeasure, ν::AbstractMeasure, ε::Real)
     (zero(ε) <= ε <= one(ε)) ||
@@ -63,8 +76,20 @@ contaminate(ν::AbstractMeasure, ε::Real) = μ -> contaminate(μ, ν, ε)
     zero_inflate(μ::AbstractMeasure, p::Real)
     zero_inflate(p::Real)
 
-Inflate measure `μ` with a point mass at zero (`Dirac(zero(testvalue(μ)))`) of
-probability `p`, preserving exact `MeasureBase.MeasureJoin` mixed-root densities.
+A draw from `μ` that's replaced by zero with probability `p`. The second form returns a function, for
+`μ |> zero_inflate(p)`.
+
+If `μ` is continuous, the density at zero is `p`, the probability of exactly zero.
+
+```jldoctest
+julia> d = Exponential(2.0) |> zero_inflate(0.25);
+
+julia> densityof(d, 0.0)
+0.25
+
+julia> densityof(d, 1.5) ≈ 0.75 * densityof(Exponential(2.0), 1.5)
+true
+```
 """
 function zero_inflate(μ::AbstractMeasure, p::Real)
     z = zero(testvalue(μ))
@@ -92,9 +117,7 @@ Pretty.tile(::MissingPointMeasure) = Pretty.literal("Dirac(missing)")
 """
     MissingAtRandom(base::AbstractMeasure, p::Real)
 
-Mixed measure on `Union{Missing, T}` yielding `missing` with probability `p` and
-drawing from `base` with probability `1 - p`, relative to
-`MeasureJoin((MissingPointMeasure(), rootmeasure(base)))`.
+A draw from `base` that's replaced by `missing` with probability `p`. See [`missing_at_random`](@ref).
 """
 struct MissingAtRandom{M<:AbstractMeasure,T<:Real} <: AbstractMeasure
     base::M
@@ -221,7 +244,18 @@ end
     missing_at_random(μ::AbstractMeasure, p::Real)
     missing_at_random(p::Real)
 
-Decorate `μ` with missing-completely-at-random dropout of probability `p`.
+A draw from `μ` that's replaced by `missing` with probability `p`, whatever its value is. The second form returns a
+function, for `μ |> missing_at_random(p)`.
+
+```jldoctest
+julia> d = Normal() |> missing_at_random(0.25);
+
+julia> densityof(d, missing)
+0.25
+
+julia> logdensityof(d^3, [0.4, missing, -1.2])
+-4.5995355724327975
+```
 """
 missing_at_random(μ::AbstractMeasure, p::Real) = MissingAtRandom(μ, p)
 missing_at_random(p::Real) = μ -> missing_at_random(μ, p)
@@ -233,11 +267,19 @@ missing_at_random(p::Real) = μ -> missing_at_random(μ, p)
     truncated(μ::AbstractMeasure, lo::Real, hi::Real)
     truncated(lo::Real, hi::Real)
 
-Restrict `μ` to `[lo, hi]` and divide by the mass that's left, like
-`LinearAlgebra.normalize(truncate(μ, lo .. hi))`. This needs a scalar measure
-with an `smf` and without atoms, so `Poisson` for example can't be truncated.
+`μ` for values that are known to be in the interval from `lo` to `hi`. Values outside are impossible, and the density
+inside is scaled up so that the total mass is 1. The second form returns a function, for `μ |> truncated(lo, hi)`.
 
-[`censor`](@ref) moves the mass outside of `[lo, hi]` to its ends instead.
+This is `LinearAlgebra.normalize(truncate(μ, lo .. hi))`. `μ` must be a measure on numbers that's continuous and has an
+[`smf`](@ref), so `Poisson` for example can't be truncated. To move the values outside to the ends of the interval
+instead, use [`censor`](@ref).
+
+```jldoctest
+julia> d = truncated(Normal(), 0.0, Inf);
+
+julia> densityof(d, 0.7) ≈ 2 * densityof(Normal(), 0.7)
+true
+```
 """
 function truncated(μ::AbstractMeasure, lo::Real, hi::Real)
     lo <= hi || throw(ArgumentError("truncated requires lo <= hi, got ($lo, $hi)"))
@@ -387,13 +429,7 @@ end
 """
     CensoredMeasure(parent::AbstractMeasure, lo::Real, hi::Real)
 
-Pushforward of scalar measure `parent` through `x -> clamp(x, lo, hi)` (`lo < hi`),
-represented for density evaluation as the strictly disjoint 3-part superposition
-
-    μ((-∞, lo]) δ_{lo} + μ|_{(lo, hi)} + μ([hi, ∞)) δ_{hi}
-
-using `IntervalSets.OpenInterval(lo, hi)` on the interior so continuous, discrete,
-and mixed measures never double-count boundary mass at `lo` or `hi`.
+The measure of `clamp(x, lo, hi)`, where `x` is a draw from `parent`. See [`censor`](@ref).
 """
 struct CensoredMeasure{M<:AbstractMeasure,L<:Real,H<:Real} <: AbstractMeasure
     parent::M
@@ -651,10 +687,21 @@ end
     censor(μ::AbstractMeasure, lo::Real, hi::Real)
     censor(lo::Real, hi::Real)
 
-Push scalar measure `μ` forward through `x -> clamp(x, lo, hi)`. When `lo == hi`
-and `massof(μ)` is finite, collapses directly to `Dirac(lo)` (weighted by `massof(μ)`
-when unnormalized); when `lo < hi`, returns a [`CensoredMeasure`](@ref) with open
-interior `OpenInterval(lo, hi)` and boundary point masses at `lo` and `hi`.
+The measure of `clamp(x, lo, hi)`, where `x` is a draw from `μ`. This describes an instrument with a limited range,
+which shows `lo` or `hi` for anything outside. The second form returns a function, for `μ |> censor(lo, hi)`.
+
+The density at `lo` and `hi` is the probability of getting exactly this value. In between, it's the density of `μ`.
+To exclude the values outside instead, use [`truncated`](@ref).
+
+```jldoctest
+julia> d = censor(Normal(), -1.0, 1.0);
+
+julia> densityof(d, 1.0) ≈ csmf(Normal(), 1.0)
+true
+
+julia> densityof(d, 0.3) == densityof(Normal(), 0.3)
+true
+```
 """
 function censor(μ::AbstractMeasure, lo::Real, hi::Real)
     _check_scalar_measure(μ)

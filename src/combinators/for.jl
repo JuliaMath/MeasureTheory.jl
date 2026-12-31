@@ -4,18 +4,26 @@ using Random
 import Base
 
 """
-    For(f, base...)
+    For(f, inputs...)
 
-Construct a `ProductMeasure` by mapping a measure-valued function `f` lazily over
-one or more index collections `base`, preserving semantic structure for
-analytical base-measure and density evaluation.
+The product of the measures `f(x)` for each `x` in `inputs`. The draws are arrays of independent values, where the
+measure of each one depends on its input. This is the usual way to write a regression.
 
-- `For(f, n::Integer)` maps over `Base.OneTo(n)`; `For(f, m::Integer, n::Integer, ...)`
-  maps over `CartesianIndices((m, n, ...))`.
-- `For(f, arrs::AbstractArray...)` maps elementwise over one or more arrays of
-  matching shape.
-- `For(f, itrs...)` maps over other iterators, like generators or `zip`
-  (e.g. `For((k^2 for k in 1:4)) do s Normal(0.0, s) end`).
+- With one or more arrays, `f` gets one element of each, like in `map`.
+- With integers `For(f, m, n)`, it gets indices, and the draws have size `(m, n)`.
+- Other iterators work too, for example `zip(xs, ys)` or a generator.
+
+`For` doesn't store the measures. It creates each one when it's needed, and evaluating the density doesn't allocate
+memory for them.
+
+```jldoctest
+julia> d = For([1.0, 2.0, 4.0]) do x
+           Normal(3x, 0.5)
+       end;
+
+julia> logdensityof(d, [3.1, 5.8, 12.4])
+-1.0973740579341833
+```
 """
 struct For{T,F,I} <: AbstractProductMeasure
     f::F

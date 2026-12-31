@@ -1,31 +1,32 @@
 export asparams
 
 """
-    asparams(::Type{<:ParameterizedMeasure}[, constraints::NamedTuple])
-    asparams(::Type{<:ParameterizedMeasure}, s::Symbol)
-    asparams(μ::ParameterizedMeasure[, constraints::NamedTuple])
-    asparams(μ::ParameterizedMeasure, s::Symbol)
-    asparams(d::AffinePushfwd[, constraints::NamedTuple])
+    asparams(M::Type[, fixed::NamedTuple])
+    asparams(μ[, fixed::NamedTuple])
+    asparams(M_or_μ, name::Symbol)
 
-Construct a `TransformVariables` bijection mapping unconstrained real vectors
-to the parameter space of a `ParameterizedMeasure` or `AffinePushfwd` (requires
-loading `TransformVariables`, e.g. `import TransformVariables as TV`).
+A transform from real numbers to the parameters of a family `M`, or of the family of a measure `μ`. This needs
+`import TransformVariables as TV`.
 
-Passing a measure *instance* `asparams(d)` (rather than a type) is required when
-parameter array dimensions live on the instance (e.g. `Dirichlet`, `Categorical`,
-`Multinomial`, `DirichletMultinomial`, `MvNormal`, `MvStudentT`, `Wishart`,
-`InverseWishart`, or array-parameterized `AffinePushfwd`). Use `constraints`
-(e.g. `(n = 10,)` or `(k = 3,)`) to pin discrete or fixed parameters via
-[`asConst`](@ref).
+Parameters in `fixed` keep the given value. If you pass a measure, so do parameters that can't change continuously, like
+the number of trials of a `Binomial`. You need to pass a measure if a parameter is an array, because only the measure
+knows its size.
 
-```julia
+With a name, you get the transform for that parameter alone.
+
+```jldoctest
 julia> import TransformVariables as TV
 
-julia> asparams(Normal, :σ)
-asℝ₊
+julia> t = asparams(Normal{(:μ, :σ)})
+[1:2] NamedTuple of transformations
+  [1:1] :μ → asℝ
+  [2:2] :σ → asℝ₊
 
-julia> asparams(Normal{(:μ, :σ)})
-TransformVariables.TransformTuple{@NamedTuple{μ::TransformVariables.Identity, σ::TransformVariables.TVExp}}((μ = asℝ, σ = asℝ₊), 2)
+julia> TV.transform(t, [1.5, 0.0])
+(μ = 1.5, σ = 1.0)
+
+julia> asparams(Binomial(10, 0.4), :p)
+as𝕀 (dimension 1)
 ```
 """
 function asparams end

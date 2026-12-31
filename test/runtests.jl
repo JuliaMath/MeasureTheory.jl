@@ -564,6 +564,12 @@ end
         @test repr(Lebesgue(ℝ)^(3, 2)) == "Lebesgue(ℝ) ^ (3, 2)"
         @test repr(Sorted(Normal(0.0, 2.0), 3)) == "Sorted(Normal(μ = 0.0, σ = 2.0), 3)"
         @test repr(convolve(Exponential(), Uniform())) == "Convolution(Exponential(), Uniform())"
+        x = rand(InfiniteIID(Normal()))
+        x[[3, -5, 3]]
+        @test repr(MIME("text/plain"), x) == "a draw from InfiniteIID(Normal()) (known values: 2)"
+        f = rand(InfiniteGaussianProcess(zero, ==))
+        f(0.5)
+        @test repr(MIME("text/plain"), f) == "a draw from InfiniteGaussianProcess(zero, ==) (known values: 1)"
     end
 end
 

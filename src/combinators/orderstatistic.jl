@@ -44,15 +44,18 @@ const _GL16_LOGW = (
 """
     OrderStatistic(μ::AbstractMeasure, n::Integer, r::Integer)
 
-Combinator representing the marginal distribution of the `r`-th order statistic
-``X_{(r)}`` (`1 <= r <= n`) from `n` i.i.d. draws of a univariate probability
-measure `μ` (contrast with [`Sorted`](@ref) `(μ, n)`, which is the joint measure
-of all `n` sorted draws).
+The `r`th smallest of `n` independent draws from `μ`. So `r = 1` is the minimum, and `r = n` is the maximum. `μ` must be
+a probability measure on numbers. For all the draws in increasing order, use [`Sorted`](@ref).
 
-Supports continuous, discrete, and mixed (e.g. [`censor`](@ref)) univariate
-measures `μ`, `O(1)` Beta-quantile sampling when `invsmf` is available on `μ`,
-exact Galois `smf` / `invsmf`, `TransformVariables.as`, and `StdLogistic`
-measure transport.
+```jldoctest
+julia> largest = OrderStatistic(Normal(), 5, 5);
+
+julia> smf(largest, 2.0) ≈ smf(Normal(), 2.0)^5
+true
+
+julia> OrderStatistic(Poisson(3.0), 5, 3) |> μ -> densityof(μ, 3)
+0.4022858394394676
+```
 """
 struct OrderStatistic{M<:AbstractMeasure} <: AbstractMeasure
     μ::M

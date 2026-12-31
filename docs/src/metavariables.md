@@ -1,84 +1,112 @@
-# Standardized Metavariables
-
 ```@meta
 CurrentModule = MeasureTheory
 ```
 
-`MeasureTheory.jl` supports multiple parameterizations for most distribution families (via `KeywordCalls.@kwstruct`), dispatched at zero runtime cost on the parameter-name tuple `N` in `Dist{N,T}`.
+# Parameter Names
 
-To make models readable, predictable, and composable across families, `MeasureTheory.jl` standardizes the mathematical meaning of parameter names (_metavariables_). When you see the same symbol in two different measures, it plays the same structural role.
+Most families can be written in more than one way. A normal distribution can have a standard deviation, a variance, or a precision. In MeasureTheory, you choose by using the name of the parameter:
 
----
+```jldoctest names
+julia> using MeasureTheory
 
-## Quick Reference
+julia> logdensityof(Normal(μ = 1.0, σ = 0.5), 1.7)
+-1.2057913526447273
 
-| Symbol | Domain (`asparams`) | Standardized Interpretation | Representative Measures |
-| :--- | :--- | :--- | :--- |
-| `μ` | `asℝ`, `asℝ₊`, `as𝕀`, `UnitSimplex` | **Location** in affine families (``x = \sigma z + \mu``), or **mean** ``\mathbb{E}[X]`` in mean-parameterized positive / bounded / count families | `Normal(μ, σ)`, `StudentT(ν, μ, σ)`, `Gamma(μ = ..., ϕ = ...)`, `InverseGamma(μ = ..., ϕ = ...)`, `LogNormal(μ = ..., ϕ = ...)`, `Beta(μ = ..., ν = ...)`, `Dirichlet(μ = ..., ν = ...)`, `Geometric(μ = ...)` |
-| `logitμ`, `logμ` | `asℝ` | **Link-transformed mean**: ``\operatorname{logit}(\mu)`` for ``\mu \in (0, 1)``, ``\log(\mu)`` for ``\mu > 0`` | `Beta(logitμ = ..., ν = ...)`, `BetaBinomial(n = ..., logitμ = ..., ν = ...)`, `Geometric(logμ = ...)` |
-| `σ`, `logσ` | `asℝ₊` (`asℝ` for `logσ`, triangular/matrix for multivariate) | **Scale** parameter (``x = \sigma z + \mu``); std dev in `Normal`; lower Cholesky scale factor (``\sigma \sigma^\top = \Sigma``) in multivariate families | `Normal(μ, σ)`, `Cauchy(μ, σ)`, `Laplace(μ, σ)`, `Gamma(k, σ)`, `InverseGamma(k, σ)`, `Weibull(k, σ)`, `MvNormal(μ, σ)` |
-| `λ`, `logλ` | `asℝ₊` (`asℝ` for `logλ`, upper-triangular for multivariate) | **Inverse scale / rate** (``z = \lambda(x - \mu)`` or ``\lambda = 1/\sigma``); upper Cholesky precision factor (``\lambda^\top \lambda = \Lambda``); or **Poisson intensity** in Poisson / Gamma-Poisson count processes | `Normal(μ = ..., λ = ...)`, `Exponential(λ = ...)`, `Gamma(k = ..., λ = ...)`, `InverseGamma(k = ..., λ = ...)`, `Weibull(k = ..., λ = ...)`, `MvNormal(μ = ..., λ = ...)`, `Poisson(λ)`, `NegativeBinomial(r = ..., λ = ...)` |
-| `σ²` | `asℝ₊` | **Variance** (``\sigma^2``) | `Normal(μ = ..., σ² = ...)`, `NormalInvChiSq(μ, σ², κ, ν)` |
-| `τ` | `asℝ₊` | **Variance precision** (``\tau = 1 / \sigma^2``) in `Normal` | `Normal(μ = ..., τ = ...)` |
-| `Σ`, `Λ` | [`PSDMatrix`](@ref)`(p)` (or `Cholesky`) | **Covariance matrix** (``\Sigma``) and **precision matrix** (``\Lambda = \Sigma^{-1}``) | `MvNormal(μ = ..., Σ = ...)`, `MvNormal(μ = ..., Λ = ...)`, `MvStudentT(ν = ..., Σ = ...)`, `Wishart(ν, Σ)`, `InverseWishart(ν, Ψ)` |
-| `ϕ` | `asℝ₊` | **GLM dispersion**: ``\operatorname{Var}(X) = \phi\,V(\mu)`` (e.g. ``\phi \mu^2`` for squared CV families, ``\phi \mu^3`` for `InverseGaussian`) | `Gamma(μ = ..., ϕ = ...)`, `InverseGamma(μ = ..., ϕ = ...)`, `LogNormal(μ = ..., ϕ = ...)`, `InverseGaussian(μ = ..., ϕ = ...)` |
-| `ν` | `asℝ₊` | **Degrees of freedom** (aliases `df`, `nu`) or **sample-size / concentration** ``\nu = \alpha + \beta`` (aliases `df`, `nu`, `κ`, `kappa`) | `StudentT(ν)`, `ScaledInvChiSq(ν, s²)`, `ChiSq(ν)`, `Beta(μ = ..., ν = ...)`, `BetaBinomial(n = ..., μ = ..., ν = ...)`, `Dirichlet(μ = ..., ν = ...)`, `Wishart(ν, Σ)` |
-| `ν1`, `ν2` | `asℝ₊` | **Numerator and denominator degrees of freedom** (aliases `df1`, `df2`) | `SnedecorF(ν1, ν2)` |
-| `κ` | `asℝ₊` (`≥ 0` in `VonMises`) | **Prior pseudo-sample size** in `NormalInvChiSq`, **circular concentration** in `VonMises(μ, κ)`, or alias for `ν` | `NormalInvChiSq(μ, σ², κ, ν)`, `VonMises(μ, κ)` |
-| `k` | `asℝ₊` (or `Int` dimension) | **Positive shape** parameter in lifetime/skewed families (aliases `shape`, `α`, `alpha`), or matrix/simplex dimension in `LKJCholesky(k, η)` / `Dirichlet(k, α)` | `Gamma(k, σ)`, `InverseGamma(k, σ)`, `Weibull(k, σ)`, `Frechet(k, σ)`, `Pareto(k, a)`, `Lomax(k, σ)` |
-| `α`, `β` | `asℝ₊` (vector `asℝ₊` for `Dirichlet`; `α ∈ ℝ` in `SkewNormal`) | **Conjugate pseudo-counts / Beta shapes** (aliases `a`, `b`, `alpha`, `beta`). Family-specific exceptions: `β` is scale in `Exponential(β)` / `Gumbel(μ, β)` and power shape in `GeneralizedNormal(μ, σ, β)`; `α ∈ ℝ` is slant/skewness in `SkewNormal(μ, σ, α)` | `Beta(α, β)`, `BetaPrime(α, β)`, `BetaBinomial(n, α, β)`, `Dirichlet(α)`, `DirichletMultinomial(n, α)` |
-| `p`, `logitp`, `probitp` | `as𝕀`, `asℝ`, `asℝ` | **Event probability** ``p \in [0, 1]``, log-odds ``\log(p/(1-p))``, and probit ``\Phi^{-1}(p)`` (or simplex vector `UnitSimplex` in `Categorical` / `Multinomial`) | `Bernoulli`, `Binomial`, `NegativeBinomial`, `Geometric`, `DiscreteLaplace`, `Categorical`, `Multinomial` |
-| `logp` | `as(Array, asℝ, ...)` | **Unnormalized log-weights / logits** normalized via `logsumexp` | `Categorical(logp = ...)`, `Multinomial(n = ..., logp = ...)` |
-| `λ1`, `λ2`, `logλ1`, `logλ2` | `asℝ₊`, `asℝ` | **Independent Poisson rates** (and log-rates) of positive and negative count components | `Skellam(λ1, λ2)`, `Skellam(logλ1 = ..., logλ2 = ...)` |
-| `a`, `b`, `c` | `asℝ` (`a < b`, `a ≤ c ≤ b`; `a > 0` in `Pareto`) | **Interval endpoints** ``[a, b]`` and **mode** `c` (or Pareto minimum threshold ``a > 0``) | `Uniform(a, b)`, `DiscreteUniform(a, b)`, `Arcsine(a, b)`, `TriangularDist(a, b, c)`, `Pareto(k, a)` |
-| `n`, `r` | Fixed integer / `asℝ₊` | **Trial / sample count** `n`, and **rank / stopping count** `r` (`r > 0` real in `NegativeBinomial`, integer ``1 \le r \le n`` in `OrderStatistic(μ, n, r)`) | `Binomial(n, p)`, `Multinomial(n, p)`, `NegativeBinomial(r, p)`, `Sorted(μ, n)`, `OrderStatistic(μ, n, r)` |
-| `ns`, `nf` / `N`, `K` | Fixed integers | **Population successes & failures** `(ns, nf, n)` or **population size & successes** `(N = ..., K = ..., n = ...)` | `Hypergeometric(ns, nf, n)`, `Hypergeometric(N = ..., K = ..., n = ...)` |
-| `η`, `logη` | `asℝ₊`, `asℝ` | **LKJ correlation concentration** (``\det(R)^{\eta - 1}``; ``\eta = 1`` is uniform over correlation matrices) | `LKJCholesky(k, η)`, `LKJCholesky(k = ..., logη = ...)` |
+julia> logdensityof(Normal(μ = 1.0, σ² = 0.25), 1.7)
+-1.2057913526447273
 
----
+julia> logdensityof(Normal(μ = 1.0, τ = 4.0), 1.7)
+-1.2057913526447273
+```
 
-## Consistent Mean Parameterizations Across Families
+The names are part of the type, so choosing between them takes no time when your code runs. And parameters aren't converted when you create a measure. Each version has a formula of its own, so `Normal(μ = m, logσ = s)` for example never has to compute a logarithm.
 
-### 1. Positive Skewed Families: `(μ, ϕ)` with ``\mathbb{E}[X] = \mu`` and ``\operatorname{Var}(X) = \phi \mu^2``
+If you leave out a parameter, you get the usual default, like `Normal(σ = 2.0)` with mean zero.
 
-In regression and prior elicitation on ``(0, \infty)``, it is often natural to specify the **mean** ``\mu = \mathbb{E}[X] > 0`` and **squared coefficient of variation** ``\phi = \operatorname{CV}^2 = \operatorname{Var}(X) / \mu^2 > 0`` directly.
+## What the names mean
 
-`Gamma`, `InverseGamma`, and `LogNormal` all share this exact `(μ, ϕ)` parameterization across the full positive orthant ``(\mu, \phi) \in \mathbb{R}_+^2``:
+A name means the same thing in every family:
 
-- `Gamma(μ = 10.0, ϕ = 0.25)` (``k = 1/\phi = 4``, ``\sigma = \mu \phi = 2.5``)
-- `InverseGamma(μ = 10.0, ϕ = 0.25)` (``k = 2 + 1/\phi = 6``, ``\sigma = \mu(1 + 1/\phi) = 50``)
-- `LogNormal(μ = 10.0, ϕ = 0.25)` (``\sigma_{\log} = \sqrt{\log(1 + \phi)}``, ``\mu_{\log} = \log\mu - \tfrac{1}{2}\log(1 + \phi)``)
+| Name | Meaning | Examples |
+|:---|:---|:---|
+| `μ` | location, or the mean (see below) | `Normal(μ, σ)`, `Gamma(μ = 2.0, ϕ = 0.5)` |
+| `σ` | scale: `σ * x` for a draw `x` with scale 1 | `Normal(μ, σ)`, `Gamma(k, σ)`, `Weibull(k, σ)` |
+| `λ` | rate, `1 / σ`. For counts, the expected number | `Gamma(k = 2.0, λ = 3.0)`, `Poisson(λ)` |
+| `σ²`, `τ` | variance, and its inverse, the precision | `Normal(μ = 0.0, τ = 4.0)` |
+| `Σ`, `Λ` | covariance matrix, and its inverse | `MvNormal(μ = m, Σ = S)` |
+| `ϕ` | dispersion: how much the variance grows with the mean | `Gamma(μ = 2.0, ϕ = 0.5)` |
+| `k` | shape of a positive measure | `Gamma(k, σ)`, `Weibull(k, σ)`, `Pareto(k, a)` |
+| `α`, `β` | the two shapes of a beta distribution, and similar | `Beta(α, β)`, `Dirichlet(α)` |
+| `ν` | degrees of freedom, or a number of (imagined) observations | `StudentT(ν)`, `Beta(μ = 0.3, ν = 20.0)` |
+| `p` | probability | `Bernoulli(p)`, `Binomial(n, p)` |
+| `n` | number of trials | `Binomial(n, p)`, `Multinomial(n, p)` |
+| `r` | number of failures to wait for | `NegativeBinomial(r, p)` |
+| `a`, `b` | the ends of an interval | `Uniform(a, b)` |
+| `η` | how close to independent a random correlation matrix is | `LKJCholesky(k, η)` |
 
-All three have ``\mathbb{E}[X] = 10`` and ``\operatorname{Var}(X) = 25`` (``\operatorname{CV} = 0.5``), differing only in tail heaviness! (For `InverseGaussian(μ = ..., ϕ = ...)`, ``\phi`` follows the canonical GLM cubic variance function ``\operatorname{Var}(X) = \phi \mu^3``.)
+Parameters often come from a linear model, or from a sampler that works with any real numbers. So there are also transformed ones:
 
-### 2. Proportion & Simplex Families: `(μ, ν)` (and `(logitμ, ν)`)
+| Name | Meaning | Examples |
+|:---|:---|:---|
+| `logσ`, `logλ`, `logμ` | logarithm | `Normal(μ = 1.0, logσ = -0.7)`, `Poisson(logλ = 1.2)` |
+| `logitp`, `logitμ` | log-odds, `log(p / (1 - p))` | `Bernoulli(logitp = -0.4)` |
+| `probitp` | normal quantile of a probability | `Bernoulli(probitp = 0.3)` |
+| `logp` | log-probabilities, which don't need to add up to 1 | `Categorical(logp = x)` |
 
-For distributions related to `Beta` and `Dirichlet`, `μ` denotes the mean proportion (or mean simplex vector) and `ν` (aliased to `df`, `nu`, `κ`, `kappa`) denotes the concentration / effective sample size:
+If you prefer to type words, many names have an alias, like `mean`, `std`, `rate`, `shape` or `df`:
 
-- `Beta(μ = 0.3, ν = 20.0)` ``\iff \alpha = \mu \nu = 6,\; \beta = (1 - \mu)\nu = 14`` (matching Stan's `beta_proportion(μ, κ)`)
-- `BetaBinomial(n = 50, μ = 0.3, ν = 20.0)` ``\implies \mathbb{E}[Y] = n \mu = 15``
-- `Dirichlet(μ = [0.2, 0.3, 0.5], ν = 20.0)` ``\iff \alpha = \nu \mu = [4, 6, 10]``
-- `DirichletMultinomial(n = 50, μ = [0.2, 0.3, 0.5], ν = 20.0)` ``\implies \mathbb{E}[Y] = n \mu``
-- `BetaPrime(μ = 2.0, ν = 5.0)` ``\iff \alpha = \mu \nu = 10,\; \beta = \nu + 1 = 6 \implies \mathbb{E}[X] = \mu = 2``
+```jldoctest names
+julia> Normal(mean = 1.0, std = 0.5)
+Normal(μ = 1.0, σ = 0.5)
 
----
+julia> StudentT(df = 4.0, location = 1.0, scale = 2.0)
+StudentT(ν = 4.0, μ = 1.0, σ = 2.0)
+```
 
-## Key Differences from Stan and `Distributions.jl`
+The docstring of each family lists all of its parameters.
 
-Because Stan, `Distributions.jl`, and Wikipedia occasionally conflict with one another, `MeasureTheory.jl` resolves each conflict in favor of internal consistency and the principle of least surprise:
+## Choosing by the mean
 
-1. **Scale (`σ` / `β`) vs Rate (`λ`) on Positive Continuous Measures:**
-   - In **Stan**, `gamma(alpha, beta)` and `exponential(beta)` use `beta` for the *rate* (inverse scale), but in `inv_gamma(alpha, beta)` it's the *scale*.
-   - In **`MeasureTheory.jl`** (aligning with `Distributions.jl` and [`AffinePushfwd`](@ref)), positional 2-argument constructors `Gamma(k, σ)`, `InverseGamma(k, σ)`, and `Weibull(k, σ)` use **`σ` for scale** (`x = σ * z`), while **`λ` is always rate** (`Gamma(k = ..., λ = ...)`, `Exponential(λ = ...)`). In `Exponential(β)` and `Gumbel(μ, β)`, `β` is likewise the scale parameter. `θ` is another name for `σ` in `Gamma` and `InverseGamma`, and so is `β` in `InverseGamma`. `Gamma` has no `β`, because books disagree about whether it's a rate or a scale there.
+In a regression, the inputs usually determine the mean of the output. For this, several families take a mean `μ` as one of their parameters.
 
-2. **`NegativeBinomial` and `Geometric` Probability `p` Direction:**
-   - In **`Distributions.jl`**, `NegativeBinomial(r, p)` and `Geometric(p)` define `p` as the *stopping* probability, so the mean ``r(1 - p)/p`` *decreases* as `p` increases.
-   - In **`MeasureTheory.jl`**, `p` is the *counted-event* probability (`P(Y = k) = p^k (1 - p)` for `Geometric(p)`), so ``\mathbb{E}[Y] = r p / (1 - p) = r e^{\operatorname{logit}(p)}`` **increases monotonically** with `p`, `logitp`, and `probitp` — matching `Bernoulli`, `Binomial`, and GLM link intuition.
-   - For mean-parameterized `Geometric`, `MeasureTheory.jl` uses **`Geometric(μ = ...)`** and **`Geometric(logμ = ...)`** (where ``\log\mu = \operatorname{logit}(p)``) and intentionally omits `λ` on `Geometric` so `λ` cannot be confused with an `Exponential(λ)` hazard rate.
+**Positive values.** `Gamma`, `InverseGamma` and `LogNormal` all take a mean `μ` and a dispersion `ϕ`, and have the variance `ϕ * μ^2`. So you can swap one for another, and only the shape changes:
 
-3. **`Normal`: `λ` (Inverse Scale ``1/\sigma``) vs `τ` (Variance Precision ``1/\sigma^2``):**
-   - Because `Normal` participates in [`AffinePushfwd`](@ref) (`z = λ * (x - μ)`), `Normal(μ = ..., λ = ...)` has ``\lambda = 1/\sigma`` (generalizing to the upper Cholesky precision factor ``\lambda^\top \lambda = \Lambda`` in `MvNormal`), whereas variance precision ``1/\sigma^2`` is written **`τ`** (`Normal(μ = ..., τ = ...)`).
+```jldoctest names
+julia> using Statistics
 
-4. **`LogNormal` and `LogitNormal` Avoid Ambiguous Positional `(μ, σ)`:**
-   - In `Distributions.jl` and Stan, `LogNormal(μ, σ)` uses `μ` for ``\mathbb{E}[\log X]``, which is neither an affine location on ``X`` nor ``\mathbb{E}[X]``.
-   - In **`MeasureTheory.jl`**, 0-argument `LogNormal()` (`exp ⋄ Normal()`) and `LogitNormal()` (`logistic ⋄ Normal()`) are positional, while parameterized forms use **explicit keywords**: either native ``X``-space **`LogNormal(μ = ..., ϕ = ...)`** (where ``\mu = \mathbb{E}[X]`` and ``\phi = \operatorname{Var}(X)/\mu^2``, matching `Gamma(μ = ..., ϕ = ...)`) or explicit transformed-space **`LogNormal(μ_log = ..., σ_log = ...)`** / **`LogitNormal(μ_logit = ..., σ_logit = ...)`** (or pushforwards `exp ⋄ Normal(μ, σ)` and `logistic ⋄ Normal(μ, σ)`).
+julia> families = [Gamma, InverseGamma, LogNormal];
+
+julia> [mean(family(μ = 10.0, ϕ = 0.25)) for family in families]
+3-element Vector{Float64}:
+ 10.0
+ 10.0
+ 10.0
+
+julia> [std(family(μ = 10.0, ϕ = 0.25)) for family in families]
+3-element Vector{Float64}:
+ 5.0
+ 5.0
+ 5.0
+
+julia> [1 - smf(family(μ = 10.0, ϕ = 0.25), 30.0) for family in families]
+3-element Vector{Float64}:
+ 0.002291791207791438
+ 0.00730195847446069
+ 0.005205322013129066
+```
+
+The last line shows the probability of a value above 30, which is where they differ. (There's also `InverseGaussian(μ, ϕ)`. Its variance is `ϕ * μ^3`.)
+
+**Proportions.** `Beta`, `BetaBinomial`, `Dirichlet` and `DirichletMultinomial` take a mean proportion `μ` and a number of observations `ν`. A larger `ν` means less variation. `Beta(μ = 0.3, ν = 20.0)` is the same as `Beta(6.0, 14.0)`, as if we had seen 6 successes and 14 failures.
+
+**Counts.** `Poisson(λ)` has the mean `λ`, and so does `NegativeBinomial(r = r, λ = λ)`, but with a larger variance. For `Geometric(μ = μ)`, the mean is `μ`.
+
+## If you're used to another package
+
+Some names are used differently elsewhere, and the packages don't agree with each other either. These are the cases to look out for:
+
+- **`Gamma(k, σ)`**: the second parameter is a scale, as in Distributions.jl. In Stan it's a rate, which is `Gamma(k = k, λ = λ)` here. There's no `β` for this family, because books don't agree on what it means.
+- **`NegativeBinomial(r, p)` and `Geometric(p)`**: `p` is the probability of the event that's counted, so more `p` means higher counts, as for `Binomial`. In Distributions.jl it's the probability of stopping. To convert, use `1 - p`.
+- **`Normal(μ = m, λ = l)`**: `λ` is `1 / σ`. For the precision `1 / σ^2`, use `τ`.
+- **`MvNormal(m, s)`**: the second parameter is a factor `σ` of the covariance matrix, with `σ * σ' == Σ`. For the covariance matrix itself, use `MvNormal(μ = m, Σ = S)`. More about this in [Affine Transformations](@ref).
+- **`LogNormal`**: elsewhere, `LogNormal(μ, σ)` has the mean and standard deviation of the _logarithm_. To avoid confusion, that's written as `LogNormal(μ_log = m, σ_log = s)` here, and `LogNormal(μ = m, ϕ = f)` uses the mean itself.

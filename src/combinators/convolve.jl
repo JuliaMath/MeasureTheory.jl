@@ -3,10 +3,8 @@ export Convolution, convolve
 """
     Convolution(μ, ν)
 
-Fallback measure representing the distribution of `X + Y` for independent
-`X ~ μ` and `Y ~ ν` (supporting sampling, `testvalue`, `massof`, and moments).
-Prefer calling [`convolve`](@ref)`(μ, ν)`, which simplifies algebraically for
-closed-form families before falling back to `Convolution(μ, ν)`.
+The sum of independent draws from `μ` and `ν`, if there's no formula for its density. You can draw from it, and get its
+mean and variance. Use [`convolve`](@ref) to create one, since it knows many sums that have a formula.
 """
 struct Convolution{M,N} <: AbstractMeasure
     μ::M
@@ -18,14 +16,21 @@ Pretty.tile(d::Convolution) = Pretty.list_layout([Pretty.tile(d.μ), Pretty.tile
 """
     convolve(μ, ν)
 
-Construct the convolution of measures `μ` and `ν` (the distribution of `X + Y`
-for independent `X ~ μ` and `Y ~ ν`).
+The measure of the sum of two independent draws from `μ` and `ν`. If there's a formula, the result is one of the known
+families, or a shifted measure if one of the two is a `Dirac`. Otherwise, it's a [`Convolution`](@ref), which has no
+density.
 
-Closed-form algebraic simplifications are provided for `Dirac`, `Normal`,
-`MvNormal`, `CompoundNormal` (of matching dimension), `ChiSq`, `Poisson`,
-`Skellam`, common-scale/rate `Gamma` & `Exponential`, common-probability
-`Binomial` & `Bernoulli`, and common-ratio `NegativeBinomial` & `Geometric`;
-other pairs return [`Convolution`](@ref)`(μ, ν)`.
+```jldoctest
+julia> convolve(Normal(1.0, 3.0), Normal(2.0, 4.0))
+Normal(μ = 3.0, σ = 5.0)
+
+julia> convolve(Poisson(2.0), Poisson(3.5))
+Poisson(λ = 5.5,)
+```
+
+There are formulas for sums within these groups: `Normal`; `MvNormal`; `CompoundNormal` of the same length; `ChiSq`;
+`Poisson` and `Skellam`; `Gamma` and `Exponential` with the same scale; `Binomial` and `Bernoulli` with the same
+probability; `NegativeBinomial` and `Geometric` with the same probability.
 """
 convolve(μ, ν) = Convolution(μ, ν)
 

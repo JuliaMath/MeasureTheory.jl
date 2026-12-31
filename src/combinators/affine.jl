@@ -19,14 +19,21 @@ const AFFINEPARS = [
 """
     AffineTransform(par::NamedTuple)
 
-Invertible (or full-rank rectangular) affine map parameterized by a `NamedTuple`
-with keys from `(:μ, :σ)`, `(:μ, :λ)`, `(:σ,)`, `(:λ,)`, or `(:μ,)`:
+The function `z -> σ * z + μ`, or `z -> λ \\ z + μ`. `par` has the parameters by name, with `μ`, and either `σ` or `λ`.
+You can leave out `μ`, or the scale. For vectors, `μ` is a vector, and the scale is a matrix, a factorization, or a
+number.
 
-- `(μ, σ)`: forward map `z ↦ σ * z + μ`
-- `(μ, λ)`: precision-parameterized forward map `z ↦ λ \\ z + μ`
+The inverse of a function with `σ` is one with `λ`, so it never needs the inverse of a matrix.
 
-Inverting an `AffineTransform` swaps `σ` and `λ` (`inverse(f)`) without forming
-explicit matrix inverses.
+```jldoctest
+julia> f = AffineTransform((μ = 3.0, σ = 2.0));
+
+julia> f(1.0)
+5.0
+
+julia> inverse(f)
+AffineTransform(μ = -1.5, λ = 2.0)
+```
 """
 struct AffineTransform{N,T}
     par::NamedTuple{N,T}
@@ -218,14 +225,13 @@ end
 export SubspaceLebesgue
 
 """
-    SubspaceLebesgue(nt::NamedTuple)
+    SubspaceLebesgue(par::NamedTuple)
 
-`k`-dimensional Hausdorff / intrinsic volume root measure on an affine subspace
-`{μ + σ * z : z ∈ ℝ^k} ⊂ ℝ^m` (`m > k`), returned as `rootmeasure(d)` for
-tall full-column-rank [`AffinePushfwd`](@ref), [`MvNormal`](@ref), and
-[`MvStudentT`](@ref) embeddings. Two measures sharing the same affine subspace
-(even with different basis parameterizations) compare equal under `SubspaceLebesgue`
-and admit finite relative Radon–Nikodym densities via `logdensity_rel`.
+Length on a line, or area on a plane, inside of a space with more dimensions, and the same for more dimensions than
+two. The points are `σ * z + μ` for a matrix `σ` with more rows than columns.
+
+This is the root measure of [`MvNormal`](@ref), [`MvStudentT`](@ref) and [`AffinePushfwd`](@ref) with such a `σ`. Two
+of these are equal if they have the same points, even if `μ` and `σ` are different.
 """
 struct SubspaceLebesgue{N,T} <: AbstractMeasure
     par::NamedTuple{N,T}
@@ -409,12 +415,18 @@ end
     AffinePushfwd(f::AffineTransform, parent::AbstractMeasure)
     AffinePushfwd(par::NamedTuple, parent::AbstractMeasure)
 
-Pushforward of `parent` under an [`AffineTransform`](@ref) `f`.
+The measure of `f(z)`, where `z` is a draw from `parent` and `f` is an [`AffineTransform`](@ref). `par` has the
+parameters of `f`. Usually, you'd write [`affine`](@ref)`(par, parent)` instead.
 
-Supports scalar and multivariate location-scale `(μ, σ)` and location-precision
-`(μ, λ)` transforms, `Cholesky` and `LU` factorizations, batched evaluation and
-`transport_to`, and full-column-rank tall embeddings onto lower-dimensional
-affine subspaces (`SubspaceLebesgue`).
+```jldoctest
+julia> d = affine((μ = 1.0, σ = 2.0), Exponential());
+
+julia> densityof(d, 4.0) ≈ densityof(Exponential(), 1.5) / 2
+true
+```
+
+If the scale is a matrix with more rows than columns, the measure is on a line or a plane, see
+[`SubspaceLebesgue`](@ref).
 """
 struct AffinePushfwd{N,M,T} <: MeasureBase.AbstractPushforward
     f::AffineTransform{N,T}

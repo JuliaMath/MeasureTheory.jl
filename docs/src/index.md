@@ -1,118 +1,128 @@
 ```@meta
 CurrentModule = MeasureTheory
-DocTestSetup = :(using MeasureTheory)
 ```
 
 # MeasureTheory.jl
 
-`MeasureTheory.jl` is a Julia library for constructing, transforming, and reasoning about measures, probability distributions, and stochastic processes. Built on [`MeasureBase.jl`](https://github.com/JuliaMath/MeasureBase.jl), it provides composable primitives for Bayesian inference, probabilistic programming, and statistical computing.
+With MeasureTheory, you build statistical models by combining small pieces. Then you can evaluate them, draw from them, and differentiate them.
 
-## Why Measures Instead of Just Distributions?
+Here is a first model, for the time that customers spend on hold. Most of them get through within a few minutes, but 30% don't have to wait at all:
 
-A probability distribution (as in `Distributions.jl`) carries the invariant that its total mass integrates or sums to `1`. Statistical models almost always produce a normalized probability distribution *at the end*, yet enforcing normalization at every intermediate step introduces both mathematical friction and runtime overhead:
+```jldoctest home
+julia> using MeasureTheory
 
-- **Unnormalized densities and improper priors**: Bayesian models routinely combine improper reference priors ([`Lebesgue`](@ref), [`ScaleFree`](@ref)), likelihood factors ([`Likelihood`](@ref)), and weighted components (`weightedmeasure`) whose normalization constant is intractable or unnecessary during MCMC and optimization.
-- **Explicit base measures**: Every measure defines its kernel log-density `logdensity_def(μ, x)` relative to an explicit reference [`basemeasure`](@ref)`(μ)`. Constant normalization terms live in `basemeasure(μ)` so inner-loop evaluations can omit them when taking density ratios, while `logdensityof(μ, x)` (from `DensityInterface.jl`) evaluates the root-relative log-density—accumulating all base-measure weights down to `rootmeasure(μ)` (`LebesgueBase()`, `CountingBase()`, `Lebesgue(StdSimplex(k))`, `SubspaceLebesgue`, etc., coinciding with the conventional log-PDF or log-PMF when `μ` is a probability measure on canonical Lebesgue or counting root)—and `logdensity_rel(μ, ν, x)` computes exact Radon-Nikodym log-derivatives $\log \frac{d\mu}{d\nu}(x)$.
-- **Mixed continuous and discrete measures**: Real-world data often mixes continuous densities with point masses or missingness—such as zero-inflated outcomes ([`zero_inflate`](@ref)), boundary-clamped sensors ([`censor`](@ref)), and dropout ([`missing_at_random`](@ref)). `MeasureTheory.jl` represents these cleanly via `MeasureJoin` reference measures without ad-hoc case splitting.
-- **Multiple compile-time parameterizations**: Distributions encode their active parameter names in the type (`Normal(μ = 0.0, σ = 2.0)` vs. `Normal(μ = 0.0, τ = 0.25)` vs. `Normal(μ = 0.0, logσ = log(2.0))`), dispatching directly to the most accurate and efficient formula for that parameterization.
+julia> hold = Gamma(k = 2, σ = 1.5) |> zero_inflate(0.3);
+```
+
+There's a positive probability for exactly zero, and a density for everything above. The same function gives you either one:
+
+```jldoctest home
+julia> densityof(hold, 0), densityof(hold, 2.5)
+(0.3, 0.146903246651437)
+```
+
+A power describes independent draws, so this is the log-density of five waiting times:
+
+```jldoctest home
+julia> logdensityof(hold^5, [0.0, 2.5, 4.1, 0.0, 1.8])
+-8.595696718630519
+```
+
+If you don't know the parameters, write a function of them. With data, it becomes a likelihood, and with a prior, that becomes a posterior:
+
+```jldoctest home
+julia> model(θ) = (Gamma(k = 2, σ = θ.σ) |> zero_inflate(θ.p))^5;
+
+julia> ℓ = likelihoodof(model, [0.0, 2.5, 4.1, 0.0, 1.8]);
+
+julia> prior = productmeasure((p = Beta(2.0, 2.0), σ = Exponential(2.0)));
+
+julia> posterior = mintegrate(ℓ, prior);
+
+julia> logdensityof(posterior, (p = 0.3, σ = 1.5))
+-9.807732178227077
+```
+
+From here, you can pass `logdensityof(posterior)` to an optimizer or a sampler.
 
 ## Installation
 
-From the Julia Pkg REPL (`]`):
+In the Julia REPL, press `]` and run
 
-```julia
+```
 pkg> add MeasureTheory
 ```
 
-To keep the core package lightweight, optional ecosystem integrations are provided as Julia package extensions activated automatically when the corresponding package is loaded:
-- `import TransformVariables as TV`: variate and parameter space bijections ([`as`](@ref), [`asparams`](@ref), [`tvtransform`](@ref), [`CorrCholesky`](@ref), [`Ordered`](@ref), [`PSDMatrix`](@ref); using `import` avoids colliding with `MeasureTheory`'s exported `as` and `inverse`).
-- `import Distributions as Dists`: [`distproxy`](@ref) conversion to `Distributions.jl` and `iid(::Distribution, dims...)` (using `import` avoids colliding with distribution names such as `Normal` or `Beta`).
-- `using ForwardDiff`: exact analytical `ForwardDiff.Dual` rules across special functions, cumulative mass functions, and transports.
-- `using InfiniteArrays`: `ℵ₀`-sized array axes and `μ^ℵ₀` power syntax for lazy infinite nonparametric sequences:
+## Why measures?
 
-```julia
-using MeasureTheory, InfiniteArrays
-```
+A measure assigns a size to sets of possible values. A probability distribution is a measure with a total size of 1. MeasureTheory works with both, because on the way to a distribution, you often meet something more general:
 
-## Quickstart
+- **Things without a total of 1.** The `posterior` above is one of them. To normalize it, you'd need an integral that's hard to compute, and an optimizer or sampler doesn't need it. Some priors, like [`Lebesgue`](@ref), even have an infinite total mass:
 
-```jldoctest
-julia> using MeasureTheory
+  ```jldoctest home
+  julia> massof(Lebesgue()) == Inf
+  true
 
-julia> d_sd = Normal(μ = 1.5, σ = 2.0)
-Normal(μ = 1.5, σ = 2.0)
+  julia> logdensityof(3 * Normal(), 0.0) - logdensityof(Normal(), 0.0) ≈ log(3)
+  true
+  ```
 
-julia> d_prec = Normal(μ = 1.5, τ = 0.25)
-Normal(μ = 1.5, τ = 0.25)
+- **Things that are neither discrete nor continuous**, like `hold`. As measures, they're nothing special.
 
-julia> densityof(d_sd, 1.5)
-0.19947114020071635
+- **Densities relative to something else.** Every density is relative to another measure, usually length or a count. You can choose a different one. [`logdensity_rel`](@ref) compares two measures directly, and doesn't compute the parts that they have in common:
 
-julia> logdensityof(d_sd, 2.5) ≈ logdensityof(d_prec, 2.5)
-true
+  ```jldoctest home
+  julia> logdensity_rel(Normal(1.0, 2.0), Normal(0.0, 2.0), 3.0)
+  0.625
+  ```
 
-julia> round(logdensity_rel(Normal(1.0, 1.0), Normal(0.0, 1.0), 0.5); digits = 4)
-0.0
-```
+Our paper [Applied Measure Theory for Probabilistic Modeling](https://doi.org/10.21105/jcon.00092) has the background.
 
-### Composing Products, Indexing with `For`, and Mixed Decorators
+## What you can do with a measure
 
-```jldoctest
-julia> model = For(1:3) do j
-           zero_inflate(Exponential(λ = j), 0.2)
-       end;
+| Function | Result |
+|:---|:---|
+| `logdensityof(μ, x)`, `densityof(μ, x)` | density at `x` |
+| `logdensity_rel(μ, ν, x)` | density relative to another measure |
+| `rand(μ)`, `rand(μ^n)` | one draw, or `n` of them |
+| `mean(μ)`, `var(μ)`, `std(μ)` | moments, if they have a formula |
+| `smf(μ, x)`, `csmf(μ, x)` | probability up to `x`, and above `x` |
+| `invsmf(μ, p)` | quantile |
+| `insupportof(μ, x)` | is `x` possible? |
+| `massof(μ)` | total mass |
 
-julia> insupportof(model, [0.0, 0.5, 0.0])
-true
+If `x` isn't possible, its density is zero, and the log-density is `-Inf`. If it isn't even the right kind of value, like a vector for `Normal()`, that's an error.
 
-julia> round(logdensityof(zero_inflate(Normal(), 0.25), 0.0); digits = 6) == round(log(0.25); digits = 6)
-true
-```
+## Where to go next
 
-### Conjugate Conditioning (`|`) and Marginalization (`▷`)
+**To see a whole analysis**, read [the rain gauge example](@ref "Example: A Rain Gauge"). It fits a model, adds a prior, and then adapts it to a broken instrument.
 
-`MeasureTheory.jl` integrates sufficient statistics, Bayesian conditioning (`|`), and analytical marginalization (`▷` / `mbind`):
+**To build your own models:**
 
-```jldoctest
-julia> prior = NormalInvChiSq(μ = 0.0, σ² = 1.0, κ = 1.0, ν = 2.0);
+- [Parameterized Distributions](@ref) lists the families that are available.
+- [Parameter Names](@ref) explains what `σ`, `λ` or `ϕ` mean, and how to use other ones.
+- [Combining Measures](@ref) is about products, mixtures, truncation, sums, and more.
+- [Sequences and Processes](@ref) has Markov chains, autoregressive models and Gaussian processes.
+- [Affine Transformations](@ref) covers shifts and scales, and multivariate normal distributions.
+- [Adding a New Measure](@ref) shows how to define a family of your own.
 
-julia> s = suffstat(iid(Normal()), [1.2, 0.7, 2.1]);
+**To fit them:**
 
-julia> post = prior | s
-NormalInvChiSq(μ = 1.0, σ² = 0.868, κ = 4.0, ν = 5.0)
+- [Conjugate Updates](@ref) have exact answers.
+- [Transforms](@ref) take you from real numbers to parameters, for samplers and optimizers.
+- [Bayesian Nonparametrics](@ref) is for models that grow with the data, for example with an unknown number of clusters.
 
-julia> post ▷ Normal
-StudentT(ν = 5.0, μ = 1.0, σ = 1.04163)
-```
+## Working with other packages
 
-### Bayesian Nonparametrics
+Some features become available when you load another package:
 
-Stick-breaking processes, Dirichlet and Pitman-Yor processes, and marginalized infinite mixtures work with the same measure interface:
+| Package | What it adds |
+|:---|:---|
+| [ForwardDiff](https://github.com/JuliaDiff/ForwardDiff.jl) | exact derivatives of special functions, such as cumulative probabilities |
+| [TransformVariables](https://github.com/tpapp/TransformVariables.jl) | [`as`](@ref) and [`asparams`](@ref), see [Transforms](@ref) |
+| [Distributions](https://github.com/JuliaStats/Distributions.jl) | [`distproxy`](@ref) converts a measure to a distribution |
+| [InfiniteArrays](https://github.com/JuliaArrays/InfiniteArrays.jl) | infinite sequences with `μ^ℵ₀` |
 
-```jldoctest
-julia> dp = DirichletProcess(2.0);
+Distributions and TransformVariables export some of the same names as MeasureTheory. To avoid conflicts, load them with `import Distributions as Dists` and `import TransformVariables as TV`.
 
-julia> round(expected_distinct(dp, 10); digits = 4)
-4.0398
-
-julia> pred = (StickBreaking(2.0) | getcounts([1, 2, 1, 1])) ▷ StickBreakingDiscrete;
-
-julia> exp(logdensityof(pred, 1)) ≈ 4 / 7
-true
-```
-
-## Documentation Guide
-
-- **Manual**
-  - [Standardized Metavariables](@ref): Consistent parameter naming conventions (`μ`, `σ`, `λ`, `ϕ`, `ν`, `p`/`logitp`/`probitp`) across distribution families.
-  - [Parameterized Distributions](@ref): Flexible parameterizations, `@kwalias` aliases, single-parameter `Beta` specializations, multivariate/matrix families, and batched evaluation.
-  - [Combinators & Decorators](@ref): `For`, power and product measures, `Sorted` order statistics, mixtures, outlier contamination, zero-inflation, `MissingAtRandom`, `truncated` vs. `censor`, and closed-form `convolve`.
-  - [Sequential & Projective Processes](@ref): `MarkovChain`, `Autoregressive`, `interpolate_kernels`, and Kolmogorov-consistent infinite processes (`InfiniteIID`, `InfiniteGaussianProcess`, `project_finite`).
-  - [Bayesian Nonparametrics & Sufficient Statistics](@ref): Unit power-law `Beta(α = α)`, lazy infinite sequences, `iid` cylinder measures, `StickBreaking` ($\mathrm{GEM}(\alpha, d)$), sample-and-search `StickBreakingDiscrete`, marginalized predictives, `DirichletProcess`, `PitmanYorProcess`, `MixtureProcess`, and online sufficient statistics.
-- **Tutorials & Theory**
-  - [Affine Transformations](@ref): Cholesky scale `(μ, σ)` vs. Cholesky precision `(μ, λ)`, `AffineTransform`, `AffinePushfwd`, and affine subspace embeddings (`SubspaceLebesgue`).
-  - [Variate & Parameter Transforms](@ref): Measure-to-measure `transport_to` maps and `TransformVariables.jl` bijections (`as`, `asparams`, `tvtransform`).
-  - [Adding a New Measure](@ref): Implementing custom `ParameterizedMeasure` and `PrimitiveMeasure` types and testing against the `MeasureBase.Interface` suite.
-- **Reference & Background**
-  - [MeasureTheory API](@ref) and [MeasureBase API](@ref)
-  - Background paper: [Applied Measure Theory for Probabilistic Modeling (JuliaCon Proceedings, 2022)](https://doi.org/10.21105/jcon.00092)
+MeasureTheory is built on [MeasureBase](https://github.com/JuliaMath/MeasureBase.jl), which defines the interface and the basic combinators. You don't need to load it separately.

@@ -1,15 +1,23 @@
 export Sorted
 
 """
-    Sorted(μ::AbstractMeasure, n::Int)
+    Sorted(μ::AbstractMeasure, n::Integer)
 
-Order-statistics measure of `n ≥ 0` independent draws from measure `μ`,
-sorted into non-decreasing order `x₁ ≤ x₂ ≤ ⋯ ≤ x_n`.
+`n` independent draws from `μ` in increasing order. For the measure of just one of them, like the largest, use
+[`OrderStatistic`](@ref).
 
-Accounts for the `n!` permutation multiplicity (and tie factorials for discrete
-or mixed measures). For continuous scalar measures `μ`, supports
-`as(Sorted(μ, n)) == Ordered(as(μ), n)` (when `TransformVariables` is loaded)
-and provides ``O(n)`` Rényi exponential-spacings `transport_to` maps.
+If `μ` is continuous, each sorted vector can come from `n!` different orders, so its density is `factorial(n)` times
+that of `μ^n`.
+
+```jldoctest
+julia> d = Sorted(Normal(), 3);
+
+julia> densityof(d, [-0.4, 0.1, 1.7]) ≈ 6 * densityof(Normal()^3, [-0.4, 0.1, 1.7])
+true
+
+julia> logdensityof(d, [0.1, -0.4, 1.7])
+-Inf
+```
 """
 struct Sorted{M} <: AbstractMeasure
     μ::M
