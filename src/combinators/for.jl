@@ -11,7 +11,7 @@ measure of each one depends on its input. This is the usual way to write a regre
 
 - With one or more arrays, `f` gets one element of each, like in `map`.
 - With integers `For(f, m, n)`, it gets indices, and the draws have size `(m, n)`.
-- Other iterators work too, for example `zip(xs, ys)` or a generator.
+- Other iterators work too, for example `zip(xs, ys)`, a tuple, or a generator.
 
 `For` doesn't store the measures. It creates each one when it's needed, and evaluating the density doesn't allocate
 memory for them.
@@ -57,7 +57,7 @@ end
 
 @inline _for_ind_eltypes(::Type{Tuple{}}) = Tuple{}
 @inline _for_ind_eltypes(::Type{I}) where {I<:Tuple} =
-    Base.tuple_type_cons(_eltype(Base.tuple_type_head(I)), _for_ind_eltypes(Base.tuple_type_tail(I)))
+    Base.tuple_type_cons(_or_any(_eltype(Base.tuple_type_head(I))), _for_ind_eltypes(Base.tuple_type_tail(I)))
 
 @inline _call_for(f, x) = f(x)
 @inline _call_for(f, x, y) = f(x, y)
@@ -66,14 +66,15 @@ end
 @inline _for_return_type(::Type{FT}, ::Type{Args}) where {FT,Args<:Tuple} =
     Core.Compiler.return_type(_call_for, Base.tuple_type_cons(FT, Args))
 
-@inline function For(f, inds::I) where {I<:Tuple}
+# A tuple as the only input of `For` is one collection. This takes the tuple of all collections.
+@inline function _for(f, inds::I) where {I<:Tuple}
     FT = Core.Typeof(f)
     T = _for_return_type(FT, _for_ind_eltypes(I))
     return For{T,FT,I}(f, inds)
 end
 
 function MeasureBase.Adapt.adapt_structure(to, d::For)
-    return For(MeasureBase.Adapt.adapt(to, d.f), MeasureBase.Adapt.adapt(to, d.inds))
+    return _for(MeasureBase.Adapt.adapt(to, d.f), MeasureBase.Adapt.adapt(to, d.inds))
 end
 
 # The size of an array with the elements of `itr`. Filtered iterators don't know it.
@@ -87,8 +88,7 @@ _iterator_dims(itr, ::Base.IteratorSize) = (count(Returns(true), itr),)
 
 # The type of a sum without any terms
 @inline function _empty_logd(ℓ::F, mar, x) where {F}
-    R = Core.Compiler.return_type(_step_logd, Tuple{F,eltype(mar),eltype(x)})
-    return R !== Union{} && R <: Number && isconcretetype(R) ? zero(R) : zero(MeasureBase._logd_numtype(x))
+    return zero(_logdtype(_inferred_type(_step_logd, F, eltype(mar), eltype(x)), x))
 end
 
 # A density of zero wins against an infinite one. That's rare, so only look for it if the sum isn't a number. The loop
@@ -308,13 +308,13 @@ Statistics.std(d::For) = [std(m) for m in marginals(d)]
 
 @inline For{T}(f, inds...) where {T} = For{T}(f, inds)
 @inline For{T}(f, n::Integer) where {T} = For{T}(f, Base.OneTo(n))
-@inline function For{T}(f, inds::Integer...) where {T}
-    For{T}(i -> f(Tuple(i)...), Base.CartesianIndices(inds))
-end
+@inline For{T}(f, m::Integer, n::Integer, ns::Integer...) where {T} =
+    For{T}(i -> f(Tuple(i)...), Base.CartesianIndices((m, n, ns...)))
 
-@inline For(f, inds...) = For(f, inds)
+@inline For(f, inds...) = _for(f, inds)
 @inline For(f, n::Integer) = For(f, Base.OneTo(n))
-@inline For(f, inds::Integer...) = For(i -> f(Tuple(i)...), Base.CartesianIndices(inds))
+@inline For(f, m::Integer, n::Integer, ns::Integer...) =
+    For(i -> f(Tuple(i)...), Base.CartesianIndices((m, n, ns...)))
 
 function Random.rand!(rng::AbstractRNG, d::For, x::AbstractArray{T}) where {T}
     mar = marginals(d)

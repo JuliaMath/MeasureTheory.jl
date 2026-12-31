@@ -206,9 +206,9 @@ end
 # Calls `f` with the transform onto the interval from `lo` to `hi`. The type of the transform depends on which ends are
 # finite, but the type of its values doesn't.
 @inline function _with_interval(f, lo, hi)
-    lo == -Inf && hi == Inf && return f(asℝ)
-    hi == Inf && return f(TV.as(Real, lo, TV.∞))
-    lo == -Inf && return f(TV.as(Real, -TV.∞, hi))
+    MeasureTheory._primal_val(lo) == -Inf && MeasureTheory._primal_val(hi) == Inf && return f(asℝ)
+    MeasureTheory._primal_val(hi) == Inf && return f(TV.as(Real, lo, TV.∞))
+    MeasureTheory._primal_val(lo) == -Inf && return f(TV.as(Real, -TV.∞, hi))
     return f(TV.as(Real, lo, hi))
 end
 
@@ -436,7 +436,7 @@ function TV.transform_with(flag::TV.LogJacFlag, t::OrderedTransform, x, index::T
     y1, ℓ, _ = _with_interval(t -> TV.transform_with(flag, t, x, index), lo, hi)
     y = similar(x, typeof(y1), len)
     @inbounds y[1] = y1
-    return hi == Inf ? _transform_rest!(y, ℓ, flag, TV.∞, x, index + 1) : _transform_rest!(y, ℓ, flag, hi, x, index + 1)
+    return MeasureTheory._primal_val(hi) == Inf ? _transform_rest!(y, ℓ, flag, TV.∞, x, index + 1) : _transform_rest!(y, ℓ, flag, hi, x, index + 1)
 end
 
 # Each value after the first one is between the one before it and `hi`

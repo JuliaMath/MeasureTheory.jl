@@ -59,12 +59,11 @@ MeasureBase.Adapt.adapt_structure(to, mc::MarkovChain) =
     )
 
 @inline _call_mc_step(k, x) = k(x)
-@inline _call_mc_step_ld(k, a, b) = DensityInterface.logdensityof(k(a), b)
+@inline _mc_step_logd(k, a, b) = DensityInterface.logdensityof(k(a), b)
 
 @inline function _mc_same_scalar_shape(::Type{I}, ::Type{K}) where {I,K}
     MeasureBase.mspace_ndims(I) === 0 || return false
-    TVT = Core.Compiler.return_type(testvalue, Tuple{Type{Float64},I})
-    M2 = Core.Compiler.return_type(_call_mc_step, Tuple{K,TVT})
+    M2 = _inferred_type(_call_mc_step, K, _inferred_type(testvalue, Type{Float64}, I))
     return isconcretetype(M2) && MeasureBase.mspace_ndims(M2) === 0
 end
 
@@ -84,16 +83,16 @@ end
 @inline _step_rootmeasure(k, x) = MeasureBase.rootmeasure(k(x))
 
 @inline _steps_normalized(::Type{K}, ::Type{X}) where {K,X} =
-    Core.Compiler.return_type(_step_massof, Tuple{K,X}) === typeof(static(1.0))
+    _inferred_type(_step_massof, K, X) === typeof(static(1.0))
 @inline _steps_rootmeasure(::Type{K}, ::Type{X}) where {K,X} =
-    _instance(Core.Compiler.return_type(_step_rootmeasure, Tuple{K,X}))
+    _instance(_inferred_type(_step_rootmeasure, K, X))
 @inline _instance(::Type{T}) where {T} = Base.issingletontype(T) ? T.instance : nothing
 
 # The types of the states, or `Any` if they keep changing
 @inline function _mc_statetype(::Type{I}, ::Type{K}) where {I,K}
-    X0 = Core.Compiler.return_type(testvalue, Tuple{Type{Float64},I})
-    X1 = Union{X0,Core.Compiler.return_type(_step_testvalue, Tuple{K,X0})}
-    X2 = Union{X1,Core.Compiler.return_type(_step_testvalue, Tuple{K,X1})}
+    X0 = _inferred_type(testvalue, Type{Float64}, I)
+    X1 = Union{X0,_inferred_type(_step_testvalue, K, X0)}
+    X2 = Union{X1,_inferred_type(_step_testvalue, K, X1)}
     return X2 === X1 ? X1 : Any
 end
 @inline _steptypes(mc::MarkovChain{I}) where {I} =
@@ -150,28 +149,23 @@ function MeasureBase.insupportof(mc::MarkovChain, xs::AbstractVector)
 end
 MeasureBase.insupportof(::MarkovChain, _) = false
 
-@inline function _mc_promoted_ld_type(mc::MarkovChain, ::Type{EX}) where {EX}
-    TVT = typeof(testvalue(mc.initial))
-    AX = (EX <: Number && isconcretetype(EX)) ? EX : TVT
-    R0 = Base.promote_op(DensityInterface.logdensityof, typeof(mc.initial), AX)
-    R1 = Base.promote_op(_call_mc_step_ld, typeof(mc.transition), AX, AX)
-    if R0 !== Union{} && R0 <: Real && isconcretetype(R0)
-        if R1 !== Union{} && R1 <: Real && isconcretetype(R1)
-            return float(promote_type(R0, R1))
-        end
-        return float(R0)
-    end
-    return (EX <: Number && isconcretetype(EX)) ? float(EX) : Float64
+# The type of the values that a measure of type `M` is evaluated at, for the data `xs`
+@inline _value_type(::Type{M}, xs) where {M} =
+    eltype(xs) <: Number && isconcretetype(eltype(xs)) ? eltype(xs) : _inferred_type(testvalue, Type{Float64}, M)
+
+@inline function _mc_logdtype(mc::MarkovChain{I,K}, xs) where {I,K}
+    X = _value_type(I, xs)
+    R0 = _inferred_type(DensityInterface.logdensityof, I, X)
+    R1 = _inferred_type(_mc_step_logd, K, X, X)
+    return promote_type(_logdtype(R0, xs), _logdtype(R1, xs))
 end
 
 function _mc_logdensity(mc::MarkovChain, xs::AbstractVector)
     length(xs) == mc.n || MeasureBase._throw_size_mismatch()
-    R = _mc_promoted_ld_type(mc, eltype(xs))
     i0 = firstindex(xs)
     prev = @inbounds xs[i0]
     ℓ0 = DensityInterface.logdensityof(mc.initial, prev)
-    RT0 = (R !== Union{} && R <: Real && isconcretetype(R)) ? promote_type(typeof(ℓ0), R) : typeof(ℓ0)
-    ℓ::Any = convert(RT0, ℓ0)
+    ℓ::Any = convert(promote_type(typeof(ℓ0), _mc_logdtype(mc, xs)), ℓ0)
     _primal_val(ℓ) > -Inf || return ℓ
     for off in 1:(mc.n - 1)
         cur = @inbounds xs[i0 + off]
@@ -284,7 +278,7 @@ MeasureBase.Adapt.adapt_structure(to, ar::Autoregressive) =
 @inline _call_ar_first(k, p) = k(collect(p))
 
 @inline function _ar_same_scalar_shape(::Type{K}, ::Type{P}) where {K,P}
-    M1 = Core.Compiler.return_type(_call_ar_first, Tuple{K,P})
+    M1 = _inferred_type(_call_ar_first, K, P)
     return isconcretetype(M1) && MeasureBase.mspace_ndims(M1) === 0
 end
 
@@ -300,8 +294,8 @@ end
 @inline _ar_contexttype(::Type{T}) where {T} =
     SubArray{T,1,Vector{T},Tuple{UnitRange{Int}},true}
 @inline function _ar_steptypes(::Type{K}, ::Type{T}) where {K,T}
-    T1 = promote_type(T, Core.Compiler.return_type(_step_testvalue, Tuple{K,_ar_contexttype(T)}))
-    T2 = promote_type(T1, Core.Compiler.return_type(_step_testvalue, Tuple{K,_ar_contexttype(T1)}))
+    T1 = promote_type(T, _inferred_type(_step_testvalue, K, _ar_contexttype(T)))
+    T2 = promote_type(T1, _inferred_type(_step_testvalue, K, _ar_contexttype(T1)))
     return (K, T2 === T1 ? Union{_ar_contexttype(T),_ar_contexttype(T1)} : SubArray)
 end
 @inline _steptypes(ar::Autoregressive) = _ar_steptypes(Core.Typeof(ar.kernel), eltype(ar.prefix))
@@ -348,16 +342,8 @@ MeasureBase.insupportof(::Autoregressive, _) = false
 
 # The log-density of an empty sequence, of the type that the first step would give
 function _ar_empty_logdensity(ar::Autoregressive, xs::AbstractVector)
-    d1 = ar.kernel(collect(ar.prefix))
-    TVT = typeof(testvalue(d1))
-    EX = eltype(xs)
-    AX = (EX <: Number && isconcretetype(EX)) ? EX : TVT
-    R = Base.promote_op(DensityInterface.logdensityof, typeof(d1), AX)
-    if R !== Union{} && R <: Real && isconcretetype(R)
-        return zero(float(R))
-    end
-    NT = MeasureBase._logd_numtype(xs)
-    return (NT <: Number && isconcretetype(NT)) ? zero(float(NT)) : 0.0
+    D = typeof(ar.kernel(collect(ar.prefix)))
+    return zero(_logdtype(_inferred_type(DensityInterface.logdensityof, D, _value_type(D, xs)), xs))
 end
 
 # The prefix and the variate, one after the other

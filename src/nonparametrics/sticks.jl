@@ -372,7 +372,7 @@ function suffstat(sb::StickBreaking, weights::AbstractVector{<:Real})
 end
 
 @inline gamma_exponents(s::StickBreakingSuffStat) = (s.num_breaks, -s.∑logq)
-MeasureBase.condition(prior::Gamma, s::StickBreakingSuffStat) = _gamma_posterior(prior, gamma_exponents(s))
+MeasureBase.condition(prior::GammaLike, s::StickBreakingSuffStat) = _gamma_posterior(prior, gamma_exponents(s))
 
 ###############################################################################
 # StickBreakingDiscrete (StickChoice) & Categorical dispatch

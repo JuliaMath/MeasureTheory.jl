@@ -26,17 +26,27 @@ end
 @inline function _affine_logd_and_preimage(d, x, r::_VolumeRoot)
     stretch = _log_stretch(d.f, r)
     z = _affine_pullback(d.f, x)
-    return (_minus_log_stretch(logdensityof(parent(d), z), stretch), z)
+    return (_minus_log_stretch(_parent_logdensity(parent(d), z), stretch), z)
 end
 @inline function _affine_logd_and_preimage(d, x, r)
     z = _affine_preimage(d, x, r)
-    ℓ = logdensityof(parent(d), z)
+    ℓ = _parent_logdensity(parent(d), z)
     # Outside of the support, there's no volume to look at
     _primal_val(ℓ) > -Inf || return (ℓ, z)
     return (_minus_log_stretch(ℓ, _log_stretch(d.f, _root_at(r, parent(d), z), z)), z)
 end
 
+# Keep nested affine maps out of the recursive generic density dispatch.
+@inline _parent_logdensity(m, z) = logdensityof(m, z)
+@inline _parent_logdensity(m::AffinePushfwd, z) =
+    is_variate(m, z) ? _affine_logd(m, z, _root(parent(m))) : _logdensityof_other(m, z)
+
 function MeasureBase.batched_logdensityof_impl(d::AffinePushfwd, Y::AbstractArray)
+    # MeasureBase sends single array variates here too. Avoid treating them
+    # as a matrix of columns, especially for nested maps.
+    n = MeasureBase._stream_ndims(d)
+    n isa Static.StaticInteger && ndims(Y) == n && MeasureBase._is_host_array(Y) &&
+        return _checked_logdensityof(d, Y)
     r = _root(parent(d))
     _has_flat_batches(d, r) || return MeasureBase._default_batched_kernel(MeasureBase.logdensityof_impl, d, Y, MeasureBase._stream_ndims(d))
     ℓ, Z = _batched_affine_logd_and_preimage(d, Y, r)

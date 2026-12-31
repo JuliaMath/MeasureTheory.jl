@@ -83,7 +83,7 @@ end
 end
 
 # The derivative of `log(p)` for `p = 0` is infinite or `NaN`
-@inline _without_nan_partials(ℓ) = ℓ == -Inf ? oftype(ℓ, -Inf) : ℓ
+@inline _without_nan_partials(ℓ) = _primal_val(ℓ) == -Inf ? oftype(ℓ, -Inf) : ℓ
 
 function _log_right_tail(μ::AbstractMeasure, x::Real)
     ℓ = MeasureBase.logcsmf(μ, x)
@@ -105,6 +105,8 @@ function _log_right_tail_with_atom(μ::AbstractMeasure, x::Real)
     _has_atoms(μ) || return ℓ
     ℓ_atom = _atom_logmass(μ, x)
     R = float(promote_type(typeof(ℓ), typeof(ℓ_atom)))
+    # Two absent atoms give logaddexp(-Inf, -Inf), whose partials are undefined.
+    _primal_val(ℓ_atom) == -Inf && return convert(R, ℓ)
     if _primal_val(ℓ) == -Inf && isfinite(ℓ_atom) && _is_ad_dual(ℓ)
         # The mass is zero, but its derivative may not be
         q = _right_tail(μ, x)

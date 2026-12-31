@@ -145,6 +145,8 @@ function _from_tails(d::OrderStatistic, p, q)
     0 <= p <= 1 || return invsmf(d.μ, oftype(float(p), NaN))
     (iszero(p) || iszero(q)) && return invsmf(d.μ, p)
     d.n == 1 && return _from_tails(d.μ, p, q)
+    # The probability for the parent is even smaller, so it could underflow
+    (_is_tiny(p) || _is_tiny(q)) && return _from_log_tails(d, log(p), log(q))
     return _from_tails(d.μ, _incbeta_fromtails(_orderstat_shapes(d)..., p, q)...)
 end
 

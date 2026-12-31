@@ -335,8 +335,7 @@ const COMBINATORS = [
     "For" => (For(j -> Normal(j, 2.0), 1:3), false, Normal()^3),
     "For over an array" => (For(m -> Normal(m, 1.0), [1.0, 2.0]), false, Normal()^2),
     "For, two indices" => (For((i, j) -> Normal(i + j, 0.5), 2, 3), false, Normal()^(2, 3)),
-    "For, not inferred" => (For(j -> Ref{Any}(Normal(j, 2.0))[], 1:3), false, nothing),
-    "For, different types" => (For(j -> j == 1 ? Normal() : Gamma(2.0), 1:3), false, nothing),
+    "For, a constant weight" => (For(j -> Laplace(), 1:3), false, Normal()^3),
     "For, discrete" => (For(j -> Poisson(j), 1:3), false, nothing),
     "Sorted" => (Sorted(N, 3), false, Normal()^3),
     "Sorted, for a decreasing transport" => (Sorted(InverseGamma(3.0), 3), false, Normal()^3),
@@ -346,7 +345,6 @@ const COMBINATORS = [
     "OrderStatistic of a negative scale" => (OrderStatistic(AffinePushfwd((σ = -2.0,), Gamma(2.0)), 5, 4), true, Normal()),
     "OrderStatistic, discrete" => (OrderStatistic(Poisson(3.0), 5, 2), true, nothing),
     "MarkovChain" => (markov_chain(Normal(), x -> Normal(0.9x, 1.0), 4), false, nothing),
-    "MarkovChain, not inferred" => (markov_chain(Normal(), x -> Ref{Any}(Normal(0.9x, 1.0))[], 4), false, nothing),
     "MarkovChain, discrete" => (markov_chain(Categorical([0.4, 0.6]), i -> Categorical([0.1 * i, 1 - 0.1 * i]), 4), false, nothing),
     "Autoregressive" => (autoregressive(xs -> Normal(0.5 * last(xs), 1.0), [0.3], 4), false, nothing),
     "StickBreakingPredictive" => (StickBreaking(2.0) ▷ Categorical, false, nothing),
@@ -466,6 +464,27 @@ MeasureBase.insupportof(::CountedBase, x) = x isa Real
         source === nothing || test_transport(μ, source)
         # A `MarkovChain` whose kernel isn't inferred can't say what its root measure is before it sees a value
         x, root = rand(Xoshiro(1), μ), rootmeasure(μ)
+        root isa MeasureBase.OpaqueRoot || @test logdensity_rel(μ, root, x) ≈ logdensityof(μ, x)
+    end
+    # These kernels deliberately hide or vary the return type. Their base
+    # measures can depend on values, so test the laws without @inferred.
+    @testset "Value-dependent kernels" for μ in (
+        For(j -> Ref{Any}(Normal(j, 2.0))[], 1:3),
+        For(j -> j == 1 ? Normal() : Gamma(2.0), 1:3),
+        markov_chain(Normal(), x -> Ref{Any}(Normal(0.9x, 1.0))[], 4),
+    )
+        β = basemeasure(μ)
+        @test AbstractMeasure(μ) isa AbstractMeasure
+        @test basemeasure_depth(μ) ≥ 1
+        x = testvalue(Float64, μ)
+        @test logdensityof(μ, x) ≈ logdensity_def(μ, x) + logdensityof(β, x)
+        X = rand(Xoshiro(1), μ^3)
+        ℓ = map(x -> logdensityof(μ, x), X)
+        @test all(isfinite, ℓ)
+        @test logdensities(μ, X) ≈ ℓ
+        @test logdensityof(μ^3, X) ≈ sum(ℓ)
+        @test isempty(logdensities(μ, X[1:0]))
+        root = rootmeasure(μ)
         root isa MeasureBase.OpaqueRoot || @test logdensity_rel(μ, root, x) ≈ logdensityof(μ, x)
     end
     @testset "Scalar measures don't allocate" begin

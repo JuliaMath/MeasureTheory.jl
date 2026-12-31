@@ -137,6 +137,9 @@ function MissingAtRandom(m::MissingAtRandom, p::Real)
     return MissingAtRandom(m.base, p + (one(p) - p) * m.p)
 end
 
+# `missing` stays `missing`
+affine(f::AffineTransform, m::MissingAtRandom) = MissingAtRandom(affine(f, m.base), m.p)
+
 MeasureBase.Adapt.adapt_structure(to, m::MissingAtRandom) =
     MissingAtRandom(MeasureBase.Adapt.adapt(to, m.base), m.p)
 
@@ -381,14 +384,9 @@ end
     _censor_logd(d, x, () -> _log_left_tail(d.parent, d.lo), () -> _log_right_tail_with_atom(d.parent, d.hi))
 @inline function _censor_logd(d::CensoredMeasure, x::Real, at_lo::F, at_hi::G) where {F,G}
     # The same type for all values, although the masses at the ends depend on `d.lo` and `d.hi`
-    R = float(promote_type(_logd_type(d.parent, x), typeof(d.lo), typeof(d.hi)))
+    R = promote_type(_logdtype(_inferred_type(DensityInterface.logdensityof, typeof(d.parent), typeof(x)), x), typeof(d.lo), typeof(d.hi))
     return convert(R, _censored_part(d, x, () -> DensityInterface.logdensityof(d.parent, x), at_lo, at_hi))
 end
-@inline function _logd_type(μ, x)
-    R = Base.promote_op(DensityInterface.logdensityof, typeof(μ), typeof(x))
-    return isconcretetype(R) ? R : typeof(DensityInterface.logdensityof(μ, x))
-end
-
 function MeasureBase.batched_logdensityof_impl(d::CensoredMeasure, X::AbstractArray)
     MeasureBase._is_host_array(X) ||
         return MeasureBase.batched_logdensityof_impl(_censor_superposition(d, eltype(X)), X)

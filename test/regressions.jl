@@ -14,6 +14,95 @@ Base.axes(s::Shifted) = (Base.IdentityUnitRange((1:length(s.x)) .- 10),)
 Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) || throw(BoundsError(s, i)); s.x[i + 10])
 
 @testset "Regressions" begin
+    @testset "Derivatives at the ends of the support" begin
+        # The endpoint is fixed as the distribution changes.
+        for (family, θ, a, b) in (
+            (Normal, [0.5, 1.3], -Inf, 1.2),
+            (Normal, [0.5, 1.3], 0.0, Inf),
+            (Weibull, [1.5, 1.3], 2.0, Inf),
+            (InverseGamma, [2.0, 1.3], 2.0, Inf),
+            (LogNormal, [0.0, 1.3], 0.0, 5.0),
+        )
+            lower = isinf(b)
+            dist(t) = family === LogNormal ? LogNormal(μ_log = t[1], σ_log = t[2]) : family(t...)
+            interval(t) = log(smf(dist(t), a, b))
+            tail(t) = lower ? logcsmf(dist(t), a) : logsmf(dist(t), b)
+            @test ForwardDiff.gradient(interval, θ) ≈ ForwardDiff.gradient(tail, θ)
+        end
+        for d in (Gamma(2.0), Beta(2.0, 3.0), ChiSq(4.0), SnedecorF(4.0, 6.0))
+            @test ForwardDiff.derivative(x -> smf(d, x), 0.0) == 0
+        end
+        truncated_logd(t) = logdensityof(truncated(Normal(t...), 0.0, Inf), 1.2)
+        analytic(t) = logdensityof(Normal(t...), 1.2) - logcsmf(Normal(t...), 0.0)
+        @test ForwardDiff.hessian(truncated_logd, [0.5, 1.3]) ≈ ForwardDiff.hessian(analytic, [0.5, 1.3])
+
+        # A censored observation in the rain-gauge example. Neither component
+        # has an atom at the upper bound before censoring.
+        gauge(t) = censor(zero_inflate(Gamma(2, t[2]), t[1]), 0, 10)
+        overflow(t) = logdensityof(gauge(t), 10.0)
+        expected(t) = log1p(-t[1]) + log1p(10 / t[2]) - 10 / t[2]
+        θ = [0.5, 2.0]
+        @test ForwardDiff.gradient(overflow, θ) ≈ ForwardDiff.gradient(expected, θ)
+        @test ForwardDiff.hessian(overflow, θ) ≈ ForwardDiff.hessian(expected, θ)
+    end
+
+    @testset "Integer parameters agree with floating point parameters" begin
+        for (a, b) in ((Int8(100), Int8(100)), (Int32(2_000_000_000), Int32(2_000_000_000)))
+            for make in (Normal, Laplace, (a, b) -> Uniform(-a, b), (a, b) -> Arcsine(-a, b),
+                         (a, b) -> TriangularDist(-a, b), Gamma, ScaledInvChiSq,
+                         (a, b) -> Gamma(μ = a, ϕ = b), (a, b) -> CompoundNormal(a, a, b, 2))
+                d, ref = make(a, b), make(float(a), float(b))
+                @test mean(d) ≈ mean(ref)
+                @test var(d) ≈ var(ref)
+                if d isa Union{Uniform,Arcsine,TriangularDist}
+                    @test logdensityof(d, 0) ≈ logdensityof(ref, 0)
+                    @test smf(d, 0) ≈ 0.5
+                    @test invsmf(d, 0.3) ≈ invsmf(ref, 0.3)
+                    @test rand(Xoshiro(42), d) ≈ rand(Xoshiro(42), ref)
+                end
+            end
+        end
+        a, b = UInt8(200), UInt8(100)
+        @test mean(Skellam(b, a)) == -100
+        @test mean(Beta(a, b)) ≈ 2 / 3
+        @test mean(BetaBinomial(b, a, b)) ≈ 200 / 3
+        @test var(BetaBinomial(b, a, b)) ≈ var(BetaBinomial(100, 200.0, 100.0))
+        @test smf(Hypergeometric(Int8(100), Int8(100), Int8(100)), 50) ≈ smf(Hypergeometric(100, 100, 100), 50)
+        for n in (typemax(Int), typemax(Int8)), y in (0, n)
+            @test logdensityof(Binomial(n, 0.5), y) ≈ -float(n) * log(2)
+        end
+    end
+
+    @testset "Large scales and small spreads" begin
+        @test var(TriangularDist(1e8, 1e8 + 1)) ≈ 1 / 24
+        d = TriangularDist(-1e160, 1e160, 0.0)
+        @test smf(d, invsmf(d, 0.25)) ≈ 0.25
+        u = Uniform(-1e308, 1e308)
+        @test logdensityof(u, 0.0) ≈ -log(2) - log(1e308)
+        @test smf(u, 0.0) ≈ 0.5
+        @test invsmf(u, 0.75) ≈ 5e307
+        for d in (Pareto(1.0, 1e-300), Lomax(1.0, 1e-300))
+            @test logdensityof(d, 1e10) ≈ log(1e-300) - 2 * log(1e10)
+        end
+        m = MvStudentT(3.0, zeros(2), I(2))
+        z = fill(1e160, 2)
+        @test isfinite(logdensityof(m, z))
+        @test logdensities(m, [z, -z]) ≈ fill(logdensityof(m, z), 2)
+    end
+
+    @testset "Vector location and scatter dimensions" begin
+        for M in (MvNormal, (args...; kwargs...) -> MvStudentT(3.0, args...; kwargs...))
+            @test_throws DimensionMismatch M([1.0], Matrix(1.0I, 2, 2))
+        end
+        @test_throws DimensionMismatch MvNormal(μ = [1.0], Σ = 1.0I(2))
+        @test_throws DimensionMismatch MvStudentT(ν = 3.0, μ = zeros(3), λ = ones(3, 2))
+        @test_throws ArgumentError MvNormal(μ = zeros(2), Σ = 4.0I)
+        @test length(rand(MvNormal(zeros(3), ones(3, 1)))) == 3
+        for bad in (Inf, NaN)
+            @test_throws ArgumentError MvNormal(Σ = [1.0 bad; 0.0 1.0])
+        end
+    end
+
     @testset "OrderStatistic of a discrete measure has correct derivatives" begin
         # P(max of n draws is 1) = 1 - (1 - p)^n
         maximum_is_1(p, n) = logdensityof(OrderStatistic(Bernoulli(p), n, n), 1)
@@ -539,6 +628,61 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
                 affine((σ = 0.0,), Normal()), affine((σ = Inf,), Normal()), affine((σ = [1.0 0.0; 1.0 1.0],), Exponential()^2),
                 censor(Normal(), 0.0, 1.0), Poisson(2.0), Uniform(1.0, 1.0))
             @test_throws ArgumentError as(d)
+        end
+    end
+
+    @testset "Affine measures as distributions" begin
+        L = [2.0 0.0; 0.6 0.5]
+        for (d, x) in (
+            (affine((σ = 2.0,), MvNormal(μ = [1.0, 2.0], σ = L)), [0.3, 3.0]),
+            (affine((μ = [1.0, 0.5], σ = [1.0 0.3; 0.0 2.0]), MvNormal(σ = L)), [0.3, 3.0]),
+            (affine((μ = 1.0, λ = 2.0), Gamma(3.0)), 2.1),
+            (affine((μ = 1.0,), Exponential(2.0)), 2.1),
+        )
+            @test Dists.logpdf(distproxy(d), x) ≈ logdensityof(d, x)
+        end
+    end
+
+    @testset "Affine measures with missing values" begin
+        d = affine((μ = 1.0, σ = 2.0), missing_at_random(Normal(), 0.3))
+        @test logdensityof(d, missing) ≈ log(0.3)
+        @test logdensityof(d, 1.2) ≈ log(0.7) + logdensityof(Normal(1.0, 2.0), 1.2)
+        xs = rand(Xoshiro(1), d^1000)
+        @test 250 < count(ismissing, xs) < 350
+        @test eltype(xs) == Union{Missing,Float64}
+        @test rand(Xoshiro(1), d^3) isa Vector
+    end
+
+    @testset "One tuple of inputs for `For`" begin
+        d = For(x -> Normal(x, 1.0), (1, 2, 3))
+        @test logdensityof(d, [1.5, 2.0, 2.0]) == logdensityof(For(x -> Normal(x, 1.0), 1:3), [1.5, 2.0, 2.0])
+        @test size(rand(d)) == (3,)
+        @test logdensityof(For(Normal, ()), Float64[]) === 0.0
+        @test_throws ArgumentError For(Normal)
+    end
+
+    @testset "A chain that starts with a weighted measure" begin
+        bump = ∫exp(q -> -q^2, Normal())
+        chain = MarkovChain(bump, x -> Normal(x, 1.0), 3)
+        x = [0.1, 0.4, -0.2]
+        @test logdensityof(chain, x) ≈ logdensityof(bump, 0.1) + logdensityof(Normal(), 0.3) + logdensityof(Normal(), -0.6)
+        # Not even the type of the kernel's result is known here
+        chain = MarkovChain(bump, x -> x > 0 ? Normal(x, 1.0) : StudentT(3.0), 3)
+        @test logdensityof(chain, x) ≈ logdensityof(bump, 0.1) + logdensityof(Normal(), 0.3) + logdensityof(Normal(), -0.6)
+        @test MeasureBase.massof(chain) isa MeasureBase.AbstractUnknownMass
+    end
+
+    @testset "Priors with a name of their own" begin
+        counts = suffstat(iid(Poisson()), [3, 0, 4, 1])
+        @test (Exponential(2.0) | counts) == (Gamma(1, 2.0) | counts)
+        @test (Exponential(λ = 0.5) | counts) == Gamma(k = 9.0, λ = 4.5)
+        @test logdensityof(Exponential(2.0) ▷ Poisson, 3) ≈ logdensityof(Gamma(1.0, 2.0) ▷ Poisson, 3)
+        coins = suffstat(iid(Bernoulli()), [true, false, true])
+        @test (Uniform() | coins) == Beta(3.0, 2.0)
+        @test (Arcsine() | coins) == Beta(2.5, 1.5)
+        @test logdensityof(Uniform() ▷ Bernoulli, true) ≈ log(0.5)
+        for prior in (Normal(), Uniform(0.0, 3.0), Beta(2.0, 3.0), StudentT(3.0))
+            @test_throws "no formula" prior | counts
         end
     end
 

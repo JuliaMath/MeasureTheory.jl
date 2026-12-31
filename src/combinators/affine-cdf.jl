@@ -49,6 +49,8 @@ end
 @inline function _affine_cut(d::AffinePushfwd, x)
     f, m = getfield(d, :f), parent(d)
     z = _affine_pullback(f, x)
+    # An infinite endpoint stays at infinity when the map changes.
+    _is_ad_dual(z) && isinf(_primal_val(x)) && return oftype(z, _primal_val(z))
     _has_atoms(m) || return z
     c = _affine_1d_bound(d, x)
     isfinite(c) || return z

@@ -163,6 +163,13 @@ end
 @inline MeasureBase.logdensity_def(d::IID{<:AnyBetaAlpha}, s::BetaAlphaSuffStat) = _mul_logp(d.parent.α - 1, s.∑logx)
 @inline MeasureBase.logdensity_def(d::IID{<:AnyBetaBeta}, s::BetaBetaSuffStat) = _mul_logp(d.parent.β - 1, s.∑log1mx)
 
+MeasureBase.condition(prior::AbstractMeasure, s::AbstractSuffStat) = throw(
+    ArgumentError(
+        "There's no formula for the posterior from a `$(nameof(typeof(s)))` if the prior is `$prior`. " *
+        "You can use `mintegrate(likelihoodof(kernel, data), prior)`, which doesn't need one",
+    ),
+)
+
 ###############################################################################
 # BernoulliSuffStat & Beta conjugacy
 
@@ -224,12 +231,17 @@ function MeasureBase.logdensity_def(d::IID{<:Bernoulli}, s::BernoulliSuffStat)
            _mul_logp(s.n - s.k, logdensity_def(d.parent, false))
 end
 
-function MeasureBase.condition(prior::Beta, s::BernoulliSuffStat)
+# Both are also a `Beta(a, b)`. `Arcsine()` is the Jeffreys prior for a probability.
+@inline _beta_ab(::Uniform{()}) = (1.0, 1.0)
+@inline _beta_ab(::Arcsine{()}) = (0.5, 0.5)
+const BetaLike = Union{Beta,Uniform{()},Arcsine{()}}
+
+function MeasureBase.condition(prior::BetaLike, s::BernoulliSuffStat)
     (α, β) = _beta_ab(prior)
     return Beta(α + s.k, β + (s.n - s.k))
 end
 
-function MeasureBase.mbind(::Type{Bernoulli}, d::Beta)
+function MeasureBase.mbind(::Type{Bernoulli}, d::BetaLike)
     (α, β) = _beta_ab(d)
     return Bernoulli(α / (α + β))
 end
@@ -317,7 +329,7 @@ function MeasureBase.logdensity_def(d::IID{<:Poisson}, s::PoissonSuffStat)
     return -_poisson_cost(d.parent, s) - s.∑logfact
 end
 
-function MeasureBase.mbind(::Type{Poisson}, d::Gamma)
+function MeasureBase.mbind(::Type{Poisson}, d::GammaLike)
     return NegativeBinomial(shapeof(d), prob(Odds(scalevalue(scaleof(d)))))
 end
 
@@ -330,7 +342,7 @@ function gamma_exponents end
 @inline gamma_exponents(s::PoissonSuffStat) = (s.∑x, s.n)
 @inline gamma_exponents(s::BetaSuffStat) = (s.n, -_logsum(s))
 
-function MeasureBase.condition(prior::Gamma, s::Union{PoissonSuffStat,BetaSuffStat})
+function MeasureBase.condition(prior::GammaLike, s::Union{PoissonSuffStat,BetaSuffStat})
     return _gamma_posterior(prior, gamma_exponents(s))
 end
 

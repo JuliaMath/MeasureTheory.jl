@@ -228,6 +228,73 @@ covers!(:For, :IID)
 end
 
 ###############################################################################
+"Do single draws, draws in Float32 and draws of a power have the right distribution? `levels(xs)` should be uniform."
+function draws_are_right(levels, d, s)
+    rng = Xoshiro(s)
+    return all(looks_uniform ∘ levels, ([rand(rng, d) for _ in 1:DRAWS], [rand(rng, Float32, d) for _ in 1:DRAWS], rand(rng, d^DRAWS)))
+end
+
+"""
+A uniform value for each of the draws `xs`, if `F` is the CDF of their distribution and `atoms` says how likely each atom is.
+The CDF jumps at an atom, so any value in the jump will do.
+"""
+levels(F, atoms, xs, rng) = [F(x) - (x in keys(atoms) ? rand(rng) * atoms[x] : 0.0) for x in xs]
+
+const signed_scale = map((s, σ) -> s ? σ : -σ, Data.Booleans(), scale)
+
+@testset "Draws" begin
+    n, g = Normal(0.5, 1.5), Gamma(2.0, 1.0)
+    dry(x) = x < 0 ? 0.0 : 0.3 + 0.7 * smf(g, x)
+    both(x) = 0.3 * smf(n, x) + 0.7 * smf(g, x)
+    clamped(x) = x < 2 ? smf(n, x) : 1.0
+    ends = Dict(-1.0 => smf(n, -1.0), 2.0 => csmf(n, 2.0))
+    # A measure, its CDF and its atoms
+    cases = Data.SampledFrom((
+        (mixture((0.3, 0.7), (n, g)), both, Dict()),
+        (mixture([0.3, 0.7], [n, Normal(3.0, 0.2)]), x -> 0.3 * smf(n, x) + 0.7 * smf(Normal(3.0, 0.2), x), Dict()),
+        (contaminate(n, g, 0.7), both, Dict()),
+        (zero_inflate(g, 0.3), dry, Dict(0.0 => 0.3)),
+        (affine((μ = 1.0, σ = 2.0), zero_inflate(g, 0.3)), y -> dry((y - 1) / 2), Dict(1.0 => 0.3)),
+        (censor(n, -1.0, 2.0), clamped, ends),
+        (affine((λ = 2.0,), censor(n, -1.0, 2.0)), y -> clamped(2y), Dict(-0.5 => ends[-1.0], 1.0 => ends[2.0])),
+        (truncated(n, -1.0, 2.0), x -> smf(n, -1.0, x) / smf(n, -1.0, 2.0), Dict()),
+        (missing_at_random(n, 0.3), x -> ismissing(x) ? 0.3 : 0.3 + 0.7 * smf(n, x), Dict(missing => 0.3)),
+        (0.2 * n, x -> smf(n, x), Dict()),
+        (HalfNormal(2.0), x -> 2 * smf(Normal(0.0, 2.0), x) - 1, Dict()),
+        (pushfwd(exp, n), y -> smf(n, log(y)), Dict()),
+        (pushfwd(inv, g), y -> csmf(g, inv(y)), Dict()),
+    ))
+    check("measures of numbers", cases, seed; examples = min(EXAMPLES, 26)) do (d, F, atoms), s
+        draws_are_right(X -> levels(F, atoms, X, Xoshiro(s)), d, s)
+    end
+
+    # A measure, and the distribution of value `t` given all values of the draw `x`
+    a, b, σ = 0.9, -0.5, 0.4
+    sequences = Data.SampledFrom((
+        (markov_chain(Normal(1.0, 2.0), x -> Normal(a * x, σ), 4), (x, t) -> t == 1 ? Normal(1.0, 2.0) : Normal(a * x[t - 1], σ)),
+        (autoregressive(h -> Normal(a * h[end] + b * h[end - 1], σ), [2.0, -3.0], 4),
+            (x, t) -> (h = [2.0; -3.0; x]; Normal(a * h[t + 1] + b * h[t], σ))),
+        (For(t -> Normal(t, 1 / t), 4), (x, t) -> Normal(t, 1 / t)),
+        (For((m, s) -> Normal(m, s), [1.0, -1.0], [0.1, 3.0]), (x, t) -> Normal((1.0, -1.0)[t], (0.1, 3.0)[t])),
+        (For(m -> Normal(m, 1.0), (m for m in (1.0, 5.0, 2.0))), (x, t) -> Normal((1.0, 5.0, 2.0)[t], 1.0)),
+        (productmeasure([n, Normal(3.0, 0.1)]), (x, t) -> (n, Normal(3.0, 0.1))[t]),
+        (productmeasure((n, g)), (x, t) -> (n, g)[t]),
+        (productmeasure((a = n, b = g)), (x, t) -> (a = n, b = g)[t]),
+        (g^3, (x, t) -> g),
+        (affine((σ = [2.0 0.0; 1.0 0.5],), Normal()^2), (x, t) -> t == 1 ? Normal(0.0, 2.0) : Normal(x[1] / 2, 0.5)),
+        (affine((μ = [1.0, 2.0], λ = [0.5 0.0; -1.0 2.0]), Normal()^2), (x, t) -> t == 1 ? Normal(1.0, 2.0) : Normal(2 + (x[1] - 1) / 2, 0.5)),
+    ))
+    check("measures of several numbers", sequences, seed; examples = min(EXAMPLES, 22)) do (d, given), s
+        all(t -> draws_are_right(X -> [smf(given(x, t), x[t]) for x in X], d, s), eachindex(testvalue(d)))
+    end
+    check("`rand!` gives the same draws as `rand`", location, signed_scale, seed) do μ, σ, s
+        maps = ((μ = μ,), (σ = σ,), (λ = σ,), (μ = μ, σ = σ), (μ = μ, λ = σ), (σ = [σ 0.0; 1.0 2.0],), (μ = [μ, 1.0], λ = [σ 0.0; 1.0 2.0]))
+        products = (map(f -> affine(f, Normal()^2), maps)..., For(m -> Normal(m, σ), [μ, 1.0]), For(m -> Normal(m, σ), (m for m in (μ, 1.0))))
+        all(d -> rand!(Xoshiro(s), d, zeros(2)) == rand(Xoshiro(s), d), products)
+    end
+end
+
+###############################################################################
 covers!(:Sorted, :OrderStatistic)
 const ranks = map((n, t) -> (n, 1 + floor(Int, t * n)), Data.Integers(1, 30), between(0.0, 0.999))
 factorial_log(n) = sum(log, 1:n; init = 0.0)
@@ -237,12 +304,6 @@ const lines = Data.SampledFrom((
     Exponential(), affine((σ = -1.0,), Exponential()), Gamma(2.0), InverseGamma(2.0), InvChiSq(3.0), Weibull(2.0, 3.0), Beta(2.0, 3.0),
     truncated(Normal(), -1.0, 2.0), OrderStatistic(Gumbel(), 3, 1),
 ))
-"Do single draws, draws in Float32 and draws of a power have the right distribution? `levels(xs)` should be uniform."
-function draws_are_right(levels, d, s)
-    rng = Xoshiro(s)
-    return all(looks_uniform ∘ levels, ([rand(rng, d) for _ in 1:DRAWS], [rand(rng, Float32, d) for _ in 1:DRAWS], rand(rng, d^DRAWS)))
-end
-
 @testset "Sorted" begin
     check("density is n! times the product on ordered vectors", normals, vectors(reals, 0, 6)) do d, x
         y = sort(x)
@@ -368,7 +429,6 @@ end
 
 ###############################################################################
 covers!(:AffinePushfwd, :SubspaceLebesgue)
-signed_scale = map((s, σ) -> s ? σ : -σ, Data.Booleans(), scale)
 
 @testset "Pushforwards" begin
     parents = Data.SampledFrom((Normal(), Cauchy(), Laplace(), Exponential(), Gamma(2.5), StudentT(3.0), Logistic()))
@@ -591,7 +651,7 @@ signed_scale = map((s, σ) -> s ? σ : -σ, Data.Booleans(), scale)
         @test affine((σ = [2.0 0.3; -0.4 1.5],), Dirac([1.0, 2.0])) == Dirac([2.0 0.3; -0.4 1.5] * [1.0, 2.0])
         # It isn't known how a scale changes the reference measure of the simplex
         @test_throws ArgumentError logdensityof(affine((σ = 2.0,), Dirichlet([1.0, 2.0])), [0.6, 1.4])
-        @test_throws ArgumentError logdensityof(affine((σ = 0.0,), Normal()), 0.0)
+        @test logdensityof(affine((σ = 0.0,), Normal()), 0.0) == -Inf
     end
     check("affine: tall matrices compose", dense, vectors(reals, 4), seed) do A, μ, s
         E = [1.0 0.2 0.3; 0.4 1.0 -0.2; 0.1 0.5 1.0; -0.3 0.2 0.6]
