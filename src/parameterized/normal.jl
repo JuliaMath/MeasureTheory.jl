@@ -218,12 +218,12 @@ MeasureBase.transport_to_std(::Type{StdNormal}, d::Normal, x) =
     MeasureBase._nan_outside(d, x, float((x - mean(d)) / std(d)))
 MeasureBase.transport_from_std(::Type{StdNormal}, d::Normal, z) = float(muladd(std(d), z, mean(d)))
 
-MeasureBase.smf(::Normal{()}, x) = Φ(x)
+MeasureBase.smf(::Normal{()}, x) = Φ(float(x))
 MeasureBase.invsmf(::Normal{()}, p) = Φinv(p)
-MeasureBase.csmf(::Normal{()}, x) = MeasureBase.csmf(StdNormal(), x)
+MeasureBase.csmf(::Normal{()}, x) = MeasureBase.csmf(StdNormal(), float(x))
 MeasureBase.invcsmf(::Normal{()}, p) = MeasureBase.invcsmf(StdNormal(), p)
-MeasureBase.logsmf(::Normal{()}, x) = MeasureBase.logsmf(StdNormal(), x)
-MeasureBase.logcsmf(::Normal{()}, x) = MeasureBase.logcsmf(StdNormal(), x)
+MeasureBase.logsmf(::Normal{()}, x) = MeasureBase.logsmf(StdNormal(), float(x))
+MeasureBase.logcsmf(::Normal{()}, x) = MeasureBase.logcsmf(StdNormal(), float(x))
 MeasureBase.invlogsmf(::Normal{()}, lp) = MeasureBase.invlogsmf(StdNormal(), lp)
 MeasureBase.invlogcsmf(::Normal{()}, lp) = MeasureBase.invlogcsmf(StdNormal(), lp)
 

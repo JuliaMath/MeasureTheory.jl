@@ -3,6 +3,8 @@ using Supposition: Data
 using ForwardDiff
 using LinearAlgebra
 
+include("supposition_compat.jl")
+
 @testset "Supposition property tests" begin
     any_f64 = Data.Floats{Float64}(; infs = true, nans = true)
     any_int = Data.Integers(-10_000, 10_000)

@@ -229,7 +229,26 @@ end
 end
 
 # 6. StudentT(ν) SMFs, quantiles, and StdLogistic transport via u = ν / (ν + x²) ~ Beta(ν/2, 1/2)
-@inline _tdist_pdf0(ν) = exp(loggamma((ν + 1) / 2) - loggamma(ν / 2) - log(π * ν) / 2)
+@inline _tdist_pdf0(ν) = exp(_tdist_lognorm(ν))
+
+# log P(X > |x|) in the far tail, where the probability underflows or x² overflows. With w = ν / x²,
+#     P(X > |x|) = (1 + 1/w)^(-ν/2) √(1 + w) / (ν B(ν/2, 1/2)) · Σₖ (-1)ᵏ (1/2)ₖ / (ν/2 + 1)ₖ wᵏ
+# Each term is less than (2k + 1) / x² times the one before it, for any ν. A tail that underflows has |x| > 37
+# (|x| > 12 for Float32), so a handful of terms suffices.
+function _tdist_logtail(ν, x)
+    T = float(promote_type(typeof(ν), typeof(x)))
+    a = T(ν) / 2
+    w = T(ν) / x / x
+    s = t = one(T)
+    for k in 0:20
+        t *= -(k + T(0.5)) * w / (a + 1 + k)
+        s += t
+        abs(_primal_val(t)) < eps(typeof(_primal_val(t))) && break
+    end
+    # log(ν / (ν + x²)), accurate as ν → ∞ and without overflow in x²
+    logu = _primal_val(w) > 1 ? -log1p(inv(w)) : log(T(ν)) - 2 * log(abs(T(x))) - log1p(w)
+    return a * logu + (log1p(w) - log(T(ν))) / 2 + _tdist_lognorm(T(ν)) + log(s)
+end
 
 @inline function _tdist_tails(ν, x)
     T = float(promote_type(typeof(ν), typeof(x)))
@@ -239,11 +258,16 @@ end
         δ = _tdist_pdf0(ν) * x
         return (convert(T, T(0.5) + δ), convert(T, T(0.5) - δ))
     end
-    x2 = x^2
-    denom = ν + x2
-    u = ν / denom
-    c = x2 / denom
-    pb, qb = _mt_beta_tails(ν / 2, T(0.5), u, c)
+    x2 = T(x)^2
+    if isfinite(_primal_val(x2))
+        denom = ν + x2
+        u = ν / denom
+        c = x2 / denom
+        pb, qb = _mt_beta_tails(ν / 2, T(0.5), u, c)
+    else
+        pb = 2 * exp(_tdist_logtail(ν, x))
+        qb = one(pb) - pb
+    end
     small = T(0.5) * pb
     large = T(0.5) + T(0.5) * qb
     return _primal_val(x) < 0 ? (convert(T, small), convert(T, large)) :
@@ -256,20 +280,24 @@ end
 @inline function _tdist_logsmf(ν, x)
     T = float(promote_type(typeof(ν), typeof(x)))
     (isnan(ν) || isnan(x) || _primal_val(ν) <= 0) && return T(NaN)
-    if !_is_ad_dual(ν) && !_is_ad_dual(x)
-        return convert(T, StatsFuns.tdistlogcdf(ν, x))
-    end
     p, q = _tdist_tails(ν, x)
+    if _primal_val(p) < floatmin(typeof(_primal_val(p)))
+        # the tail probability underflows, but its log does not
+        isinf(_primal_val(x)) && return T(-Inf)
+        return convert(T, _tdist_logtail(ν, x))
+    end
     return convert(T, _primal_val(p) <= _primal_val(q) ? log(p) : log1p(-q))
 end
 
 @inline function _tdist_logcsmf(ν, x)
     T = float(promote_type(typeof(ν), typeof(x)))
     (isnan(ν) || isnan(x) || _primal_val(ν) <= 0) && return T(NaN)
-    if !_is_ad_dual(ν) && !_is_ad_dual(x)
-        return convert(T, StatsFuns.tdistlogccdf(ν, x))
-    end
     p, q = _tdist_tails(ν, x)
+    if _primal_val(q) < floatmin(typeof(_primal_val(q)))
+        # the tail probability underflows, but its log does not
+        isinf(_primal_val(x)) && return T(-Inf)
+        return convert(T, _tdist_logtail(ν, x))
+    end
     return convert(T, _primal_val(q) <= _primal_val(p) ? log(q) : log1p(-p))
 end
 

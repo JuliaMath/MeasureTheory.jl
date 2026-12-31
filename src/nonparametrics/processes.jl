@@ -389,8 +389,8 @@ function _is_canonical_partition(z::AbstractVector)
     max_k = 0
     for x in z
         (x isa Real && isfinite(x) && isinteger(x)) || return false
+        (1 ≤ x ≤ max_k + 1) || return false
         xi = Int(x)
-        (1 ≤ xi ≤ max_k + 1) || return false
         if xi > max_k
             max_k = xi
         end

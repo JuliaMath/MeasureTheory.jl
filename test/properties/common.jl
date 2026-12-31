@@ -1,0 +1,156 @@
+const MB = MeasureBase
+const COV = MeasureBase.ChangesOfVariables
+const LEF = MeasureTheory.LogExpFunctions
+
+const EXAMPLES = parse(Int, get(ENV, "MEASURETHEORY_PROPERTY_EXAMPLES", "100"))
+
+# Exported names exercised by at least one property (checked in `coverage.jl`)
+const COVERED = Set{Symbol}()
+covers!(names::Symbol...) = union!(COVERED, names)
+
+"Argument list drawn from `gens`"
+struct Args <: Data.Possibility{Vector{Any}}
+    gens::Vector{Any}
+end
+Data.produce!(tc::Supposition.TestCase, args::Args) = Any[Data.produce!(tc, g) for g in args.gens]
+
+"""
+    check(law, name, gens...; examples = EXAMPLES, broken = false)
+
+Assert that `law(x₁, x₂, ...)` holds for values drawn from `gens`, inside a testset called `name`.
+Pass `broken = true` for a known upstream defect: the test then fails once the defect is fixed.
+
+The types of `law` and `gens` are hidden from the compiler: otherwise Supposition's engine is
+recompiled for each of the ~2000 properties, which takes twice as long as testing them.
+"""
+function check(@nospecialize(law), name::AbstractString, @nospecialize(gens::Data.Possibility...);
+        examples::Int = EXAMPLES, broken::Bool = false)
+    args, hidden = Args(Any[gens...]), Ref{Any}(law)
+    @testset "$name" begin
+        @check max_examples = examples db = false broken = broken function property(x = args)
+            hidden[](x...)::Bool
+        end
+    end
+end
+
+###############################################################################
+# Generators
+#
+# `between` and `positive` are uniform on a linear / logarithmic grid, and shrink toward `lo`.
+
+const GRID = 2^20
+between(lo, hi) = map(i -> lo + (hi - lo) * (i / GRID), Data.Integers(0, GRID))
+positive(lo, hi) = map(i -> exp(log(lo) + (log(hi) - log(lo)) * (i / GRID)), Data.Integers(0, GRID))
+vectors(g, n) = Data.Vectors(g; min_size = n, max_size = n)
+vectors(g, lo, hi) = Data.Vectors(g; min_size = lo, max_size = hi)
+params(; gens...) = map((xs...) -> NamedTuple{keys(gens)}(xs), values(values(gens))...)
+
+const location = between(-10.0, 10.0)
+const scale = positive(0.05, 20.0)
+const shape = positive(0.3, 30.0)
+const probability = between(0.001, 0.999)
+const level = between(1e-4, 1 - 1e-4)        # quantile level
+# Clear of singular endpoints, and of the mode, where the densities of Laplace and GeneralizedNormal have a kink or cusp:
+# finite differences cannot resolve those
+const smooth_level = map(u -> u < 0.5 ? u - 1e-3 : u + 1e-3, between(0.02, 0.98))
+const zscore = between(-5.0, 5.0)
+const seed = Data.Integers(0, 2^30)
+
+const normals = map((μ, σ) -> Normal(μ, σ), between(-4.0, 4.0), positive(0.2, 5.0))
+const reals = between(-8.0, 8.0)
+
+"Well-conditioned lower-triangular Cholesky factor from a vector of coordinates in [-1, 1]"
+function tril_factor(k, u)
+    L, n = zeros(k, k), 0
+    for j in 1:k, i in j:k
+        n += 1
+        L[i, j] = i == j ? exp(1.2 * u[n]) : 1.5 * u[n]
+    end
+    return LowerTriangular(L)
+end
+const unit = between(-1.0, 1.0)
+const factor = Data.bind(k -> map(u -> tril_factor(k, u), vectors(unit, (k * (k + 1)) ÷ 2)), Data.Integers(1, 4))
+const coords = vectors(between(-4.0, 4.0), 16)        # enough coordinates for any case
+const concentrations = vectors(positive(0.1, 20.0), 2, 5)
+const logistic_std = MB.StdLogistic()
+
+const EDGE_REALS = Any[
+    0.0, -0.0, 1.0, nextfloat(0.0), -nextfloat(0.0), floatmin(), floatmax(), -floatmax(), Inf, -Inf, NaN,
+    prevfloat(1.0), nextfloat(1.0), 2.0^53, 2.0^63, -2.0^63, 1e20, 1e300,
+    0, 1, -1, typemax(Int), typemin(Int), typemax(Int) - 1,
+]
+# Arbitrary IEEE floats and Ints, with the classic overflow boundaries drawn often
+const any_real =
+    Data.Floats{Float64}(; infs = true, nans = true) |
+    Data.Integers(typemin(Int), typemax(Int)) |
+    Data.SampledFrom(EDGE_REALS)
+const any_int = Data.Integers(typemin(Int), typemax(Int)) | Data.SampledFrom(filter(x -> x isa Int, EDGE_REALS)) |
+    Data.Integers(-100, 100)
+const WRONG_TYPES = (nothing, missing, "invalid", :x, (1, 2, 3, 4))
+
+###############################################################################
+# Numerical helpers
+
+approx(a, b; rtol = 1e-7, atol = 1e-7) = a == b || isapprox(a, b; rtol, atol)
+
+"Is recovering `z` from the rounded `y = f(z)` well conditioned, given `log|dy/dz|`?"
+invertible(y::Real, ladj::Real) = eps(float(abs(y))) * exp(-ladj) < 1e-9
+
+"In support ⇒ log-density is not NaN; out of support ⇒ density is exactly zero. Never throws."
+function safe_density(d, x)
+    ℓ = logdensityof(d, x)
+    return insupportof(d, x) ? !isnan(ℓ) : (ℓ == -Inf && iszero(densityof(d, x)))
+end
+
+"Is `F` a CDF at `x ≤ y`? Monotone up to rounding, with the right limits."
+function cdf_laws(F, x, y)
+    (isnan(x) || isnan(y)) && return true
+    a, b = F(min(x, y)), F(max(x, y))
+    return 0 ≤ a ≤ b + 1e-14 && b ≤ 1 && F(-Inf) == 0 && F(Inf) == 1
+end
+
+rejects_wrong_types(d) = all(x -> insupportof(d, x) === false, WRONG_TYPES)
+
+"Does `x` solve `F(x) == q` up to relative error `rtol` or the Float64 resolution of `x`?"
+function solves(F, x, q; rtol = 1e-6, atol = 1e-13)
+    a, b = minmax(F(prevfloat(x, 4)), F(nextfloat(x, 4)))
+    return a ≤ q * (1 + rtol) + atol && b ≥ q * (1 - rtol) - atol
+end
+
+"""
+Fourth-order central difference of `f` in coordinate `i`. The best step depends on the curvature,
+so a derivative is accepted if it matches at any step.
+"""
+function matches_fd(g, f, θ, i; rtol = 1e-4, atol = 1e-4)
+    at(δ) = (v = copy(θ); v[i] += δ; f(v))
+    return any((1e-4, 1e-5, 1e-6, 1e-7, 1e-8)) do h
+        δ = h * max(abs(θ[i]), 1e-2)
+        isapprox(g, (8 * (at(δ) - at(-δ)) - (at(2δ) - at(-2δ))) / (12δ); rtol, atol)
+    end
+end
+gradient_matches_fd(f, θ; kwargs...) =
+    (g = ForwardDiff.gradient(f, θ); all(i -> matches_fd(g[i], f, θ, i; kwargs...), eachindex(θ)))
+
+"Lower triangle of a symmetric or triangular matrix, as a vector"
+vech(M) = [M[i, j] for j in axes(M, 2) for i in j:size(M, 1)]
+spd(M) = Matrix(Symmetric(M))
+
+"""
+Laws of the transport `f` from `ν` to `d`, at `z`: inverse, log-Jacobian and measure preservation.
+`flat` maps a variate of `d` to independent coordinates.
+"""
+function transport_laws(d, ν, z; flat = identity, rtol = 1e-4, atol = 1e-4)
+    f = transport_to(d, ν)
+    y, ladj = COV.with_logabsdet_jacobian(f, z)
+    J = first(logabsdet(ForwardDiff.jacobian(v -> flat(f(v)), z)))
+    z′, ladj′ = COV.with_logabsdet_jacobian(inverse(f), y)
+    return insupportof(d, y) && isapprox(z′, z; rtol, atol) && approx(ladj, J; rtol, atol) &&
+        approx(ladj, -ladj′; rtol, atol) && approx(logdensityof(ν, z), logdensityof(d, y) + ladj; rtol, atol)
+end
+
+"Laws of a TransformVariables bijection `t` onto the support of `d` (or just onto its image)"
+function bijection_laws(t, z; d = nothing, flat = identity, rtol = 1e-5, atol = 1e-5)
+    y, ℓ = TV.transform_and_logjac(t, z)
+    J = isempty(z) ? 0.0 : first(logabsdet(ForwardDiff.jacobian(v -> flat(TV.transform(t, v)), z)))
+    return (d === nothing || insupportof(d, y)) && isapprox(TV.inverse(t, y), z; rtol, atol) && approx(ℓ, J; rtol, atol)
+end

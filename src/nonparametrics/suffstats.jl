@@ -186,6 +186,7 @@ iid_suffstat(::Beta{(:β,)}) = BetaBetaSuffStat()
 iid_suffstat(::Type{<:Beta{(:β,)}}) = BetaBetaSuffStat()
 
 function iid_suffstat(::Beta{(:β,)}, x::AbstractVector{<:Real})
+    isempty(x) && return BetaBetaSuffStat{float(eltype(x))}()
     lp = float(logprod(one(eltype(x)) - xj for xj in x))
     return BetaBetaSuffStat{typeof(lp)}(length(x), lp)
 end

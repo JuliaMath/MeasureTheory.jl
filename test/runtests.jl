@@ -3490,6 +3490,7 @@ end
 
 include("supposition.jl")
 include("nonparametrics.jl")
+include("properties.jl")
 
 @testset "v0.20 extension decoupling and review regression suite" begin
     # 1. Standalone subprocess verification: core MeasureTheory loads zero weakdeps

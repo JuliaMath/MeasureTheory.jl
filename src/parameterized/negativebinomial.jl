@@ -55,13 +55,13 @@ Base.rand(rng::AbstractRNG, ::Type{T}, d::NegativeBinomial{(:r, :logλ)}) where 
 @inline function MeasureBase.logdensity_def(d::NegativeBinomial{(:r, :p)}, y)
     (r, p) = (d.r, d.p)
     _y = _nonneg(y)
-    return -log(_y + r) - logbeta(r, _y + 1) + _xlogy(_y, p) + _xlog1py(r, -p)
+    return -log(_y + r) - logbeta(r, _succ(_y)) + _xlogy(_y, p) + _xlog1py(r, -p)
 end
 
 @inline function MeasureBase.logdensity_def(d::NegativeBinomial{(:r, :logitp)}, y)
     (r, logitp) = (d.r, d.logitp)
     _y = _nonneg(y)
-    return -log(_y + r) - logbeta(r, _y + 1) +
+    return -log(_y + r) - logbeta(r, _succ(_y)) +
            _mul_logp(_y, -_log1pexp(-logitp)) +
            _mul_logp(r, -_log1pexp(logitp))
 end
@@ -70,14 +70,14 @@ end
     (r, λ) = (d.r, d.λ)
     _y = _nonneg(y)
     s = r + λ
-    return -log(_y + r) - logbeta(r, _y + 1) + _xlogy(_y, λ / s) + _xlogy(r, r / s)
+    return -log(_y + r) - logbeta(r, _succ(_y)) + _xlogy(_y, λ / s) + _xlogy(r, r / s)
 end
 
 @inline function MeasureBase.logdensity_def(d::NegativeBinomial{(:r, :logλ)}, y)
     (r, logλ) = (d.r, d.logλ)
     _y = _nonneg(y)
     logr = log(r)
-    return -log(_y + r) - logbeta(r, _y + 1) +
+    return -log(_y + r) - logbeta(r, _succ(_y)) +
            _mul_logp(_y, -_log1pexp(logr - logλ)) +
            _mul_logp(r, -_log1pexp(logλ - logr))
 end
@@ -109,7 +109,7 @@ function MeasureBase.smf(d::NegativeBinomial, k)
     _primal_val(k) < 0 && return zero(T)
     isinf(_primal_val(k)) && return one(T)
     isone(_primal_val(q)) && !_is_ad_dual(q) && return one(T)
-    fk = floor(_primal_val(k))
+    fk = floor(float(_primal_val(k)))
     return smf(Beta(d.r, fk + 1), q)
 end
 

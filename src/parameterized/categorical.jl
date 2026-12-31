@@ -115,9 +115,11 @@ function MeasureBase.batched_logdensity_def(d::Categorical{(:p,)}, X::AbstractAr
     end
     K = length(p)
     ltot = log(tot)
+    # capture a value of type `T` rather than `T` itself, which would defeat inference before Julia 1.11
+    neginf = oftype(zero(T), -Inf)
     return map(X) do x
         pj = @inbounds p[_cat_safe_index(x, K)]
-        _primal_val(pj) > 0 ? convert(T, log(pj) - ltot) : oftype(zero(T), -Inf)
+        _primal_val(pj) > 0 ? oftype(neginf, log(pj) - ltot) : neginf
     end
 end
 
@@ -152,9 +154,10 @@ function MeasureBase.batched_logdensity_def(d::Categorical{(:logp,)}, X::Abstrac
         fill!(out, oftype(zero(T), -Inf))
         return out
     end
+    neginf = oftype(zero(T), -Inf)
     return map(X) do x
         v = @inbounds lp[_cat_safe_index(x, K)]
-        isfinite(v) ? convert(T, v - lse) : oftype(zero(T), -Inf)
+        isfinite(v) ? oftype(neginf, v - lse) : neginf
     end
 end
 
