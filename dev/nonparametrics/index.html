@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Bayesian Nonparametrics · MeasureTheory.jl</title><meta name="title" content="Bayesian Nonparametrics · MeasureTheory.jl"/><meta property="og:title" content="Bayesian Nonparametrics · MeasureTheory.jl"/><meta property="twitter:title" content="Bayesian Nonparametrics · MeasureTheory.jl"/><meta name="description" content="Documentation for MeasureTheory.jl."/><meta property="og:description" content="Documentation for MeasureTheory.jl."/><meta property="twitter:description" content="Documentation for MeasureTheory.jl."/><meta property="og:url" content="https://JuliaMath.github.io/MeasureTheory.jl/stable/nonparametrics/"/><meta property="twitter:url" content="https://JuliaMath.github.io/MeasureTheory.jl/stable/nonparametrics/"/><link rel="canonical" href="https://JuliaMath.github.io/MeasureTheory.jl/stable/nonparametrics/"/><script data-outdated-warner src="../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL=".."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../assets/documenter.js"></script><script src="../search_index.js"></script><script src="../siteinfo.js"></script><script src="../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../">MeasureTheory.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../">Home</a></li><li><a class="tocitem" href="../rain-gauge/">Example: A Rain Gauge</a></li><li><span class="tocitem">Building models</span><ul><li><a class="tocitem" href="../distributions/">Parameterized Distributions</a></li><li><a class="tocitem" href="../metavariables/">Parameter Names</a></li><li><a class="tocitem" href="../combinators/">Combining Measures</a></li><li><a class="tocitem" href="../processes/">Sequences and Processes</a></li><li><a class="tocitem" href="../affine/">Affine Transformations</a></li><li><a class="tocitem" href="../adding/">Adding a New Measure</a></li></ul></li><li><span class="tocitem">Fitting models</span><ul><li><a class="tocitem" href="../conjugate/">Conjugate Updates</a></li><li><a class="tocitem" href="../vartransform/">Transforms</a></li><li class="is-active"><a class="tocitem" href>Bayesian Nonparametrics</a><ul class="internal"><li><a class="tocitem" href="#How-many-species?"><span>How many species?</span></a></li><li><a class="tocitem" href="#Rare-species"><span>Rare species</span></a></li><li><a class="tocitem" href="#How-common-is-each-species?"><span>How common is each species?</span></a></li><li><a class="tocitem" href="#Moths-with-a-wing-length"><span>Moths with a wing length</span></a></li><li><a class="tocitem" href="#Which-moths-belong-together?"><span>Which moths belong together?</span></a></li><li><a class="tocitem" href="#Overview"><span>Overview</span></a></li></ul></li></ul></li><li><span class="tocitem">API Reference</span><ul><li><a class="tocitem" href="../api_measuretheory/">MeasureTheory</a></li><li><a class="tocitem" href="../api_measurebase/">MeasureBase</a></li><li><a class="tocitem" href="../api_index/">Index</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Fitting models</a></li><li class="is-active"><a href>Bayesian Nonparametrics</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Bayesian Nonparametrics</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaMath/MeasureTheory.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaMath/MeasureTheory.jl/blob/main/docs/src/nonparametrics.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Bayesian-Nonparametrics"><a class="docs-heading-anchor" href="#Bayesian-Nonparametrics">Bayesian Nonparametrics</a><a id="Bayesian-Nonparametrics-1"></a><a class="docs-heading-anchor-permalink" href="#Bayesian-Nonparametrics" title="Permalink"></a></h1><p>In most models, you know how many parameters there are. But sometimes, the data itself decides that: with more data, you find more topics, more kinds of customers, or more species. Models for this are called <em>nonparametric</em>, though in fact they have an infinite number of parameters, and you only need some of them at any time.</p><p>This page starts with the number of species in a moth trap, and ends with a model that sorts moths into species by the length of their wings.</p><h2 id="How-many-species?"><a class="docs-heading-anchor" href="#How-many-species?">How many species?</a><a id="How-many-species?-1"></a><a class="docs-heading-anchor-permalink" href="#How-many-species?" title="Permalink"></a></h2><p>A moth trap has a lamp, and each night a few moths fly into it. We don&#39;t know how many species live nearby. We number them in the order in which we find them, so the first moth is always species 1, and the next one is species 1 again, or species 2.</p><p><a href="../api_measuretheory/#MeasureTheory.DirichletProcess"><code>DirichletProcess</code></a> is a measure on such lists of numbers. This is a catch of twelve moths:</p><pre><code class="language-julia-repl hljs">julia&gt; using MeasureTheory, Random
+
+julia&gt; moths = DirichletProcess(1.5);
+
+julia&gt; rand(Xoshiro(3), moths)[1:12]
+12-element Vector{Int64}:
+ 1
+ 2
+ 3
+ 3
+ 2
+ 2
+ 2
+ 2
+ 1
+ 2
+ 2
+ 2</code></pre><p>The draw itself is an infinite sequence. Its elements are computed when you ask for them. For a given list, you can compute the probability:</p><pre><code class="language-julia-repl hljs">julia&gt; seen = [1, 1, 2, 1, 3];
+
+julia&gt; densityof(moths, seen)
+0.020779220779220786</code></pre><p>Where does that number come from? The more often we&#39;ve seen a species, the more likely it is to come again, but there&#39;s always a chance to find a new one. <code>moths | getcounts(seen)</code> is the measure of the next moth, given the ones in the trap. The next one can be of a known species (<a href="../api_measuretheory/#MeasureTheory.OldCat"><code>OldCat</code></a>), or of a new one (<a href="../api_measuretheory/#MeasureTheory.NewCat"><code>NewCat</code></a>):</p><pre><code class="language-julia-repl hljs">julia&gt; next = moths | getcounts(seen);
+
+julia&gt; densityof(next, OldCat(1)) ≈ 3 / (5 + 1.5)
+true
+
+julia&gt; densityof(next, NewCat) ≈ 1.5 / (5 + 1.5)
+true</code></pre><p>So the parameter <code>α = 1.5</code> works as if we&#39;d already seen 1.5 moths of species that aren&#39;t in the list. The larger it is, the more species there are. <a href="../api_measuretheory/#MeasureTheory.expected_distinct-Tuple{AbstractProcess, Int64}"><code>expected_distinct</code></a> gives their mean number after 10, 100 and 1000 moths:</p><pre><code class="language-julia-repl hljs">julia&gt; [expected_distinct(moths, n) for n in (10, 100, 1000)]
+3-element Vector{Float64}:
+  3.542623733335808
+  6.867951941039231
+ 10.308397270380148</code></pre><h2 id="Rare-species"><a class="docs-heading-anchor" href="#Rare-species">Rare species</a><a id="Rare-species-1"></a><a class="docs-heading-anchor-permalink" href="#Rare-species" title="Permalink"></a></h2><p>With a Dirichlet process, new species soon become rare. In nature, there are often many species that you see only once. <a href="../api_measuretheory/#MeasureTheory.PitmanYorProcess"><code>PitmanYorProcess</code></a> has a second parameter for this, the discount <code>d</code> between 0 and 1. It moves some of the probability from the known species to new ones:</p><pre><code class="language-julia-repl hljs">julia&gt; diverse = PitmanYorProcess(1.5, 0.5);
+
+julia&gt; [expected_distinct(diverse, n) for n in (10, 100, 1000)]
+3-element Vector{Float64}:
+  5.918586057904943
+ 23.752500033222407
+ 81.12739993921545</code></pre><p>Which of the two describes a trap better? In this catch of 20 moths, there are 11 species, and 8 of them were seen only once:</p><pre><code class="language-julia-repl hljs">julia&gt; week = [1, 1, 2, 3, 1, 4, 5, 1, 2, 6, 1, 7, 8, 1, 2, 9, 1, 3, 10, 11];
+
+julia&gt; densityof(diverse, week) / densityof(moths, week)
+743.4124228395052</code></pre><h2 id="How-common-is-each-species?"><a class="docs-heading-anchor" href="#How-common-is-each-species?">How common is each species?</a><a id="How-common-is-each-species?-1"></a><a class="docs-heading-anchor-permalink" href="#How-common-is-each-species?" title="Permalink"></a></h2><p>There&#39;s another way to describe the same process. Suppose that we knew what fraction of all moths belongs to each species. Then each moth would be an independent draw from these fractions. They&#39;re an infinite sequence with a sum of 1. Think of a stick with a length of 1: break off a piece for the first species, then a part of the rest for the second one, and so on. <a href="../api_measuretheory/#MeasureTheory.StickBreaking"><code>StickBreaking</code></a> is the measure of the lengths of the pieces:</p><pre><code class="language-julia-repl hljs">julia&gt; fractions = rand(Xoshiro(1), StickBreaking(1.5));
+
+julia&gt; round.(fractions[1:6]; digits = 3)
+6-element Vector{Float64}:
+ 0.646
+ 0.142
+ 0.122
+ 0.011
+ 0.001
+ 0.074
+
+julia&gt; trap = StickBreakingDiscrete(fractions);
+
+julia&gt; rand(Xoshiro(1), trap^12)
+12-element Vector{Int64}:
+ 1
+ 1
+ 2
+ 1
+ 4
+ 1
+ 2
+ 2
+ 2
+ 1
+ 1
+ 1</code></pre><p>Here, the species are numbered by the order of the pieces, and not by when we find them.</p><p>This works like the other <a href="../conjugate/#Conjugate-Updates">conjugate priors</a>: <code>|</code> gives the posterior after some observations, and <code>▷</code> predicts the next one, without knowing the fractions. The first number is again the most common species:</p><pre><code class="language-julia-repl hljs">julia&gt; post = StickBreaking(1.5) | getcounts([1, 1, 2, 1, 3]);
+
+julia&gt; next = post ▷ StickBreakingDiscrete;
+
+julia&gt; densityof.(next, 1:4)
+4-element Vector{Float64}:
+ 0.5333333333333333
+ 0.20740740740740743
+ 0.14814814814814817
+ 0.04444444444444445</code></pre><p><code>▷</code> can also give the measure of several moths together. In <code>StickBreaking(1.5) ▷ (iid ∘ StickBreakingDiscrete)</code>, we don&#39;t know the fractions, but they&#39;re the same for all moths. So after one moth of species 1, a second one becomes more likely:</p><pre><code class="language-julia-repl hljs">julia&gt; one = StickBreaking(1.5) ▷ StickBreakingDiscrete;
+
+julia&gt; several = StickBreaking(1.5) ▷ (iid ∘ StickBreakingDiscrete);
+
+julia&gt; densityof(one, 1)^2
+0.15999999999999998
+
+julia&gt; densityof(several, [1, 1])
+0.22857142857142856</code></pre><h2 id="Moths-with-a-wing-length"><a class="docs-heading-anchor" href="#Moths-with-a-wing-length">Moths with a wing length</a><a id="Moths-with-a-wing-length-1"></a><a class="docs-heading-anchor-permalink" href="#Moths-with-a-wing-length" title="Permalink"></a></h2><p>So far, a species was only a number. But each species also has properties of its own, such as a typical wing length. Let&#39;s say that these typical lengths are spread around 28 mm, and that moths of the same species differ by about 1 mm. <a href="../api_measuretheory/#MeasureTheory.MixtureProcess"><code>MixtureProcess</code></a> puts this together. It takes the measure of a moth given the properties of its species, the measure of these properties, and the process:</p><pre><code class="language-julia-repl hljs">julia&gt; model = MixtureProcess(μ -&gt; Normal(μ, 1.0), Normal(28.0, 6.0), moths);
+
+julia&gt; catch12 = rand(Xoshiro(3), model);
+
+julia&gt; catch12.assignments[1:6]
+6-element Vector{Int64}:
+ 1
+ 2
+ 3
+ 3
+ 2
+ 2
+
+julia&gt; round.(catch12[1:6]; digits = 1)
+6-element Vector{Float64}:
+ 31.3
+ 29.0
+ 32.2
+ 31.3
+ 29.8
+ 31.7</code></pre><h2 id="Which-moths-belong-together?"><a class="docs-heading-anchor" href="#Which-moths-belong-together?">Which moths belong together?</a><a id="Which-moths-belong-together?-1"></a><a class="docs-heading-anchor-permalink" href="#Which-moths-belong-together?" title="Permalink"></a></h2><p>Now the other way around. Here are the wing lengths of 14 moths, in millimeters. We forgot to write down the species:</p><pre><code class="language-julia-repl hljs">julia&gt; wings = [21.4, 34.9, 22.3, 20.8, 35.8, 27.9, 21.9,
+                33.7, 28.6, 22.8, 21.1, 35.2, 27.2, 20.3];</code></pre><p>How many species are there, and which moths belong together? We&#39;ll use the simplest algorithm for this, called <em>collapsed Gibbs sampling</em>. Take one moth out of its species, and then put it back into a random one, with the right probabilities. Repeat that for all moths, many times.</p><p>What we need to know about a species is only a summary of its moths. We don&#39;t know its mean and its variance, so we use a conjugate prior for both, and then <code>(prior | summary) ▷ Normal</code> is the measure of its next wing length:</p><pre><code class="language-julia-repl hljs">julia&gt; prior = NormalInvChiSq(μ = 28.0, σ² = 1.0, κ = 0.03, ν = 10.0);
+
+julia&gt; no_moths = suffstat(iid(Normal()), Float64[]);
+
+julia&gt; function put_back!(rng, species, x, process)
+           push!(species, no_moths)
+           next = process | CountVector(n_obs.(species[1:(end - 1)]))
+           logw = map(eachindex(species), species) do k, s
+               choice = n_obs(s) == 0 ? NewCat : OldCat(k)
+               logdensityof(next, choice) + logdensityof((prior | s) ▷ Normal, x)
+           end
+           w = exp.(logw .- maximum(logw))
+           k = rand(rng, Categorical(w ./ sum(w)))
+           species[k] = insert(species[k], x)
+           n_obs(last(species)) == 0 &amp;&amp; pop!(species)
+           return k
+       end;
+
+julia&gt; function take_out!(species, z, i, x)
+           k = z[i]
+           species[k] = delete(species[k], x)
+           if n_obs(species[k]) == 0
+               deleteat!(species, k)
+               z[z .&gt; k] .-= 1
+           end
+       end;</code></pre><p><code>next</code> is the measure from the beginning of this page, so that common species are more likely. The second term says how well the wing length fits. <a href="../api_measuretheory/#MeasureTheory.insert"><code>insert</code></a> and <a href="../api_measuretheory/#MeasureTheory.delete"><code>delete</code></a> update a summary without looking at the other moths, so this stays fast for large data.</p><p>We start with all moths in one species, and count how often there are 1, 2, 3, ... species in 20000 rounds:</p><pre><code class="language-julia-repl hljs">julia&gt; function sort_moths(rng, xs, process; rounds)
+           z = ones(Int, length(xs))
+           species = [suffstat(iid(Normal()), xs)]
+           number = zeros(length(xs))
+           together = zeros(length(xs), length(xs))
+           for _ in 1:rounds
+               for (i, x) in pairs(xs)
+                   take_out!(species, z, i, x)
+                   z[i] = put_back!(rng, species, x, process)
+               end
+               number[length(species)] += 1 / rounds
+               together .+= (z .== z&#39;) ./ rounds
+           end
+           return number, together
+       end;
+
+julia&gt; few = DirichletProcess(0.5);
+
+julia&gt; number, together = sort_moths(Xoshiro(1), wings, few; rounds = 20000);
+
+julia&gt; round.(number[1:6]; digits = 2)
+6-element Vector{Float64}:
+ 0.0
+ 0.0
+ 0.61
+ 0.31
+ 0.07
+ 0.01</code></pre><p>There are probably three species, but four are possible too. <code>together</code> has the probability for each pair of moths that they&#39;re of the same species. The sixth moth has a wing length of 27.9 mm. These are its probabilities to be of the same species as the moths with 28.6, 22.8 and 33.7 mm:</p><pre><code class="language-julia-repl hljs">julia&gt; round.(together[6, [9, 10, 8]]; digits = 2)
+3-element Vector{Float64}:
+ 0.89
+ 0.0
+ 0.0</code></pre><p>We never had to say how many species there are. But our choice of <code>α = 0.5</code> does matter, because 14 moths are few. With 1.5 as before, we expect more species, and four become more likely than three:</p><pre><code class="language-julia-repl hljs">julia&gt; number, together = sort_moths(Xoshiro(1), wings, moths; rounds = 20000);
+
+julia&gt; round.(number[1:6]; digits = 2)
+6-element Vector{Float64}:
+ 0.0
+ 0.0
+ 0.25
+ 0.37
+ 0.25
+ 0.1</code></pre><h2 id="Overview"><a class="docs-heading-anchor" href="#Overview">Overview</a><a id="Overview-1"></a><a class="docs-heading-anchor-permalink" href="#Overview" title="Permalink"></a></h2><p>These are the measures for clusters and their members:</p><table><tr><th style="text-align: left">Measure</th><th style="text-align: left">A draw is</th></tr><tr><td style="text-align: left"><a href="../api_measuretheory/#MeasureTheory.DirichletProcess"><code>DirichletProcess</code></a><code>(α)</code>, <a href="../api_measuretheory/#MeasureTheory.PitmanYorProcess"><code>PitmanYorProcess</code></a><code>(α, d)</code></td><td style="text-align: left">the cluster of each point</td></tr><tr><td style="text-align: left"><code>DirichletProcess(α, base)</code>, <code>PitmanYorProcess(α, d, base)</code></td><td style="text-align: left">an <a href="../api_measuretheory/#MeasureTheory.AtomicMeasure"><code>AtomicMeasure</code></a>: a measure on the clusters&#39; parameters, which come from <code>base</code></td></tr><tr><td style="text-align: left"><a href="../api_measuretheory/#MeasureTheory.MixtureProcess"><code>MixtureProcess</code></a><code>(κ, prior, process)</code></td><td style="text-align: left">the data, together with the cluster of each point and the measure of each cluster</td></tr><tr><td style="text-align: left"><a href="../api_measuretheory/#MeasureTheory.StickBreaking"><code>StickBreaking</code></a><code>(α, d)</code></td><td style="text-align: left">the fraction of each cluster</td></tr><tr><td style="text-align: left"><a href="../api_measuretheory/#MeasureTheory.StickBreakingDiscrete"><code>StickBreakingDiscrete</code></a><code>(fractions)</code>, or <code>Categorical(fractions)</code></td><td style="text-align: left">the cluster of one point</td></tr><tr><td style="text-align: left"><a href="../api_measuretheory/#MeasureTheory.iid-Tuple{AbstractMeasure}"><code>iid</code></a><code>(μ)</code></td><td style="text-align: left">an infinite sequence of independent draws from <code>μ</code></td></tr></table><p>With a base measure, a draw is a measure itself, and draws from that repeat the same values. This is how several groups of data can share their clusters:</p><pre><code class="language-julia-repl hljs">julia&gt; typical = rand(Xoshiro(3), DirichletProcess(1.5, Normal(28.0, 6.0)));
+
+julia&gt; round.(rand(Xoshiro(1), typical^6); digits = 1)
+6-element Vector{Float64}:
+ 30.4
+ 30.4
+ 30.0
+ 30.0
+ 30.8
+ 30.4</code></pre><p>All infinite sequences are computed as far as you use them, and keep their values, so <code>v[5]</code> is always the same number. You can make one of your own with <a href="../api_measuretheory/#MeasureTheory.InfiniteVector"><code>InfiniteVector</code></a>:</p><pre><code class="language-julia-repl hljs">julia&gt; squares = InfiniteVector(k -&gt; k^2);
+
+julia&gt; squares[1:5]
+5-element Vector{Int64}:
+  1
+  4
+  9
+ 16
+ 25</code></pre><p>If you load <a href="https://github.com/JuliaArrays/InfiniteArrays.jl">InfiniteArrays</a>, they have the length <code>ℵ₀</code>, and <code>μ^ℵ₀</code> is the same as <code>iid(μ)</code>.</p><p>The concentration <code>α</code> can be learned from data too. For the fractions, or the first few of them, <a href="../api_measuretheory/#MeasureTheory.stickstat-Union{Tuple{StickCCDF{T}}, Tuple{T}} where T"><code>stickstat</code></a> is the sufficient statistic, and <code>Gamma</code> is a conjugate prior. This only works without a discount. Here, <code>fractions</code> came from <code>StickBreaking(1.5)</code>:</p><pre><code class="language-julia-repl hljs">julia&gt; Gamma(k = 2.0, λ = 1.0) | stickstat(fractions[1:20])
+Gamma(k = 22.0, λ = 15.7875)</code></pre><div class="admonition is-warning" id="A-large-discount-needs-many-fractions-862cb906f5cdd83"><header class="admonition-header">A large discount needs many fractions<a class="admonition-anchor" href="#A-large-discount-needs-many-fractions-862cb906f5cdd83" title="Permalink"></a></header><div class="admonition-body"><p>At <code>α = 1.5</code> with no discount, the expected fraction left after <code>k</code> steps is <code>0.6^k</code>, less than one millionth after 30 steps. With a positive discount <code>d</code>, the expected remainder shrinks like <span>$k^{1 - 1/d}$</span>. Each step multiplies its expectation by <span>$(α + i d)/(α + i d + 1 - d)$</span> at step <code>i</code>. At <code>α = 1.5</code> and <code>d = 0.9</code>, about 24% remains on average after a million steps. A draw from such fractions can take a lot of memory, and is an error if it needs more than <span>$2^{27}$</span> of them. <code>PitmanYorProcess(α, d)</code> without a base measure doesn&#39;t compute them, so it&#39;s fast for any discount.</p></div></div></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../vartransform/">« Transforms</a><a class="docs-footer-nextpage" href="../api_measuretheory/">MeasureTheory »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Thursday 31 December 2026 23:00">Thursday 31 December 2026</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
