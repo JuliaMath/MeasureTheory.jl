@@ -81,6 +81,18 @@ end
 function Statistics.var(d::BetaPrime)
     a, b, gap = _betaprime_parts(d)
     _primal_val(gap) > 0 || return oftype(gap, Inf)
+    T = typeof(_primal_val(a))
+    if T <: AbstractFloat && _primal_val(a) < floatmin(T) && _primal_val(gap) ≤ 1
+        # Scale a subnormal numerator into the normal range before division.
+        return (a / eps(T)) * (eps(T) * (1 + a / b) / (b * gap))
+    end
+    if _is_ad_dual(gap)
+        # ForwardDiff 0.10 squares denominators in its quotient rule. Split
+        # both divisions so the intermediate squares stay in range.
+        r, s = sqrt(b), sqrt(gap)
+        μ = (a / r) / r
+        return (μ / s) * ((1 + μ) / s)
+    end
     μ = a / b
     p = μ * (1 + μ)
     # Divide first if the numerator overflowed.
@@ -88,13 +100,20 @@ function Statistics.var(d::BetaPrime)
 end
 
 function Statistics.std(d::BetaPrime)
-    v = var(d)
-    x = _primal_val(v)
-    floatmin(typeof(x)) ≤ x < Inf && return sqrt(v)
-    # σ can be representable even when σ² underflows or overflows.
+    # Use the fast path for ordinary floats. With dual numbers the derivative
+    # of the variance can overflow even when both σ and its derivative fit.
+    if _numtype(d) <: AbstractFloat
+        v = var(d)
+        floatmin(typeof(v)) ≤ v < Inf && return sqrt(v)
+    end
+    # Compute σ directly, including when σ² underflows or overflows.
     a, b, gap = _betaprime_parts(d)
     _primal_val(gap) > 0 || return oftype(gap, Inf)
-    return (sqrt(a) / sqrt(b)) * (sqrt(1 + a / b) / sqrt(gap))
+    r = sqrt(a) / sqrt(b)
+    u = hypot(one(r), r)
+    # Divide first for small gaps. For large gaps, multiplying first keeps
+    # the derivative of the quotient from underflowing.
+    return _primal_val(gap) < 1 ? r * (u / sqrt(gap)) : (r * u) / sqrt(gap)
 end
 
 # X / (1 + X) has a Beta(α, β) distribution

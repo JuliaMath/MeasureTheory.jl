@@ -141,6 +141,32 @@ using MeasureTheory.SpecialFunctions: erfc, loggamma
                 @test std(d) === T(Inf)
             end
         end
+        # Here d(var)/dν overflows, while d(std)/dν is finite.
+        for T in (Float16, Float32, Float64)
+            μ, ν = sqrt(floatmax(T) * eps(T)) / 4, nextfloat(one(T))
+            σ = std(BetaPrime(; μ, ν))
+            ∂ν = ForwardDiff.derivative(t -> std(BetaPrime(μ = μ, ν = t)), ν)
+            @test isfinite(σ)
+            @test ∂ν ≈ -σ / (2 * (ν - 1)) rtol = 8eps(T)
+            ∂μ = ForwardDiff.derivative(t -> var(BetaPrime(μ = t, ν = ν)), μ)
+            @test ∂μ ≈ (1 + 2μ) / (ν - 1) rtol = 8eps(T)
+
+            # Dividing a subnormal α by β - 1 first loses precision in μ.
+            α = floatmin(T) * sqrt(eps(T))
+            β = T(2) + sqrt(eps(T)) / 2
+            a, b = BigFloat(α), BigFloat(β)
+            v = a * (a + b - 1) / ((b - 2) * (b - 1)^2)
+            @test var(BetaPrime(α, β)) ≈ T(v) rtol = 4eps(T)
+            @test std(BetaPrime(α, β)) ≈ T(sqrt(v)) rtol = 4eps(T)
+        end
+        # Squaring a large denominator used to lose the derivative in ForwardDiff 0.10.
+        @test ForwardDiff.derivative(t -> var(BetaPrime(μ = 1e75, ν = t)), 1e200) ≈ -1e-250
+        ∂β = ForwardDiff.derivative(t -> std(BetaPrime(1e200, t)), 1e200)
+        @test ∂β ≈ -1.25 * sqrt(2.0) * 1e-300
+        μ, ν = nextfloat(0.0), 1 + 35eps()
+        ∂ν = ForwardDiff.derivative(t -> var(BetaPrime(μ = μ, ν = t)), ν)
+        @test ∂ν ≈ -μ / (ν - 1)^2 rtol = 4eps()
+        @test var(BetaPrime(3, 4)) === 1.0
         @test ForwardDiff.gradient(p -> var(BetaPrime(p...)), [3.0, 4.0]) ≈ [0.5, -1.0]
         @test ForwardDiff.gradient(p -> std(BetaPrime(p...)), [3.0, 4.0]) ≈ [0.25, -0.5]
         @test var(BetaPrime(1e200, 1e200)) ≈ 2e-200
