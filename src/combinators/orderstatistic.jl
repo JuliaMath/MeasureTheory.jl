@@ -204,29 +204,37 @@ function _orderstat_atomic_logmass(d::OrderStatistic, x, lp_atom)
     p = exp(lp_atom)
     a = max(zero(T), F_hi - p)
     b = S_hi
-    a_pow = r - 1
-    b_pow = n - r
-
-    use_gl = n <= 32 || _is_ad_dual(a) || _is_ad_dual(b) || _is_ad_dual(p) ||
-             p <= T(1e-3) * min(a + p, b + p)
-    if use_gl
-        log_int = _orderstat_gl16_logint(a, b, p, a_pow, b_pow)
-        return lp_atom - T(logbeta(r, n - r + 1)) + log_int
-    end
-
-    # Non-Dual large n with non-tiny atom jump: pick the tail avoiding 1 - 1 cancellation
-    cdf_hi = StatsFuns.betacdf(r, n - r + 1, min(one(T), a + p))
-    diff = if cdf_hi <= T(0.5)
-        cdf_hi - StatsFuns.betacdf(r, n - r + 1, a)
-    else
-        StatsFuns.betacdf(n - r + 1, r, min(one(T), b + p)) - StatsFuns.betacdf(n - r + 1, r, b)
-    end
-    if diff <= zero(diff)
-        log_int = _orderstat_gl16_logint(a, b, p, a_pow, b_pow)
-        return lp_atom - T(logbeta(r, n - r + 1)) + log_int
-    end
-    return convert(T, log(diff))
+    return convert(T, _orderstat_log_betadiff(promote(a, b, p)..., lp_atom, n, r))
 end
+
+# log(I(a + p) - I(a)), with I the CDF of Beta(r, n - r + 1), b = 1 - a - p and lp = log(p)
+function _orderstat_log_betadiff(a, b, p, lp, n::Int, r::Int)
+    if !_orderstat_use_gl(_primal_val(a), _primal_val(b), _primal_val(p), n, r)
+        ℓ = _orderstat_cdf_logdiff(a, b, p, n, r)
+        _primal_val(ℓ) > -Inf && return ℓ
+    end
+    return lp - logbeta(r, n - r + 1) + _orderstat_gl16_logint(a, b, p, r - 1, n - r)
+end
+
+# Quadrature is exact for polynomials up to degree 31, and accurate if the integrand varies little
+function _orderstat_use_gl(a, b, p, n::Int, r::Int)
+    n <= 32 && return true
+    variation = (r == 1 ? zero(p) : (r - 1) * log1p(p / a)) + (n == r ? zero(p) : (n - r) * log1p(p / b))
+    return variation <= 10
+end
+
+# Uses the smaller tail, to avoid cancellation. ForwardDiff's extension has a rule for its derivatives.
+function _orderstat_cdf_logdiff(a, b, p, n::Int, r::Int)
+    s = n - r + 1
+    α, β, x = (n + 1) * (a + p / 2) <= r ? (r, s, a) : (s, r, b)
+    hi, lo = StatsFuns.betalogcdf(α, β, min(one(x), x + p)), StatsFuns.betalogcdf(α, β, x)
+    return lo < hi ? LogExpFunctions.logsubexp(hi, lo) : oftype(hi, -Inf)
+end
+
+# Log density of Beta(r, n - r + 1) at F = 1 - G
+_orderstat_beta_logpdf(F, G, n::Int, r::Int) = _xlogy(r - 1, F) + _xlogy(n - r, G) - logbeta(r, n - r + 1)
+
+@inline _snap_to_atom(d::OrderStatistic, hits::F, z) where {F} = _snap_to_atom(d.μ, hits, z)
 
 function MeasureBase.logdensity_def(d::OrderStatistic, x)
     rm_all = MeasureBase.rootmeasure(d.μ)

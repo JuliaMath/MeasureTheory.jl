@@ -471,41 +471,64 @@ function Pretty.tile(d::CensoredMeasure)
     Pretty.list_layout([Pretty.tile(d.parent), Pretty.tile(d.lo), Pretty.tile(d.hi)]; prefix = :censor)
 end
 
-function _censor_superposition(d::CensoredMeasure)
+@inline function _snap_to_atom(d::CensoredMeasure, hits::F, z) where {F}
+    z = _snap_to_atom(d.parent, hits, z)
+    return _snap_to(d.hi, hits, _snap_to(d.lo, hits, z))
+end
+
+# Draws are clamped in their own precision, so a `Float32` draw has the bounds rounded to `Float32`
+@inline _bound_for(::Type, bound::Real) = bound
+@inline _bound_for(::Type{X}, bound::Real) where {X<:AbstractFloat} =
+    _is_ad_dual(bound) ? bound : convert(X, bound)
+@inline _bounds_for(::Type{X}, d::CensoredMeasure) where {X} = (_bound_for(X, d.lo), _bound_for(X, d.hi))
+
+_censor_superposition(d::CensoredMeasure) = _censor_superposition(d, d.lo, d.hi)
+_censor_superposition(d::CensoredMeasure, ::Type{X}) where {X} = _censor_superposition(d, _bounds_for(X, d)...)
+function _censor_superposition(d::CensoredMeasure, lo::Real, hi::Real)
     log_lo = _censor_lower_logmass(d.parent, d.lo)
     log_hi = _censor_upper_logmass(d.parent, d.hi)
-    open_iv = MeasureBase.IntervalSets.OpenInterval(d.lo, d.hi)
+    open_iv = MeasureBase.IntervalSets.OpenInterval(lo, hi)
     interior = restrict(in(open_iv), d.parent)
     return MeasureBase.superpose((
-        weightedmeasure(log_lo, Dirac(d.lo)),
+        weightedmeasure(log_lo, Dirac(lo)),
         interior,
-        weightedmeasure(log_hi, Dirac(d.hi)),
+        weightedmeasure(log_hi, Dirac(hi)),
     ))
 end
 
-MeasureBase.basemeasure(d::CensoredMeasure) = MeasureBase.basemeasure(_censor_superposition(d))
-MeasureBase.localmeasure(d::CensoredMeasure, x) = MeasureBase.localmeasure(_censor_superposition(d), x)
+# The masses of the atoms don't matter here, and take time to compute
+MeasureBase.basemeasure(d::CensoredMeasure) = MeasureBase.basemeasure(
+    MeasureBase.superpose((
+        Dirac(d.lo),
+        restrict(in(MeasureBase.IntervalSets.OpenInterval(d.lo, d.hi)), d.parent),
+        Dirac(d.hi),
+    )),
+)
+MeasureBase.localmeasure(d::CensoredMeasure, x) = MeasureBase.localmeasure(_censor_superposition(d, typeof(x)), x)
 
 function MeasureBase.insupportof(d::CensoredMeasure, x)
-    (x isa Real && !isnan(x) && d.lo <= x <= d.hi) || return false
+    x isa Real || return false
+    lo, hi = _bounds_for(typeof(x), d)
+    _primal_val(lo) <= _primal_val(x) <= _primal_val(hi) || return false
     (isinf(x) && !MeasureBase.insupportof(d.parent, x)) && return false
-    return MeasureBase.insupportof(_censor_superposition(d), x)
+    return MeasureBase.insupportof(_censor_superposition(d, lo, hi), x)
 end
 
 MeasureBase.logdensity_def(d::CensoredMeasure, x) =
-    MeasureBase.logdensity_def(_censor_superposition(d), x)
+    MeasureBase.logdensity_def(_censor_superposition(d, typeof(x)), x)
 MeasureBase.batched_logdensity_def(d::CensoredMeasure, X::AbstractArray) =
-    MeasureBase.batched_logdensity_def(_censor_superposition(d), X)
+    MeasureBase.batched_logdensity_def(_censor_superposition(d, eltype(X)), X)
 MeasureBase.logdensityof_impl(d::CensoredMeasure, x) = _censor_superposition_logd(d, x)
 MeasureBase.batched_logdensityof_impl(d::CensoredMeasure, X::AbstractArray) =
-    MeasureBase.batched_logdensityof_impl(_censor_superposition(d), X)
+    MeasureBase.batched_logdensityof_impl(_censor_superposition(d, eltype(X)), X)
 
 _censor_superposition_logd(d::CensoredMeasure, x) =
-    MeasureBase.logdensityof_impl(_censor_superposition(d), x)
+    MeasureBase.logdensityof_impl(_censor_superposition(d, typeof(x)), x)
 
 # The three parts of the superposition are disjoint, so only the part that holds `x` counts
 @inline function _censor_logd(d::CensoredMeasure, x::Real, log_lo::F, log_hi::G) where {F,G}
-    lo, v, hi = _primal_val(d.lo), _primal_val(x), _primal_val(d.hi)
+    lo, hi = map(_primal_val, _bounds_for(typeof(x), d))
+    v = _primal_val(x)
     lo < v < hi && return DensityInterface.logdensityof(d.parent, x)
     v == lo && return log_lo()
     v == hi && return log_hi()
@@ -535,7 +558,7 @@ end
 function MeasureBase.batched_logdensityof_impl(d::CensoredMeasure, X::AbstractArray{<:Real})
     R = _censor_logdtype(d, eltype(X))
     (MeasureBase._is_host_array(X) && R !== Union{} && R <: Real) ||
-        return MeasureBase.batched_logdensityof_impl(_censor_superposition(d), X)
+        return MeasureBase.batched_logdensityof_impl(_censor_superposition(d, eltype(X)), X)
     log_lo = _censor_lower_logmass(d.parent, d.lo)
     log_hi = _censor_upper_logmass(d.parent, d.hi)
     return map(x -> _censor_convert(R, _censor_logd(d, x, () -> log_lo, () -> log_hi), d, x), X)
@@ -585,16 +608,17 @@ MeasureBase.testvalue(::Type{T}, d::CensoredMeasure) where {T} =
     _clamp_draw(testvalue(T, d.parent), d.lo, d.hi)
 
 function MeasureBase.smf(d::CensoredMeasure, x::Real)
+    v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
     s_x = smf(d.parent, x)
     s_x isa MeasureBase.NoSMF && return s_x
     T = float(promote_type(typeof(s_x), typeof(d.lo), typeof(d.hi), typeof(x)))
     isnan(x) && return convert(T, NaN)
-    x < d.lo && return zero(T)
+    v < lo && return zero(T)
     s_lo_inf = smf(d.parent, convert(T, -Inf))
     if !(s_lo_inf isa MeasureBase.NoSMF) && isinf(s_lo_inf) && signbit(s_lo_inf)
         return T(Inf)
     end
-    if x >= d.hi
+    if v >= hi
         m = massof(d.parent)
         m isa MeasureBase.AbstractUnknownMass && return convert(T, smf(d.parent, convert(T, Inf)))
         return convert(T, MeasureBase.asnonstatic(m))
@@ -603,12 +627,13 @@ function MeasureBase.smf(d::CensoredMeasure, x::Real)
 end
 
 function MeasureBase.csmf(d::CensoredMeasure, x::Real)
+    v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
     c_x = MeasureBase.csmf(d.parent, x)
     if !(c_x isa MeasureBase.NoSMF)
         T = float(promote_type(typeof(c_x), typeof(d.lo), typeof(d.hi), typeof(x)))
         isnan(x) && return convert(T, NaN)
-        x >= d.hi && return zero(T)
-        if x < d.lo
+        v >= hi && return zero(T)
+        if v < lo
             m = massof(d.parent)
             m isa MeasureBase.AbstractUnknownMass && return convert(T, MeasureBase.csmf(d.parent, convert(T, -Inf)))
             return convert(T, MeasureBase.asnonstatic(m))
@@ -620,18 +645,19 @@ function MeasureBase.csmf(d::CensoredMeasure, x::Real)
     (m isa MeasureBase.AbstractUnknownMass || s_x isa MeasureBase.NoSMF) && return MeasureBase.NoSMF()
     T = float(promote_type(typeof(s_x), typeof(MeasureBase.asnonstatic(m))))
     isnan(x) && return convert(T, NaN)
-    x >= d.hi && return zero(T)
-    x < d.lo && return convert(T, MeasureBase.asnonstatic(m))
+    v >= hi && return zero(T)
+    v < lo && return convert(T, MeasureBase.asnonstatic(m))
     return max(zero(T), convert(T, MeasureBase.asnonstatic(m)) - s_x)
 end
 
 function MeasureBase.logsmf(d::CensoredMeasure, x::Real)
+    v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
     ls = MeasureBase.logsmf(d.parent, x)
     ls isa MeasureBase.NoSMF && return MeasureBase._log_smf(smf(d, x))
     T = float(promote_type(typeof(ls), typeof(d.lo), typeof(d.hi), typeof(x)))
     isnan(x) && return convert(T, NaN)
-    x < d.lo && return oftype(zero(T), -Inf)
-    if x >= d.hi
+    v < lo && return oftype(zero(T), -Inf)
+    if v >= hi
         m = massof(d.parent)
         m isa MeasureBase.AbstractUnknownMass && return convert(T, MeasureBase.logsmf(d.parent, convert(T, Inf)))
         return convert(T, log(float(MeasureBase.asnonstatic(m))))
@@ -640,12 +666,13 @@ function MeasureBase.logsmf(d::CensoredMeasure, x::Real)
 end
 
 function MeasureBase.logcsmf(d::CensoredMeasure, x::Real)
+    v, lo, hi = _primal_val(x), map(_primal_val, _bounds_for(typeof(x), d))...
     lc = MeasureBase.logcsmf(d.parent, x)
     lc isa MeasureBase.NoSMF && return MeasureBase._log_smf(MeasureBase.csmf(d, x))
     T = float(promote_type(typeof(lc), typeof(d.lo), typeof(d.hi), typeof(x)))
     isnan(x) && return convert(T, NaN)
-    x >= d.hi && return oftype(zero(T), -Inf)
-    if x < d.lo
+    v >= hi && return oftype(zero(T), -Inf)
+    if v < lo
         m = massof(d.parent)
         m isa MeasureBase.AbstractUnknownMass && return convert(T, MeasureBase.logcsmf(d.parent, convert(T, -Inf)))
         return convert(T, log(float(MeasureBase.asnonstatic(m))))

@@ -118,10 +118,6 @@ function MeasureBase.mbind(::Type{Normal}, dist::NormalInvChiSq{(:μ, :σ², :κ
     return StudentT(ν, μ, σ)
 end
 
-function MeasureBase.pushfwd(::Type{Normal}, dist::NormalInvChiSq{(:μ, :σ², :κ, :ν)})
-    return MeasureBase.mbind(Normal, dist)
-end
-
 @inline MeasureBase.getdof(::NormalInvChiSq) = static(2)
 @inline MeasureBase.fast_dof(::NormalInvChiSq) = static(2)
 MeasureBase.preferred_stdmeasure(::Type{<:NormalInvChiSq}) = MeasureBase.StdLogistic

@@ -79,15 +79,33 @@ function MeasureBase.mspace_flatsize(mc::MarkovChain{I,K}) where {I,K}
     return _mc_same_scalar_shape(I, K) ? (mc.n,) : MeasureBase.NoMSpaceElementSize{typeof(mc)}()
 end
 
+# A kernel can return any measure for any state. These say what holds for all of them,
+# as far as the types show it, where `X` has the types of the kernel's arguments.
+@inline _step_testvalue(k, x) = testvalue(Float64, k(x))
+@inline _step_massof(k, x) = MeasureBase.massof(k(x))
+@inline _step_rootmeasure(k, x) = MeasureBase.rootmeasure(k(x))
+
+@inline _steps_normalized(::Type{K}, ::Type{X}) where {K,X} =
+    Core.Compiler.return_type(_step_massof, Tuple{K,X}) === typeof(static(1.0))
+@inline _steps_rootmeasure(::Type{K}, ::Type{X}) where {K,X} =
+    _instance(Core.Compiler.return_type(_step_rootmeasure, Tuple{K,X}))
+@inline _instance(::Type{T}) where {T} = Base.issingletontype(T) ? T.instance : nothing
+
+# The types of the states, or `Any` if they keep changing
+@inline function _mc_statetype(::Type{I}, ::Type{K}) where {I,K}
+    X0 = Core.Compiler.return_type(testvalue, Tuple{Type{Float64},I})
+    X1 = Union{X0,Core.Compiler.return_type(_step_testvalue, Tuple{K,X0})}
+    X2 = Union{X1,Core.Compiler.return_type(_step_testvalue, Tuple{K,X1})}
+    return X2 === X1 ? X1 : Any
+end
+@inline _steptypes(mc::MarkovChain{I}) where {I} =
+    (Core.Typeof(mc.transition), _mc_statetype(I, Core.Typeof(mc.transition)))
+
+# The measure of step `t`, given an array that has the earlier steps
+@inline _step(mc::MarkovChain, xs, t::Int) = t == 1 ? mc.initial : mc.transition(xs[begin + t - 2])
+
 function MeasureBase.massof(mc::MarkovChain)
-    m0 = MeasureBase.massof(mc.initial)
-    m0 isa MeasureBase.AbstractUnknownMass && return MeasureBase.UnknownMass()
-    mc.n == 1 && return m0
-    tv = testvalue(mc.initial)
-    ms = MeasureBase.massof(mc.transition(tv))
-    if m0 === static(1.0) && ms === static(1.0)
-        return static(1.0)
-    end
+    (mc.n == 1 || _steps_normalized(_steptypes(mc)...)) && return MeasureBase.massof(mc.initial)
     return MeasureBase.UnknownMass()
 end
 
@@ -101,14 +119,23 @@ function MeasureBase.basemeasure(mc::MarkovChain)
             return MeasureBase.CountingBase()^1
         return MeasureBase.OpaqueRoot((:MarkovChain, r0), (1,))
     end
-    r1 = MeasureBase.rootmeasure(mc.transition(testvalue(mc.initial)))
+    r1 = _steps_rootmeasure(_steptypes(mc)...)
     if r0 isa MeasureBase.LebesgueBase && r1 isa MeasureBase.LebesgueBase
         return MeasureBase.LebesgueBase()^mc.n
     elseif r0 isa Union{MeasureBase.CountingBase,MeasureBase.Counting} &&
            r1 isa Union{MeasureBase.CountingBase,MeasureBase.Counting}
         return MeasureBase.CountingBase()^mc.n
     end
-    return MeasureBase.OpaqueRoot((:MarkovChain, r0, r1), (mc.n,))
+    return MeasureBase.OpaqueRoot((:MarkovChain, r0, r1 === nothing ? mc.transition : r1), (mc.n,))
+end
+
+# At given values, a trajectory has the density of the product of its steps. That gives
+# relative densities if the steps don't all have the same reference measure.
+function MeasureBase.localmeasure(mc::MarkovChain, xs::AbstractVector)
+    (length(xs) == mc.n && MeasureBase.rootmeasure(mc) isa MeasureBase.OpaqueRoot) || return mc
+    return productmeasure([
+        MeasureBase.localmeasure(_step(mc, xs, t), xs[begin + t - 1]) for t in 1:(mc.n)
+    ])
 end
 
 function MeasureBase.insupportof(mc::MarkovChain, xs::AbstractVector)
@@ -167,11 +194,11 @@ MeasureBase.logdensityof_impl(mc::MarkovChain, xs::AbstractVector) = _mc_logdens
 MeasureBase.logdensityof_impl(::MarkovChain, x) = _neg_inf(x)
 
 function _widen_push_at!(xs::Vector{T}, idx::Int, val::V, n::Int) where {T,V}
-    if val isa T
+    NT = val isa T ? T : promote_type(T, V)
+    if NT === T
         @inbounds xs[idx] = val
         return xs
     end
-    NT = promote_type(T, V)
     out = Vector{NT}(undef, n)
     @inbounds for j in 1:(idx - 1)
         out[j] = xs[j]
@@ -279,22 +306,46 @@ function MeasureBase.mspace_flatsize(ar::Autoregressive{K,P}) where {K,P}
     return _ar_same_scalar_shape(K, P) ? (ar.n,) : MeasureBase.NoMSpaceElementSize{typeof(ar)}()
 end
 
+@inline _ar_contexttype(::Type{T}) where {T} =
+    SubArray{T,1,Vector{T},Tuple{UnitRange{Int}},true}
+@inline function _ar_steptypes(::Type{K}, ::Type{T}) where {K,T}
+    T1 = promote_type(T, Core.Compiler.return_type(_step_testvalue, Tuple{K,_ar_contexttype(T)}))
+    T2 = promote_type(T1, Core.Compiler.return_type(_step_testvalue, Tuple{K,_ar_contexttype(T1)}))
+    return (K, T2 === T1 ? Union{_ar_contexttype(T),_ar_contexttype(T1)} : SubArray)
+end
+@inline _steptypes(ar::Autoregressive) = _ar_steptypes(Core.Typeof(ar.kernel), eltype(ar.prefix))
+
+# Here `xs` has the prefix and the earlier steps
+@inline _step(ar::Autoregressive, xs, t::Int) = ar.kernel(@view(xs[1:(length(ar.prefix) + t - 1)]))
+
 function MeasureBase.massof(ar::Autoregressive)
-    m1 = MeasureBase.massof(ar.kernel(collect(ar.prefix)))
-    return m1 === static(1.0) ? static(1.0) : MeasureBase.UnknownMass()
+    ar.n == 0 && return static(1.0)
+    ar.n == 1 && return MeasureBase.massof(ar.kernel(collect(ar.prefix)))
+    return _steps_normalized(_steptypes(ar)...) ? static(1.0) : MeasureBase.UnknownMass()
 end
 
 MeasureBase.basemeasure_depth(::Autoregressive) = static(1)
 
 function MeasureBase.basemeasure(ar::Autoregressive)
-    d1 = ar.kernel(collect(ar.prefix))
-    r1 = MeasureBase.rootmeasure(d1)
-    if r1 isa MeasureBase.LebesgueBase
+    r = ar.n > 1 ? _steps_rootmeasure(_steptypes(ar)...) :
+        MeasureBase.rootmeasure(ar.kernel(collect(ar.prefix)))
+    if r isa MeasureBase.LebesgueBase
         return MeasureBase.LebesgueBase()^ar.n
-    elseif r1 isa Union{MeasureBase.CountingBase,MeasureBase.Counting}
+    elseif r isa Union{MeasureBase.CountingBase,MeasureBase.Counting}
         return MeasureBase.CountingBase()^ar.n
     end
-    return MeasureBase.OpaqueRoot((:Autoregressive, r1), (ar.n,))
+    return MeasureBase.OpaqueRoot(
+        (:Autoregressive, (r === nothing ? (ar.kernel, ar.prefix) : (r,))...),
+        (ar.n,),
+    )
+end
+
+function MeasureBase.localmeasure(ar::Autoregressive, xs::AbstractVector)
+    (length(xs) == ar.n && MeasureBase.rootmeasure(ar) isa MeasureBase.OpaqueRoot) || return ar
+    ctx = vcat(ar.prefix, xs)
+    return productmeasure([
+        MeasureBase.localmeasure(_step(ar, ctx, t), xs[begin + t - 1]) for t in 1:(ar.n)
+    ])
 end
 
 function MeasureBase.insupportof(ar::Autoregressive, xs::AbstractVector)
@@ -638,7 +689,7 @@ function _eval_gp_at!(r::MemoizedGPRealization{GP,RNG,T}, x_raw::Real)::T where 
         r.xs[k] == x && return r.fs[k]
     end
     m_x = convert(T, r.gp.mean_fn(x))
-    k_xx = convert(T, r.gp.kernel_fn(x, x))
+    k_xx = convert(T, r.gp.kernel_fn(x, x)) + convert(T, r.gp.jitter)
     (isfinite(m_x) && isfinite(k_xx) && k_xx >= -sqrt(eps(T))) ||
         throw(DomainError(k_xx, "GP kernel variance k(x, x) must be finite and nonnegative"))
     z_draw = r.rng isa ConstantRNG ? zero(T) : randn(r.rng, T)

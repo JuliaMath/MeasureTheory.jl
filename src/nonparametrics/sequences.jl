@@ -228,9 +228,13 @@ struct InfiniteVector{T,F<:Function} <: AbstractInfiniteVector{T}
     end
 end
 
+# Later elements can have other types than the first one, like the draws of `missing_at_random`
+@inline _elementtype(::Type{R}, first_element) where {R} =
+    first_element isa R ? R : Union{R,Core.Typeof(first_element)}
+
 function InfiniteVector(make_default::F) where {F<:Function}
     firstval = make_default(1)
-    T = Core.Typeof(firstval)
+    T = _elementtype(Core.Compiler.return_type(make_default, Tuple{Int}), firstval)
     return InfiniteVector(make_default, T[firstval])
 end
 
@@ -288,7 +292,7 @@ struct InfiniteSampleVector{S,M<:AbstractInfiniteVector,P} <: AbstractInfiniteVe
     ) where {T,M<:AbstractInfiniteVector}
         forked = sample_xoshiro(rng)
         first_sample = isnothing(sample) ? rand(forked, T, measures[1]) : sample
-        S = typeof(first_sample)
+        S = _elementtype(Core.Compiler.return_type(rand, Tuple{Random.Xoshiro,Type{T},eltype(M)}), first_sample)
         return new{S,M,T}(forked, measures, S[first_sample])
     end
 end

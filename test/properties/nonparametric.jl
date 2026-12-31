@@ -98,6 +98,18 @@ end
     check("logprod is overflow-free", vectors(positive(1e-300, 1e300), 0, 40)) do v
         approx(logprod(v), sum(log, v; init = 0.0); rtol = 1e-10)
     end
+    check("draws of iid(d) have the variates of d", normals, probability, seed, Data.Integers(1, 30)) do d, p, s, n
+        all((d, missing_at_random(d, p), censor(d, 0, 1), Poisson(1.0), Dists.Normal())) do m
+            x = rand(Xoshiro(s), iid(m))
+            v = x[1:n]
+            isequal(v, x[1:n]) && all(xi -> insupportof(MB.asmeasure(m), xi), v) && isfinite(logdensityof(iid(m), v))
+        end
+    end
+    check("integers stored as floating-point numbers", concentrations, vectors(Data.Integers(1, 2), 0, 6)) do w, k
+        all((Categorical(w ./ sum(w)), Poisson(w[1]), StickBreaking(w[1]) ▷ StickBreakingDiscrete)) do d
+            approx(logdensityof(iid(d), float.(k)), logdensityof(iid(d), k))
+        end
+    end
     check("lazy vectors index, broadcast and compose like functions", Data.Integers(-9, 9), Data.Integers(1, 30), Data.Integers(0, 10)) do c, i, n
         v = InfiniteVector(k -> k^2)
         w = v .* 2 .+ c

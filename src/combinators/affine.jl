@@ -840,14 +840,16 @@ end
 end
 
 @inline function MeasureBase.logdensity_def(d::AffinePushfwd, x)
-    if x isa Real && !_is_ad_dual(x) && isfinite(x) && _affine_domain_compatible(d.f, x) && _is_counting_int_1d(d.parent)
+    if x isa Real && isfinite(x) && _affine_domain_compatible(d.f, x) && _is_counting_int_1d(d.parent)
         z = _affine_1d_pullback(d.f, x)
-        if isfinite(z) && abs(z) < Float64(typemax(Int) ÷ 2)
-            k = round(Int, z)
-            d.f(k) == x && return logdensity_def(d.parent, k)
+        v = _primal_val(z)
+        if isfinite(v) && abs(v) < Float64(typemax(Int) ÷ 2)
+            k = round(Int, v)
+            _primal_val(d.f(k)) == _primal_val(x) &&
+                return logdensity_def(d.parent, _is_ad_dual(z) ? oftype(z, k) : k)
         end
     end
-    z = inverse(d.f)(x)
+    z = _affine_scalar(d.f, x) ? _affine_1d_preimage(d, x) : inverse(d.f)(x)
     logdensity_def(d.parent, z)
 end
 
@@ -1025,7 +1027,7 @@ end
 
 function MeasureBase.batched_logdensity_def(d::AffinePushfwd, Y::AbstractArray)
     k = MeasureBase._stream_ndims(d)
-    if k isa Static.StaticInteger{0} && _is_counting_int_1d(d.parent)
+    if k isa Static.StaticInteger{0} && _has_atoms(d.parent)
         return MeasureBase._default_batched_kernel(logdensity_def, d, Y, k)
     end
     if k isa Static.StaticInteger
@@ -1040,7 +1042,7 @@ function MeasureBase.batched_logdensityof_impl(d::AffinePushfwd, Y::AbstractArra
     k = MeasureBase._stream_ndims(d)
     if !(k isa Static.StaticInteger) ||
        !MeasureBase._has_basemeasure(typeof(d.parent)) ||
-       (k isa Static.StaticInteger{0} && _is_counting_int_1d(d.parent))
+       (k isa Static.StaticInteger{0} && _has_atoms(d.parent))
         return MeasureBase._default_batched_kernel(MeasureBase.logdensityof_impl, d, Y, k)
     end
     f = getfield(d, :f)
@@ -1112,8 +1114,10 @@ Random.rand!(d::AffinePushfwd, x::AbstractVector) = rand!(Random.default_rng(), 
 
 function Base.rand(rng::Random.AbstractRNG, ::Type{T}, d::AffinePushfwd) where {T}
     z = rand(rng, T, parent(d))
-    f = getfield(d, :f)
-    return f(z)
+    y = getfield(d, :f)(z)
+    # An atom of the parent is rounded to `T`, and only the image in `T` still shows that it's one
+    (y isa T || !(z isa T)) && return y
+    return _has_atoms(parent(d)) ? _convert_realtype(T, y) : y
 end
 
 @inline _has_atomic_root(m) =
@@ -1136,6 +1140,9 @@ function MeasureBase.batched_rand_impl(
     Y = _affine_batched_fwd(getfield(d, :f), Z)
     return _has_atomic_root(parent(d)) ? Y : _convert_realtype(MeasureBase.get_precision(ctx), Y)
 end
+
+@inline _affine_scalar(::AffineTransform{N,<:Tuple{Vararg{Real}}}, x) where {N} = x isa Real
+@inline _affine_scalar(::AffineTransform, x) = false
 
 @inline _affine_domain_compatible(::AffineTransform{(:μ,),<:Tuple{Number}}, x) = x isa Number
 @inline _affine_domain_compatible(::AffineTransform{(:μ, :σ),<:Tuple{Number,Number}}, x) = x isa Number
@@ -1172,12 +1179,13 @@ end
 
 @inline function MeasureBase.insupportof(d::AffinePushfwd, x)
     _affine_domain_compatible(d.f, x) || return false
-    if x isa Real && !_is_ad_dual(x) && isfinite(x) && _is_counting_int_1d(d.parent)
-        z1 = _affine_1d_pullback(d.f, x)
+    if x isa Real && isfinite(x) && _is_counting_int_1d(d.parent)
+        z1 = _primal_val(_affine_1d_pullback(d.f, x))
         isfinite(z1) && abs(z1) < Float64(typemax(Int) ÷ 2) || return false
         k = round(Int, z1)
-        return d.f(k) == x && insupportof(d.parent, k)
+        return _primal_val(d.f(k)) == _primal_val(x) && insupportof(d.parent, k)
     end
+    _affine_scalar(d.f, x) && return insupportof(d.parent, _affine_1d_preimage(d, x))
     z = _affine_pullback(d.f, x)
     insupportof(d.parent, z) || return false
     _needs_subspace_check(d.f) && return _in_affine_image(d.f, z, x)
@@ -1323,6 +1331,50 @@ end
 @inline _is_counting_int_root(::Any) = false
 @inline _is_counting_int_1d(m) = _is_counting_int_root(rootmeasure(m))
 
+###############################################################################
+# Atoms
+#
+# `f` rounds, so `f \ f(c)` can miss `c`. That matters if `c` is an atom.
+
+# An affine map moves atoms, but doesn't remove them
+MeasureBase._atom_free(d::AffinePushfwd) = MeasureBase._atom_free(parent(d))
+
+@inline _has_atoms(m) = !(MeasureBase._atom_free(rootmeasure(m)) == true)
+
+# The atom of `m` for which `hits` is true, or `z` if there's none
+@inline _snap_to_atom(m, hits::F, z) where {F} = z
+@inline _snap_to(c, hits::F, z) where {F} = c isa Real && hits(c) ? first(promote(c, z)) : last(promote(c, z))
+@inline _snap_to_atom(m::Dirac{<:Real}, hits::F, z) where {F} = _snap_to(m.x, hits, z)
+@inline _snap_to_atom(m::MeasureBase.AbstractWeightedMeasure, hits::F, z) where {F} =
+    _snap_to_atom(MeasureBase.basemeasure(m), hits, z)
+@inline _snap_to_atom(m::MeasureBase.RestrictedMeasure, hits::F, z) where {F} = _snap_to_atom(m.base, hits, z)
+@inline _snap_to_atom(m::MeasureBase.SuperpositionMeasure, hits::F, z) where {F} =
+    foldl((z, c) -> _snap_to_atom(c, hits, z), m.components; init = z)
+@inline function _snap_to_atom(m::AffinePushfwd, hits::F, z) where {F}
+    f = getfield(m, :f)
+    c = _snap_to_atom(parent(m), hits ∘ f, _affine_1d_pullback(f, z))
+    return _snap_to(f(c), hits, z)
+end
+
+# Whether `f` maps `c` to `x`, in the precision of `x`
+@inline function _maps_to(f::F, c, x::T) where {F,T}
+    fc, v = _primal_val(f(c)), _primal_val(x)
+    fc == v && return true
+    T <: AbstractFloat && !_is_ad_dual(c) || return false
+    return convert(T, fc) == v || convert(T, _primal_val(f(convert(T, c)))) == v
+end
+
+# `f \ x`, or the atom that `f` maps to `x`
+@inline function _affine_1d_preimage(d::AffinePushfwd, x)
+    f = getfield(d, :f)
+    z = _affine_1d_pullback(f, x)
+    return _has_atoms(parent(d)) ? _snap_to_atom(parent(d), c -> _maps_to(f, c, x), z) : z
+end
+
+# The mass of `{z}`
+@inline _atom_mass(m, z) = exp(MeasureBase.logdensity_rel(m, Dirac(z), z))
+@inline _atom_mass(m::AffinePushfwd, z) = _atom_mass(parent(m), _affine_1d_preimage(m, z))
+
 @inline _apply_or_noinv(f, z::MeasureBase.NoSMFInverse) = z
 @inline _apply_or_noinv(f, z) = f(z)
 
@@ -1349,28 +1401,48 @@ end
     return _flip_smf(parent_d, smf(parent_d, z))
 end
 
-function _neg_scale_smf(d::AffinePushfwd, x)
-    f = getfield(d, :f)
-    p_d = parent(d)
-    z = _affine_1d_pullback(f, x)
-    if _is_counting_int_1d(p_d) && !_is_ad_dual(x)
+# The end of `{z : f(z) ≤ x}` for a parent with atoms, ignoring derivatives
+function _affine_1d_bound(d::AffinePushfwd, x)
+    f, p_d, v = _primal_val ∘ getfield(d, :f), parent(d), _primal_val(x)
+    z = _primal_val(_affine_1d_preimage(d, x))
+    isfinite(z) && isfinite(v) || return z
+    up = _affine_1d_pos_scale(d)
+    if _is_counting_int_1d(p_d)
+        abs(z) < Float64(typemax(Int) ÷ 2) || return z
+        k, s = up ? (floor(Int, z), 1) : (ceil(Int, z), -1)
+        # Neighbors have the same image if `f` rounds that much
+        f(k + s) == f(k) && return oftype(z, k)
+        while f(k + s) ≤ v
+            k += s
+        end
+        while f(k) > v
+            k -= s
+        end
+        return oftype(z, k)
+    end
+    (f(z) ≤ v || _maps_to(f, z, v)) && return z
+    return up ? prevfloat(z) : nextfloat(z)
+end
+
+function _affine_1d_smf(d::AffinePushfwd, x)
+    p_d, up = parent(d), _affine_1d_pos_scale(d)
+    z = _affine_1d_pullback(getfield(d, :f), x)
+    _has_atoms(p_d) || return up ? smf(p_d, z) : _tail_smf(p_d, z)
+    b = _affine_1d_bound(d, x)
+    # `b`, with the derivatives of `z`
+    zb = isfinite(b) ? z + (b - _primal_val(z)) : z
+    up && return smf(p_d, zb)
+    # P(X ≥ b)
+    if _is_counting_int_1d(p_d)
+        isfinite(b) && return _tail_smf(p_d, zb - 1)
         s0 = smf(p_d, 0)
         s0 isa MeasureBase.NoSMF && return s0
         T = float(typeof(s0))
-        isnan(x) && return T(NaN)
-        if !isfinite(z)
-            return z < zero(z) ? T(_flip_smf(p_d, zero(T))) : zero(T)
-        end
-        k = ceil(Int, z)
-        while f(k - 1) ≤ x
-            k -= 1
-        end
-        while !(f(k) ≤ x)
-            k += 1
-        end
-        return _tail_smf(p_d, k - 1)
+        return isnan(b) ? T(NaN) : b < zero(b) ? T(_flip_smf(p_d, zero(T))) : zero(T)
     end
-    return _tail_smf(p_d, z)
+    tail = _tail_smf(p_d, zb)
+    (tail isa MeasureBase.NoSMF || !isfinite(b)) && return tail
+    return tail + _atom_mass(p_d, b)
 end
 
 function _neg_scale_invsmf(d::AffinePushfwd, p)
@@ -1400,29 +1472,8 @@ end
 ###############################################################################
 # smf
 
-@inline function MeasureBase.smf(d::AffinePushfwd{(:μ,)}, x)
-    f = getfield(d, :f)
-    smf(parent(d), _affine_1d_pullback(f, x))
-end
-
-@inline function MeasureBase.smf(d::AffinePushfwd{(:μ, :σ)}, x)
-    f = getfield(d, :f)
-    d.σ > 0 ? smf(parent(d), _affine_1d_pullback(f, x)) : _neg_scale_smf(d, x)
-end
-
-@inline function MeasureBase.smf(d::AffinePushfwd{(:σ,)}, x)
-    f = getfield(d, :f)
-    d.σ > 0 ? smf(parent(d), _affine_1d_pullback(f, x)) : _neg_scale_smf(d, x)
-end
-
-@inline function MeasureBase.smf(d::AffinePushfwd{(:λ,)}, x)
-    f = getfield(d, :f)
-    d.λ > 0 ? smf(parent(d), _affine_1d_pullback(f, x)) : _neg_scale_smf(d, x)
-end
-
-@inline function MeasureBase.smf(d::AffinePushfwd{(:μ, :λ)}, x)
-    f = getfield(d, :f)
-    d.λ > 0 ? smf(parent(d), _affine_1d_pullback(f, x)) : _neg_scale_smf(d, x)
+for N_af in ((:μ,), (:σ,), (:μ, :σ), (:λ,), (:μ, :λ))
+    @eval @inline MeasureBase.smf(d::AffinePushfwd{$N_af}, x) = _affine_1d_smf(d, x)
 end
 
 ###############################################################################

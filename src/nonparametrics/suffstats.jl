@@ -435,7 +435,7 @@ is_compatible_suffstat(::CountingBase, ::CategoricalSuffStat) = true
 
 iid_suffstat(d::Categorical) = CategoricalSuffStat(_cat_length(d))
 
-function iid_suffstat(d::Categorical, x::AbstractVector{<:Integer})
+function iid_suffstat(d::Categorical, x::AbstractVector{<:Real})
     s = CategoricalSuffStat(_cat_length(d))
     for w in x
         insert!(s, Int(w))
@@ -490,10 +490,6 @@ end
 function MeasureBase.mbind(::Type{Categorical}, d::Dirichlet)
     α = _dirichlet_alpha(d)
     return Categorical(α ./ sum(α))
-end
-
-function MeasureBase.pushfwd(::Type{Categorical}, d::Dirichlet)
-    return MeasureBase.mbind(Categorical, d)
 end
 
 """

@@ -416,8 +416,7 @@ include("supposition_compat.jl")
             expected_t = StudentT(ν, μ0, sqrt(s2 * (1 + inv(κ))))
             isapprox(logdensityof(d, (; μ, σ)), expected_ℓ; rtol = 1e-10, atol = 1e-10) &&
                 MeasureBase.mbind(Normal, d) == expected_t &&
-                (d ▷ Normal) == expected_t &&
-                pushfwd(Normal, d) == expected_t
+                (d ▷ Normal) == expected_t
         end
 
         @check max_examples = 100 db = false function discrete_logexpfunctions_and_ad(

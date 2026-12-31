@@ -425,7 +425,7 @@ end
 
     @testset "NormalInvChiSq" begin
         d = NormalInvChiSq(1.5, 4.0, 2.0, 5.0)
-        @test pushfwd(Normal, d) == StudentT(5.0, 1.5, sqrt(4.0 * 1.5))
+        @test (d ▷ Normal) == StudentT(5.0, 1.5, sqrt(4.0 * 1.5))
     end
 
     @testset "LKJCholesky" begin
@@ -3583,6 +3583,7 @@ end
 
 include("supposition.jl")
 include("nonparametrics.jl")
+include("regressions.jl")
 include("properties.jl")
 
 @testset "v0.20 extension decoupling and review regression suite" begin
