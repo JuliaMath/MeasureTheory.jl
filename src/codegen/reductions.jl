@@ -92,24 +92,30 @@ runtime(t::Tabulate) = (tabulate, Any[t.map, t.domains...])
 function least_squares_term(S, s, θ...)
     summary, scale, k = variable(:S), variable(:s), variable(:k)
     row = GetIndex(GetField(summary, :projection), Any[k])
+    magnitude = 0.0
     offset = 0      # columns before the current block
     for (b, coef) in enumerate(θ)
         element(c) = GetIndex(GetField(summary, :triangle), Any[offset + c, k])
+        norm(c) = GetIndex(GetField(summary, :column_norms), Any[offset + c])
         if coef isa Lambda
             J, c = GetIndex(GetField(summary, :axes), Any[b]), variable(:c)
             # A row is zero before the diagonal
             nonzero = SymCall(clamp, Any[k - offset, 1, length(J)]):length(J)
-            row += Sum(c, SymCall(NonEmpty, Any[nonzero]), element(c) * SymCall(wide, Any[beta_reduce(Apply(coef, GetIndex(J, Any[c])))]))
+            θc = SymCall(wide, Any[beta_reduce(Apply(coef, GetIndex(J, Any[c])))])
+            row += Sum(c, SymCall(NonEmpty, Any[nonzero]), element(c) * θc)
+            magnitude += Sum(c, SymCall(NonEmpty, Any[1:length(J)]), norm(c) * abs(θc))
             offset += length(J)
         else
-            row += element(1) * SymCall(wide, Any[coef])
+            θc = SymCall(wide, Any[coef])
+            row += element(1) * θc
+            magnitude += norm(1) * abs(θc)
             offset += 1
         end
     end
     scaled_square(r) = SymCall(checked_pow, Any[SymCall(checked_div, Any[r, scale]), 2])
     rows = SymCall(NonEmpty, Any[SymCall(eachindex, Any[GetField(summary, :projection)])])
     total = scaled_square(GetField(summary, :rest)) + Sum(k, rows, scaled_square(row))
-    return LetTerm([summary => S, scale => s], total)
+    return LetTerm([summary => S, scale => s], SymCall(_checked_ssq, Any[total, scale, magnitude]))
 end
 
 struct WithNames{names} end

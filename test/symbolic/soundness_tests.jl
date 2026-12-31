@@ -474,4 +474,142 @@ end
     @test logdensityof(materialize(chain), [-1.0, 1.0, 1.0]) == -Inf
 end
 
+@testset "Conditioning keeps the observation reference" begin
+    pair = NamedProduct((a = Normal(), b = Normal()))
+    conditioned = simplify(condition_measure(pair, :b, 0.0, Normal()))
+    @test materialize(simplify(Mass(conditioned))) == 1
+    @test logdensityof(materialize(conditioned), (a = 0.0,)) ≈ logdensityof(Normal(), 0.0)
+    joint = Joint(Normal(), @λ a -> Normal(a, 1.0))
+    named = Joint(NamedProduct((a = Normal(),)), @λ(x -> NamedProduct((b = Normal(symfield(x, :a), 1.0),))), :merge)
+    for y in (0.0, 1.5)
+        for (model, target, point) in ((joint, 2, 0.4), (named, :b, (a = 0.4,)))
+            conditioned = simplify(condition_measure(model, target, y, Normal()))
+            @test logdensityof(materialize(conditioned), point) ≈
+                  logdensityof(Normal(), 0.4) + logdensity_rel(Normal(0.4, 1.0), Normal(), y)
+        end
+    end
+    for (d, y) in ((Dirac(1), 0), (Exponential(1.0)^2, [-1.0, 3.0]), (Scale(0.0, Normal()), 0.0))
+        impossible = condition_measure(NamedProduct((a = Normal(), b = d)), :b, y)
+        @test simplify(normalize_measure(impossible)) isa Normalize
+    end
+end
+
+@testset "Densities on the same space" begin
+    a, b, x = map(variable, (:a, :b, :x))
+    q = LogDensityRel(Normal(a, 1.0), Normal(b, 1.0), x)
+    runner = StagedRunner(compile_staged(expand_logdensity(q); definition = q))
+    for y in (1e12, 1e16, -1e18)
+        @test runner(; a = 1.0, b = 0.0, x = y) == logdensity_rel(Normal(1.0, 1.0), Normal(0.0, 1.0), y)
+    end
+    @test reference_relation(Normal(), Normal()^1) == REL_UNKNOWN
+    @test reference_relation(Normal(), Product(Normal())) == REL_UNKNOWN
+    @test reference_relation(Normal()^2, Product(Normal(), Normal())) == REL_UNKNOWN
+    @test reference_relation(Normal()^2, Normal(1.0, 2.0)^2) == REL_EQUIVALENT
+end
+
+@testset "Functions supplied as weights and restrictions" begin
+    x = variable(:x)
+    for m in (Weight(t -> t^2, Normal()), LogWeight(t -> -t^2, Normal()), RestrictTerm(t -> t > 1, Normal()))
+        @test simplify(normalize_measure(m)) isa Normalize
+        f = StagedRunner(compile_measure_logdensity(m, x))
+        for point in (0.5, 2.0)
+            @test f(; x = point) ≈ logdensityof(materialize(m), point)
+        end
+    end
+    a = variable(:a)
+    tilted = LogWeight(t -> -a * t^2, Normal())
+    @test staged_logdensity(tilted, x, StageEnv(); a = 3.0, x = 2.0) ≈ logdensityof(Normal(), 2.0) - 12
+    for family in (HalfNormal, HalfCauchy, HalfLogistic, HalfLaplace)
+        @test logdensityof(materialize(family(σ = exp(a)); a = 0.0), 0.5) ≈ logdensityof(family(σ = 1.0), 0.5)
+    end
+end
+
+@testset "Compiled results keep their shape" begin
+    x = variable(:x)
+    for term in (
+        AllTrue(1:2, @λ i -> symgt(x[i], 0)), TupleTerm([x[1], x[2]]), Tabulate(1:2, @λ i -> x[i]),
+        WelfordSummary(1:2, @λ i -> x[i]), Sum(1:2, @λ i -> x[i]),
+    )
+        for optimize in (true, false)
+            f = StagedRunner(compile_staged(term; optimize))
+            @test isequal(f(x = [1, 2]), materialize(term; x = [1, 2]))
+        end
+    end
+end
+
+@testset "For accepts one collection of tuples or an iterator" begin
+    a, y = variable(:a), variable(:y)
+    for domain in ((1.0, 2.0), (1.0,), (i + 1.0 for i in 1:2), zip([1.0, 2.0], [4.0, 5.0]))
+        value(i) = domain isa Base.Iterators.Zip ? i[1] : i
+        model(μ) = For(i -> Normal(μ + value(i), 1.0), domain)
+        data = zeros(length(domain))
+        expected = logdensityof(model(1.0), data)
+        @test logdensityof(materialize(model(a); a = 1.0), data) ≈ expected
+        for optimize in (true, false)
+            plan = compile_measure_logdensity(model(a), y, StageEnv(conditioned = [y], eval_vars = [a]); optimize)
+            @test StagedRunner(plan)(; y = data, a = 1.0) ≈ expected
+        end
+    end
+end
+
+@testset "QR roundoff can be large relative to the noise" begin
+    n, x, y, b, s = map(variable, (:n, :x, :y, :b, :s))
+    stages = StageEnv(model_args = [n, x], conditioned = [y], eval_vars = [b, s])
+    model = For(i -> Normal(b * x[i], s), 1:n)
+    for workload in (Workload(prefer_qr = true), Workload(memory_budget = 1000))
+        plan = compile_measure_logdensity(model, y, stages; workload)
+        for (offset, scale) in ((1e18, 1.0), (1e12, 1e-6), (1e8, 1e-10))
+            xs = offset .+ (1:100)
+            ys = 2 .* xs
+            bound = bind_stages!(StagedRunner(plan); n = 100, x = xs, y = ys)
+            @test bound(; b = 2.0, s = scale) ≈ logdensityof(For(i -> Normal(2 * xs[i], scale), 1:100), ys)
+        end
+    end
+end
+
+@testset "Rebinding notices changes in a captured predictor" begin
+    a, b, y = map(variable, (:a, :b, :y))
+    xs = [1.0, 2.0, 3.0]
+    model = For(i -> Normal(a + b * xs[i], 1.0), 1:3)
+    stages = StageEnv(conditioned = [y], eval_vars = [a, b])
+    runner = StagedRunner(compile_measure_logdensity(model, y, stages))
+    ys = zeros(3)
+    for t in (1.0, 100.0)
+        xs[1] = t
+        @test runner(; y = ys, a = 1.0, b = 1.0) ≈ logdensityof(For(i -> Normal(1 + xs[i], 1.0), 1:3), ys)
+    end
+end
+
+@testset "Composite relative densities retain tail precision" begin
+    a, b, x = map(variable, (:a, :b, :x))
+    for (product, y) in (
+        (d -> d^2, [1e16, 1e16]), (d -> Product(d, d), (1e16, 1e16)),
+        (d -> Scale(2.0, d), 1e16), (d -> NamedProduct((c = d,)), (c = 1e16,)),
+    )
+        q = LogDensityRel(product(Normal(a, 1.0)), product(Normal(b, 1.0)), x)
+        r = StagedRunner(compile_staged(expand_logdensity(q); definition = q))
+        @test r(; a = 1.0, b = 0.0, x = y) ≈ materialize(q; a = 1.0, b = 0.0, x = y)
+    end
+end
+
+@testset "Equal arrays can change independently within and across plans" begin
+    a, b, y = map(variable, (:a, :b, :y))
+    stages = StageEnv(conditioned = [y], eval_vars = [a, b])
+    for optimize in (true, false)
+        xs = [1.0, 2.0, 3.0]
+        zs = copy(xs)
+        one_input(data, α, β) = For(i -> Normal(α + β * data[i], 1.0), 1:3)
+        both(α, β) = For(i -> Normal(α * xs[i] + β * zs[i], 1.0), 1:3)
+        compile(m) = StagedRunner(compile_measure_logdensity(m, y, stages; optimize))
+        rx, rz, rxz = compile(one_input(xs, a, b)), compile(one_input(zs, a, b)), compile(both(a, b))
+        ys = zeros(3)
+        for (xs1, zs1) in ((1.0, 1.0), (1.0, 10.0), (4.0, 10.0))
+            xs[1], zs[1] = xs1, zs1
+            @test rx(y = ys, a = 1.0, b = 2.0) ≈ logdensityof(one_input(xs, 1.0, 2.0), ys)
+            @test rz(y = ys, a = 1.0, b = 2.0) ≈ logdensityof(one_input(zs, 1.0, 2.0), ys)
+            @test rxz(y = ys, a = 1.0, b = 2.0) ≈ logdensityof(both(1.0, 2.0), ys)
+        end
+    end
+end
+
 end # module

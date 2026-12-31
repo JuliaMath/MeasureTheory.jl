@@ -24,7 +24,20 @@ emit_julia_expr(term, names::Dict{Variable,Any}) = _emit(tosym(term), names, Ref
 # Names are numbered, not `gensym`ed, so equal terms give equal code, which is compiled once
 _new_name(counter) = Symbol("#", counter[] += 1)
 
+# Two arrays with equal contents may later be edited independently. Preserve
+# their identity both in the e-graph and in the serialized expression used
+# by RuntimeGeneratedFunctions as its cache key, even with optimize=false.
+struct ArrayLiteral{A}
+    id::UInt
+    value::A
+end
+ArrayLiteral(a) = ArrayLiteral(objectid(a), a)
+_array_value(a::ArrayLiteral) = a.value
+_capture_arrays(x) = rebuild(_capture_arrays, x)
+_capture_arrays(a::AbstractArray) = isbits(a) ? a : SymCall(_array_value, Any[ArrayLiteral(a)])
+
 _emit(x, _, _) = _literal(x)
+_emit(a::AbstractArray, _, _) = isbits(a) ? _literal(a) : Expr(:call, _array_value, QuoteNode(ArrayLiteral(a)))
 _literal(x::Union{Number,Function,Type,AbstractString}) = x
 _literal(x) = QuoteNode(x)
 _emit(v::Variable, names, _) = _lookup(names, v)

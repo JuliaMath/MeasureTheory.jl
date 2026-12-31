@@ -10,7 +10,7 @@ time.
 It uses the arrays that it was bound to, without a copy. After changing one of them, bind the
 plan again.
 """
-struct BoundStagedCallable{T,Names,Accepted,F,V<:NamedTuple,D<:Tuple}
+struct BoundStagedCallable{T,Names,Accepted,IsDensity,F,V<:NamedTuple,D<:Tuple}
     plan::StagedPlan
     variables::Dict{Symbol,Variable}
     fast::F             # `nothing` if only the definition can be used
@@ -43,9 +43,16 @@ end
     return nothing
 end
 
-@inline function _evaluate(b::BoundStagedCallable{T}, parameters::Tuple) where {T}
-    R = result_type(T, parameters...)
-    if b.fast !== nothing && fits_double(R)
+# A log-density has the precision of its inputs. Other terms may return a
+# predicate, an integer, or a collection with its own element types.
+is_logdensity(_) = false
+
+@inline function _evaluate(
+    b::BoundStagedCallable{T,Names,Accepted,IsDensity}, parameters::Tuple,
+) where {T,Names,Accepted,IsDensity}
+    P = result_type(T, parameters...)
+    R = IsDensity ? P : Any
+    if b.fast !== nothing && fits_double(P)
         x = _as(R, b.fast(values(b.frozen_env), parameters))
         usable(x) && return x
     end
@@ -85,6 +92,7 @@ struct StagedRunner
     plan::StagedPlan
     variables::Dict{Symbol,Variable}
     precision::Type                 # of the literals in the definition
+    captures::Vector{Any}           # values held by the plan that may change between bindings
     lock::ReentrantLock             # for what follows
     stages::Vector{CachedStage}     # one for each stage of `plan.preparation` that is up to date
     computations::Vector{Int}       # how often each stage was computed
@@ -97,7 +105,28 @@ function StagedRunner(plan::StagedPlan)
             throw(ArgumentError("Two variables have the name `$(var_name(v))`, so it can't be used to give a value"))
     end
     computations = zeros(Int, length(plan.preparation))
-    return StagedRunner(plan, variables, literal_precision(plan.definition), ReentrantLock(), CachedStage[], computations)
+    captures = Any[]
+    for stage in plan.preparation
+        foreach(t -> _captures!(captures, t), stage.checks)
+        foreach(b -> _captures!(captures, last(b)), stage.bindings)
+    end
+    return StagedRunner(plan, variables, literal_precision(plan.definition), captures, ReentrantLock(), CachedStage[], computations)
+end
+
+# A model can close over an array instead of taking it as an argument.
+# Collect the literals once and fingerprint them together with the inputs.
+function _captures!(out, t::SymTerm)
+    if t isa OpaqueMap
+        _captures!(out, t.f)
+    elseif TI.isexpr(t)
+        t isa SymCall && _captures!(out, t.op)
+        foreach(a -> _captures!(out, a), TI.arguments(t))
+    end
+end
+_captures!(out, a::ArrayLiteral) = _captures!(out, a.value)
+_captures!(out, xs::Union{Tuple,NamedTuple}) = foreach(x -> _captures!(out, x), xs)
+function _captures!(out, x)
+    isbits(x) || x isa Union{Symbol,Type,AbstractString} || any(y -> y === x, out) || push!(out, x)
 end
 
 Base.show(io::IO, r::StagedRunner) = print(io, "StagedRunner(", r.plan, ")")
@@ -128,7 +157,8 @@ function bind_stages!(runner::StagedRunner, env::AbstractDict{Variable,<:Any} = 
     )
     T = promote_type(runner.precision, map(precision, data)...)
     fast = known === nothing ? nothing : compiled(plan.evaluate)
-    return BoundStagedCallable{T,names,accepted,typeof(fast),typeof(frozen_env),typeof(data)}(
+    density = is_logdensity(plan.definition)
+    return BoundStagedCallable{T,names,accepted,density,typeof(fast),typeof(frozen_env),typeof(data)}(
         plan, runner.variables, fast, frozen_env, data,
     )
 end
@@ -165,6 +195,9 @@ function _prepare!(runner::StagedRunner, given)
     for (k, s) in enumerate(plan.preparation)
         input = filter(((v, _),) -> _input_stage(plan, v) == k, given)
         seen = fingerprint(input)
+        if k == 1 && seen !== nothing
+            seen = _fingerprint_each(runner.captures, seen)
+        end
         if k > length(stages) || seen === nothing || seen != stages[k].fingerprint
             # First, so that nothing is left of these stages if there is an error
             resize!(stages, k - 1)

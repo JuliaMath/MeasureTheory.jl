@@ -108,6 +108,7 @@ struct Moments{T}
     shift::T
     m2::T
 end
+@inline usable(m::Moments) = usable(m.anchor) && usable(m.shift) && usable(m.m2)
 @inline first_acc(::WelfordMonoid, x) = (y = wide(x); Moments(1, y, zero(y), zero(y)))
 @inline step(m::WelfordMonoid, acc::Moments, x) = _welford(acc, wide(x))
 @inline function _welford(acc::Moments, x)
