@@ -33,10 +33,10 @@ Development takes place on GitHub with [GitHub's issue tracker](https://github.c
 
 We adhere to the [community standards set forward by the Julia community](https://julialang.org/community/standards/).
 
-## Support
+## Acknowledgments
 
-[<img src=https://user-images.githubusercontent.com/1184449/140397787-9b7e3eb7-49cd-4c63-8f3c-e5cdc41e393d.png width="49%">](https://informativeprior.com/) [<img src=https://planting.space/sponsor/PlantingSpace-sponsor-3.png width=49%>](https://planting.space)
+Early development of MeasureTheory was supported by [Informative Prior](https://informativeprior.com/) and [PlantingSpace](https://planting.space).
 
 ## Stargazers over time
 
-[![Stargazers over time](https://starchart.cc/JuliaMath/MeasureTheory.jl.svg)](https://starchart.cc/JuliaMath/MeasureTheory.jl)
+[![Stargazers over time](https://api.star-history.com/svg?repos=JuliaMath/MeasureTheory.jl&type=Date)](https://star-history.com/#JuliaMath/MeasureTheory.jl&Date)
