@@ -39,9 +39,6 @@ end
 "`log P(X ≤ x)` for `X ~ Beta(α, β)` and `y = 1 - x`. It takes few terms if `x` isn't close to the mean."
 function _log_beta_lower(α_, β_, x_, y_)
     α, β, x, y, _ = _widened(α_, β_, x_, y_)
-    # At the endpoint the mass is exactly zero. Trying to recover it from
-    # log(x) would differentiate log(0) even for a constant input tail.
-    _primal_iszero(x) && return oftype(x, -Inf)
     return _log_beta_term(α, β, x, y) + log(_beta_fraction(α, β, x, y))
 end
 
@@ -128,9 +125,16 @@ const _LOWEST_LEVEL = 1e-100
 @inline _incgamma_logtails(k, x) = _repaired_logs(_mt_gamma_cdf_pair(k, x)..., _log_gamma_lower, _log_gamma_upper, k, x)
 
 # With `y = 1 - x`
-@inline _incbeta_tails(α, β, x, y) = _repaired(_mt_beta_tails(α, β, x, y)..., _log_beta_lower, _log_beta_upper, α, β, x, y)
-@inline _incbeta_logtails(α, β, x, y) =
-    _repaired_logs(_mt_beta_tails(α, β, x, y)..., _log_beta_lower, _log_beta_upper, α, β, x, y)
+@inline _incbeta_tails(α, β, x, y) = _incbeta_pair(_repaired, α, β, x, y)
+@inline _incbeta_logtails(α, β, x, y) = _incbeta_pair(_repaired_logs, α, β, x, y)
+@inline function _incbeta_pair(repair::F, α, β, x, y) where {F}
+    # A zero input probability is an endpoint, not an underflowed result.
+    # Differentiating through log(0) loses even finite derivatives there.
+    _is_ad_dual(x) && _primal_iszero(x) && return _beta_endpoint(repair, α, β, x)
+    _is_ad_dual(y) && _primal_iszero(y) && return reverse(_beta_endpoint(repair, β, α, y))
+    return repair(_mt_beta_tails(α, β, x, y)..., _log_beta_lower, _log_beta_upper, α, β, x, y)
+end
+function _beta_endpoint end
 
 @inline function _repaired(F, S, loglower::L, logupper::U, args...) where {L,U}
     _is_lost(min(F, S)) || return (F, S)

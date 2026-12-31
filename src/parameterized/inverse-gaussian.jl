@@ -43,7 +43,8 @@ MeasureBase.basemeasure(d::InverseGaussian{(:μ, :ϕ)}) = weightedmeasure(-log(d
     (μ, λ) = _invgauss_mu_lambda(d)
     _x = _pos(x)
     u = ((_x - μ) / sqrt(_x)) / μ
-    return (-3 * log(_x) - λ * u^2 - log2π) / 2
+    # u² can overflow even when λu² is finite.
+    return (-3 * log(_x) - (λ * u) * u - log2π) / 2
 end
 
 # Rationalized Michael–Schucany–Haas (1976) two-root chi-square draw (cancellation-free for all λ/μ)
@@ -102,19 +103,24 @@ function _invgauss_guess(d, l)
     return μ * (2 * max(logt - 1.5 * log(logt), 1.0) / φ)
 end
 
+# (erfcx(a) - erfcx(b)) / (b - a) for large a, including the limit at b = a.
+# Use ρ = b / a so that powers of a cannot overflow.
+@inline function _erfcx_asymptotic_slope(a, b, c)
+    ρ = b / a
+    w = inv(ρ * a^2)
+    c3 = evalpoly(ρ, (1, 1, 1)) * w / (2 * ρ)
+    c5 = 3 * evalpoly(ρ, (1, 1, 1, 1, 1)) * w^2 / (4 * ρ^2)
+    c7 = 15 * evalpoly(ρ, (1, 1, 1, 1, 1, 1, 1)) * w^3 / (8 * ρ^3)
+    return w * (1 - c3 + c5 - c7) * c / 2
+end
+
 # erfcx(a) - erfcx(b) for -1/2 ≤ a < b = a + δ, without cancellation
 function _erfcx_difference(a, b, δ)
     T = typeof(δ)
     m = (a + b) / 2
     c = 2 / sqrt(T(π))
     if _primal_val(a) > 50
-        # From the asymptotic series, in terms of ρ = b / a, so that powers of a cannot overflow
-        ρ = b / a
-        w = inv(ρ * a^2)
-        c3 = evalpoly(ρ, (1, 1, 1)) * w / (2 * ρ)
-        c5 = 3 * evalpoly(ρ, (1, 1, 1, 1, 1)) * w^2 / (4 * ρ^2)
-        c7 = 15 * evalpoly(ρ, (1, 1, 1, 1, 1, 1, 1)) * w^3 / (8 * ρ^3)
-        return δ * w * (1 - c3 + c5 - c7) * c / 2
+        return δ * _erfcx_asymptotic_slope(a, b, c)
     elseif _primal_val(δ) < 1e-3 * max(1, _primal_val(m))
         # A Taylor series around the midpoint, where f' = 2m f - c
         f = SpecialFunctions.erfcx(m)
@@ -137,6 +143,22 @@ end
     return (l, _log1mexp_neg(l))
 end
 
+# At enormous x / μ the two arguments m ± s round to their midpoint, and
+# erfcx(m - s) - erfcx(m + s) ≈ -2s erfcx′(m). Compute m without x / μ,
+# and keep s separate because even the scaled difference can underflow.
+@noinline function _invgauss_far_tail(pair::F, μ, λ, x, s) where {F}
+    T = typeof(x)
+    m = sqrt(λ) * T(invsqrt2) * sqrt(x) / μ
+    z = m^2
+    isinf(z) && return reverse(pair(T(-Inf), one(T)))
+    c = 2 / sqrt(T(π))
+    slope = _primal_val(m) > 50 ? _erfcx_asymptotic_slope(m, m, c) : c - 2m * SpecialFunctions.erfcx(m)
+    pair === _invgauss_pair && return reverse(pair(-z, s * slope))
+    # log(λ) has an infinite slope for subnormal λ, including in inactive dual components.
+    logs = log(sqrt(λ)) - (log(x) + T(logtwo)) / 2
+    return reverse(pair(logs - z, slope))
+end
+
 # With u = √(λ / x) (x / μ - 1) and v = √(λ / x) (x / μ + 1), the CDF is Φ(u) + exp(2λ/μ) Φ(-v), and the second term is
 # exp(-u² / 2) erfcx(v / √2) / 2, which doesn't overflow
 function _invgauss_tails(pair::F, μ_, λ_, x_) where {F}
@@ -144,7 +166,7 @@ function _invgauss_tails(pair::F, μ_, λ_, x_) where {F}
     T = typeof(x)
     # λ / x can underflow while its square root is representable.
     s, r = sqrt(λ) * T(invsqrt2) / sqrt(x), x / μ
-    isinf(r) && return reverse(pair(T(-Inf), one(T)))
+    _primal_val(r) > sqrt(floatmax(typeof(_primal_val(r)))) && return _invgauss_far_tail(pair, μ, λ, x, s)
     a, b = s * (r - 1), s * (r + 1)
     logexp = -a^2 - T(logtwo)
     # For small s the upper tail can be tiny even to the left of the mean.

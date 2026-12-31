@@ -649,6 +649,27 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         end
     end
 
+    @testset "A zero tail can have a nonzero derivative" begin
+        # Compare both tails to the binomial polynomial at its endpoints.
+        for p in (0.0, 1.0), k in 0:4
+            lower(t) = sum(j -> binomial(5, j) * t^j * (1 - t)^(5 - j), 0:k)
+            D(f) = ForwardDiff.derivative(f, p)
+            D2(f) = D(t -> ForwardDiff.derivative(f, t))
+            for (op, sign) in ((smf, 1), (csmf, -1))
+                tail(t) = op(Binomial(5, t), k)
+                @test D(tail) ≈ sign * D(lower)
+                @test D2(tail) ≈ sign * D2(lower)
+            end
+        end
+        @test ForwardDiff.derivative(p -> logsmf(Binomial(5, p), 0), 0.0) ≈ -5
+        @test ForwardDiff.derivative(p -> logcsmf(Binomial(5, p), 4), 1.0) ≈ 5
+        # The probability of zero successes is (1 - p)^r.
+        @test ForwardDiff.hessian(t -> smf(NegativeBinomial(t[1], t[2]), 0), [0.4, 0.0]) ≈ [0.0 -1.0; -1.0 -0.24]
+        # Equal probabilities can still have different derivatives.
+        @test ForwardDiff.derivative(p -> mean(convolve(Binomial(3, p), Binomial(2, 0.3))), 0.3) ≈ 3
+        @test ForwardDiff.derivative(p -> mean(convolve(Binomial(3, 0.3), Binomial(2, p))), 0.3) ≈ 2
+    end
+
     @testset "Order statistics of mixtures" begin
         parts = (Dists.Normal(0.0, 1.0), Dists.Normal(1.0, 2.0))
         F(x) = 0.3 * Dists.cdf(parts[1], x) + 0.7 * Dists.cdf(parts[2], x)

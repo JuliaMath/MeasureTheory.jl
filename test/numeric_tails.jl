@@ -79,6 +79,28 @@ using MeasureTheory.SpecialFunctions: erfc, loggamma
         @test csmf(d32, 0.5f0) ≈ csmf(InverseGaussian(1.0, 5e-7), 0.5) rtol = eps(Float32)
     end
 
+    @testset "Inverse Gaussian far beyond the mean" begin
+        # x / μ overflows, and subtracting the normal tails loses over 1000 bits.
+        setprecision(BigFloat, 1536) do
+            for (μ, x) in ((1e-10, 1e299), (1e-20, 1e290))
+                λ = 1e-320
+                d = InverseGaussian(μ, λ)
+                m, l, t = BigFloat.((μ, λ, x))
+                s = sqrt(l / (2t))
+                a, b = s * (t / m - 1), s * (t / m + 1)
+                q = (erfc(a) - exp(2l / m) * erfc(b)) / 2
+                @test csmf(d, x) ≈ Float64(q) atol = 2nextfloat(0.0)
+                @test logcsmf(d, x) ≈ log(q) rtol = 2e-14
+                logpdf = log(s / (sqrt(big(π)) * t)) - a^2
+                @test logdensityof(d, x) ≈ logpdf rtol = 2e-14
+                dx = ForwardDiff.derivative(z -> logcsmf(d, z), x)
+                @test dx ≈ -exp(logpdf) / q rtol = 2e-11
+            end
+        end
+        # Even if x / μ fits, the scaled tail difference can underflow.
+        @test logcsmf(InverseGaussian(1e-10, 1e-240), 1e297) ≈ -5e76 rtol = 2e-14
+    end
+
     @testset "Imbalanced beta shapes" begin
         # The minimum of n uniforms has the Beta(1, n) distribution.
         for n in (10_000, 10^12)
