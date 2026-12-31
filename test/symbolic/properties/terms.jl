@@ -2,6 +2,8 @@
 # each other, domains that are empty, repeat an element, or cover part of an array, and branches
 # that protect code which would throw.
 
+using LogExpFunctions: xlogy, xlog1py
+
 const N, M = variable(:n), variable(:m)
 const X, Y = variable(:x), variable(:y)
 const A, B, T = variable(:a), variable(:b), variable(:t)
@@ -67,6 +69,16 @@ function same_plan_value(a, b)
 end
 
 @testset "Terms" begin
+    for (op, g, boundary) in ((xlogy, log, 0.0), (xlog1py, log1p, -1.0))
+        i = first(LOOP_VARIABLES)
+        expr = Sum(i, 1:3, op(A * X[i] * g(Y[i]), B))
+        plan = compile_staged(expr, STAGES)
+        check("separating $op preserves an ordinary product at the boundary", vectors(halves, 3), vectors(halves, 3), halves, halves) do x, y, a, b
+            env = Dict{Variable,Any}(X => x, Y => abs.(y) .+ boundary, A => a, B => 1.5 + abs(b))
+            agree(interpret(plan, env), eval_scalar(expr, env))
+        end
+    end
+
     check("a plan has the value of its definition", scalars | with_loops, environments; examples = 4 * EXAMPLES) do e, env
         all((false, true)) do group_covariates
             plan = compile_staged(e, STAGES; group_covariates)

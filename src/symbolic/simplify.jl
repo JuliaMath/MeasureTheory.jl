@@ -206,8 +206,8 @@ _marginal_of_joint(::Val, _, _, _) = nothing
 _marginal_of_joint(::Val{:tuple}, m, k::Integer, theories) =
     k == 1 ? _weighted_base(m, theories) : k == 2 ? SymBind(m.base, m.kernel) : nothing
 function _marginal_of_joint(::Val{:merge}, m, name::Symbol, theories)
-    base_names = _names(m.base)
-    if base_names !== nothing && name in base_names
+    _names(m) === nothing && return nothing
+    if name in _names(m.base)
         weighted = _weighted_base(m, theories)
         return _single_field(weighted, theories, name)
     end
@@ -251,8 +251,11 @@ function _disintegrate(m::NamedProduct, target::Symbol, reference)
     rest = NamedProduct(Tuple(m.names[i] for i in others), m.factors[others])
     return Lambda(y, LogWeight(_observed_density(m.factors[k], y, reference), rest))
 end
-_disintegrate(m::Joint, target, reference) =
-    something(_exact_posterior(m, target, reference), _bayes(Val(m.combinator), m, target, reference), Some(nothing))
+function _disintegrate(m::Joint, target, reference)
+    m.combinator === :merge && _names(m) === nothing && return nothing
+    posterior = _exact_posterior(m, target, reference)
+    return posterior === nothing ? _bayes(Val(m.combinator), m, target, reference) : posterior
+end
 
 "A joint measure of two numbers: `x ~ prior; y ~ likelihood`. The names are `nothing` in a tuple."
 struct TwoStages
@@ -337,7 +340,16 @@ _relative_factors(μ::NamedProduct, ν::NamedProduct, x) = μ.names === ν.names
     Any[LogDensityRel(a, b, _field(x, name)) for (name, a, b) in zip(μ.names, μ.factors, ν.factors)] : nothing
 function _relative_factors(μ::Joint, ν::Joint, x)
     μ.combinator === ν.combinator && μ.kernel isa Lambda && ν.kernel isa Lambda || return nothing
-    a, b = μ.combinator === :tuple ? (_element(x, 1), _element(x, 2)) : (x, x)
+    a, b = if μ.combinator === :merge
+        # Matching output fields need not have the same split between
+        # the base and kernel. Only split the density if both agree.
+        names = _names(μ)
+        names !== nothing && names === _names(ν) || return nothing
+        _names(μ.base) === _names(ν.base) || return nothing
+        _merged_points(μ, x)
+    else
+        _element(x, 1), _element(x, 2)
+    end
     second(k) = beta_reduce(k(a))
     return Any[LogDensityRel(μ.base, ν.base, a), LogDensityRel(second(μ.kernel), second(ν.kernel), b)]
 end

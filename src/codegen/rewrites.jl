@@ -271,18 +271,19 @@ function _separate_call(::typeof(*), args, t, scope)
 end
 # Only a single term is distributed. Expanding `(a + b) * (c + d)` would create terms that
 # are larger than the product, and cancel.
-_times(::Nothing, _) = nothing
-function _times(as, bs)
+_data_product(a, b) = _call(checked_mul, a, b)
+_times(::Nothing, _, product = _data_product) = nothing
+function _times(as, bs, product = _data_product)
     length(as) == 1 || length(bs) == 1 || return nothing
-    products = Any[_times(a, b) for a in as for b in bs]
+    products = Any[_times(a, b, product) for a in as for b in bs]
     return nothing in products ? nothing : Part[products...]
 end
-function _times(a::Part, b::Part)
+function _times(a::Part, b::Part, product = _data_product)
     a.axis === nothing || b.axis === nothing || return nothing
     atom = a.atom === nothing ? b.atom : b.atom === nothing ? a.atom : a.atom * b.atom
     axis = something(a.axis, b.axis, Some(nothing))
     atom === nothing || axis === nothing || return nothing
-    return Part(_call(checked_mul, a.coef, b.coef), _call(checked_mul, a.data, b.data), atom, axis)
+    return Part(_call(checked_mul, a.coef, b.coef), product(a.data, b.data), atom, axis)
 end
 
 function _separate_call(::typeof(/), (a, b), t, scope)
@@ -314,18 +315,23 @@ _separate_call(::typeof(xlogy), (a, b), t, scope) = _separate_xlog(a, separate(S
 _separate_call(::typeof(xlog1py), (a, b), t, scope) = _separate_xlog(a, separate(SymCall(log1p, Any[b]), scope), t, scope)
 
 function _separate_xlog(a, logs, t, scope)
-    products = _times(separate(a, scope), logs)
-    products !== nothing && all(is_separated, products) || return _atom(t)
-    return map(products) do p
-        # In the data, `0 * log(0)` is 0. For parameters it is NaN, and so handled elsewhere.
-        Part(p.coef, _data_xlog(p.data), nothing, p.axis)
-    end
+    products = _times(separate(a, scope), logs, _data_xlog)
+    return products !== nothing && all(is_separated, products) ? products : _atom(t)
 end
-_data_xlog(d) = d
-_data_xlog(d::SymCall) = d.op === checked_mul ? _data_xlog(d.args..., d) : d
-_data_xlog(_, _, d) = d
-_data_xlog(a, b::SymCall, d) = b.op === wide ? _data_xlog(a, only(b.args), d) :
-    b.op === log ? xlogy(a, b.args[1]) : b.op === log1p ? xlog1py(a, b.args[1]) : d
+
+# Only the log from the second argument has xlogy's zero convention. Looking
+# for a product after dropping a factor of one could instead turn an ordinary
+# `0 * log(0)` inside the first argument from NaN into zero.
+_data_xlog(a, b) = _data_product(a, b)
+function _data_xlog(a, b::SymCall)
+    _is(a, 1) && return b
+    t = b.op === wide ? only(b.args) : b
+    if t isa SymCall
+        t.op === log && return xlogy(a, only(t.args))
+        t.op === log1p && return xlog1py(a, only(t.args))
+    end
+    return _data_product(a, b)
+end
 
 ###############################################################################
 # Sums of parts

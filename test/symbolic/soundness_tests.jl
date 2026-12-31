@@ -6,6 +6,7 @@ module StagedSoundness
 using Test
 using ForwardDiff
 using LinearAlgebra
+using LogExpFunctions: xlogy, xlog1py
 using MeasureBase: MeasureBase, ▷, ⋄
 using MeasureTheory
 using MeasureTheory.Symbolic
@@ -618,6 +619,100 @@ end
                 @test g(y = ys, a = 1.0, b = 2.0) ≈ logdensityof(paired(t, 1.0, 2.0), ys)
             end
         end
+    end
+end
+
+@testset "A merged joint needs disjoint field names" begin
+    base = NamedProduct((a = Normal(0.0, 1.0),))
+    repeat_a = @λ x -> NamedProduct((a = Normal(10.0, 1.0),))
+    @test_throws ArgumentError Joint(base, repeat_a, :merge)
+    @test_throws ArgumentError Joint(Scale(2.0, base), repeat_a, :merge)
+    @test_throws ArgumentError Joint(base, @λ(x -> NamedProduct((b = Normal(), a = Normal()))), :merge)
+    @test_throws ArgumentError Joint(base, @λ(x -> NamedProduct((a = Normal(symfield(x, :a), 1.0),))), :merge)
+    @test Joint(base, repeat_a, :tuple) isa Joint
+
+    joint = Joint(base, @λ(x -> NamedProduct((b = Normal(10.0, 1.0),))), :merge)
+    @test materialize(simplify(marginal(joint, :a))) == Normal(0.0, 1.0)
+    @test_throws ArgumentError Joint(joint, repeat_a, :merge)
+
+    # When the names depend on data, simplifying would assume the original
+    # fields are all still present in the result.
+    unknown = variable(:unknown)
+    before = Joint(unknown, repeat_a, :merge)
+    after = Joint(base, @λ(x -> unknown), :merge)
+    @test simplify(marginal(after, :a)) isa Marginal
+    @test simplify(condition_measure(before, :a, 0.0)) isa Conditioned
+    @test simplify(Disintegrate(before, :a)) isa Disintegrate
+end
+
+@testset "Merged joints preserve fields through normalization and superposition" begin
+    A(μ) = NamedProduct((a = Normal(μ, 1.0),))
+    kernel = @λ x -> NamedProduct((b = Normal(symfield(x, :a), 1.0),))
+    mixture = Superpose(Scale(0.3, A(-1.0)), Scale(0.7, A(1.0)))
+    joint = Joint(mixture, kernel, :merge)
+    posterior = materialize(simplify(condition_measure(joint, :b, 0.5)))
+    for a in (-1.0, 0.0, 1.0)
+        @test logdensityof(posterior, (; a)) ≈ logdensityof(materialize(joint), (; a, b = 0.5))
+    end
+
+    # The restricted prior has unknown mass, but its likelihood is still known.
+    prior = Normalize(RestrictTerm(x -> x.a > 0, A(0.0)))
+    conditioned = simplify(condition_measure(Joint(prior, kernel, :merge), :b, 0.5))
+    @test materialize(conditioned) isa MeasureBase.AbstractMeasure
+    @test conditioned.base == prior
+    @test materialize(conditioned.logpotential)((a = 1.0,)) ≈ logdensityof(Normal(1.0, 1.0), 0.5)
+
+    for base in (mixture, prior)
+        @test_throws ArgumentError Joint(base, @λ(x -> A(2.0)), :merge)
+    end
+    for other in (NamedProduct((c = Normal(),)), variable(:unknown))
+        uncertain = Joint(Superpose(A(0.0), other), kernel, :merge)
+        @test simplify(condition_measure(uncertain, :b, 0.5)) isa Conditioned
+    end
+end
+
+@testset "Relative densities of merged joints use each factor's fields" begin
+    a = NamedProduct((a = Normal(),))
+    by_length = Joint(a, @λ(x -> NamedProduct((b = Normal(length(x), 1.0),))), :merge)
+    independent = Joint(a, @λ(x -> NamedProduct((b = Normal(),))), :merge)
+    q = LogDensityRel(by_length, independent, (a = 2.0, b = 3.0))
+    @test materialize(q) ≈ 2.5
+    @test materialize(simplify(q)) ≈ 2.5
+
+    # The same three fields can be grouped as (a, bc) or (ab, c).
+    c = @λ x -> NamedProduct((c = Normal(),))
+    reference = Joint(NamedProduct((a = Normal(), b = Normal())), c, :merge)
+    ab = Joint(a, @λ(x -> NamedProduct((b = Normal(symfield(x, :a), 1.0),))), :merge)
+    bc = @λ x -> NamedProduct((b = Normal(symfield(x, :a), 1.0), c = Normal()))
+    for target in (Joint(a, bc, :merge), Joint(ab, c, :merge))
+        q = LogDensityRel(target, reference, (a = 0.4, b = 1.2, c = 0.3))
+        @test materialize(q) ≈ 0.4
+        @test materialize(simplify(q)) ≈ 0.4
+    end
+end
+
+@testset "Only xlogy and xlog1py assign zero to the boundary product" begin
+    i, u, x, a, b = map(variable, (:i, :u, :x, :a, :b))
+    stages = StageEnv(conditioned = [u, x], eval_vars = [a, b])
+    isdata(v) = v in (u, x)
+    for (g, boundary) in ((log, 0.0), (log1p, -1.0)), op in (xlogy, xlog1py)
+        # The first argument still contains an ordinary 0 * (-Inf) after
+        # the parameter a has been factored out of the loop.
+        body = op(a * u[i] * g(x[i]), b)
+        expr = Sum(i, 1:2, body)
+        separated = SC.separate_sum(1:2, i, body, isdata)
+        data = (u = [0.0, 1.0], x = [boundary, 2.0], a = 1.0, b = 2.0)
+        @test isnan(eval_scalar(expr; data...))
+        @test isnan(eval_scalar(separated; data...))
+        @test isnan(run_staged(expr, stages; data...))
+    end
+
+    for (op, boundary) in ((xlogy, 0.0), (xlog1py, -1.0))
+        body = op(a * u[i], x[i])
+        separated = SC.separate_sum(1:2, i, body, isdata)
+        data = (u = [0.0, 1.0], x = [boundary, 2.0], a = 1.0)
+        @test eval_scalar(separated; data...) ≈ op(1.0, 2.0)
+        @test run_staged(Sum(i, 1:2, body), stages; data...) ≈ op(1.0, 2.0)
     end
 end
 

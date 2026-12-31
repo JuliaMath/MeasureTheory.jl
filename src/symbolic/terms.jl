@@ -237,8 +237,10 @@ The distribution of `y` for `x ~ base; y ~ kernel(x)`.
 """
     Joint(base, kernel, combinator = :tuple)
 
-The distribution of `x` and `y` together for `x ~ base; y ~ kernel(x)`: of `(x, y)`, or of
-`merge(x, y)` if the `combinator` is `:merge`.
+The joint distribution for `x ~ base` and `y ~ kernel(x)`. The default `:tuple` returns
+`(x, y)`. With `:merge` the result is `merge(x, y)`. Only `:merge` requires the field names
+of `x` and `y` to be disjoint for every draw, as in `MeasureBase.mbind`. The constructor
+checks this when the names are known.
 """
 struct Joint <: AbstractMeasureSymTerm
     base::Any
@@ -247,8 +249,29 @@ struct Joint <: AbstractMeasureSymTerm
     function Joint(base, kernel, combinator::Symbol = :tuple)
         combinator in (:tuple, :merge) ||
             throw(ArgumentError("Joint combinator must be :tuple or :merge, got :$combinator"))
-        return new(tosym(base), tosym(kernel), combinator)
+        base, kernel = tosym(base), tosym(kernel)
+        combinator === :merge && _merged_names(base, kernel)
+        return new(base, kernel, combinator)
     end
+end
+
+# The names in a variate, or `nothing` if they aren't known
+_names(_) = nothing
+_names(m::NamedProduct) = m.names
+_names(m::Union{Scale,Weight,LogWeight,RestrictTerm}) = _names(m.base)
+function _names(m::Superpose)
+    isempty(m.components) && return nothing
+    names = _names(first(m.components))
+    names === nothing && return nothing
+    return all(c -> _names(c) === names, Iterators.drop(m.components, 1)) ? names : nothing
+end
+_names(m::Joint) = m.combinator === :merge ? _merged_names(m.base, m.kernel) : nothing
+_merged_names(_, _) = nothing
+function _merged_names(base, kernel::Lambda)
+    a, b = _names(base), _names(kernel.body)
+    (a === nothing || b === nothing) && return nothing
+    isdisjoint(a, b) || throw(ArgumentError("Joint with :merge requires disjoint field names, got $a and $b"))
+    return (a..., b...)
 end
 
 """
@@ -292,6 +315,7 @@ SymbolicCodegen.sortof(::Union{Mass,LogMass,NormalizeAndMass}) = SORT_QUERY
 `normalize_measure(measure)`.
 """
 @term Normalize(measure)
+_names(m::Normalize) = _names(m.measure)
 
 """
     Marginal(measure, coords)
