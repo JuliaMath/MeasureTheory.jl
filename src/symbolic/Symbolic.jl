@@ -10,6 +10,7 @@
 #   optimize.jl      choosing the best form of a term
 #   families.jl      formulas for log-densities of parametric families
 #   bridge.jl        log-densities of measures as sums over data
+#   precompile.jl    what to compile ahead of time
 
 module Symbolic
 
@@ -52,5 +53,7 @@ export is_probability, reference_relation, is_dominated_by, is_mutually_singular
 export AbstractObjective, SimplicityObjective, CollapsedSamplingObjective, GenerativeTraceObjective, DensityObjective
 export DEFAULT_THEORY_NAMES, optimize, simplify, samplingplan, densityplan
 export expand_logdensity, compile_measure_logdensity
+
+include("precompile.jl")
 
 end # module Symbolic
