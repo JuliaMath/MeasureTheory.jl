@@ -57,14 +57,16 @@ julia> logdensityof(reading^7, [0.0, 4.2, missing, 10.0, 0.0, 1.3, 0.0])
 julia> simulated = rand(reading^7);
 ```
 
-To fit the model, write it as a function of its parameters. Automatic differentiation goes straight through:
+To fit the model, make it a function of its parameters. Together with the data, that gives a likelihood, and automatic differentiation goes straight through it:
 
 ```julia-repl
+julia> model((p, σ)) = (zero_inflate(Gamma(k = 2, σ = σ), p) |> censor(0, 10))^7;
+
+julia> ℓ = likelihoodof(model, week);
+
 julia> using ForwardDiff
 
-julia> model(p, σ) = zero_inflate(Gamma(k = 2, σ = σ), p) |> censor(0, 10);
-
-julia> ForwardDiff.gradient(θ -> logdensityof(model(θ...)^7, week), [0.6, 3.0])
+julia> ForwardDiff.gradient(logdensityof(ℓ), [0.6, 3.0])
 2-element Vector{Float64}:
  -0.8333333333333333
   0.13247863247863312
