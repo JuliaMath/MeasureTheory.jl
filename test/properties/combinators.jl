@@ -55,16 +55,19 @@ end
 covers!(:CensoredMeasure)
 const interval = map((a, w) -> (a, a + w), between(-3.0, 2.0), positive(0.05, 5.0))
 
-"A measure that has nothing but a density, a mass and an `smf`"
-struct OnlySMF{D} <: MB.AbstractMeasure
+"`w * d`, but with nothing except a density, a mass and an `smf`"
+struct OnlySMF{D,M} <: MB.AbstractMeasure
     d::D
-    mass::Float64
+    w::Float64
+    mass::M
 end
+OnlySMF(d, w) = OnlySMF(d, w, w)
 MB.basemeasure(::OnlySMF) = MB.LebesgueBase()
 MB.mspace_elsize(::OnlySMF) = ()
-MB.logdensity_def(μ::OnlySMF, x) = log(μ.mass) + logdensityof(μ.d, x)
+MB.logdensity_def(μ::OnlySMF, x) = log(μ.w) + logdensityof(μ.d, x)
 MB.massof(μ::OnlySMF) = μ.mass
-MB.smf(μ::OnlySMF, x) = μ.mass * smf(μ.d, x)
+MB.smf(μ::OnlySMF, x) = μ.w * smf(μ.d, x)
+MB.invsmf(μ::OnlySMF, p::Real) = invsmf(μ.d, p / μ.w)
 MB.insupportof(μ::OnlySMF, x) = insupportof(μ.d, x)
 
 @testset "Truncation and censoring" begin
@@ -374,6 +377,24 @@ signed_scale = map((s, σ) -> s ? σ : -σ, Data.Booleans(), scale)
         x = invsmf(a, from, t)
         ends = minmax(f(lo), f(hi))
         t < 1e-9 || (ends[1] ≤ x ≤ ends[2] && (approx(smf(a, from, x), t) || (x in ends && smf(a, from, x) > t)))
+    end
+    check("affine: a parent with only an smf, and any mass", normals, positive(0.1, 10.0), location, signed_scale, reals, level) do d, w, μ, σ, x, u
+        expected = affine((; μ, σ), w * d)
+        # A small mass above a point has lost digits, as the difference of the total mass and the one below
+        same(a, f, y) = approx(f(a, y), f(expected, y); rtol = 1e-6, atol = 1e-14 * w)
+        logs(a, x) = approx(exp(MB.logsmf(a, x)), smf(expected, x); rtol = 1e-6, atol = 1e-14 * w)
+        a = affine((; μ, σ), OnlySMF(d, w))
+        same(a, smf, x) && logs(a, x) && same(a, invsmf, u * w) || return false
+        unknown = affine((; μ, σ), OnlySMF(d, w, MB.UnknownMass()))
+        # A decreasing function moves the lower tail of the parent up, where the upper one isn't known without the mass
+        σ > 0 && return same(unknown, smf, x) && same(unknown, invsmf, u * w) && MB.csmf(a, x) isa MB.NoSMF
+        return same(a, MB.csmf, x) && same(unknown, MB.csmf, x) && same(unknown, MB.invcsmf, u * w) &&
+               smf(unknown, x) isa MB.NoSMF && MB.logsmf(unknown, x) isa MB.NoSMF && invsmf(unknown, u * w) isa MB.NoSMFInverse
+    end
+    check("affine: Lebesgue measures", location, signed_scale, reals, positive(1e-3, 10.0)) do μ, σ, x, w
+        a = affine((; μ, σ), Lebesgue())
+        approx(smf(a, x, x + w), w / abs(σ)) && approx(smf(a, x + w) - smf(a, x), w / abs(σ)) &&
+            approx(invsmf(a, smf(a, x)), x) && !(0 ≤ smf(a, x) < Inf && MB.csmf(a, x) isa Real && MB.csmf(a, x) < Inf)
     end
     counting = Data.SampledFrom((Poisson(3.0), Binomial(10, 0.3), Geometric(0.3), Bernoulli(0.2)))
     discrete_tail_laws("affine: ", map(counting, location, signed_scale) do d, μ, σ

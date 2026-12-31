@@ -256,7 +256,8 @@ function discrete_tail_laws(label, measures)
         isfirst(F, k, p) = reaches(F(k), p) && !reaches(F(before(k)), p)
         check("$(label)quantiles of the $tail tail are the first to reach their level", measures, loglevel) do ds, l
             all(ds) do d
-                0 < exp(l) < 1 && !isfirst(k -> F(d, k), invF(d, exp(l)), exp(l)) && return false
+                # The last numbers above zero have less than two digits, and what they're computed from may round to zero
+                1e-321 < exp(l) < 1 && !isfirst(k -> F(d, k), invF(d, exp(l)), exp(l)) && return false
                 isfirst(k -> logF(d, k), invlogF(d, l), l)
             end
         end

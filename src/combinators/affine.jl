@@ -845,15 +845,14 @@ end
 @inline _apply_or_noinv(f, z::MeasureBase.NoSMFInverse) = z
 @inline _apply_or_noinv(f, z) = f(z)
 
-@inline _flip_smf(parent_d, p::MeasureBase.NoSMF) = p
-@inline function _flip_smf(parent_d, p)
-    fp = float(p)
-    m = massof(parent_d)
-    if m === static(1.0) || m === static(1)
-        return one(fp) - fp
-    end
-    md = dynamic(m)
-    return md isa Real && isfinite(md) ? md - fp : one(fp) - fp
+# The mass on the other side of a point. An `smf` is only determined up to a constant, so an infinite mass can be left out.
+@inline _flip_smf(m, p::MeasureBase.NoSMF) = p
+@inline _flip_smf(m, p) = _flip_mass(massof(m), float(p))
+@inline _flip_mass(::MeasureBase.AbstractUnknownMass, p) = MeasureBase.NoSMF()
+@inline _flip_mass(::StaticFloat64{1.0}, p) = one(p) - p
+@inline function _flip_mass(mass, p)
+    total = float(MeasureBase.asnonstatic(mass))
+    return isinf(total) ? zero(total) - p : total - p
 end
 
 @inline _is_increasing(::AffineTransform{(:μ,)}) = true
@@ -897,12 +896,21 @@ end
     return c + (z - _primal_val(z))
 end
 
-# The upper tail of `m`, from the lower one if there's no method for it
-@inline _upper(F::Fn, m, z) where {Fn} = F(m, z)
-@inline _upper(::typeof(csmf), m, z) = _or_else(() -> _flip_smf(m, smf(m, z)), csmf(m, z))
-@inline _upper(::typeof(logcsmf), m, z) = _or_else(() -> MeasureBase._log_smf(_upper(csmf, m, z)), logcsmf(m, z))
-@inline _upper(::typeof(invcsmf), m, q) = _or_else(() -> invsmf(m, _flip_smf(m, q)), invcsmf(m, q))
-@inline _upper(::typeof(invlogcsmf), m, lq) = _or_else(() -> _upper(invcsmf, m, exp(lq)), invlogcsmf(m, lq))
+# A tail of `m`. The upper one may need the lower one and the mass, if there's no method for it.
+@inline _tail(F::Fn, m, z) where {Fn} = F(m, z)
+@inline _tail(::typeof(csmf), m, z) = _or_else(() -> _flip_smf(m, smf(m, z)), csmf(m, z))
+@inline _tail(::typeof(logcsmf), m, z) = _or_else(() -> MeasureBase._log_smf(_tail(csmf, m, z)), logcsmf(m, z))
+@inline _tail(::typeof(invcsmf), m, q) = _or_else(() -> _invsmf(m, _flip_smf(m, q)), invcsmf(m, q))
+@inline _tail(::typeof(invlogcsmf), m, lq) = _or_else(() -> _tail(invcsmf, m, exp(lq)), invlogcsmf(m, lq))
+# There's no lower one if `smf` counts from somewhere else than -Inf, as it does for `Lebesgue()`
+@inline _tail(F::Union{typeof(smf),typeof(logsmf)}, m, z) = _counts_from_the_left(m) ? F(m, z) : MeasureBase.NoSMF()
+@inline _tail(F::Union{typeof(invsmf),typeof(invlogsmf)}, m, q) =
+    _counts_from_the_left(m) ? F(m, q) : MeasureBase.NoSMFInverse()
+@inline _counts_from_the_left(m) = _counts_from_the_left(m, massof(m))
+@inline _counts_from_the_left(m, mass) = isfinite(MeasureBase.asnonstatic(mass)) || iszero(smf(m, -Inf))
+@inline _counts_from_the_left(m, ::MeasureBase.AbstractUnknownMass) = true
+@inline _invsmf(m, p) = invsmf(m, p)
+@inline _invsmf(m, ::MeasureBase.NoSMF) = MeasureBase.NoSMFInverse()
 @inline _or_else(f::F, x) where {F} = x
 @inline _or_else(f::F, ::Union{MeasureBase.NoSMF,MeasureBase.NoSMFInverse}) where {F} = f()
 
@@ -910,7 +918,7 @@ end
 for (F, G) in ((:smf, :csmf), (:csmf, :smf), (:logsmf, :logcsmf), (:logcsmf, :logsmf))
     @eval @inline function MeasureBase.$F(d::_ScalarAffine, x)
         c = _affine_cut(d, x)
-        return _is_increasing(getfield(d, :f)) ? $F(parent(d), c) : _upper($G, parent(d), c)
+        return _is_increasing(getfield(d, :f)) ? $F(parent(d), c) : _tail($G, parent(d), c)
     end
 end
 
@@ -928,7 +936,7 @@ for (F, G, tail, compare) in (
     @eval @inline function MeasureBase.$F(d::_ScalarAffine, p)
         m = parent(d)
         _is_increasing(getfield(d, :f)) && return _apply_or_noinv(getfield(d, :f), $F(m, p))
-        return _decreasing_quantile(c -> _upper($tail, m, c), $compare, d, _upper($G, m, p), p)
+        return _decreasing_quantile(c -> _tail($tail, m, c), $compare, d, _tail($G, m, p), p)
     end
 end
 
