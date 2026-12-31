@@ -19,9 +19,11 @@ pages = [
         "Conjugate Updates" => "conjugate.md",
         "Transforms" => "vartransform.md",
         "Bayesian Nonparametrics" => "nonparametrics.md",
+        "Faster Log-Densities" => "staging.md",
     ],
     "API Reference" => [
         "MeasureTheory" => "api_measuretheory.md",
+        "Symbolic" => "api_symbolic.md",
         "MeasureBase" => "api_measurebase.md",
         "Index" => "api_index.md",
     ],

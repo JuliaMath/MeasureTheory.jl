@@ -68,7 +68,7 @@ is_nonempty(domain) = !isempty(domain)
 # There is a group if the domain that was grouped isn't empty, which is checked by itself
 _is_groups(D) = D isa SymCall && D.op === groups
 
-"`t` with each domain that `is_known`, and so has been checked, as a [`NonEmpty`](@ref) one"
+"`t` with each domain that `is_known`, and so has been checked, as a `NonEmpty` one"
 _mark_nonempty(t, is_known) = rebuild(a -> _mark_nonempty(a, is_known), t)
 function _mark_nonempty(t::Reduction, is_known)
     domain = is_known(t.domain) ? SymCall(NonEmpty, Any[t.domain]) : t.domain
@@ -130,7 +130,7 @@ inner_scope(s::Scope) = Scope(Pair{Variable,Any}[], copy(s.names))
     scoped_cse_and_licm(term)
 
 `term` with each common subexpression computed once, and computations that don't change in a
-loop moved out of it if the domain is [`NonEmpty`](@ref). Nothing is moved out of a conditional
+loop moved out of it if the domain is `NonEmpty`. Nothing is moved out of a conditional
 branch.
 """
 scoped_cse_and_licm(t) = _as_block(Scope(), alphacanonicalize(tosym(t)))

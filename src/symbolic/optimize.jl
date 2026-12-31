@@ -1,12 +1,14 @@
 # Rewriting measures for a purpose: `simplify`, `samplingplan` and `densityplan`.
 
-"What a rewritten measure is for. The cost of a term depends on it."
+"What a rewritten measure is for. The cost of a term depends on it, see [`term_cost`](@ref)."
 abstract type AbstractObjective end
+"Get the simplest form of a measure"
 struct SimplicityObjective <: AbstractObjective end
 "Sample the result without the steps that lead to it"
 struct CollapsedSamplingObjective <: AbstractObjective end
 "Sample each step of a model, as it is written"
 struct GenerativeTraceObjective <: AbstractObjective end
+"Evaluate the log-density of a measure"
 struct DensityObjective <: AbstractObjective end
 
 """
