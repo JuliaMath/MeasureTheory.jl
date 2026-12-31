@@ -65,14 +65,26 @@ single(x) = x isa Float64 ? Float32(x) : x
 tolerance(::Type) = (rtol = 1e-9, atol = 1e-9)
 tolerance(::Type{Float32}) = (rtol = 1e-3, atol = 1e-3)
 
+"Does the generated code give the result, without help from the definition?"
+is_fast(f::SC.BoundStagedCallable{T,Names}, pars) where {T,Names} =
+    SC.usable(f.fast(values(f.frozen_env), values(NamedTuple{Names}(pars))))
+
+# Parameters that nothing special happens for
+const log_scale = between(-2.0, 2.0)
+const ORDINARY = (
+    μ = location, σ = scale, λ = scale, σ² = scale, τ = scale, logσ = log_scale, logλ = log_scale, logβ = log_scale,
+    a = between(-3.0, 0.0), b = between(1.0, 4.0), k = shape, α = shape, β = shape, ν = shape, p = probability,
+    logitp = between(-4.0, 4.0), n = Data.Integers(1, 40),
+)
+from(gens) = isempty(gens) ? Data.Just((;)) : params(; gens...)
+
 @testset "Families" begin
     for (D, data, parametrizations) in FAMILY_CASES, ps in parametrizations, optimize in (true, false)
         optimize || length(ps) == 2 && D in (Normal, Gamma) || continue
         names = keys(ps)
         plan = IIDPlan(D, names; optimize)
         name = "$(nameof(D))($(join(names, ", ")))$(optimize ? "" : ", not optimized")"
-        parameters = isempty(ps) ? Data.Just((;)) : params(; ps...)
-        check(name, parameters, Data.Vectors(data; max_size = 6)) do p, xs
+        check(name, from(ps), Data.Vectors(data; max_size = 6)) do p, xs
             exact(ys, q) = logdensityof(D(; q...)^length(ys), ys)
             same(ys, q) = faithful(() -> plan(ys, q), () -> exact(ys, q), () -> exact(precise(ys), precise(q)); tolerance(eltype(ys))...)
             same(xs, p) && same(identity.(xs), p) || return false
@@ -83,6 +95,11 @@ tolerance(::Type{Float32}) = (rtol = 1e-3, atol = 1e-3)
             q = map(single, p)
             in_single(f) = outcome(f) isa Float32
             return same(ys, q) && (!in_single(() -> exact(ys, q)) || in_single(() -> plan(ys, q)))
+        end
+        # Falling back is right, but slow, so it shouldn't happen for no reason
+        optimize && check("$name, for its own draws", from(ORDINARY[names]), seed) do p, k
+            f = bind(plan, rand(Xoshiro(k), D(; p...)^5))
+            f.summarized && is_fast(f, p)
         end
     end
 end
@@ -165,7 +182,7 @@ function unflat(m::Model, v, z)
     return merge(v, NamedTuple{m.unknown}(parts))
 end
 
-with_partials(z) = [ForwardDiff.Dual{:z}(z[i], ntuple(j -> Float64(i == j), length(z))) for i in eachindex(z)]
+with_partials(z) = [ForwardDiff.Dual{Symbol(eltype(z))}(z[i], ntuple(j -> eltype(z)(i == j), length(z))) for i in eachindex(z)]
 
 @testset "Models" begin
     for m in MODELS
@@ -311,4 +328,15 @@ end
     @test @inferred(f(; duals...)) isa ForwardDiff.Dual
     allocated(f, duals)
     @test allocated(f, duals) == 0
+
+    # Optimizers often start at zero, and end where a sum of residuals is exactly zero
+    at_zero = merge(v, NamedTuple{keys(pars)}(map((k, x) -> k === :σ ? x : zero(x), keys(pars), values(pars))))
+    for u in (v, at_zero, merge(at_zero, (y = zero(v.y),)))
+        g = bind(p, m, u)
+        first_order = unflat(m, u, with_partials(flat(m, u)))[m.unknown]
+        second_order = unflat(m, u, with_partials(with_partials(flat(m, u))))[m.unknown]
+        @test is_fast(g, u[m.unknown])
+        @test is_fast(g, first_order)
+        @test is_fast(g, second_order)
+    end
 end

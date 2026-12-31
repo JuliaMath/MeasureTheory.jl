@@ -115,7 +115,7 @@ end
     δ = (x - acc.anchor) - acc.shift
     shift = acc.shift + δ / n
     q = δ * ((x - acc.anchor) - shift)
-    return Moments(n, promote(acc.anchor, shift, acc.m2 + _checked(q, !iszero(δ)))...)
+    return Moments(n, promote(acc.anchor, shift, acc.m2 + _checked(q, !has_zero_value(δ)))...)
 end
 neutral(::WelfordMonoid) = Moments(0, 0.0, 0.0, 0.0)
 Moments(n::Int, anchor, shift, m2) = Moments(n, promote(anchor, shift, m2)...)

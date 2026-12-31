@@ -60,6 +60,9 @@ end
 @inline wide(x::Union{Base.BitInteger,Bool,Float16,Float32}) = Float64(x)
 @inline wide(x) = float(x)
 
+"Whether the value of `x` is zero. `iszero` also looks at the derivatives of a dual number."
+@inline has_zero_value(x) = iszero(x)
+
 # `x`, unless it is the product of nonzero factors that vanished or lost digits
 @inline _checked(x, nonzero::Bool) = ifelse(nonzero & (abs(x) < floatmin(typeof(x))), _nan(x), x)
 
@@ -73,15 +76,15 @@ Products and powers that the original expression does not contain, such as the `
 """
 @inline function checked_mul(a, b)
     x, y = wide(a), wide(b)
-    return _checked(x * y, !iszero(x) & !iszero(y))
+    return _checked(x * y, !has_zero_value(x) & !has_zero_value(y))
 end
 @inline function checked_div(a, b)
     x, y = wide(a), wide(b)
-    return _checked(x / y, !iszero(x) & !isinf(y))
+    return _checked(x / y, !has_zero_value(x) & !isinf(y))
 end
 @inline function checked_pow(a, k)
     x = wide(a)
-    return _checked(_pow(x, k), !iszero(x) & !isinf(x))
+    return _checked(_pow(x, k), !has_zero_value(x) & !isinf(x))
 end
 never_throws(::Union{typeof(checked_mul),typeof(checked_div),typeof(checked_pow)}) = true
 
