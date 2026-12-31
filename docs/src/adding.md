@@ -94,7 +94,9 @@ julia> transport_to(Normal(), d)(3.0)
 -0.5416774054183378
 ```
 
-Not every distribution is a function of a simpler one. [`cdfrule`](@ref) lists the other possibilities, among them a pair of tail probabilities, and measures on the integers. If there's a faster way to draw than through `fromsource` or the quantiles, write it as a method of `MeasureBase.rand_impl(ctx, d)`, using `MeasureBase.get_rng(ctx)` for the random generator and `MeasureBase.get_precision(ctx)` for the requested floating-point type. `rand(d)`, `rand(d^n)` and every combination that includes `d` will use it.
+Not every distribution is a function of a simpler one. [`cdfrule`](@ref) lists the other possibilities, among them a pair of tail probabilities, and measures on the integers. If there's a faster way to draw than through `fromsource` or the quantiles, write it as a method of `MeasureBase.rand_impl(ctx, d)`, using `MeasureBase.get_rng(ctx)` for the random generator and `MeasureBase.get_precision(ctx)` for the requested floating-point type. This defines the sampler for `rand(d)`.
+
+For a batch such as `rand(d^100)`, an image rule draws from its source and transforms the whole batch. To use your point sampler for ordinary host arrays with a runtime size, also define `MeasureTheory.drawrule(::MyFamily) = nothing`. Statically sized batches and device arrays may still use MeasureBase's default sampler.
 
 ## More than one parameterization
 

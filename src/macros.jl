@@ -7,7 +7,7 @@ export @parameterized, @half
     MeasureFamily{N} <: ParameterizedMeasure{N}
 
 A measure declared by [`@parameterized`](@ref), with parameters named `N`. If there's a method
-`MeasureBase.rand_impl(ctx::GenContext, d)`, it draws `rand(d)`, and also `rand(d^n)`.
+`MeasureBase.rand_impl(ctx::GenContext, d)`, it draws `rand(d)`. Batches of draws can use a separate sampler.
 """
 abstract type MeasureFamily{N} <: ParameterizedMeasure{N} end
 

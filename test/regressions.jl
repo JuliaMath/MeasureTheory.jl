@@ -14,6 +14,40 @@ Base.axes(s::Shifted) = (Base.IdentityUnitRange((1:length(s.x)) .- 10),)
 Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) || throw(BoundsError(s, i)); s.x[i + 10])
 
 @testset "Regressions" begin
+    @testset "Affine maps preserve the side of a jump" begin
+        reflect(d) = affine((σ = -1.0,), d)
+        coin = Bernoulli(0.5)
+        for (m, x) in ((affine((σ = 0.1,), coin), -0.1), (censor(coin, 0.25, 1.0), -1.0))
+            d = reflect(m)
+            @test densityof(d, x) ≈ 0.5
+            @test smf(d, x) == csmf(d, x) == 0.5
+            @test smf(d, -2.0, x) == 0.5
+            @test invsmf(d, 0.5) == invcsmf(d, 0.5) == invsmf(d, -2.0, 0.5) == x
+            @test invlogsmf(d, log(0.5)) == invlogcsmf(d, log(0.5)) == x
+        end
+        d = reflect(affine((μ = 1.0, σ = 1.0), Binomial(3, 0.5)))
+        @test smf(d, -1.0) == 1
+    end
+
+    @testset "A vector can play more than one role" begin
+        p = [2.0, 3.0]
+        @test densityof(Categorical(Dirichlet(p).α), 1) ≈ 0.4
+        @test densityof(Categorical(Categorical(logp = p).logp), 1) ≈ 0.4
+        @test densityof(Categorical(logp = Categorical(p).p), 1) ≈ inv(1 + exp(1))
+        @test densityof(Dirichlet(Categorical(p).p), [0.4, 0.6]) ≈ densityof(Dirichlet(p), [0.4, 0.6])
+        @test all(isnan, MeasureBase.transport_from_std(MeasureBase.StdLogistic, Dirichlet([1., 2., 3.]), [0., NaN]))
+    end
+
+    @testset "Categorical tails and draws below the normal range" begin
+        @test all(==(2), rand(Xoshiro(42), Categorical([0., 1e-320])^200))
+        d = Categorical(logp = [-1000., 0., -1001.])
+        @test logsmf(d, 1) == -1000
+        @test logcsmf(d, 2) == -1001
+        @test invlogsmf(d, -1005.) == 1
+        @test invlogcsmf(d, -1005.) == 3
+        @test invlogsmf(d, -999.) == invlogcsmf(d, -999.) == 2
+    end
+
     @testset "Derivatives at the ends of the support" begin
         # The endpoint is fixed as the distribution changes.
         for (family, θ, a, b) in (
@@ -90,7 +124,14 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         @test logdensities(m, [z, -z]) ≈ fill(logdensityof(m, z), 2)
     end
 
+    @testset "Default triangular distribution" begin
+        @test as(TriangularDist()) === TV.as𝕀
+        @test Dists.pdf(MeasureTheory.distproxy(TriangularDist()), 0.25) ≈ densityof(TriangularDist(), 0.25)
+    end
+
     @testset "Vector location and scatter dimensions" begin
+        @test_throws ArgumentError MvNormal(σ = 2.0)
+        @test_throws ArgumentError MvStudentT(ν = 3.0, λ = 1.0)
         for M in (MvNormal, (args...; kwargs...) -> MvStudentT(3.0, args...; kwargs...))
             @test_throws DimensionMismatch M([1.0], Matrix(1.0I, 2, 2))
         end

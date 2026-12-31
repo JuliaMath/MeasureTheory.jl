@@ -73,7 +73,10 @@ MeasureTheory.distproxy(d::InverseGaussian) = Dists.InverseGaussian(MeasureTheor
 MeasureTheory.distproxy(d::Kumaraswamy) = Dists.Kumaraswamy(d.α, d.β)
 MeasureTheory.distproxy(d::Pareto) = Dists.Pareto(MeasureTheory._pareto_ka(d)...)
 MeasureTheory.distproxy(d::SnedecorF) = Dists.FDist(d.ν1, d.ν2)
-MeasureTheory.distproxy(d::TriangularDist{(:a, :b)}) = Dists.SymTriangularDist((d.a + d.b) / 2, (d.b - d.a) / 2)
+function MeasureTheory.distproxy(d::Union{TriangularDist{()},TriangularDist{(:a, :b)}})
+    a, b, c = MeasureTheory._tri_abc(d)
+    return Dists.SymTriangularDist(c, (b - a) / 2)
+end
 MeasureTheory.distproxy(d::TriangularDist{(:a, :b, :c)}) = Dists.TriangularDist(d.a, d.b, d.c)
 MeasureTheory.distproxy(::Uniform{()}) = Dists.Uniform()
 MeasureTheory.distproxy(d::Uniform{(:a, :b)}) = Dists.Uniform(d.a, d.b)

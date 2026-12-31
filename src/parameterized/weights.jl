@@ -9,9 +9,10 @@ are for the weights `exp.(logp .- peak)`, where `peak` is the largest log-weight
 probabilities wouldn't add up to 1, because of the rounding of `logtotal`. For invalid weights, `logtotal` is NaN.
 """
 with_total(p::AbstractVector) = Summarized(p, _weight_total(p))
-with_total(p::Summarized) = p
+with_total(p::Summarized) = keys(p.summary) === (:total, :logtotal) ? p : with_total(parent(p))
 with_logtotal(logp::AbstractVector) = Summarized(logp, _logweight_total(logp))
-with_logtotal(logp::Summarized) = logp
+with_logtotal(p::Summarized) =
+    keys(p.summary) === (:total, :logtotal, :peak) ? p : with_logtotal(parent(p))
 
 function _weight_total(p)
     Base.require_one_based_indexing(p)
@@ -86,9 +87,10 @@ function CategorySampler(d::WeightedCategories)
     K = _category_count(d)
     bits = K == 1 ? 0 : Base.top_set_bit(K - 1)
     n = 1 << bits
-    scale = n / Float64(_primal_val(_total(d)))
-    # The amount of probability for each category, in units of a cell
-    amounts = [i ≤ K ? scale * Float64(_primal_val(_relative_weight(d, i))) : 0.0 for i in 1:n]
+    # Normalize before scaling to cells. The reciprocal of a subnormal
+    # total can overflow even when every normalized weight is well defined.
+    total = _primal_val(_total(d))
+    amounts = [i ≤ K ? n * Float64(_primal_val(_relative_weight(d, i)) / total) : 0.0 for i in 1:n]
     cells = [(typemax(UInt64), i) for i in 1:n]
     small, large = filter(i -> amounts[i] < 1, 1:n), filter(i -> amounts[i] ≥ 1, 1:n)
     while !isempty(small) && !isempty(large)

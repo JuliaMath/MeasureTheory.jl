@@ -450,6 +450,13 @@ MeasureBase.logcsmf(d::CensoredMeasure, x::Real) = _censored_cdf(MeasureBase.log
     return convert(T, link(float(MeasureBase.asnonstatic(m))))
 end
 
+# On a discrete support, find the quantile in the transformed order before
+# clamping. A clamped quantile of the parent can be on the wrong side of a gap.
+@inline function _cdf_proxy(f, d::CensoredMeasure)
+    _has_atoms(d.parent) || return nothing
+    return censor(affine(f, d.parent), minmax(f(d.lo), f(d.hi))...)
+end
+
 # Clamping is increasing, so the quantiles are the clamped quantiles of the parent
 for f in (:invsmf, :invcsmf, :invlogsmf, :invlogcsmf)
     @eval MeasureBase.$f(d::CensoredMeasure, p::Real) = _clamp_quantile(MeasureBase.$f(d.parent, p), d)

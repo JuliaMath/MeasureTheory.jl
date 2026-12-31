@@ -905,6 +905,7 @@ MeasureTheory.as(::NormalInvChiSq) = TV.as((μ = asℝ, σ = asℝ₊))
 MeasureTheory.as(::Pareto{()}) = TV.as(Real, 1.0, TV.∞)
 MeasureTheory.as(::Pareto{(:k,)}) = TV.as(Real, 1.0, TV.∞)
 MeasureTheory.as(d::Pareto{(:k, :a)}) = TV.as(Real, d.a, TV.∞)
+MeasureTheory.as(::TriangularDist{()}) = as𝕀
 MeasureTheory.as(d::TriangularDist) = TV.as(Real, d.a, d.b)
 MeasureTheory.as(d::Uniform{(:a, :b)}) = TV.as(Real, d.a, d.b)
 MeasureTheory.as(::VonMises{()}) = TV.as(Real, -π, π)

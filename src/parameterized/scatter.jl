@@ -16,7 +16,11 @@ function with_cholesky(Σ::AbstractMatrix; check = true)
     C = cholesky(_symmetric_lower(Σ); check)
     return Summarized(Σ, (lower = _lower(C), valid = issymmetric_enough && _is_valid_factorization(C)))
 end
-with_cholesky(Σ::Summarized; check = true) = Σ
+function with_cholesky(Σ::Summarized; check = true)
+    keys(Σ.summary) === (:lower, :valid) || return with_cholesky(parent(Σ); check)
+    check && !Σ.summary.valid && throw(ArgumentError("a covariance or precision matrix has to be positive definite"))
+    return Σ
+end
 with_cholesky(C::Cholesky; check = true) = C
 
 # With the lower half in use, the type of the factor is known

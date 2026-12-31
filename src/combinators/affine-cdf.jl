@@ -79,15 +79,27 @@ end
 @inline _or_else(f::F, x) where {F} = x
 @inline _or_else(f::F, ::Union{MeasureBase.NoSMF,MeasureBase.NoSMFInverse}) where {F} = f()
 
+# Decide which side of a jump to take only once. A second inverse map
+# could otherwise snap an open endpoint back onto the atom it excludes.
+@inline _cdf_proxy(f, m) = nothing
+@inline function _cdf_proxy(f, m::_ScalarAffine)
+    g = m.f
+    return affine((μ = f(g(false)), σ = _scale(f, _scale(g, true))), parent(m))
+end
+
 # A decreasing map swaps the tails
 for (F, G) in ((:smf, :csmf), (:csmf, :smf), (:logsmf, :logcsmf), (:logcsmf, :logsmf))
     @eval @inline function MeasureBase.$F(d::_ScalarAffine, x)
+        proxy = _cdf_proxy(d.f, parent(d))
+        proxy === nothing || return $F(proxy, x)
         c = _affine_cut(d, x)
         return _is_increasing(getfield(d, :f)) ? $F(parent(d), c) : _image_tail($G, parent(d), c)
     end
 end
 
 @inline function MeasureBase.smf(d::_ScalarAffine, a, x)
+    proxy = _cdf_proxy(d.f, parent(d))
+    proxy === nothing || return smf(proxy, a, x)
     p = smf(parent(d), _affine_cut(d, a), _affine_cut(d, x))
     return p isa MeasureBase.NoSMF || _is_increasing(getfield(d, :f)) ? p : -p
 end
@@ -100,12 +112,16 @@ for (F, G, tail, compare) in (
 )
     @eval @inline function MeasureBase.$F(d::_ScalarAffine, p)
         m = parent(d)
+        proxy = _cdf_proxy(d.f, m)
+        proxy === nothing || return $F(proxy, p)
         _is_increasing(getfield(d, :f)) && return _apply_or_noinv(getfield(d, :f), $F(m, p))
         return _decreasing_quantile(c -> _image_tail($tail, m, c), $compare, d, _image_tail($G, m, p), p)
     end
 end
 
 function MeasureBase.invsmf(d::_ScalarAffine, a::Real, p::Real)
+    proxy = _cdf_proxy(d.f, parent(d))
+    proxy === nothing || return invsmf(proxy, a, p)
     m, c = parent(d), _affine_cut(d, a)
     _is_increasing(getfield(d, :f)) && return _apply_or_noinv(getfield(d, :f), invsmf(m, c, p))
     return _decreasing_quantile(z -> -smf(m, c, z), ≥, d, invsmf(m, c, -p), p)
