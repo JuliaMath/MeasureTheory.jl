@@ -6,6 +6,7 @@
 # elsewhere, whether `-Inf`, `NaN` or an error: the package decides.
 
 SymbolicCodegen.is_fallback(::Union{LogDensity,LogDensityRel}) = true
+SymbolicCodegen.is_logdensity(::Union{LogDensity,LogDensityRel}) = true
 
 """
     expand_logdensity(term)
@@ -147,6 +148,8 @@ function expand_logdensity(m::IndexedProduct, x)
     power = _as_power(m.index_set, m.kernel)
     power === nothing || return expand_logdensity(power, x)
     sets = _index_sets(m)
+    # For also accepts iterators, which may have neither axes nor getindex.
+    all(d -> d isa Union{AbstractArray,SymTerm} && !(d isa TupleTerm), sets) || return LogDensity(m, x)
     # For(f, n) accepts a count or an array. Several symbolic inputs can
     # instead be dimensions of a rectangular grid, which For handles itself.
     if length(sets) == 1 && first(sets) isa Variable
@@ -205,7 +208,9 @@ _all_real(x::AbstractArray) = all(e -> e isa Real, x)
 
 # Real-valued measures don't accept an array in another shape, or elements of another type,
 # whatever their parameters are. For others, only the log-density itself can tell.
-SymbolicCodegen.data_error(::Union{typeof(has_size),typeof(has_size_of)}, x, is_real, _...) = is_real ?
+SymbolicCodegen.data_error(::typeof(has_size_of), x, is_real, sets...) =
+    all(d -> d isa AbstractArray, sets) ? SymbolicCodegen.data_error(has_size, x, is_real) : nothing
+SymbolicCodegen.data_error(::typeof(has_size), x, is_real, _...) = is_real ?
     ArgumentError("The size of the data, or the type of its elements, doesn't match the measure: got $(_describe(x))") :
     nothing
 _describe(x) = "a $(typeof(x))"
@@ -220,8 +225,12 @@ _is_real_valued(m::Union{HalfTerm,Scale,Weight,LogWeight,RestrictTerm}) = _is_re
 ###############################################################################
 # Relative densities
 
-# The difference of log-densities with respect to the same measure, where both are finite
-function _relative(μ, ν, q::LogDensityRel)
+# Composite measures can also delegate to a stable relative-density method.
+# Keep them intact instead of subtracting two nearly equal log-densities.
+_relative(μ, ν, q::LogDensityRel) = q
+function _relative(μ::Dist, ν::Dist, q::LogDensityRel)
+    # Normal uses a factored difference of squares to retain the tail ratio.
+    μ.ctor === Normal && ν.ctor === Normal && return q
     root = root_measure(μ)
     root !== nothing && root == root_measure(ν) || return q
     return _guarded(Any[], expand_logdensity(μ, q.point) - expand_logdensity(ν, q.point), q)

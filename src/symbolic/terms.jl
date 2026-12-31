@@ -87,6 +87,17 @@ parameters(d::Dist) = NamedTuple{Tuple(a.key for a in d.kwargs)}(Tuple(a.val for
 "The positive half of a measure that is symmetric about zero, with twice the density"
 @term HalfTerm(base)
 
+# Half checks symmetry and the root measure via an affine proxy. When
+# the scale is symbolic, defer these checks until the parent has a value.
+for P in (Normal, Cauchy, Logistic, Laplace), k in (:σ, :λ)
+    D = P{(k,),<:Tuple{SymTerm}}
+    @eval MeasureBase.Half(parent::$D) = HalfTerm(parent)
+end
+for (P, shape) in ((StudentT, :ν), (GeneralizedNormal, :β)), k in (:σ, :λ)
+    D = P{(shape, k),<:Tuple{Any,SymTerm}}
+    @eval MeasureBase.Half(parent::$D) = HalfTerm(parent)
+end
+
 """
     Scale(factor, base)
 
@@ -100,6 +111,7 @@ The measure `factor * base`, for a number `0 <= factor <= Inf`.
 The measure `w(x) * base(dx)`, for a function or number `w >= 0`.
 """
 @term Weight(potential, base)
+Weight(w::Function, base) = Weight(lift_function(w, :x), base)
 
 """
     LogWeight(logpotential, base)
@@ -107,6 +119,7 @@ The measure `w(x) * base(dx)`, for a function or number `w >= 0`.
 The measure `exp(ℓ(x)) * base(dx)`, for a function or number `ℓ`.
 """
 @term LogWeight(logpotential, base)
+LogWeight(ℓ::Function, base) = LogWeight(lift_function(ℓ, :x), base)
 
 """
     RestrictTerm(predicate, base)
@@ -114,6 +127,7 @@ The measure `exp(ℓ(x)) * base(dx)`, for a function or number `ℓ`.
 The part of `base` where `predicate(x)` is true.
 """
 @term RestrictTerm(predicate, base)
+RestrictTerm(p::Function, base) = RestrictTerm(lift_function(p, :x), base)
 
 """
     Superpose(components...)
@@ -326,7 +340,8 @@ marginal(μ, coords) = Marginal(μ, coords)
 
 The measure of the other coordinates when coordinate `target` is `obs`, as a
 [`Conditioned`](@ref). For a joint distribution of parameters and data, `obs` is the data, and
-the result is the posterior, before it is normalized.
+the result is the posterior, before it is normalized. Its mass is the density of the observation
+relative to `reference`, or the usual density of the observation for `:auto`.
 """
 condition_measure(μ, target, obs, reference = :auto) = Conditioned(μ, target, obs, reference)
 
@@ -419,9 +434,14 @@ function _lift_product(d, marginals::Vector)
     return IndexedProduct(eachindex(marginals), @λ i -> list[i])
 end
 
-SymbolicCodegen.tosym(d::MeasureTheory.For) = length(d.inds) == 1 ?
-    IndexedProduct(d.inds[1], lift_function(d.f, :i)) :
-    IndexedProduct(d.inds, lift_function(d.f, (Symbol(:i, k) for k in eachindex(d.inds))...))
+function SymbolicCodegen.tosym(d::MeasureTheory.For)
+    length(d.inds) == 1 || return IndexedProduct(d.inds, lift_function(d.f, (Symbol(:i, k) for k in eachindex(d.inds))...))
+    # The tuple of arguments in For(f, (1, 2)) is ((1, 2),). Keep that outer
+    # tuple when the single argument is itself a tuple, or could become one.
+    domain = only(d.inds)
+    sets = domain isa Union{Tuple,TupleTerm,Variable} ? d.inds : domain
+    return IndexedProduct(sets, lift_function(d.f, :i))
+end
 
 SymbolicCodegen.tosym(d::MeasureBase.Bind) = _lift_bind(d.f_c, d.α, lift_function(d.f_β, :x))
 _lift_bind(::Union{typeof(tuple),Type{Tuple}}, base, kernel) = Joint(base, kernel, :tuple)

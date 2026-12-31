@@ -85,9 +85,9 @@ end
 ###############################################################################
 # Least squares: `Σᵢ ((zᵢ + Σ_c X[i, c] θ[c]) / s)²`
 #
-# With `X = QR` this is `‖(Q'z)₁ + Rθ‖² / s² + ‖(Q'z)₂‖² / s²`, which is as accurate as
-# summing the residuals. (`X'X` would square the condition number, and lose the residual of
-# data far from zero altogether.)
+# With `X = QR` this is `‖(Q'z)₁ + Rθ‖² / s² + ‖(Q'z)₂‖² / s²`. QR avoids squaring the
+# condition number, but rounding in the factorization can still swamp small residuals.
+# Use the column norms to check for cancellation when the coefficients are known.
 #
 # The columns of `X` come in blocks. A block is a function `i -> X[i, c]` for a single
 # column, or a pair `(J, (i, j) -> X[i, j])` for a column for each `j ∈ J`. The coefficients
@@ -105,6 +105,19 @@ struct LeastSquares{T,A<:Tuple}
     projection::Vector{T}
     rest::T
     axes::A
+    column_norms::Vector{T}
+end
+function LeastSquares(triangle, projection, rest, axes)
+    # R is stored transposed. Each row has the norm of the corresponding column of X.
+    return LeastSquares(triangle, projection, rest, axes, map(LinearAlgebra.norm, eachrow(triangle)))
+end
+
+# Rounding errors in the fitted values scale with Σⱼ ‖X[:,j]‖ |θⱼ|, even
+# when they cancel one another or the response. If over six digits could
+# be lost relative to the residual or noise scale, use the original sum.
+@inline function _checked_ssq(ssq, scale, magnitude)
+    magnitude / abs(scale) <= 1e6 * max(1, sqrt(ssq)) && return ssq
+    return _nan(ssq)
 end
 
 _axis(_) = nothing

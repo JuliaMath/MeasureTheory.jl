@@ -401,8 +401,9 @@ A plan that evaluates `expr` with as much of the work as possible done before th
 are known. `senv` tells when each variable is known.
 
 The result is the value of `definition` up to rounding, which must be equal to `expr` where
-`expr` is finite. It is evaluated as written if the fast path gives anything but a finite
-number, if a sum over data has no terms, or if `optimize = false`.
+`expr` is finite. Results can include tuples, arrays and moment summaries. The definition is
+evaluated as written if any result or derivative is nonfinite, a least-squares summary loses
+too many digits to cancellation, a sum over data has no terms, or `optimize = false`.
 
 With `group_covariates = true`, data with equal covariates are evaluated together. This is
 worthwhile if there are few distinct ones.
@@ -415,7 +416,7 @@ function compile_staged(
     define = LazyFunction(Any[_inputs(definition, senv), _parameters(definition, senv)], definition)
     optimize ||
         return StagedPlan(definition, senv, StagePlan[], definition, _schedules(STAGE_EVAL => definition), define, define)
-    term, guards = split_guards(fold_scalar_constants(inline_lets(beta_reduce(tosym(expr)))))
+    term, guards = split_guards(fold_scalar_constants(inline_lets(beta_reduce(_capture_arrays(tosym(expr))))))
     # The stages of the variables, and of the summaries as they get names
     known = StageEnv(copy(senv.stages), senv.default_stage, senv.dims)
     is_known(stage) = t -> expr_stage(t, known) <= stage

@@ -39,17 +39,25 @@ _can_normalize(ℓ) = !is_function(ℓ)
 _can_normalize(ℓ::Real) = isfinite(ℓ)
 # If evidence is known, discarding a zero likelihood would turn an impossible
 # observation into a proper posterior. A symbolic observation is assumed valid.
-function _can_normalize(ℓ::LogDensity)
-    d = ℓ.measure
-    d isa Dist && ℓ.point isa Real && isempty(d.args) || return true
-    p = parameters(d)
-    if d.ctor === BetaBinomial
+function _can_normalize(ℓ::Union{LogDensity,LogDensityRel})
+    d = ℓ isa LogDensity ? ℓ.measure : ℓ.target
+    d isa ZeroMeasure && return false
+    if d isa Dist && d.ctor === BetaBinomial && ℓ.point isa Real
+        p = parameters(d)
         # The prior parameters can be unknown even when the data are impossible.
         isinteger(ℓ.point) && ℓ.point >= 0 || return false
         n = get(p, :n, nothing)
         n isa Real && ℓ.point > n && return false
     end
-    return !all(x -> x isa Real, p) || isfinite(materialize(ℓ))
+    isempty(freevars(ℓ)) || return true
+    # An unknown density or a point of the wrong shape cannot establish
+    # that the weight is finite. Keep the normalization in either case.
+    try
+        return isfinite(materialize(ℓ))
+    catch e
+        e isa Union{InterruptException,OutOfMemoryError,StackOverflowError} && rethrow()
+        return false
+    end
 end
 _normalized(m::Union{Scale,Weight}, t) = _normalized_scale(m isa Scale ? m.factor : m.potential, m.base, t)
 _normalized_scale(c, base, t) = is_function(c) || c isa Real && !(0 < c < Inf) ? t : _normalized(base, Normalize(base))
@@ -234,16 +242,17 @@ end
 # The function that takes the value of `target` to the measure of the rest, whose mass is the
 # density of `target`
 _disintegrate(_, _, _) = nothing
-function _disintegrate(m::NamedProduct, target::Symbol, _)
+_observed_density(μ, y, reference) = reference === :auto ? LogDensity(μ, y) : LogDensityRel(μ, reference, y)
+function _disintegrate(m::NamedProduct, target::Symbol, reference)
     k = findfirst(==(target), m.names)
     k === nothing && return nothing
     y = variable(target)
     others = setdiff(eachindex(m.names), k)
     rest = NamedProduct(Tuple(m.names[i] for i in others), m.factors[others])
-    return Lambda(y, LogWeight(LogDensity(m.factors[k], y), rest))
+    return Lambda(y, LogWeight(_observed_density(m.factors[k], y, reference), rest))
 end
 _disintegrate(m::Joint, target, reference) =
-    something(_exact_posterior(m, target, reference), _bayes(Val(m.combinator), m, target), Some(nothing))
+    something(_exact_posterior(m, target, reference), _bayes(Val(m.combinator), m, target, reference), Some(nothing))
 
 "A joint measure of two numbers: `x ~ prior; y ~ likelihood`. The names are `nothing` in a tuple."
 struct TwoStages
@@ -279,22 +288,22 @@ function _exact_posterior(m::Joint, target, reference)
 end
 
 # The prior, weighted by the likelihood
-_bayes(::Val, _, _) = nothing
-function _bayes(::Val{:tuple}, m, target)
+_bayes(::Val, _, _, _) = nothing
+function _bayes(::Val{:tuple}, m, target, reference)
     m.kernel isa Lambda && target == 2 || return nothing
-    y = variable(:y)
-    return Lambda(y, LogWeight(Lambda(m.kernel.vars, LogDensity(m.kernel.body, y)), m.base))
+    return _weighted_by(m.kernel.body, :y, m, reference)
 end
-_bayes(::Val{:merge}, m, target) = m.kernel isa Lambda ? _bayes_named(m.kernel.body, m, target) : nothing
-_bayes_named(_, _, _) = nothing
-_bayes_named(body::NamedProduct, m, target::Symbol) = body.names === (target,) ?
-    _weighted_by(y -> LogDensity(only(body.factors), y), target, m) : nothing
-_bayes_named(body::NamedProduct, m, target::Tuple{Vararg{Symbol}}) = body.names === target ?
-    _weighted_by(y -> foldl(+, Any[LogDensity(f, GetField(y, name)) for (name, f) in zip(target, body.factors)]), :obs, m) :
-    nothing
-function _weighted_by(loglikelihood, name, m)
+_bayes(::Val{:merge}, m, target, reference) =
+    m.kernel isa Lambda ? _bayes_named(m.kernel.body, m, target, reference) : nothing
+_bayes_named(_, _, _, _) = nothing
+_bayes_named(body::NamedProduct, m, target::Symbol, reference) = body.names === (target,) ?
+    _weighted_by(only(body.factors), target, m, reference) : nothing
+_bayes_named(body::NamedProduct, m, target::Tuple{Vararg{Symbol}}, reference) = body.names === target ?
+    _weighted_by(body, :obs, m, reference) : nothing
+function _weighted_by(likelihood, name, m, reference)
     y = variable(name)
-    return Lambda(y, LogWeight(Lambda(m.kernel.vars, loglikelihood(y)), m.base))
+    ℓ = _observed_density(likelihood, y, reference)
+    return Lambda(y, LogWeight(Lambda(m.kernel.vars, ℓ), m.base))
 end
 
 ###############################################################################

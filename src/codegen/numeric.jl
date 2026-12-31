@@ -154,8 +154,10 @@ Base.@assume_effects :foldable function _result_type(::Type{T}, args::Type...) w
     return R === Union{} ? Float64 : R
 end
 
-"Whether a fast result can be trusted: a number whose value and derivatives are all finite."
-@inline usable(x) = isfinite(x)
+"Whether all numbers and their derivatives in a fast result are finite."
+@inline usable(x) = false
+@inline usable(x::Number) = isfinite(x)
+@inline usable(xs::Union{Tuple,NamedTuple,AbstractArray}) = all(usable, xs)
 
 "Whether double precision is enough for a result of type `T`. The constants in rewritten code have no more."
 @inline fits_double(::Type) = true

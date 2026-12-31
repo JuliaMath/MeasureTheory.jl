@@ -197,7 +197,9 @@ function reference_relation(μ, ν)
     alphaequiv(μ, ν) && return REL_EQUIVALENT
     (_are_singular(μ, ν) || _are_singular(ν, μ)) && return REL_SINGULAR
     root = root_measure(μ)
-    root !== nothing && _components(root) == _components(root_measure(ν)) || return REL_UNKNOWN
+    # A scalar, a tuple and an array can have the same list of coordinates
+    # while living on different spaces.
+    root !== nothing && root == root_measure(ν) || return REL_UNKNOWN
     is_equivalent_to_root(ν) || return REL_UNKNOWN
     return is_equivalent_to_root(μ) ? REL_EQUIVALENT : REL_DOMINATED
 end

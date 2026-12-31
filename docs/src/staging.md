@@ -126,7 +126,7 @@ For a single evaluation, making the plan and compiling the generated code can co
 
 ## Binding and evaluating a plan
 
-The plan aims to reproduce `logdensityof` up to rounding. For example, if an observation is outside the support, the generated formula may be invalid. The plan falls back to the original definition when a support check fails or the computed value or any of its derivatives is nonfinite. To compare with the definition directly, use `optimize = false` when compiling the plan.
+The plan aims to reproduce `logdensityof` up to rounding. For example, if an observation is outside the support, the generated formula may be invalid. The plan falls back to the original definition when a support check fails or the computed value or any of its derivatives is nonfinite. In linear regression, a QR factorization may lose precision when the fitted values are large relative to the noise and the residuals. The plan checks for this cancellation and can evaluate the original sum over observations. To compare with the definition directly, use `optimize = false` when compiling the plan.
 If the observations have the wrong size or type, you usually get an error when binding the data.
 
 ```jldoctest staging
@@ -152,7 +152,7 @@ julia> revised(a = 3.0, b = 2.0, σ = 1.5) ≈ original(a = 2.0, b = 2.0, σ = 1
 true
 ```
 
-Each bound function keeps a reference to its input arrays. After mutating an array, bind again and use the new bound function. Tasks can evaluate the same bound function concurrently while the data remain unchanged. A runner serializes calls to `bind_stages!`, so give each task its own runner if they bind different data frequently. They can use the same plan.
+Each bound function keeps a reference to its input arrays. After mutating an array, bind again and use the new bound function. This also applies to arrays captured by the model. Pass changing data as variables so the plan can track which summaries depend on them. Tasks can evaluate the same bound function concurrently while the data remain unchanged. A runner serializes calls to `bind_stages!`, so give each task its own runner if they bind different data frequently. They can use the same plan.
 
 ## Writing a model with variables
 
@@ -198,6 +198,10 @@ Beta(α = 17.0, β = 11.0)
 ```
 
 Check that the data are possible before using a simplified symbolic posterior. Here `k` must be an integer in `0:n`. Observing six successes in five trials has probability zero, so there is no normalized posterior. If the evidence is known to be zero, simplification leaves the normalization unevaluated. When the observation is symbolic, the simplifier assumes finite, positive evidence.
+
+The optional fourth argument of `condition_measure` specifies the reference measure for the observation. For example, the density of a standard normal observation relative to `Normal()` is one. Its density relative to Lebesgue measure varies with the observed value. The reference changes the mass of the unnormalized posterior.
+
+Simplification of relative densities holds almost everywhere. For example, `simplify(LogDensityRel(d, d, x))` gives zero even at a point outside the support of `d`, where a direct calculation might give `NaN`. Evaluate the original term if the behavior at such a point matters.
 
 ## Adding a family
 
