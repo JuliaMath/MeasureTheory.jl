@@ -164,6 +164,9 @@ literal_precision(x) = precision(x)
 literal_precision(::Variable) = Union{}
 # The precision of a captured value in an opaque function isn't known.
 literal_precision(::OpaqueMap) = Any
+# A monoid says how to combine values, and has none of its own. If the precision were
+# unknown, the result type of an evaluation couldn't be inferred, and would be boxed.
+literal_precision(::AbstractMonoid) = Union{}
 literal_precision(t::SymTerm) = literal_precision(Tuple(TI.arguments(t)))
 literal_precision(xs::Tuple) = mapreduce(literal_precision, promote_type, xs; init = Union{})
 
