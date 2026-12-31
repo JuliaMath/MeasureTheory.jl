@@ -2,6 +2,12 @@
 
 chol(S) = cholesky(Symmetric(spd(S)))
 
+"""
+Draws of vectors and matrices are checked through numbers with a known distribution, such as the projection of a normal
+variate on any direction.
+"""
+draw_law(law, name, gens...) = check(law, "$name draws have the right distribution", gens..., seed; examples = min(EXAMPLES, 10))
+
 ###############################################################################
 covers!(:MvNormal, :MvStudentT)
 
@@ -67,6 +73,19 @@ for (name, variants, ref) in (
         end
     end
 end
+draw_law("MvNormal", factor, coords, coords) do L, m, z, s
+    μ, a = m[1:size(L, 1)], z[1:size(L, 1)] .+ 5
+    all(d -> draws_follow(x -> a' * (x - μ) / norm(L' * a), d, Dists.Normal(), Xoshiro(s)), mvnormals(μ, L))
+end
+draw_law("MvStudentT", degrees, factor, coords, coords) do ν, L, m, z, s
+    k = size(L, 1)
+    μ, a = m[1:k], z[1:k] .+ 5
+    all(mvstudents(ν, μ, L)) do d
+        # The second one depends on all entries having the same scale
+        draws_follow(x -> a' * (x - μ) / norm(L' * a), d, Dists.TDist(ν), Xoshiro(s)) &&
+            draws_follow(x -> sum(abs2, L \ (x - μ)) / k, d, Dists.FDist(k, ν), Xoshiro(s))
+    end
+end
 check("MvStudentT(∞-ish ν) approaches MvNormal", factor, coords) do L, z
     k = size(L, 1)
     y = L * z[1:k]
@@ -86,6 +105,10 @@ covers!(:CompoundNormal)
     end
     check("transport from iid Normal", ps, coords) do p, z
         transport_laws(CompoundNormal(p.μ, p.τ, p.σ, p.n), Normal()^p.n, z[1:p.n])
+    end
+    draw_law("CompoundNormal", ps, coords) do p, z, s
+        a = z[1:p.n] .+ 5
+        draws_follow(x -> a' * (x .- p.μ) / sqrt(a' * dense(p) * a), CompoundNormal(p.μ, p.τ, p.σ, p.n), Dists.Normal(), Xoshiro(s))
     end
 end
 
@@ -112,6 +135,10 @@ covers!(:Dirichlet, :DirichletMultinomial, :Multinomial)
     check("draws lie on the simplex", concentrations, seed) do α, s
         all(d -> (x = rand(Xoshiro(s), d); insupportof(d, x) && sum(x) ≈ 1 && all(≥(0), x)), variants(α))
     end
+    draw_law("Dirichlet", concentrations) do α, s
+        rest = sum(α) .- α
+        all(d -> all(i -> draws_follow(x -> x[i], d, Dists.Beta(α[i], rest[i]), Xoshiro(s)), eachindex(α)), variants(α))
+    end
     check("points off the simplex have zero density", concentrations, any_real) do α, x
         v = α ./ sum(α)
         v[1] = float(x)
@@ -126,7 +153,7 @@ compositions(n, k) = k == 1 ? [[n]] : [vcat(i, c) for i in 0:n for c in composit
 @testset "Multinomial and DirichletMultinomial" begin
     small = vectors(positive(0.05, 20.0), 1, 4)
     families = (
-        ("Multinomial", (n, w) -> (Multinomial(n, w ./ sum(w)), Multinomial(n = n, logp = log.(w ./ sum(w)))),
+        ("Multinomial", (n, w) -> (Multinomial(n, w ./ sum(w)), Multinomial(n, w), Multinomial(n = n, logp = log.(w))),
             (n, w) -> Dists.Multinomial(n, w ./ sum(w))),
         ("DirichletMultinomial", (n, w) -> (DirichletMultinomial(n, w), DirichletMultinomial(n = n, μ = w ./ sum(w), ν = sum(w))),
             (n, w) -> Dists.DirichletMultinomial(n, w)),
@@ -157,6 +184,16 @@ compositions(n, k) = k == 1 ? [[n]] : [vcat(i, c) for i in 0:n for c in composit
             end
         end
     end
+    draw_law("Multinomial", Data.Integers(0, 100), small) do n, w, s
+        p = min.(w ./ sum(w), 1.0)
+        all(d -> all(i -> draws_follow(x -> x[i], d, Dists.Binomial(n, p[i]), Xoshiro(s)), eachindex(w)), families[1][2](n, w))
+    end
+    draw_law("DirichletMultinomial", Data.Integers(0, 100), vectors(positive(0.05, 20.0), 2, 4)) do n, w, s
+        rest = sum(w) .- w
+        all(families[2][2](n, w)) do d
+            all(i -> draws_follow(x -> x[i], d, Dists.BetaBinomial(n, w[i], rest[i]), Xoshiro(s)), eachindex(w))
+        end
+    end
 end
 
 ###############################################################################
@@ -182,16 +219,25 @@ covers!(:LKJCholesky)
             insupportof(d, C) && isfinite(logdensityof(d, C)) && diag(C.L * C.L') ≈ ones(k)
         end && wrong_types_are_errors(LKJCholesky(k, η))
     end
+    draw_law("LKJCholesky", Data.Integers(2, 5), positive(0.3, 20.0)) do k, η, s
+        b = η - 1 + k / 2
+        all(variants(k, η)) do d
+            all([(i, j) for j in 1:k for i in (j + 1):k]) do (i, j)
+                draws_follow(C -> (1 + dot(view(C.L, i, :), view(C.L, j, :))) / 2, d, Dists.Beta(b, b), Xoshiro(s))
+            end
+        end
+    end
 end
 
 ###############################################################################
 covers!(:Wishart, :InverseWishart)
 # Draws need ν ≥ k: closer to ν = k - 1, Float64 cannot represent the near-singular matrices.
-for (name, W, ref, variants) in (
-    ("Wishart", Wishart, Dists.Wishart,
+# For a vector `a`, `a' * X * a / (a' * S * a)` has the distribution `scaled(ν, k)`.
+for (name, ref, scaled, variants) in (
+    ("Wishart", Dists.Wishart, (ν, k) -> Dists.Chisq(ν),
         (ν, L) -> (Wishart(ν, spd(L * L')), Wishart(ν, chol(L * L')), Wishart(ν = ν, σ = L), Wishart(ν = ν, λ = inv(L)))),
-    ("InverseWishart", InverseWishart, Dists.InverseWishart,
-        (ν, L) -> (InverseWishart(ν, spd(L * L')), InverseWishart(ν, chol(L * L')), InverseWishart(ν = ν, σ = L))),
+    ("InverseWishart", Dists.InverseWishart, (ν, k) -> Dists.InverseGamma((ν - k + 1) / 2, 0.5),
+        (ν, L) -> (InverseWishart(ν, spd(L * L')), InverseWishart(ν, chol(L * L')), InverseWishart(ν = ν, σ = L), InverseWishart(ν = ν, λ = inv(L)))),
 )
     @testset "$name" begin
         excess = positive(0.05, 40.0)
@@ -213,6 +259,13 @@ for (name, W, ref, variants) in (
             all(variants(size(L, 1) + δ, L)) do d
                 X = rand(Xoshiro(s), d)
                 issymmetric(X) && insupportof(d, X) && isfinite(logdensityof(d, X))
+            end
+        end
+        draw_law(name, excess, factor, coords) do δ, L, z, s
+            k = size(L, 1)
+            a = z[1:k] .+ 5
+            all(variants(k + δ, L)) do d
+                draws_follow(X -> a' * X * a / norm(L' * a)^2, d, scaled(k + δ, k), Xoshiro(s))
             end
         end
         check("mean matches Distributions.jl", excess, factor) do δ, L
@@ -259,10 +312,16 @@ covers!(:NormalInvChiSq)
     check("transport from iid Normal", ps, vectors(between(-3.0, 3.0), 2)) do p, z
         transport_laws(build(p), Normal()^2, z; flat = x -> [x.μ, x.σ])
     end
+    draw_law("NormalInvChiSq", ps) do p, s
+        d = build(p)
+        draws_follow(x -> sqrt(p.κ) * (x.μ - p.μ) / x.σ, d, Dists.Normal(), Xoshiro(s)) &&
+            draws_follow(x -> p.ν * p.σ² / x.σ^2, d, Dists.Chisq(p.ν), Xoshiro(s))
+    end
     check("draws and support", ps, seed, any_real) do p, s, x
         d = build(p)
         y = rand(Xoshiro(s), d)
-        insupportof(d, y) && isfinite(logdensityof(d, y)) && wrong_types_are_errors(d) &&
+        insupportof(d, y) && isfinite(logdensityof(d, y)) &&
+            wrong_types_are_errors(d, (WRONG_TYPES..., 1.0, (μ = 1.0,), (σ = 1.0, μ = 1.0), (μ = 1.0, σ = "a"))) &&
             safe_density(d, (μ = 0.0, σ = x)) && safe_density(d, (μ = x, σ = 1.0))
     end
 end

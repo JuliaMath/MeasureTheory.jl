@@ -398,7 +398,6 @@ levels(fam::Family, p, d, xs, rng) =
     fam.kind === :discrete ? discrete_levels(d, xs, rng) :
     applies(fam, :smf) ? [smf(d, Float64(x)) for x in xs] : [Dists.cdf(fam.ref(p), Float64(x)) for x in xs]
 
-const DRAWS = 4000
 draw_laws(fam::Family) =
     check("single draws, Float32 draws and powers have the right distribution", fam.params, seed; examples = min(EXAMPLES, 10)) do p, s
         rng = Xoshiro(s)

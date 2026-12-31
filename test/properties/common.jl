@@ -208,6 +208,18 @@ function looks_uniform(us)
     return 2exp(-2n * D^2) > 1e-12
 end
 
+const DRAWS = 4000
+
+"""
+Does the number `f(x)` have the distribution `expected` (from Distributions.jl) for draws `x` from `d`, single ones and those
+of a power?
+"""
+function draws_follow(f, d, expected, rng)
+    cdf_below(y) = expected isa Dists.DiscreteDistribution ? Dists.cdf(expected, y - 1) : Dists.cdf(expected, y)
+    level(x) = (y = f(x); a = cdf_below(y); a + rand(rng) * (Dists.cdf(expected, y) - a))
+    return looks_uniform([level(rand(rng, d)) for _ in 1:DRAWS]) && looks_uniform([level(x) for x in rand(rng, d^DRAWS)])
+end
+
 """
 A uniform value for each of the integer draws `xs` from `d`: one between `F(x - 1)` and `F(x)`, where `F` adds up
 the density. Only 10^4 values are told apart, because some tails are heavy.
