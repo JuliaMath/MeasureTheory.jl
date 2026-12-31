@@ -52,7 +52,8 @@ end
     a, b = _primal_val(α), _primal_val(β)
     if isfinite(a) && b > 0 && a > 4096.0 * max(1, b)
         y = solve_logit(Beta(β, α), log1p(-p) - log(p), b / a)
-        return (one(y) - y, y)
+        T = float(promote_type(typeof(α), typeof(β), typeof(p)))
+        return (T(one(y) - y), T(y))
     end
     return _mt_beta_quantile_pair_impl(_mt_dualtag(α, β, p), α, β, p)
 end

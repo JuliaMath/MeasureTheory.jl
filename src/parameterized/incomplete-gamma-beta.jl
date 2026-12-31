@@ -189,8 +189,8 @@ end
 "`(x, 1 - x)` for the `x` with `P(X ≤ x) = p` and `P(X > x) = q` for `X ~ Beta(α, β)`"
 @inline function _incbeta_fromtails(α, β, p, q)
     T = float(promote_type(typeof(α), typeof(β), typeof(p), typeof(q)))
-    _beta_gamma_limit(α, β) && return _beta_gamma_quantile(α, β, p, q)
-    _beta_gamma_limit(β, α) && return reverse(_beta_gamma_quantile(β, α, q, p))
+    _beta_gamma_limit(α, β) && return map(T, _beta_gamma_quantile(α, β, p, q))
+    _beta_gamma_limit(β, α) && return reverse(map(T, _beta_gamma_quantile(β, α, q, p)))
     if _may_be_near(α, p)
         x = _beta_near_quantile(α, β, p)
         isnan(x) || return (T(x), T(one(x) - x))

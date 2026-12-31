@@ -52,6 +52,13 @@ using MeasureTheory.SpecialFunctions: loggamma
     end
 
     @testset "Imbalanced beta shapes" begin
+        # The minimum of n uniforms has the Beta(1, n) distribution.
+        for n in (10_000, 10^12)
+            d = OrderStatistic(Uniform(0f0, 1f0), n, 1)
+            x = @inferred invsmf(d, 0.7f0)
+            @test x isa Float32
+            @test x ≈ -expm1(log1p(-0.7) / n)
+        end
         for d in (StudentT(1e10), StudentT(1e18), Beta(0.1, 1e10), Beta(0.1, 1e18),
                   SnedecorF(1.0, 1e18), SnedecorF(1e18, 1.0))
             for p in (1e-10, 0.1, 0.5)
