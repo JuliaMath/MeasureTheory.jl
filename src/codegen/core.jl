@@ -1,9 +1,6 @@
-# Domain-independent symbolic variables, binders (`Lambda`, `@λ`, `LetTerm`),
-# container/indexing maps, `TermInterface` v2 protocol, free-variable analysis,
-# capture-avoiding substitution, beta reduction, and capture-proof idempotent
-# alpha canonicalization.
-#
-# Zero dependency on `MeasureBase`, `MeasureTheory`, or `Tilde`.
+# Symbolic terms: variables, binders (`Lambda`, `@λ`, `LetTerm`), calls and indexing, the
+# `TermInterface` v2 protocol, and the traversals that must respect binders (free variables,
+# substitution, beta reduction, alpha canonicalization).
 
 import TermInterface as TI
 import LinearAlgebra
@@ -19,13 +16,9 @@ abstract type SymTerm end
 @enum SymSort begin
     SORT_POINT
     SORT_MAP
-    SORT_PREDICATE
-    SORT_POTENTIAL
-    SORT_LOGPOTENTIAL
     SORT_MEASURE
     SORT_KERNEL
     SORT_QUERY
-    SORT_REDUCTION
 end
 
 sortof(::Any) = SORT_POINT
@@ -34,28 +27,21 @@ sortof(::Any) = SORT_POINT
 tosym(x::SymTerm) = x
 tosym(x) = x
 
-function _contains_sym_core(x)::Bool
-    x isa SymTerm && return true
-    if x isa Tuple || x isa NamedTuple
-        return any(_contains_sym_core, x)
-    end
-    return contains_ext_sym(x)
-end
-contains_ext_sym(_) = false
+"""
+    contains_sym(x) -> Bool
 
-function tosym(t::Tuple)
-    any(_contains_sym_core, t) || return t
-    return TupleTerm(Any[tosym(e) for e in t])
-end
+Whether `tosym(x)` turns `x` into a term. A downstream module adds a method for each type
+it lifts, so that tuples holding such values are lifted too.
+"""
+contains_sym(_) = false
+contains_sym(::SymTerm) = true
+contains_sym(t::Union{Tuple,NamedTuple}) = any(contains_sym, t)
 
-function tosym(nt::NamedTuple{N}) where {N}
-    any(_contains_sym_core, values(nt)) || return nt
-    return NamedTupleTerm(N, Any[tosym(v) for v in values(nt)])
-end
+tosym(t::Tuple) = contains_sym(t) ? TupleTerm(collect(Any, t)) : t
+tosym(nt::NamedTuple{N}) where {N} = contains_sym(nt) ? NamedTupleTerm(N, collect(Any, values(nt))) : nt
 
 function sym_measure_pow end
 sym_pow(a::SymTerm, b) = sortof(a) === SORT_MEASURE ? sym_measure_pow(a, b) : SymCall(Base.:^, Any[a, b])
-eval_ext_term(t, _env::Dict) = t
 
 ###############################################################################
 # `Variable`: globally unique mathematical variable identity
@@ -174,12 +160,6 @@ Apply(fn, arg) = Apply(fn, Any[arg])
 function sortof(a::Apply)
     a.fn isa Lambda && return sortof(a.fn.body)
     return SORT_POINT
-end
-
-function Base.show(io::IO, a::Apply)
-    print(io, "Apply(", a.fn, ", [")
-    join(io, a.args, ", ")
-    print(io, "])")
 end
 
 """
@@ -330,49 +310,27 @@ struct IfTerm <: SymTerm
 end
 
 sortof(t::IfTerm) = sortof(t.then_branch)
-Base.show(io::IO, t::IfTerm) = print(io, "IfTerm(", t.cond, ", ", t.then_branch, ", ", t.else_branch, ")")
 
 ###############################################################################
-# Structural `==`, `isequal`, and `hash` helper macro
+# Structural equality and hashing, field by field
 
-_eq(a, b) = typeof(a) === typeof(b) && isequal(a, b)
-_eq(a::SymTerm, b::SymTerm) = isequal(a, b)
-function _eq(a::AbstractVector, b::AbstractVector)
-    length(a) == length(b) || return false
-    @inbounds for i in eachindex(a, b)
-        _eq(a[i], b[i]) || return false
-    end
-    return true
-end
+# Literals must have the same type: `Dual(1.0, 0.0) == 1.0`, but they are different terms
+_same_field(a, b) = typeof(a) === typeof(b) && isequal(a, b)
+_same_field(a::SymTerm, b::SymTerm) = isequal(a, b)
+_same_field(a::AbstractVector, b::AbstractVector) =
+    length(a) == length(b) && all(((x, y),) -> _same_field(x, y), zip(a, b))
 
-function _h(x, h::UInt)::UInt
-    if x isa AbstractVector
-        acc = hash(length(x), h)
-        for el in x
-            acc = _h(el, acc)
-        end
-        return acc
-    end
-    return hash(x, h)
-end
+_hash_field(x, h::UInt) = hash(x, h)
+_hash_field(xs::Vector{<:Any}, h::UInt) = foldl((acc, x) -> _hash_field(x, acc), xs; init = hash(length(xs), h))
 
-@generated function _struct_symterm_eq(a::T, b::T) where {T<:SymTerm}
-    fnames = fieldnames(T)
-    isempty(fnames) && return :(true)
-    eq_exprs = [:(_eq(getfield(a, $(QuoteNode(f))), getfield(b, $(QuoteNode(f))))) for f in fnames]
-    return foldr((x, y) -> :($x && $y), eq_exprs)
-end
-
-@generated function _struct_symterm_hash(x::T, h::UInt) where {T<:SymTerm}
-    fnames = fieldnames(T)
-    tag = hash(nameof(T), 0x53796d5465726d % UInt)
-    return foldl((acc, f) -> :(_h(getfield(x, $(QuoteNode(f))), $acc)), fnames; init = :(xor(h, $tag)))
-end
-
-Base.isequal(a::T, b::T) where {T<:SymTerm} = _struct_symterm_eq(a, b)
+Base.isequal(a::T, b::T) where {T<:SymTerm} =
+    all(i -> _same_field(getfield(a, i), getfield(b, i)), 1:fieldcount(T))
 Base.isequal(::SymTerm, ::SymTerm) = false
 Base.isequal(::SymTerm, ::Number) = false
 Base.isequal(::Number, ::SymTerm) = false
+
+Base.hash(x::T, h::UInt) where {T<:SymTerm} =
+    foldl((acc, i) -> _hash_field(getfield(x, i), acc), 1:fieldcount(T); init = hash(nameof(T), h))
 
 const _TRACING = ScopedValue(false)
 
@@ -411,7 +369,6 @@ _structural_eq(same::Bool, a, b) =
 Base.:(==)(a::SymTerm, b::SymTerm) = _structural_eq(isequal(a, b), a, b)
 Base.:(==)(a::SymTerm, b::Number) = _structural_eq(false, a, b)
 Base.:(==)(a::Number, b::SymTerm) = _structural_eq(false, a, b)
-Base.hash(x::SymTerm, h::UInt) = _struct_symterm_hash(x, h)
 
 ###############################################################################
 # Natural Julia operator overloads on `SymTerm` (zero piracy, Aqua-clean)
@@ -426,6 +383,9 @@ for op in (:+, :-, :*, :/)
         Base.$op(a::Number, b::SymTerm) = SymCall(Base.$op, Any[a, b])
     end
 end
+
+Base.:\(a::SymTerm, b::Union{SymTerm,Number}) = b / a
+Base.:\(a::Number, b::SymTerm) = b / a
 
 Base.:^(a::SymTerm, b::SymTerm) = sym_pow(a, b)
 Base.:^(a::SymTerm, b::Integer) = sym_pow(a, b)
@@ -451,7 +411,6 @@ symge(a, b) = SymCall(>=, Any[a, b])
 symlt(a, b) = SymCall(<, Any[a, b])
 symle(a, b) = SymCall(<=, Any[a, b])
 symand(a, b) = SymCall(&, Any[a, b])
-symor(a, b) = SymCall(|, Any[a, b])
 symin(a, b) = SymCall(Base.in, Any[a, b])
 
 LogExpFunctions.logistic(a::SymTerm) = SymCall(logistic, Any[a])
@@ -476,6 +435,8 @@ LinearAlgebra.dot(a::SymTerm, b::AbstractArray) = SymCall(dot, Any[a, b])
 LinearAlgebra.dot(a::AbstractArray, b::SymTerm) = SymCall(dot, Any[a, b])
 
 Base.length(a::SymTerm) = SymCall(Base.length, Any[a])
+Base.size(a::SymTerm, d::Integer) = SymCall(Base.size, Any[a, d])
+Base.axes(a::SymTerm, d::Integer) = SymCall(Base.axes, Any[a, d])
 Base.eachindex(a::SymTerm) = SymCall(Base.eachindex, Any[a])
 Base.sum(a::SymTerm) = SymCall(Base.sum, Any[a])
 (::Base.Colon)(a::Integer, b::SymTerm) = SymCall(Colon(), Any[a, b])
@@ -487,7 +448,6 @@ Base.getindex(a::Array, i::SymTerm) = GetIndex(a, Any[i])
 Base.getindex(a::Array, i::SymTerm, j::SymTerm) = GetIndex(a, Any[i, j])
 Base.getindex(a::Array, i::SymTerm, j::Union{Real,Colon}) = GetIndex(a, Any[i, j])
 Base.getindex(a::Array, i::Union{Real,Colon}, j::SymTerm) = GetIndex(a, Any[i, j])
-symgetindex(a, idx...) = GetIndex(a, collect(Any, idx))
 Base.view(a::SymTerm, idx...) = SymCall(Base.view, Any[a, idx...])
 symview(a, idx...) = SymCall(Base.view, Any[a, idx...])
 
@@ -498,92 +458,94 @@ TI.isexpr(::Variable) = false
 TI.isexpr(::OpaqueMap) = false
 TI.isexpr(::SymTerm) = true
 
-TI.iscall(::Variable) = false
-TI.iscall(::OpaqueMap) = false
-TI.iscall(::SymTerm) = true
+TI.iscall(t::SymTerm) = TI.isexpr(t)
+
+# Unless it has methods of its own, a term is a call of its type with its fields
+TI.operation(::T) where {T<:SymTerm} = T
+TI.arguments(t::T) where {T<:SymTerm} = Any[getfield(t, k) for k in 1:fieldcount(T)]
+
+function Base.show(io::IO, t::SymTerm)
+    print(io, nameof(typeof(t)), "(")
+    join(io, TI.arguments(t), ", ")
+    print(io, ")")
+end
 
 TI.operation(c::SymCall) = c.op
 TI.arguments(c::SymCall) = c.args
 
-TI.operation(::Lambda) = Lambda
 TI.arguments(l::Lambda) = Any[Tuple(l.vars), l.body]
 
-TI.operation(::Apply) = Apply
 TI.arguments(a::Apply) = Any[a.fn, a.args...]
 
-TI.operation(::LetTerm) = LetTerm
 TI.arguments(lt::LetTerm) = Any[Tuple(lt.vars), lt.body, lt.rhss...]
 
-TI.operation(::GetIndex) = GetIndex
 TI.arguments(g::GetIndex) = Any[g.arr, g.indices...]
 
-TI.operation(::GetField) = GetField
-TI.arguments(g::GetField) = Any[g.obj, g.field]
-
-TI.operation(::TupleTerm) = TupleTerm
 TI.arguments(t::TupleTerm) = t.elems
 
-TI.operation(::NamedTupleTerm) = NamedTupleTerm
 TI.arguments(nt::NamedTupleTerm) = Any[nt.names, nt.vals...]
-
-TI.operation(::IfTerm) = IfTerm
-TI.arguments(t::IfTerm) = Any[t.cond, t.then_branch, t.else_branch]
 
 TI.head(t::SymTerm) = TI.operation(t)
 TI.children(t::SymTerm) = Any[TI.operation(t), TI.arguments(t)...]
 TI.metadata(::SymTerm) = nothing
 
 construct_term(op, args) = SymCall(op, collect(Any, args))
+construct_term(::Type{T}, args) where {T<:SymTerm} = T(args...)
 construct_term(::Type{Lambda}, args) = Lambda(Variable[v for v in args[1]], args[2])
 construct_term(::Type{Apply}, args) = Apply(args[1], collect(Any, @view args[2:end]))
 construct_term(::Type{LetTerm}, args) =
     LetTerm(Variable[v for v in args[1]], collect(Any, @view args[3:end]), args[2])
 construct_term(::Type{GetIndex}, args) = GetIndex(args[1], collect(Any, @view args[2:end]))
-construct_term(::Type{GetField}, args) = GetField(args[1], args[2]::Symbol)
 construct_term(::Type{TupleTerm}, args) = TupleTerm(collect(Any, args))
 construct_term(::Type{NamedTupleTerm}, args) =
     NamedTupleTerm(args[1]::Tuple{Vararg{Symbol}}, collect(Any, @view args[2:end]))
-construct_term(::Type{IfTerm}, args) = IfTerm(args[1], args[2], args[3])
 
 TI.maketerm(::Type{<:SymTerm}, op, args, _) = construct_term(op, args)
 
+"""
+    rebuild(f, term)
+
+`term` with `f` applied to each argument, or `term` itself if `f` changes none of them.
+Leaves and literals are returned as they are.
+"""
+rebuild(_, x) = x
+function rebuild(f, t::SymTerm)
+    TI.isexpr(t) || return t
+    old = TI.arguments(t)
+    new = Any[f(a) for a in old]
+    return all(map(===, old, new)) ? t : construct_term(TI.operation(t), new)
+end
+
 ###############################################################################
 # Free variables, capture-avoiding substitution, beta reduction, alpha canonicalization
+#
+# Each traversal has one method for variables, one for each binder (`Lambda`, `LetTerm`),
+# and one for all other terms.
 
 """
     freevars(term) -> Set{Variable}
 
 Return the set of free mathematical `Variable`s occurring in `term`.
 """
-function freevars(term)::Set{Variable}
-    out = Set{Variable}()
-    _collect_freevars!(out, term, Set{Variable}())
-    return out
-end
+freevars(term)::Set{Variable} = _freevars!(Set{Variable}(), term, Variable[])
 
-function _collect_freevars!(out::Set{Variable}, t, bound::Set{Variable})
-    if t isa Variable
-        t in bound || push!(out, t)
-    elseif t isa Lambda
-        inner_bound = union(bound, Set{Variable}(t.vars))
-        _collect_freevars!(out, t.body, inner_bound)
-    elseif t isa LetTerm
-        cur_bound = copy(bound)
-        for (v, rhs) in zip(t.vars, t.rhss)
-            _collect_freevars!(out, rhs, cur_bound)
-            push!(cur_bound, v)
-        end
-        _collect_freevars!(out, t.body, cur_bound)
-    elseif t isa SymTerm && TI.isexpr(t)
-        for a in TI.arguments(t)
-            _collect_freevars!(out, a, bound)
-        end
-    elseif t isa Tuple || t isa NamedTuple
-        for a in t
-            _collect_freevars!(out, a, bound)
-        end
+# The same, in order of first occurrence
+ordered_freevars(term) = _freevars!(Variable[], term, Variable[])
+
+_freevars!(out, _, _) = out
+_freevars!(out::Set, v::Variable, bound) = v in bound ? out : push!(out, v)
+_freevars!(out::Vector, v::Variable, bound) = v in bound || v in out ? out : push!(out, v)
+_freevars!(out, l::Lambda, bound) = _freevars!(out, l.body, vcat(bound, l.vars))
+function _freevars!(out, lt::LetTerm, bound)
+    for (v, rhs) in zip(lt.vars, lt.rhss)
+        _freevars!(out, rhs, bound)
+        bound = vcat(bound, v)
     end
-    return nothing
+    return _freevars!(out, lt.body, bound)
+end
+function _freevars!(out, t::SymTerm, bound)
+    TI.isexpr(t) && foreach(a -> _freevars!(out, a, bound), TI.arguments(t))
+    return out
 end
 
 """
@@ -592,76 +554,40 @@ end
 
 Capture-avoiding substitution of free variables in `term`.
 """
-function substitute(term, pairs::Pair{Variable,<:Any}...)
-    isempty(pairs) && return term
-    d = Dict{Variable,Any}(k => tosym(v) for (k, v) in pairs)
-    return substitute(term, d)
+substitute(term, pairs::Pair{Variable,<:Any}...) =
+    substitute(term, Dict{Variable,Any}(k => tosym(v) for (k, v) in pairs))
+substitute(x, ::AbstractDict{Variable,<:Any}) = x
+substitute(v::Variable, subs::AbstractDict{Variable,<:Any}) = get(subs, v, v)
+substitute(t::SymTerm, subs::AbstractDict{Variable,<:Any}) = rebuild(a -> substitute(a, subs), t)
+
+function substitute(l::Lambda, subs::AbstractDict{Variable,<:Any})
+    free = freevars(l)
+    active = Dict{Variable,Any}(p for p in subs if p.first in free)
+    isempty(active) && return l
+    vars = _bind_fresh!(active, l.vars)
+    return Lambda(vars, substitute(l.body, active))
 end
 
-function substitute(t, subs::AbstractDict{Variable,<:Any})
-    isempty(subs) && return t
-    if t isa Variable
-        return get(subs, t, t)
-    elseif t isa Lambda
-        active = Dict{Variable,Any}()
-        for (k, v) in subs
-            k in t.vars || (active[k] = v)
-        end
-        isempty(active) && return t
-        fv_body = freevars(t.body)
-        any(k -> k in fv_body, keys(active)) || return t
-
-        rhs_fvs = Set{Variable}()
-        for (k, v) in active
-            k in fv_body && union!(rhs_fvs, freevars(v))
-        end
-
-        new_vars = copy(t.vars)
-        for (i, bv) in enumerate(new_vars)
-            if bv in rhs_fvs
-                fresh = variable(var_name(bv))
-                new_vars[i] = fresh
-                active[bv] = fresh
-            end
-        end
-        return Lambda(new_vars, substitute(t.body, active))
-    elseif t isa LetTerm
-        active = Dict{Variable,Any}(k => v for (k, v) in subs)
-        rhs_fvs = Set{Variable}()
-        for (_, v) in active
-            union!(rhs_fvs, freevars(v))
-        end
-        new_vars = Vector{Variable}(undef, length(t.vars))
-        new_rhss = Vector{Any}(undef, length(t.rhss))
-        for i in eachindex(t.vars)
-            new_rhss[i] = substitute(t.rhss[i], active)
-            bv = t.vars[i]
-            delete!(active, bv)
-            if bv in rhs_fvs
-                fresh = variable(var_name(bv))
-                new_vars[i] = fresh
-                active[bv] = fresh
-            else
-                new_vars[i] = bv
-            end
-        end
-        return LetTerm(new_vars, new_rhss, substitute(t.body, active))
-    elseif t isa SymTerm && TI.isexpr(t)
-        op = TI.operation(t)
-        old_args = TI.arguments(t)
-        changed = false
-        new_args = Vector{Any}(undef, length(old_args))
-        for i in eachindex(old_args)
-            na = substitute(old_args[i], subs)
-            changed |= (na !== old_args[i])
-            new_args[i] = na
-        end
-        return changed ? construct_term(op, new_args) : t
+function substitute(lt::LetTerm, subs::AbstractDict{Variable,<:Any})
+    active = Dict{Variable,Any}(subs)
+    vars, rhss = Variable[], Any[]
+    for (v, rhs) in zip(lt.vars, lt.rhss)
+        push!(rhss, substitute(rhs, active))
+        delete!(active, v)
+        append!(vars, _bind_fresh!(active, [v]))
     end
-    return t
+    return LetTerm(vars, rhss, substitute(lt.body, active))
 end
 
-symrename(term, p::Pair{Variable,Variable}) = substitute(term, p)
+# Binders for `vars` that capture nothing `active` is about to insert under them. A renamed
+# binder is added to `active`.
+function _bind_fresh!(active::Dict{Variable,Any}, vars::Vector{Variable})
+    inserted = foldl((acc, t) -> _freevars!(acc, t, Variable[]), values(active); init = Set{Variable}())
+    return map(vars) do v
+        v in inserted || return v
+        active[v] = variable(var_name(v))
+    end
+end
 
 """
     beta_reduce(term)
@@ -669,90 +595,63 @@ symrename(term, p::Pair{Variable,Variable}) = substitute(term, p)
 Recursively reduce `Apply(Lambda(vars, body), args)` redexes via capture-avoiding
 substitution.
 """
-function beta_reduce(t)
-    if t isa Apply
-        fn = beta_reduce(t.fn)
-        args = Any[beta_reduce(a) for a in t.args]
-        if fn isa Lambda
-            length(fn.vars) == length(args) ||
-                throw(ArgumentError("Lambda arity mismatch: expected $(length(fn.vars)), got $(length(args))"))
-            subs = Dict{Variable,Any}(v => a for (v, a) in zip(fn.vars, args))
-            return beta_reduce(substitute(fn.body, subs))
-        end
-        return Apply(fn, args)
-    elseif t isa Lambda
-        return Lambda(t.vars, beta_reduce(t.body))
-    elseif t isa LetTerm
-        return LetTerm(t.vars, Any[beta_reduce(r) for r in t.rhss], beta_reduce(t.body))
-    elseif t isa SymTerm && TI.isexpr(t)
-        op = TI.operation(t)
-        new_args = Any[beta_reduce(a) for a in TI.arguments(t)]
-        return construct_term(op, new_args)
-    end
-    return t
-end
+beta_reduce(t) = rebuild(beta_reduce, t)
+beta_reduce(t::Apply) = _beta_apply(beta_reduce(t.fn), Any[beta_reduce(a) for a in t.args])
 
-function _next_canon_var!(counter::Base.RefValue{UInt64}, forbidden_ids::Set{UInt64})::Variable
-    while true
-        counter[] += UInt64(1)
-        k = counter[]
-        cid = _CANON_TAG | k
-        if !(cid in forbidden_ids)
-            return Variable(cid, Symbol(:_b, k))
-        end
-    end
+_beta_apply(fn, args) = Apply(fn, args)
+function _beta_apply(fn::Lambda, args)
+    length(fn.vars) == length(args) ||
+        throw(ArgumentError("Lambda arity mismatch: expected $(length(fn.vars)), got $(length(args))"))
+    return beta_reduce(substitute(fn.body, Dict{Variable,Any}(zip(fn.vars, args))))
 end
 
 """
     alphacanonicalize(term)
 
-Renumber all bound `Variable`s deterministically in a dedicated `_CANON_TAG` namespace
-while skipping any `Variable` occurring free in `term`.
-- Idempotent: `alphacanonicalize(alphacanonicalize(t)) == alphacanonicalize(t)`
-- Capture-proof on subterms containing free outer canonical binders
-- Distinguishes nested binder roles (`Σ_i Σ_j f(i, j) != Σ_i Σ_j f(j, i)`)
+`term` with bound variables renamed, so that terms that differ only in the names of bound variables
+become equal. That holds for subterms as well: a binder is numbered by how many binders are nested
+in it, not by its place in the whole term. Names that are free in `term` are skipped.
 """
 function alphacanonicalize(term)
-    fvs = freevars(term)
-    forbidden = Set{UInt64}(var_id(v) for v in fvs)
-    counter = Ref{UInt64}(0)
-    return _alpha_walk(term, Dict{Variable,Variable}(), counter, forbidden)
+    taken = freevars(term)
+    names = Variable[]
+    k = UInt64(0)
+    while length(names) < _binder_depth(term)
+        k += 1
+        v = Variable(_CANON_TAG | k, Symbol(:_b, k))
+        v in taken || push!(names, v)
+    end
+    return _canonicalize(term, Dict{Variable,Variable}(), names)
 end
 
-function _alpha_walk(
-    t,
-    env::Dict{Variable,Variable},
-    counter::Base.RefValue{UInt64},
-    forbidden::Set{UInt64},
-)
-    if t isa Variable
-        return get(env, t, t)
-    elseif t isa Lambda
-        inner_env = copy(env)
-        canon_vars = Vector{Variable}(undef, length(t.vars))
-        for (i, bv) in enumerate(t.vars)
-            cv = _next_canon_var!(counter, forbidden)
-            canon_vars[i] = cv
-            inner_env[bv] = cv
-        end
-        return Lambda(canon_vars, _alpha_walk(t.body, inner_env, counter, forbidden))
-    elseif t isa LetTerm
-        cur_env = copy(env)
-        canon_vars = Vector{Variable}(undef, length(t.vars))
-        canon_rhss = Vector{Any}(undef, length(t.rhss))
-        for i in eachindex(t.vars)
-            canon_rhss[i] = _alpha_walk(t.rhss[i], cur_env, counter, forbidden)
-            cv = _next_canon_var!(counter, forbidden)
-            canon_vars[i] = cv
-            cur_env[t.vars[i]] = cv
-        end
-        return LetTerm(canon_vars, canon_rhss, _alpha_walk(t.body, cur_env, counter, forbidden))
-    elseif t isa SymTerm && TI.isexpr(t)
-        op = TI.operation(t)
-        new_args = Any[_alpha_walk(a, env, counter, forbidden) for a in TI.arguments(t)]
-        return construct_term(op, new_args)
+# The number of variables bound by the longest chain of nested binders
+_binder_depth(_) = 0
+_binder_depth(l::Lambda) = length(l.vars) + _binder_depth(l.body)
+_binder_depth(t::SymTerm) = TI.isexpr(t) ? maximum(_binder_depth, TI.arguments(t); init = 0) : 0
+_binder_depth(t::LetTerm) = first(_binder_depths(t))
+# For each binding of a `let`, the depth from there on
+function _binder_depths(t::LetTerm)
+    depths = [_binder_depth(t.body)]
+    foreach(rhs -> pushfirst!(depths, max(first(depths) + 1, _binder_depth(rhs))), reverse(t.rhss))
+    return depths
+end
+
+_canonicalize(x, _, _) = x
+_canonicalize(v::Variable, renamed, _) = get(renamed, v, v)
+_canonicalize(t::SymTerm, renamed, names) = rebuild(a -> _canonicalize(a, renamed, names), t)
+function _canonicalize(l::Lambda, renamed, names)
+    inner = _binder_depth(l.body)
+    vars = names[(inner + 1):(inner + length(l.vars))]
+    return Lambda(vars, _canonicalize(l.body, merge(renamed, Dict(zip(l.vars, vars))), names))
+end
+function _canonicalize(t::LetTerm, renamed, names)
+    vars = Variable[names[depth + 1] for depth in _binder_depths(t)[2:end]]
+    rhss = Any[]
+    for (v, new, rhs) in zip(t.vars, vars, t.rhss)
+        push!(rhss, _canonicalize(rhs, renamed, names))
+        renamed = merge(renamed, Dict(v => new))
     end
-    return t
+    return LetTerm(vars, rhss, _canonicalize(t.body, renamed, names))
 end
 
 """
@@ -760,4 +659,4 @@ end
 
 Return `true` iff `a` and `b` are equal up to alpha-renaming of bound variables.
 """
-alphaequiv(a, b)::Bool = alphacanonicalize(tosym(a)) == alphacanonicalize(tosym(b))
+alphaequiv(a, b)::Bool = isequal(alphacanonicalize(tosym(a)), alphacanonicalize(tosym(b)))

@@ -1,6 +1,169 @@
-# Relational & three-valued proposition queries for `MeasureTheory.Symbolic`:
-# mass finiteness/normalization (`true` | `false` | `nothing` for Unknown) and
-# reference-measure domination / mutual singularity (`RefRelation`).
+# What can be said about measures without evaluating them: total mass, and whether one measure
+# has a density with respect to another. Answers have three values, since "not known" is not "no".
+#
+# Parameters that are variables are assumed to have values that make sense for the family.
+
+import .MeasureTheory:
+    BetaBinomial, BetaPrime, Dirichlet, Gumbel, InverseGamma, LKJCholesky, Laplace, Multinomial, MvNormal,
+    NegativeBinomial, NormalInvChiSq, ScaledInvChiSq, SnedecorF, StudentT
+
+###############################################################################
+# Families, by type. `test/symbolic/relations_tests.jl` compares these with the package's own
+# `massof` and `rootmeasure`, which need parameters that are numbers.
+
+const PositiveOnReals = Union{Type{Normal},Type{Cauchy},Type{StudentT},Type{Laplace},Type{Gumbel}}
+const PartOfReals = Union{
+    Type{Uniform},Type{Beta},Type{BetaPrime},Type{Exponential},Type{InverseGamma},Type{Gamma},Type{SnedecorF},
+    Type{ScaledInvChiSq},
+}
+const OnIntegers = Union{Type{Bernoulli},Type{Poisson},Type{Binomial},Type{NegativeBinomial},Type{BetaBinomial}}
+const Multivariate = Union{Type{Dirichlet},Type{MvNormal},Type{Multinomial},Type{LKJCholesky},Type{NormalInvChiSq}}
+
+"Whether each member of a family is a probability measure"
+is_normalized_family(_) = false
+is_normalized_family(::Union{PositiveOnReals,PartOfReals,OnIntegers,Multivariate}) = true
+
+"The measure that the densities of a family refer to, or `nothing` if it isn't known"
+family_root(_) = nothing
+family_root(::Union{PositiveOnReals,PartOfReals}) = LebesgueTerm()
+family_root(::OnIntegers) = CountingTerm()
+
+"Whether the density of each member of a family is positive everywhere"
+is_positive_family(_) = false
+is_positive_family(::PositiveOnReals) = true
+
+"Whether a parameter of a family can have this value. Variables and values not understood can."
+is_valid_parameter(_, ::Val, _) = true
+is_valid_parameter(_, ::Union{Val{:σ},Val{:σ²},Val{:τ},Val{:λ},Val{:k},Val{:α},Val{:β},Val{:ν},Val{:ν1},Val{:ν2},Val{:r},Val{:s²}}, x::Real) =
+    0 < x < Inf
+is_valid_parameter(_, ::Val{:p}, x::Real) = 0 <= x <= 1
+is_valid_parameter(_, ::Val{:n}, x::Real) = MeasureTheory._isnonneg_int(x)
+is_valid_parameter(_, ::Union{Val{:μ},Val{:logσ},Val{:logλ},Val{:logβ},Val{:logitp},Val{:a},Val{:b}}, x::Real) = isfinite(x)
+is_valid_parameter(::Type{Beta}, ::Val{:μ}, x::Real) = 0 < x < 1
+is_valid_parameter(::Type{Dirichlet}, ::Val{:α}, x::AbstractArray{<:Real}) = all(>(0), x)
+
+are_valid(d::Dist) = all(a -> is_valid_parameter(d.ctor, Val(a.key), a.val), d.kwargs)
+
+###############################################################################
+# Mass
+
+"""
+    Linear()
+    Logarithmic()
+
+How to combine masses: as they are, or as their logarithms.
+"""
+struct Linear end
+struct Logarithmic end
+
+"""
+    total_mass(scale::Union{Linear,Logarithmic}, μ)
+
+The mass of `μ`, or its logarithm, as a term. It contains [`Mass`](@ref) or [`LogMass`](@ref) of
+the parts of `μ` whose mass isn't known.
+"""
+total_mass(scale, μ) = _unknown(scale, μ)
+_unknown(::Linear, μ) = Mass(μ)
+_unknown(::Logarithmic, μ) = LogMass(μ)
+total_mass(scale, d::Dist) = is_normalized_family(d.ctor) && are_valid(d) ? _one(scale) : _unknown(scale, d)
+total_mass(scale, ::DiracTerm) = _one(scale)
+total_mass(scale, ::ZeroMeasure) = _number(scale, 0)
+total_mass(scale, m::LebesgueTerm) = m.domain isa MeasureBase.RealValues ? _number(scale, Inf) : _unknown(scale, m)
+total_mass(scale, m::CountingTerm) = m.domain isa MeasureBase.IntegerValues ? _number(scale, Inf) : _unknown(scale, m)
+total_mass(scale, m::Union{HalfTerm,SymPushforward}) = total_mass(scale, m.base)
+total_mass(scale, m::Scale) = _times(scale, _number(scale, m.factor), total_mass(scale, m.base))
+total_mass(scale, m::Weight) = is_function(m.potential) ? _unknown(scale, m) :
+    _times(scale, _number(scale, m.potential), total_mass(scale, m.base))
+total_mass(scale, m::LogWeight) = is_function(m.logpotential) ? _unknown(scale, m) :
+    _times(scale, _exp(scale, m.logpotential), total_mass(scale, m.base))
+total_mass(scale, m::Union{Product,NamedProduct}) = _total_mass(scale, m.factors)
+total_mass(scale, m::Power) = _repeated(scale, total_mass(scale, m.base), foldl(*, _dims(m.dims)))
+function total_mass(scale, m::IndexedProduct)
+    D = m.index_set
+    k = m.kernel
+    k isa Lambda && length(k.vars) == 1 || return _unknown(scale, m)
+    D isa AbstractArray && return _total_mass(scale, Any[beta_reduce(Apply(k, i)) for i in D])
+    mass = total_mass(scale, k.body)
+    return only(k.vars) in freevars(mass) ? _unknown(scale, m) : _repeated(scale, mass, domain_length_expr(D))
+end
+function total_mass(scale, m::Union{Joint,SymBind})
+    m.kernel isa Lambda || return _unknown(scale, m)
+    mass = total_mass(scale, m.kernel.body)
+    return isdisjoint(m.kernel.vars, freevars(mass)) ? _times(scale, mass, total_mass(scale, m.base)) : _unknown(scale, m)
+end
+function total_mass(scale, m::Normalize)
+    # There is no way to normalize a measure whose mass is zero or infinite
+    mass = total_mass(Linear(), m.measure)
+    return mass isa Real && 0 < mass < Inf ? _one(scale) : _unknown(scale, m)
+end
+_total_mass(scale, factors) = foldl((a, f) -> _times(scale, a, total_mass(scale, f)), factors; init = _one(scale))
+
+_one(::Linear) = 1
+_one(::Logarithmic) = 0.0
+_number(::Linear, x) = x
+_number(::Logarithmic, x) = x isa Real && x < 0 ? NaN : log(x)
+_exp(::Linear, ℓ) = exp(ℓ)
+_exp(::Logarithmic, ℓ) = ℓ
+_repeated(scale, mass, n) = isequal(mass, _one(scale)) ? mass : _repeat(scale, mass, n)
+_repeat(::Linear, mass, n) = mass^n
+_repeat(::Logarithmic, mass, n) = n * mass
+# A part of mass zero makes the whole zero, even if another part is infinite
+_times(::Linear, a, b) = _is(a, 0) || _is(b, 0) ? 0 : _product(a, b)
+_times(::Logarithmic, a, b) = _is(a, -Inf) || _is(b, -Inf) ? -Inf : _sum(a, b)
+_product(a::Real, b::Real) = a * b
+_product(a, b) = fold_scalar_constants(SymCall(*, Any[a, b]))
+_sum(a::Real, b::Real) = a + b
+_sum(a, b) = fold_scalar_constants(SymCall(+, Any[a, b]))
+
+"""
+    is_probability(μ) -> Union{Bool,Nothing}
+
+Whether `μ` has mass 1, or `nothing` if that isn't known.
+"""
+is_probability(μ) = _is_one(total_mass(Linear(), tosym(μ)))
+_is_one(_) = nothing
+_is_one(mass::Real) = mass == 1
+
+###############################################################################
+# Reference measures
+
+"""
+    root_measure(μ) -> Union{SymTerm,Nothing}
+
+The product of Lebesgue and counting measures that the log-densities of `μ` refer to, or `nothing`
+if it isn't known.
+"""
+root_measure(_) = nothing
+root_measure(d::Dist) = family_root(d.ctor)
+root_measure(m::LebesgueTerm) = m.domain isa MeasureBase.RealValues ? m : nothing
+root_measure(m::CountingTerm) = m.domain isa MeasureBase.IntegerValues ? m : nothing
+root_measure(m::Union{HalfTerm,Scale,Weight,LogWeight,RestrictTerm}) = root_measure(m.base)
+root_measure(m::Normalize) = root_measure(m.measure)
+root_measure(m::Product) = _root(Product, m.factors)
+root_measure(m::NamedProduct) = _root(fs -> NamedProduct(m.names, fs), m.factors)
+# Densities of infinite products don't refer to a product of the root measures
+root_measure(m::Power) = _has_finite_size(m) ? _root(((r,),) -> Power(r, m.dims), Any[m.base]) : nothing
+root_measure(m::IndexedProduct) = m.kernel isa Lambda && is_finite_domain(m.index_set) !== false ?
+    _root(((r,),) -> Power(r, domain_length_expr(m.index_set)), Any[m.kernel.body]) : nothing
+function _root(combine, parts)
+    roots = Any[root_measure(p) for p in parts]
+    return nothing in roots ? nothing : combine(roots)
+end
+
+"Whether `μ` has the same null sets as `root_measure(μ)`. `false` means that this isn't known."
+is_equivalent_to_root(_) = false
+is_equivalent_to_root(d::Dist) = is_positive_family(d.ctor) && are_valid(d)
+is_equivalent_to_root(::Union{LebesgueTerm,CountingTerm}) = true
+is_equivalent_to_root(m::Scale) = m.factor isa Real && m.factor > 0 && is_equivalent_to_root(m.base)
+is_equivalent_to_root(m::LogWeight) = m.logpotential isa Real && m.logpotential > -Inf && is_equivalent_to_root(m.base)
+is_equivalent_to_root(m::Union{Product,NamedProduct}) = all(is_equivalent_to_root, m.factors)
+is_equivalent_to_root(m::Power) = is_equivalent_to_root(m.base)
+is_equivalent_to_root(m::IndexedProduct) = m.kernel isa Lambda && is_equivalent_to_root(m.kernel.body)
+
+"Whether `μ` is known to be concentrated on countably many points"
+is_atomic(_) = false
+is_atomic(::DiracTerm) = true
+is_atomic(m::Union{Dist,CountingTerm}) = root_measure(m) isa CountingTerm
 
 @enum RefRelation begin
     REL_EQUIVALENT
@@ -9,284 +172,42 @@
     REL_UNKNOWN
 end
 
-const _KNOWN_PROBABILITY_CTORS = Set{Any}([
-    MeasureTheory.Normal,
-    MeasureTheory.HalfNormal,
-    MeasureTheory.Cauchy,
-    MeasureTheory.HalfCauchy,
-    MeasureTheory.StudentT,
-    MeasureTheory.HalfStudentT,
-    MeasureTheory.Laplace,
-    MeasureTheory.Uniform,
-    MeasureTheory.Beta,
-    MeasureTheory.BetaPrime,
-    MeasureTheory.Dirichlet,
-    MeasureTheory.Gumbel,
-    MeasureTheory.Exponential,
-    MeasureTheory.MvNormal,
-    MeasureTheory.InverseGamma,
-    MeasureTheory.Bernoulli,
-    MeasureTheory.Poisson,
-    MeasureTheory.Binomial,
-    MeasureTheory.Multinomial,
-    MeasureTheory.LKJCholesky,
-    MeasureTheory.NegativeBinomial,
-    MeasureTheory.BetaBinomial,
-    MeasureTheory.Gamma,
-    MeasureTheory.SnedecorF,
-    MeasureTheory.ScaledInvChiSq,
-    MeasureTheory.NormalInvChiSq,
-])
-
-const _CONTINUOUS_1D_CTORS = Set{Any}([
-    MeasureTheory.Normal,
-    MeasureTheory.HalfNormal,
-    MeasureTheory.Cauchy,
-    MeasureTheory.HalfCauchy,
-    MeasureTheory.StudentT,
-    MeasureTheory.HalfStudentT,
-    MeasureTheory.Laplace,
-    MeasureTheory.Uniform,
-    MeasureTheory.Beta,
-    MeasureTheory.BetaPrime,
-    MeasureTheory.Gumbel,
-    MeasureTheory.Exponential,
-    MeasureTheory.InverseGamma,
-    MeasureTheory.Gamma,
-    MeasureTheory.SnedecorF,
-    MeasureTheory.ScaledInvChiSq,
-])
-
-const _DISCRETE_1D_CTORS = Set{Any}([
-    MeasureTheory.Bernoulli,
-    MeasureTheory.Poisson,
-    MeasureTheory.Binomial,
-    MeasureTheory.NegativeBinomial,
-    MeasureTheory.BetaBinomial,
-])
-
-function _dist_kw_dict(d::Dist)::Dict{Symbol,Any}
-    out = Dict{Symbol,Any}()
-    for kw in d.kwargs
-        out[kw.key] = kw.val
-    end
-    return out
-end
-
-# Guard check: returns `false` only if a concrete numeric parameter violates support,
-# `true` if concrete parameters are valid or symbolic parameters are unconstrained/assumed in domain.
-function _valid_dist_domain(d::Dist)::Bool
-    kws = _dist_kw_dict(d)
-    if d.ctor === MeasureTheory.Normal
-        haskey(kws, :σ) && kws[:σ] isa Real && !(kws[:σ] > 0) && return false
-        haskey(kws, :σ²) && kws[:σ²] isa Real && !(kws[:σ²] > 0) && return false
-        haskey(kws, :τ) && kws[:τ] isa Real && !(kws[:τ] > 0) && return false
-        return true
-    elseif d.ctor === MeasureTheory.Beta
-        haskey(kws, :α) && kws[:α] isa Real && !(kws[:α] > 0) && return false
-        haskey(kws, :β) && kws[:β] isa Real && !(kws[:β] > 0) && return false
-        return true
-    elseif d.ctor === MeasureTheory.Binomial
-        haskey(kws, :n) && kws[:n] isa Real && !(kws[:n] >= 0 && isinteger(kws[:n])) && return false
-        haskey(kws, :p) && kws[:p] isa Real && !(0 <= kws[:p] <= 1) && return false
-        return true
-    elseif d.ctor === MeasureTheory.BetaBinomial
-        haskey(kws, :n) && kws[:n] isa Real && !(kws[:n] >= 0 && isinteger(kws[:n])) && return false
-        haskey(kws, :α) && kws[:α] isa Real && !(kws[:α] > 0) && return false
-        haskey(kws, :β) && kws[:β] isa Real && !(kws[:β] > 0) && return false
-        return true
-    elseif d.ctor === MeasureTheory.Exponential || d.ctor === MeasureTheory.Poisson
-        haskey(kws, :λ) && kws[:λ] isa Real && !(kws[:λ] > 0) && return false
-        haskey(kws, :β) && kws[:β] isa Real && !(kws[:β] > 0) && return false
-        return true
-    elseif d.ctor === MeasureTheory.Bernoulli
-        haskey(kws, :p) && kws[:p] isa Real && !(0 <= kws[:p] <= 1) && return false
-        return true
-    end
-    return true
-end
-
-"""
-    is_probability(μ) -> Union{Bool, Nothing}
-
-Three-valued check (`true`, `false`, or `nothing` when unknown) of whether `μ`
-has total mass `1`. Failure to prove `true` returns `nothing` rather than `false`
-unless `μ` is provably non-unit-mass.
-"""
-function is_probability(raw_μ)::Union{Bool,Nothing}
-    μ = tosym(raw_μ)
-    if μ isa Dist
-        μ.ctor in _KNOWN_PROBABILITY_CTORS && _valid_dist_domain(μ) && return true
-        return nothing
-    elseif μ isa DiracTerm
-        return true
-    elseif μ isa ZeroMeasure || μ isa LebesgueTerm || μ isa CountingTerm
-        if μ isa LebesgueTerm && (μ.domain === MeasureBase.ℝ || μ.domain isa MeasureBase.RealValues)
-            return false
-        elseif μ isa CountingTerm && (μ.domain === MeasureBase.ℤ || μ.domain isa MeasureBase.IntegerValues)
-            return false
-        elseif μ isa ZeroMeasure
-            return false
-        end
-        return nothing
-    elseif μ isa HalfTerm
-        return is_probability(μ.base)
-    elseif μ isa SymPushforward
-        return is_probability(μ.base)
-    elseif μ isa Normalize
-        return true
-    elseif μ isa Scale
-        p = is_probability(μ.base)
-        if p === true && μ.factor isa Real
-            return μ.factor == 1
-        end
-        return nothing
-    elseif μ isa Product
-        all_one = true
-        for f in μ.factors
-            pf = is_probability(f)
-            pf === false && return false
-            pf === nothing && (all_one = false)
-        end
-        return all_one ? true : nothing
-    elseif μ isa NamedProduct
-        all_one = true
-        for f in μ.factors
-            pf = is_probability(f)
-            pf === false && return false
-            pf === nothing && (all_one = false)
-        end
-        return all_one ? true : nothing
-    elseif μ isa Power
-        return is_probability(μ.base)
-    elseif μ isa IndexedProduct
-        if μ.kernel isa Lambda
-            return is_probability(μ.kernel.body)
-        end
-        return nothing
-    elseif μ isa Joint || μ isa SymBind
-        p1 = is_probability(μ.base)
-        p1 === false && return false
-        if μ.kernel isa Lambda
-            p2 = is_probability(μ.kernel.body)
-            (p1 === true && p2 === true) && return true
-        end
-        return nothing
-    end
-    return nothing
-end
-
-function _is_1d_lebesgue_like(μ)::Bool
-    return (μ isa LebesgueTerm && (μ.domain === MeasureBase.ℝ || μ.domain isa MeasureBase.RealValues)) ||
-           (μ isa Dist && μ.ctor in _CONTINUOUS_1D_CTORS)
-end
-
-function _is_1d_atomic_like(μ)::Bool
-    return μ isa DiracTerm || μ isa CountingTerm ||
-           (μ isa Dist && μ.ctor in _DISCRETE_1D_CTORS)
-end
-
-# Detect diagonal/lower-dimensional tuple embedding `(@λ x -> (e1(x), e2(x), ...))_* μ`
-# from a 1D base measure into a k-tuple (`k >= 2`).
-function _is_lower_dim_tuple_embedding(μ)::Union{Int,Nothing}
-    if μ isa SymPushforward && μ.map isa Lambda && length(μ.map.vars) == 1 &&
-       μ.map.body isa TupleTerm && length(μ.map.body.elems) >= 2 &&
-       (_is_1d_lebesgue_like(μ.base) || _is_1d_atomic_like(μ.base))
-        return length(μ.map.body.elems)
-    end
-    return nothing
-end
-
-function _is_full_rank_lebesgue_tuple(μ)::Union{Int,Nothing}
-    if μ isa Product && length(μ.factors) >= 2 && all(_is_1d_lebesgue_like, μ.factors)
-        return length(μ.factors)
-    elseif μ isa Power && _is_1d_lebesgue_like(μ.base) && μ.dims isa Integer && μ.dims >= 2
-        return Int(μ.dims)
-    end
-    return nothing
-end
-
 """
     reference_relation(μ, ν) -> RefRelation
 
-Determine the symbolic domination / singularity relationship between measures `μ` and `ν`:
-- `REL_EQUIVALENT`: mutually absolutely continuous (`μ ≪ ν` and `ν ≪ μ`)
-- `REL_DOMINATED`: `μ ≪ ν`
-- `REL_SINGULAR`: `μ ⊥ ν` (mutually singular)
-- `REL_UNKNOWN`: cannot be established statically
+- `REL_EQUIVALENT`: `μ` and `ν` have the same null sets, so each has a density with respect to the other
+- `REL_DOMINATED`: `μ` has a density with respect to `ν`
+- `REL_SINGULAR`: there is a set that has all of `μ` and nothing of `ν`
+- `REL_UNKNOWN`: none of these is known
 """
-function reference_relation(raw_μ, raw_ν)::RefRelation
-    μ = tosym(raw_μ)
-    ν = tosym(raw_ν)
+function reference_relation(μ, ν)
+    μ, ν = tosym(μ), tosym(ν)
     alphaequiv(μ, ν) && return REL_EQUIVALENT
-
-    # Lower-dimensional diagonal embedding (e.g. `(x -> (x, x))_* Normal()`) is singular
-    # relative to k-dimensional product Lebesgue / continuous product measures!
-    emb_k = _is_lower_dim_tuple_embedding(μ)
-    leb_k = _is_full_rank_lebesgue_tuple(ν)
-    if emb_k !== nothing && leb_k !== nothing && emb_k == leb_k
-        return REL_SINGULAR
-    end
-    emb_k2 = _is_lower_dim_tuple_embedding(ν)
-    leb_k2 = _is_full_rank_lebesgue_tuple(μ)
-    if emb_k2 !== nothing && leb_k2 !== nothing && emb_k2 == leb_k2
-        return REL_SINGULAR
-    end
-
-    # Atomic vs continuous 1D measures are mutually singular
-    if (_is_1d_atomic_like(μ) && _is_1d_lebesgue_like(ν)) ||
-       (_is_1d_lebesgue_like(μ) && _is_1d_atomic_like(ν))
-        return REL_SINGULAR
-    end
-
-    # Full-support 1D continuous families (Normal, Cauchy, Laplace, StudentT, Logistic, Lebesgue(ℝ))
-    if μ isa LebesgueTerm && (μ.domain === MeasureBase.ℝ || μ.domain isa MeasureBase.RealValues) &&
-       ν isa Dist && ν.ctor in (MeasureTheory.Normal, MeasureTheory.Cauchy, MeasureTheory.Laplace, MeasureTheory.StudentT)
-        return REL_EQUIVALENT
-    end
-    if ν isa LebesgueTerm && (ν.domain === MeasureBase.ℝ || ν.domain isa MeasureBase.RealValues) && _is_1d_lebesgue_like(μ)
-        return (μ isa Dist && μ.ctor in (MeasureTheory.Normal, MeasureTheory.Cauchy, MeasureTheory.Laplace, MeasureTheory.StudentT)) ?
-               REL_EQUIVALENT : REL_DOMINATED
-    end
-
-    # Product componentwise relation
-    if μ isa Product && ν isa Product && length(μ.factors) == length(ν.factors)
-        rels = RefRelation[reference_relation(a, b) for (a, b) in zip(μ.factors, ν.factors)]
-        any(==(REL_SINGULAR), rels) && return REL_SINGULAR
-        all(==(REL_EQUIVALENT), rels) && return REL_EQUIVALENT
-        all(r -> r in (REL_EQUIVALENT, REL_DOMINATED), rels) && return REL_DOMINATED
-    end
-
-    # Product of 1D continuous vs Power(Lebesgue(), k)
-    if μ isa Product && ν isa Power && ν.dims isa Integer && length(μ.factors) == ν.dims
-        rels = RefRelation[reference_relation(f, ν.base) for f in μ.factors]
-        any(==(REL_SINGULAR), rels) && return REL_SINGULAR
-        all(==(REL_EQUIVALENT), rels) && return REL_EQUIVALENT
-        all(r -> r in (REL_EQUIVALENT, REL_DOMINATED), rels) && return REL_DOMINATED
-    end
-    if emb_k !== nothing && ν isa Power && ν.dims isa Integer && emb_k == ν.dims && _is_1d_lebesgue_like(ν.base)
-        return REL_SINGULAR
-    end
-
-    # Weighted / Scaled preserves domination of base
-    if μ isa LogWeight
-        r = reference_relation(μ.base, ν)
-        r in (REL_EQUIVALENT, REL_DOMINATED) && return REL_DOMINATED
-        r === REL_SINGULAR && return REL_SINGULAR
-    end
-    if μ isa Scale && !(μ.factor isa Real && iszero(μ.factor))
-        return reference_relation(μ.base, ν)
-    end
-
-    return REL_UNKNOWN
+    (_are_singular(μ, ν) || _are_singular(ν, μ)) && return REL_SINGULAR
+    root = root_measure(μ)
+    root !== nothing && _components(root) == _components(root_measure(ν)) || return REL_UNKNOWN
+    is_equivalent_to_root(ν) || return REL_UNKNOWN
+    return is_equivalent_to_root(μ) ? REL_EQUIVALENT : REL_DOMINATED
 end
 
-is_dominated_by(μ, ν)::Union{Bool,Nothing} = (
-    r = reference_relation(μ, ν);
-    r in (REL_EQUIVALENT, REL_DOMINATED) ? true : (r === REL_SINGULAR ? false : nothing)
-)
+# The coordinates of a measure on tuples or on arrays of known size
+_components(m) = Any[m]
+_components(m::Product) = m.factors
+_components(m::Power) = m.dims isa Integer ? fill!(Vector{Any}(undef, m.dims), m.base) : Any[m]
 
-is_mutually_singular(μ, ν)::Union{Bool,Nothing} = (
-    r = reference_relation(μ, ν);
-    r === REL_SINGULAR ? true : (r in (REL_EQUIVALENT, REL_DOMINATED) ? false : nothing)
-)
+function _are_singular(μ, ν)
+    is_atomic(μ) && root_measure(ν) isa LebesgueTerm && return true
+    as, bs = _components(μ), _components(ν)
+    # A curve has no area
+    is_curve(μ) && length(bs) >= 2 && all(b -> root_measure(b) isa LebesgueTerm, bs) && return true
+    return length(as) == length(bs) >= 2 && any(((a, b),) -> _are_singular(a, b) || _are_singular(b, a), zip(as, bs))
+end
+
+"Whether `μ` is the distribution of several functions of a single number"
+is_curve(_) = false
+is_curve(m::SymPushforward) = m.map isa Lambda && length(m.map.vars) == 1 && m.map.body isa TupleTerm &&
+    (is_atomic(m.base) || root_measure(m.base) isa LebesgueTerm)
+
+is_dominated_by(μ, ν) = _answer(reference_relation(μ, ν), (REL_EQUIVALENT, REL_DOMINATED), (REL_SINGULAR,))
+is_mutually_singular(μ, ν) = _answer(reference_relation(μ, ν), (REL_SINGULAR,), (REL_EQUIVALENT, REL_DOMINATED))
+_answer(relation, yes, no) = relation in yes ? true : relation in no ? false : nothing

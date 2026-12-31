@@ -129,11 +129,12 @@ end
     )
 
     @testset "preparation reads each datum a fixed number of times: $name" for (name, (plan, args)) in preparation_cases(1_000)
-        # One read fingerprints the input, one checks its support, one feeds the fused summary.
+        # One read fingerprints the input, one checks its support, and one feeds the summary.
+        # The first datum is read once more, to find the type of the summary.
         N = 1_000
         y = ReadCounter(randn(MersenneTwister(3), N))
         bind_stages!(StagedRunner(plan); n = N, y, args...)
-        @test y.reads[] <= 3N
+        @test y.reads[] <= 3N + 1
     end
 
     @testset "preparation does not allocate per datum: $name" for (name, (plan, args)) in preparation_cases(20_000)

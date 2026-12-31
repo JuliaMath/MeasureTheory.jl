@@ -4,7 +4,7 @@ using MeasureTheory.Symbolic
 using Random
 import TermInterface as TI
 
-@testset "MeasureTheory.Symbolic standalone IR (P3.1)" begin
+@testset "Symbolic terms" begin
     # Architectural invariant: Tilde is never loaded in MeasureTheory tests
     @test !haskey(Base.loaded_modules, Base.PkgId(Base.UUID("73a6ac3c-4b34-4cca-a813-308f7589d80d"), "Tilde"))
 
@@ -33,14 +33,14 @@ import TermInterface as TI
 
     @testset "Capture-avoiding substitution and beta reduction" begin
         y = variable(:y)
-        # Inner binder also named `:y` must be freshened so free `y` is not captured!
+        # Inner binder also named `:y` is renamed, so that the free `y` is not captured
         f = let z = variable(:z)
             Lambda(y, z + y) # (@λ y_bound -> z + y_bound)
         end
         z = only(freevars(f))
         subbed = substitute(f, z => (2 * y))
         @test freevars(subbed) == Set([y])
-        # Applying `subbed` to concrete `10` with free `y = 3` must yield `2*3 + 10 = 16`, NOT `2*10 + 10 = 30`!
+        # Applying `subbed` to concrete `10` with free `y = 3` gives `2*3 + 10`, not `2*10 + 10`
         applied = beta_reduce(subbed(10))
         @test materialize(applied, Dict(y => 3)) == 16
     end

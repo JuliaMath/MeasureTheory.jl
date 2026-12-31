@@ -4,7 +4,7 @@ using MeasureTheory.Symbolic
 using LogExpFunctions: logistic
 using Random
 
-@testset "MeasureTheory.Symbolic E-Graph Theories & Five Vertical Slices (P3.2–P3.6)" begin
+@testset "Simplification of measures" begin
     # Architectural invariant: zero Tilde dependency
     @test !haskey(Base.loaded_modules, Base.PkgId(Base.UUID("73a6ac3c-4b34-4cca-a813-308f7589d80d"), "Tilde"))
     @test isempty(setdiff(intersect(union(names(Base), names(MeasureTheory), names(MeasureBase)), names(MeasureTheory.Symbolic)), [:Symbolic]))
@@ -51,7 +51,7 @@ using Random
         end
     end
 
-    @testset "Slice A: Transparent IndexedProduct, binder inspection, IID Power & finite projections" begin
+    @testset "Products over an index set, powers and marginals" begin
         n = variable(:n)
         μ = variable(:μ)
         σ = variable(:σ)
@@ -71,8 +71,8 @@ using Random
         @test simplify(ip_iid) == Power(Normal(m0, σ), n)
     end
 
-    @testset "Slice B: Mass-preserving projection (improper, normalized, and dependent)" begin
-        # 1. Improper unused coordinate `x ~ Normal(); y ~ Lebesgue(); return x` retains infinite mass!
+    @testset "What a marginal leaves out counts with its mass" begin
+        # 1. Improper unused coordinate `x ~ Normal(); y ~ Lebesgue(); return x` keeps the infinite mass
         imp_prod = NamedProduct((x = Normal(), y = Lebesgue()))
         ret_imp = simplify((@λ tr -> symfield(tr, :x)) ⋄ imp_prod)
         @test ret_imp == Scale(Inf, Normal())
@@ -86,7 +86,7 @@ using Random
         @test simplify(Mass(ret_prob)) == 1
 
         # 3. Dependent measure `θ ~ prior; x ~ Scale(exp(θ), Exponential(1.0)); return θ`
-        #    induces conditional mass weight `LogWeight(@λ θ -> θ, prior)`!
+        #    weights the prior: `LogWeight(@λ θ -> θ, prior)`
         prior = Normal(0.0, 1.0)
         dep_joint = Joint(
             NamedProduct((θ = prior,)),
@@ -99,7 +99,7 @@ using Random
         @test logdensityof(conc_dep, 1.5) ≈ logdensityof(Normal(0.0, 1.0), 1.5) + 1.5
     end
 
-    @testset "Slice C: Sharing `(x, x)` vs independence `μ ⊗ μ` and mutual singularity" begin
+    @testset "`(x, x)` is not two independent copies of `x`" begin
         shared = (@λ x -> (x, x)) ⋄ Normal()
         indep = Product(Normal(), Normal())
         leb2 = Product(Lebesgue(), Lebesgue())
@@ -115,7 +115,7 @@ using Random
         @test materialize(rel_expr) ≈ logdensity_rel(Normal(1.0, 1.0), Normal(0.0, 1.0), 0.5)
     end
 
-    @testset "Slice D: Evidence-preserving Beta-Binomial conditioning & marginalization" begin
+    @testset "Beta-Binomial: marginal, posterior and evidence" begin
         a, b, n, k = variable(:a), variable(:b), variable(:n), variable(:k)
         prior = Beta(a, b)
         likelihood = @λ p -> Binomial(n, p)
@@ -149,7 +149,7 @@ using Random
         @test logdensityof(conc_unnorm, p_test) ≈ conc_logev + logdensityof(conc_norm, p_test)
     end
 
-    @testset "Slice E: Simple Gaussian marginalization & query-directed extraction" begin
+    @testset "Normal-Normal: collapsed and step-by-step sampling" begin
         m, s, t = variable(:m), variable(:s), variable(:t)
         joint_g = Joint(Normal(m, s), @λ x -> Normal(x, t))
         ret_y = marginal(joint_g, 2)
@@ -159,7 +159,7 @@ using Random
         @test plan_collapsed == Dist(Normal, KwArg[kw(:μ, m), kw(:σ, sqrt(s^2 + t^2))], Any[])
         @test freevars(plan_collapsed) == Set([m, s, t])
 
-        # Extraction 2: Generative trace-preserving sampler retains `SymBind` over `x` and `y`!
+        # Extraction 2: Generative trace-preserving sampler keeps the `SymBind` over `x` and `y`
         plan_gen = samplingplan(ret_y; collapse = false)
         @test plan_gen isa SymBind
         @test plan_gen.base == tosym(Normal(m, s))
@@ -181,7 +181,7 @@ using Random
         @test densityplan(Normal(μ, exp(s))) == Dist(Normal, KwArg[kw(:μ, μ), kw(:logσ, s)], Any[])
         @test densityplan(Poisson(exp(η))) == Dist(Poisson, KwArg[kw(:logλ, η)], Any[])
 
-        # Importance sampling with prior as proposal cancels prior symbolically!
+        # Importance sampling with prior as proposal cancels the prior
         prior = Normal(0.0, 10.0)
         lik_pot = @λ θ -> -0.5 * (θ - 2.0)^2
         post = LogWeight(lik_pot, prior)
@@ -203,7 +203,7 @@ using Random
         prop_np = NamedProduct((α = Lebesgue(), β = Normal(2.0, 0.8)))
         tr_pt = variable(:tr_pt)
         rel_np = simplify(LogDensityRel(target_np, prop_np, tr_pt))
-        # Improper `α ~ Lebesgue()` cancels symbolically; only likelihood + `β` relative density remain!
+        # The improper `α ~ Lebesgue()` cancels. The likelihood and the relative density of `β` remain.
         @test rel_np ==
               LogDensity(Normal(symfield(tr_pt, :α) + symfield(tr_pt, :β), 1.0), 2.5) +
               LogDensityRel(Normal(0.0, 10.0), Normal(2.0, 0.8), symfield(tr_pt, :β))

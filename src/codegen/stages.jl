@@ -1,6 +1,5 @@
-# Multi-stage variable lifetimes (`Stage`, `StageEnv`), workload cost descriptions
-# (`Workload`), and grounded Pareto stage-availability witness analysis over both
-# `SymTerm` trees and `Metatheory` v3 `EGraph{SymTerm}` equivalence classes.
+# When the parts of an expression can be computed (`Stage`, `StageEnv`), what they cost
+# (`Workload`), and the choice of the cheapest among the equal expressions in an e-graph.
 
 using Metatheory
 using Metatheory: Id, VecExpr, v_isexpr, v_head, v_children, get_constant
@@ -9,13 +8,12 @@ using Metatheory.EGraphs: IdKey, sorted_class_ids
 """
     Stage(level::Int)
 
-Ordered evaluation lifetime for symbolic expressions:
-- `STAGE_COMPILE    = Stage(0)`: literals and compile-time constants
-- `STAGE_MODEL_ARGS = Stage(1)`: fixed model arguments / design matrices (`X`, exposure `t`, `n`)
-- `STAGE_CONDITION  = Stage(2)`: conditioned observations (`y`)
-- `STAGE_BLOCK      = Stage(3)`: fixed latent blocks during Gibbs / conditional updates
-- `STAGE_EVAL       = Stage(4)`: active dynamic parameters (`θ`) evaluated inside HMC / PDMP
-- `STAGE_LOOP(d)    = Stage(10 + d)`: bound loop index at nesting depth `d`
+When a value becomes known:
+- `STAGE_COMPILE`: when the plan is compiled
+- `STAGE_MODEL_ARGS`: with the arguments of the model, such as a design matrix or a size
+- `STAGE_CONDITION`: with the data that the model is conditioned on
+- `STAGE_BLOCK`: with the parameters that are held fixed, as in a Gibbs step
+- `STAGE_EVAL`: at each evaluation
 """
 struct Stage
     level::Int
@@ -26,37 +24,21 @@ const STAGE_MODEL_ARGS = Stage(1)
 const STAGE_CONDITION  = Stage(2)
 const STAGE_BLOCK      = Stage(3)
 const STAGE_EVAL       = Stage(4)
-STAGE_LOOP(depth::Int = 1) = Stage(10 + depth)
 
-Base.:(==)(a::Stage, b::Stage) = a.level == b.level
-Base.isequal(a::Stage, b::Stage) = a.level == b.level
-Base.hash(s::Stage, h::UInt) = hash(s.level, xor(h, 0x5374616765 % UInt))
 Base.isless(a::Stage, b::Stage) = a.level < b.level
 
-function Base.show(io::IO, s::Stage)
-    if s == STAGE_COMPILE
-        print(io, "STAGE_COMPILE")
-    elseif s == STAGE_MODEL_ARGS
-        print(io, "STAGE_MODEL_ARGS")
-    elseif s == STAGE_CONDITION
-        print(io, "STAGE_CONDITION")
-    elseif s == STAGE_BLOCK
-        print(io, "STAGE_BLOCK")
-    elseif s == STAGE_EVAL
-        print(io, "STAGE_EVAL")
-    elseif s.level > 10
-        print(io, "STAGE_LOOP(", s.level - 10, ")")
-    else
-        print(io, "Stage(", s.level, ")")
-    end
-end
+const STAGE_NAMES = ("STAGE_COMPILE", "STAGE_MODEL_ARGS", "STAGE_CONDITION", "STAGE_BLOCK", "STAGE_EVAL")
+Base.show(io::IO, s::Stage) = print(io, STAGE_NAMES[s.level + 1])
 
 """
-    StageEnv
+    StageEnv(; model_args, conditioned, block, eval_vars, compile_vars, default_stage, dims)
+    StageEnv(v => stage, ...; default_stage, dims)
 
-Maps variables to their evaluation [`Stage`](@ref) and optional shape/dimension hints.
-Unregistered variables default conservatively to `default_stage` (`STAGE_EVAL`) so
-unknown inputs are never spuriously hoisted into stage-1 precomputation.
+The [`Stage`](@ref) at which each variable gets its value. A variable that isn't listed has
+`default_stage`, normally `STAGE_EVAL`, so nothing that depends on it is computed too early.
+
+`dims` maps variables to their value, for a size like `n`, or to their size, for an array.
+These are only used to estimate costs: a plan is correct for data of any size.
 """
 struct StageEnv
     stages::Dict{Variable,Stage}
@@ -64,889 +46,296 @@ struct StageEnv
     dims::Dict{Variable,Any}
 end
 
-function StageEnv(
+StageEnv(
     pairs::Pair{Variable,Stage}...;
     default_stage::Stage = STAGE_EVAL,
     dims::AbstractDict{Variable,<:Any} = Dict{Variable,Any}(),
-)
-    d = Dict{Variable,Stage}(k => v for (k, v) in pairs)
-    return StageEnv(d, default_stage, Dict{Variable,Any}(k => v for (k, v) in dims))
-end
+) = StageEnv(Dict{Variable,Stage}(pairs), default_stage, Dict{Variable,Any}(dims))
 
 function StageEnv(;
-    compile_vars = Variable[],
-    model_args = Variable[],
-    conditioned = Variable[],
-    block = Variable[],
-    eval_vars = Variable[],
+    compile_vars = (), model_args = (), conditioned = (), block = (), eval_vars = (),
     default_stage::Stage = STAGE_EVAL,
     dims::AbstractDict{Variable,<:Any} = Dict{Variable,Any}(),
 )
-    d = Dict{Variable,Stage}()
-    for v in compile_vars
-        d[v] = STAGE_COMPILE
-    end
-    for v in model_args
-        d[v] = STAGE_MODEL_ARGS
-    end
-    for v in conditioned
-        d[v] = STAGE_CONDITION
-    end
-    for v in block
-        d[v] = STAGE_BLOCK
-    end
-    for v in eval_vars
-        d[v] = STAGE_EVAL
-    end
-    return StageEnv(d, default_stage, Dict{Variable,Any}(k => v for (k, v) in dims))
+    by_stage = (compile_vars, model_args, conditioned, block, eval_vars)
+    stages = Dict{Variable,Stage}(v => Stage(k - 1) for (k, vars) in enumerate(by_stage) for v in vars)
+    return StageEnv(stages, default_stage, Dict{Variable,Any}(dims))
 end
 
-stageof(senv::StageEnv, v::Variable)::Stage = get(senv.stages, v, senv.default_stage)
-
-function available_variables(senv::StageEnv, max_stage::Stage)::Set{Variable}
-    out = Set{Variable}()
-    for (v, st) in senv.stages
-        st <= max_stage && push!(out, v)
-    end
-    return out
-end
+stageof(senv::StageEnv, v::Variable) = get(senv.stages, v, senv.default_stage)
 
 """
     expr_stage(term, senv::StageEnv) -> Stage
 
-Conservative stage of a concrete `SymTerm` tree: maximum `stageof(senv, v)` across
-all *free* variables `v ∈ freevars(term)` (`STAGE_COMPILE` if closed).
+The first stage at which `term` can be computed: the last stage of its free variables.
 """
-function expr_stage(term, senv::StageEnv)::Stage
-    st = STAGE_COMPILE
-    for v in freevars(term)
-        sv = stageof(senv, v)
-        sv > st && (st = sv)
-    end
-    return st
-end
-
-is_available_at(term, senv::StageEnv, target::Stage)::Bool = expr_stage(term, senv) <= target
+expr_stage(term, senv::StageEnv) =
+    mapreduce(v -> stageof(senv, v), max, ordered_freevars(term); init = STAGE_COMPILE)
 
 """
-    Workload(;
-        expected_evaluations = 1000,
-        memory_budget = 268_435_456,
-        default_loop_trip = 256,
-        differentiation = :forward,
-        prefer_qr = true,
-    )
+    Workload(; expected_evaluations = 1000, memory_budget = 2^28, default_loop_trip = 256, prefer_qr = true)
 
-Multi-stage cost parameters balancing one-time setup/precomputation cost, repeated
-stage-2 evaluation cost (`expected_evaluations`), and storage budget (`memory_budget` bytes):
-`C_total = C_precompute + expected_evaluations * C_eval + mem_penalty`.
+What a plan will be used for. The plan chosen has the least total cost for
+`expected_evaluations` evaluations and one binding of data, among those that store at most
+`memory_budget` bytes of summaries. `default_loop_trip` is the assumed length of loops whose
+length isn't known, and the least length assumed for a loop whose length can change.
+
+For least squares, `prefer_qr` stores a factorization of the design matrix that is reused when
+only the response changes. It takes as much memory as the design matrix. Otherwise the design
+and the response are reduced together, a few rows at a time.
 """
-struct Workload
-    expected_evaluations::Int
-    memory_budget::Int
-    default_loop_trip::Int
-    differentiation::Symbol
-    prefer_qr::Bool
-
-    function Workload(;
-        expected_evaluations::Int = 1000,
-        memory_budget::Int = 268_435_456,
-        default_loop_trip::Int = 256,
-        differentiation::Symbol = :forward,
-        prefer_qr::Bool = true,
-    )
-        expected_evaluations >= 1 || throw(ArgumentError("expected_evaluations must be >= 1"))
-        memory_budget >= 0 || throw(ArgumentError("memory_budget must be >= 0"))
-        return new(expected_evaluations, memory_budget, default_loop_trip, differentiation, prefer_qr)
-    end
+Base.@kwdef struct Workload
+    expected_evaluations::Int = 1000
+    memory_budget::Int = 268_435_456
+    default_loop_trip::Int = 256
+    prefer_qr::Bool = true
 end
 
 ###############################################################################
-# Grounded Pareto Stage-Availability Witness Analysis on `EGraph{SymTerm}`
-# (Fixes Pushback A: never uses `∩ freevars`; tracks grounded constructive witnesses
-# with `(loop_mask, outer_stage, intrinsic_cost, node_idx)` so cyclic e-classes
-# cannot self-justify and binder scopes discharge their bound variable bits cleanly.)
+# Loops: which variables range over which domain
 
-struct StageWitness
-    loop_mask::UInt64
-    outer_stage::Stage
-    intrinsic_cost::Float64
-    node_idx::Int
-    child_witness_idxs::Vector{Int}
+"""
+    loops(term) -> Vector{Pair{Variable,Any}}
+
+The variables bound by the functions that `term` calls in a loop, each with its domain.
+"""
+loops(_) = Pair{Variable,Any}[]
+loops(t::Reduction) = _pairs(t.map, t.domain)
+loops(t::Tabulate) = _pairs(t.map, t.domains...)
+loops(t::SymCall) = call_loops(t.op, t.args...)
+
+call_loops(_, args...) = Pair{Variable,Any}[]
+call_loops(::typeof(group_by), domain, key) = _pairs(key, domain)
+call_loops(::typeof(reduce_grouped), _, _, domain, f) = _pairs(f, domain)
+call_loops(::typeof(l2_qr_design), domain, blocks...) = mapreduce(b -> _block_loops(domain, b), vcat, blocks)
+call_loops(::typeof(l2_qr_project), _, domain, z) = _pairs(z, domain)
+call_loops(::typeof(l2_triangle), domain, z, blocks...) =
+    vcat(_pairs(z, domain), call_loops(l2_qr_design, domain, blocks...))
+call_loops(::typeof(l2_qr_eval_ssq), S, _, θ...) =
+    mapreduce((f, J) -> J === nothing ? _pairs(f) : _pairs(f, J), vcat, θ, block_axes(S))
+
+_pairs(_, _...) = Pair{Variable,Any}[]
+_pairs(f::Lambda, domains...) = Pair{Variable,Any}[v => d for (v, d) in zip(f.vars, domains)]
+_block_loops(domain, block) = _pairs(block, domain)
+_block_loops(domain, block::TupleTerm) = _pairs(block.elems[2], domain, block.elems[1])
+
+# For each block of columns in a least-squares summary, its domain, or `nothing` for a column
+block_axes(S::SymCall) = S.op === l2_qr_project ? block_axes(S.args[1]) :
+                         map(_block_axis, S.args[(S.op === l2_triangle ? 3 : 2):end])
+_block_axis(_) = nothing
+_block_axis(block::TupleTerm) = block.elems[1]
+
+###############################################################################
+# Costs, in units of about one floating point operation
+
+"""
+    trips(domain, senv, workload) -> Float64
+
+An estimate of the length of a domain. The size of data can change from one binding to the
+next, so a hint for it doesn't lower the estimate. Data has many rows, though, not columns.
+"""
+trips(D, ::StageEnv, ::Workload) = Float64(length(D))
+trips(D::SymTerm, senv::StageEnv, wl::Workload) = Float64(max(size_hint(D, senv), wl.default_loop_trip))
+trips(D::SymCall, senv::StageEnv, wl::Workload) = call_trips(D.op, D.args, D, senv, wl)
+call_trips(_, _, D, senv, wl) = Float64(max(size_hint(D, senv), wl.default_loop_trip))
+call_trips(::typeof(groups), _, _, _, wl) = wl.default_loop_trip / 8
+call_trips(::typeof(eachindex), args, _, senv, wl) = trips(args[1], senv, wl)
+function call_trips(::typeof(axes), args, D, senv, wl)
+    n = size_hint(D, senv)
+    is_columns = length(args) == 2 && args[2] isa Integer && args[2] > 1
+    return Float64(is_columns ? (n > 0 ? n : 8) : max(n, wl.default_loop_trip))
+end
+
+"The length of a domain, or the value of a size, according to `senv.dims`. 0 if not known."
+size_hint(_, _) = 0
+size_hint(n::Integer, _) = n
+size_hint(v::Variable, senv) = prod(get(senv.dims, v, 0))
+size_hint(t::SymCall, senv) = call_size_hint(t.op, t.args, senv)
+call_size_hint(_, _, _) = 0
+call_size_hint(::Colon, args, senv) = size_hint(last(args), senv)
+call_size_hint(::typeof(length), args, senv) = size_hint(args[1], senv)
+call_size_hint(::Union{typeof(axes),typeof(size)}, args, senv) =
+    args[1] isa Variable && length(args) == 2 ? get(Tuple(get(senv.dims, args[1], ())), args[2], 0) : 0
+
+op_cost(_) = 1.0
+for f in (:exp, :expm1, :log, :log1p, :^, :logistic, :log1pexp, :logaddexp, :xlogy, :xlog1py, :loggamma, :logbeta)
+    @eval op_cost(::typeof($f)) = 10.0
+end
+for f in (:/, :inv, :sqrt, :checked_div)
+    @eval op_cost(::typeof($f)) = 3.0
+end
+
+"""
+    work(term, len) -> Float64
+
+The cost of the operation at the root of `term`, without its arguments and the functions it
+calls in a loop. `len(domain)` estimates the length of a domain.
+"""
+work(_, _) = 0.0
+work(::Union{GetIndex,IfTerm,Reduction,Tabulate}, _) = 1.0
+work(t::SymCall, len) = call_work(t.op, t.args, len)
+call_work(op, _, _) = op_cost(op)
+call_work(::Union{typeof(dot),typeof(sum)}, args, len) = len(args[1])
+call_work(::typeof(Base.Broadcast.materialize), args, len) = 4 * len(args[1])
+call_work(::typeof(sumsq_about), _, _) = 12.0
+call_work(::typeof(l2_qr_design), args, len) = 2 * len(args[1]) * _columns(SymCall(l2_qr_design, args), len)^2
+call_work(::typeof(l2_triangle), args, len) = 3 * len(args[1]) * _columns(SymCall(l2_triangle, args), len)^2
+call_work(::typeof(l2_qr_project), args, len) = 2 * len(args[2]) * _columns(args[1], len)
+call_work(::typeof(l2_qr_eval_ssq), args, len) = 5 + _columns(args[1], len)^2 / 2
+_columns(S, len) = sum(J -> J === nothing ? 1.0 : len(J), block_axes(S))
+
+"Bytes taken by the value of `term`, counting only arrays"
+storage(_, _) = 0.0
+storage(t::Tabulate, len) = 8 * prod(len, t.domains)
+storage(t::SymCall, len) = call_storage(t.op, t.args, len)
+call_storage(_, _, _) = 0.0
+call_storage(::typeof(group_by), args, len) = 16 * len(args[1])
+call_storage(::typeof(reduce_grouped), args, len) = 32 * len(SymCall(groups, Any[args[2]]))
+call_storage(::typeof(l2_qr_design), args, len) = 8 * len(args[1]) * _columns(SymCall(l2_qr_design, args), len)
+call_storage(::Union{typeof(l2_qr_project),typeof(l2_triangle)}, args, len) = 0.0
+
+###############################################################################
+# Choosing among the equal expressions in an e-graph
+#
+# Each e-class gets a few candidates: terms built bottom-up, so a term never contains itself,
+# with what is needed to compare them. A candidate that is no better than another in any
+# respect is dropped.
+
+struct Candidate
+    term::Any
+    stage::Stage                                        # last stage of the free variables
+    open::Vector{Variable}                              # loop variables that are free in `term`
+    costs::Vector{Pair{Vector{Variable},Float64}}       # per evaluation, by the loops around it
+    preparation::Float64                                # before evaluation
+    memory::Float64
 end
 
 struct EGraphStageAnalysis
-    g::EGraph{SymTerm}
+    graph::EGraph{SymTerm}
     senv::StageEnv
-    binder_bit::Dict{Variable,UInt64}
-    frontiers::Dict{Id,Vector{StageWitness}}
+    workload::Workload
+    binders::Set{Variable}
+    candidates::Dict{Id,Vector{Candidate}}
 end
 
-function _op_base_cost(@nospecialize(op))::Float64
-    (op === exp || op === log || op === log1p || op === expm1 ||
-     op === loggamma || op === logbeta || op === logistic || op === log1pexp ||
-     op === logaddexp || op === xlogy || op === xlog1py) && return 10.0
-    (op === (/) || op === inv || op === sqrt) && return 3.0
-    op === Reduction && return 2.0
-    return 1.0
-end
-
-function _estimate_scalar_int_eclass(g::EGraph{SymTerm}, cid::Id, senv::StageEnv, default_val::Float64)::Float64
-    ec = g.classes[IdKey(Metatheory.find(g, cid))]
-    for n in ec.nodes
-        h = get_constant(g, v_head(n))
-        if !v_isexpr(n)
-            h isa Integer && return Float64(max(1, h))
-            if h isa Variable && haskey(senv.dims, h) && senv.dims[h] isa Integer
-                return Float64(max(1, senv.dims[h]))
-            end
-        elseif h === Base.size && length(v_children(n)) == 2
-            arr_c = g.classes[IdKey(Metatheory.find(g, v_children(n)[1]))]
-            dim_c = g.classes[IdKey(Metatheory.find(g, v_children(n)[2]))]
-            dim_int = 0
-            for nd in dim_c.nodes
-                if !v_isexpr(nd)
-                    vd = get_constant(g, v_head(nd))
-                    if vd isa Integer
-                        dim_int = Int(vd)
-                        break
-                    end
-                end
-            end
-            if dim_int > 0
-                for na in arr_c.nodes
-                    if !v_isexpr(na)
-                        va = get_constant(g, v_head(na))
-                        va isa AbstractArray && return Float64(max(1, size(va, dim_int)))
-                        if va isa Variable && haskey(senv.dims, va)
-                            dm = senv.dims[va]
-                            if dm isa Tuple && dim_int <= length(dm) && dm[dim_int] isa Integer
-                                return Float64(max(1, dm[dim_int]))
-                            end
-                        end
-                    end
-                end
-                dim_int == 2 && return 8.0
-            end
-        elseif h === Base.length && length(v_children(n)) == 1
-            arr_c = g.classes[IdKey(Metatheory.find(g, v_children(n)[1]))]
-            for na in arr_c.nodes
-                if !v_isexpr(na)
-                    va = get_constant(g, v_head(na))
-                    (va isa AbstractArray || va isa AbstractRange || va isa Tuple) &&
-                        return Float64(max(1, length(va)))
-                    if va isa Variable
-                        if haskey(senv.dims, va)
-                            dm = senv.dims[va]
-                            dm isa Integer && return Float64(max(1, dm))
-                            (dm isa Tuple && !isempty(dm) && dm[1] isa Integer) && return Float64(max(1, dm[1]))
-                        elseif stageof(senv, va) > STAGE_CONDITION
-                            return 8.0
-                        end
-                    end
-                end
-            end
-        end
-    end
-    return default_val
-end
-
-function _estimate_trip_count_eclass(g::EGraph{SymTerm}, cid::Id, senv::StageEnv, wl::Workload)::Float64
-    ec = g.classes[IdKey(Metatheory.find(g, cid))]
-    for n in ec.nodes
-        h = get_constant(g, v_head(n))
-        if !v_isexpr(n)
-            if h isa AbstractRange || h isa AbstractArray || h isa Tuple
-                return Float64(max(1, length(h)))
-            elseif h isa Variable && haskey(senv.dims, h)
-                dm = senv.dims[h]
-                dm isa Integer && return Float64(max(1, dm))
-                dm isa Tuple && !isempty(dm) && dm[1] isa Integer && return Float64(max(1, dm[1]))
-            end
-        elseif h === Colon() && length(v_children(n)) == 2
-            return _estimate_scalar_int_eclass(g, v_children(n)[2], senv, Float64(wl.default_loop_trip))
-        elseif h === Base.eachindex && length(v_children(n)) == 1
-            return _estimate_vec_len_eclass(g, v_children(n)[1], senv, wl, Float64(wl.default_loop_trip))
-        elseif h === Base.axes && length(v_children(n)) == 2
-            d_int = Int(round(_estimate_scalar_int_eclass(g, v_children(n)[2], senv, 1.0)))
-            n1, n2 = _estimate_mat_dims_eclass(g, v_children(n)[1], senv, wl)
-            return d_int == 2 ? n2 : n1
-        end
-    end
-    return Float64(wl.default_loop_trip)
-end
-
-# Loop length used to price a `Reduction`. `senv.dims` describes the first data a plan is
-# compiled for, but the plan may be rebound to data of any size, so a hint can raise the
-# estimate and never lower it. Literal domains such as `1:3` keep their exact length.
-function _loop_trip_count(g::EGraph{SymTerm}, cid::Id, senv::StageEnv, unhinted::StageEnv, wl::Workload)::Float64
-    return max(_estimate_trip_count_eclass(g, cid, senv, wl), _estimate_trip_count_eclass(g, cid, unhinted, wl))
-end
-
-_without_size_hints(senv::StageEnv) = StageEnv(senv.stages, senv.default_stage, Dict{Variable,Any}())
-
-function _estimate_mat_dims_eclass(
-    g::EGraph{SymTerm},
-    cid::Id,
-    senv::StageEnv,
-    wl::Workload,
-)::Tuple{Float64,Float64}
-    ec = g.classes[IdKey(Metatheory.find(g, cid))]
-    for n in ec.nodes
-        h = get_constant(g, v_head(n))
-        if !v_isexpr(n)
-            h isa AbstractMatrix && return (Float64(max(1, size(h, 1))), Float64(max(1, size(h, 2))))
-            if h isa Variable && haskey(senv.dims, h)
-                dm = senv.dims[h]
-                if dm isa Tuple && length(dm) == 2 && dm[1] isa Integer && dm[2] isa Integer
-                    return (Float64(max(1, dm[1])), Float64(max(1, dm[2])))
-                end
-            end
-        elseif h === Tabulate && length(v_children(n)) == 3
-            ch = v_children(n)
-            return (
-                _estimate_trip_count_eclass(g, ch[1], senv, wl),
-                _estimate_trip_count_eclass(g, ch[2], senv, wl),
-            )
-        elseif h === gram_xtx && length(v_children(n)) == 1
-            _, p = _estimate_mat_dims_eclass(g, v_children(n)[1], senv, wl)
-            return (p, p)
-        elseif h === gram_xtz && length(v_children(n)) == 2
-            _, p1 = _estimate_mat_dims_eclass(g, v_children(n)[1], senv, wl)
-            _, p2 = _estimate_mat_dims_eclass(g, v_children(n)[2], senv, wl)
-            return (p1, p2)
-        end
-    end
-    return (Float64(wl.default_loop_trip), 8.0)
-end
-
-function _estimate_vec_len_eclass(
-    g::EGraph{SymTerm},
-    cid::Id,
-    senv::StageEnv,
-    wl::Workload,
-    fallback::Float64 = 8.0,
-)::Float64
-    ec = g.classes[IdKey(Metatheory.find(g, cid))]
-    for n in ec.nodes
-        h = get_constant(g, v_head(n))
-        if !v_isexpr(n)
-            h isa AbstractVector && return Float64(max(1, length(h)))
-            if h isa Variable && haskey(senv.dims, h)
-                dm = senv.dims[h]
-                dm isa Integer && return Float64(max(1, dm))
-                (dm isa Tuple{Int}) && return Float64(max(1, dm[1]))
-            end
-        elseif h === Tabulate && length(v_children(n)) == 2
-            return _estimate_trip_count_eclass(g, v_children(n)[1], senv, wl)
-        elseif (h === gram_xty || h === col_sums) && !isempty(v_children(n))
-            _, p = _estimate_mat_dims_eclass(g, v_children(n)[1], senv, wl)
-            return p
-        elseif h === Base.view && length(v_children(n)) == 3
-            _, p = _estimate_mat_dims_eclass(g, v_children(n)[1], senv, wl)
-            return p
-        elseif h === GetIndex && length(v_children(n)) == 3
-            _, p = _estimate_mat_dims_eclass(g, v_children(n)[1], senv, wl)
-            return p
-        end
-    end
-    return fallback
-end
-
-function _estimate_qr_dims_eclass(
-    g::EGraph{SymTerm},
-    design_cid::Id,
-    senv::StageEnv,
-    wl::Workload,
-)::Tuple{Float64,Float64}
-    ec = g.classes[IdKey(Metatheory.find(g, design_cid))]
-    for n in ec.nodes
-        if v_isexpr(n) && get_constant(g, v_head(n)) === l2_qr_design
-            ch = v_children(n)
-            if length(ch) >= 4
-                n_est = _estimate_scalar_int_eclass(g, ch[1], senv, Float64(wl.default_loop_trip))
-                p_tot = 0.0
-                for b_idx in 4:length(ch)
-                    bc = g.classes[IdKey(Metatheory.find(g, ch[b_idx]))]
-                    is_mat = false
-                    p_b = 1.0
-                    for bn in bc.nodes
-                        bh = get_constant(g, v_head(bn))
-                        if !v_isexpr(bn)
-                            if bh isa AbstractMatrix
-                                is_mat = true
-                                p_b = Float64(max(1, size(bh, 2)))
-                                break
-                            elseif bh isa Variable && haskey(senv.dims, bh) && senv.dims[bh] isa Tuple{Int,Int}
-                                is_mat = true
-                                p_b = Float64(max(1, senv.dims[bh][2]))
-                                break
-                            end
-                        elseif bh === Tabulate && length(v_children(bn)) == 3
-                            is_mat = true
-                            p_b = _estimate_trip_count_eclass(g, v_children(bn)[2], senv, wl)
-                            break
-                        end
-                    end
-                    # Untyped matrix variable fallback when not explicitly 1D vector
-                    if !is_mat
-                        for bn in bc.nodes
-                            if !v_isexpr(bn)
-                                bh = get_constant(g, v_head(bn))
-                                if bh isa Variable && !haskey(senv.dims, bh)
-                                    p_b = 8.0
-                                end
-                            end
-                        end
-                    end
-                    p_tot += p_b
-                end
-                return (n_est, max(1.0, p_tot))
-            end
-        end
-    end
-    return (Float64(wl.default_loop_trip), 8.0)
-end
-
-function _estimate_groupbuild_trip(
-    g::EGraph{SymTerm},
-    gb_cid::Id,
-    senv::StageEnv,
-    wl::Workload,
-)::Float64
-    ec = g.classes[IdKey(Metatheory.find(g, gb_cid))]
-    for n in ec.nodes
-        if v_isexpr(n) && get_constant(g, v_head(n)) === GroupBuild && length(v_children(n)) == 2
-            orig = _estimate_trip_count_eclass(g, v_children(n)[1], senv, wl)
-            return min(orig, max(4.0, sqrt(orig)))
-        end
-    end
-    return max(4.0, sqrt(Float64(wl.default_loop_trip)))
-end
-
-function _special_op_cost_and_mem(
-    @nospecialize(op),
-    ch::AbstractVector{Id},
-    g::EGraph{SymTerm},
-    senv::StageEnv,
-    wl::Workload,
-)::Union{Tuple{Float64,Float64},Nothing}
-    if op === dot && length(ch) == 2
-        p1 = _estimate_vec_len_eclass(g, ch[1], senv, wl, 0.0)
-        p2 = _estimate_vec_len_eclass(g, ch[2], senv, wl, 0.0)
-        p_est = p1 > 0 ? p1 : (p2 > 0 ? p2 : 8.0)
-        return (1.0 * p_est, 0.0)
-    elseif op === _bilinear_form && length(ch) == 3
-        p1, p2 = _estimate_mat_dims_eclass(g, ch[2], senv, wl)
-        return (1.5 * p1 * p2, 0.0)
-    elseif op === gram_xtx && length(ch) == 1
-        n_est, p_est = _estimate_mat_dims_eclass(g, ch[1], senv, wl)
-        return (2.0 * n_est * p_est * p_est, 8.0 * p_est * p_est)
-    elseif op === gram_xtz && length(ch) == 2
-        n_est, p1 = _estimate_mat_dims_eclass(g, ch[1], senv, wl)
-        _, p2 = _estimate_mat_dims_eclass(g, ch[2], senv, wl)
-        return (2.0 * n_est * p1 * p2, 8.0 * p1 * p2)
-    elseif op === gram_xty && length(ch) == 2
-        n_est, p_est = _estimate_mat_dims_eclass(g, ch[1], senv, wl)
-        return (2.0 * n_est * p_est, 8.0 * p_est)
-    elseif op === col_sums && length(ch) == 1
-        n_est, p_est = _estimate_mat_dims_eclass(g, ch[1], senv, wl)
-        return (1.0 * n_est * p_est, 8.0 * p_est)
-    elseif op === gram_yty && length(ch) == 1
-        n_est = _estimate_vec_len_eclass(g, ch[1], senv, wl, Float64(wl.default_loop_trip))
-        return (2.0 * n_est, 8.0)
-    elseif op === l2_qr_design && length(ch) >= 4
-        # Compute `(n_est, p_tot)` directly from children `ch`
-        n_est = _estimate_scalar_int_eclass(g, ch[1], senv, Float64(wl.default_loop_trip))
-        p_tot = 0.0
-        for b_idx in 4:length(ch)
-            bc = g.classes[IdKey(Metatheory.find(g, ch[b_idx]))]
-            p_b = 1.0
-            for bn in bc.nodes
-                bh = get_constant(g, v_head(bn))
-                if !v_isexpr(bn)
-                    if bh isa AbstractMatrix
-                        p_b = Float64(max(1, size(bh, 2)))
-                        break
-                    elseif bh isa Variable
-                        if haskey(senv.dims, bh) && senv.dims[bh] isa Tuple{Int,Int}
-                            p_b = Float64(max(1, senv.dims[bh][2]))
-                            break
-                        elseif !haskey(senv.dims, bh)
-                            p_b = 8.0
-                        end
-                    end
-                elseif bh === Tabulate && length(v_children(bn)) == 3
-                    p_b = _estimate_trip_count_eclass(g, v_children(bn)[2], senv, wl)
-                    break
-                end
-            end
-            p_tot += p_b
-        end
-        p_tot = max(1.0, p_tot)
-        mem = 8.0 * (p_tot * p_tot + n_est * min(n_est, p_tot))
-        return (2.0 * n_est * p_tot * p_tot, mem)
-    elseif op === l2_qr_project && length(ch) == 2
-        n_est, p_tot = _estimate_qr_dims_eclass(g, ch[1], senv, wl)
-        return (2.0 * n_est * p_tot, 8.0 * (p_tot + 4.0))
-    elseif op === l2_qr_eval_ssq && length(ch) >= 4
-        # `ch[1]` is `l2_qr_project(design, u)` -> find `design` e-class for `P_est`
-        p_tot = 8.0
-        proj_ec = g.classes[IdKey(Metatheory.find(g, ch[1]))]
-        for pn in proj_ec.nodes
-            if v_isexpr(pn) && get_constant(g, v_head(pn)) === l2_qr_project && length(v_children(pn)) == 2
-                _, p_tot = _estimate_qr_dims_eclass(g, v_children(pn)[1], senv, wl)
-                break
-            end
-        end
-        pen = wl.prefer_qr ? 0.0 : 1.0e9
-        return (pen + 0.75 * p_tot * p_tot + 2.0, 0.0)
-    elseif op === Base.Broadcast.materialize && length(ch) == 1
-        n_est = _estimate_vec_len_eclass(g, ch[1], senv, wl, Float64(wl.default_loop_trip))
-        return (2.0 * n_est, 8.0 * n_est)
-    elseif op === (*) && length(ch) == 2
-        # Check if `ch[1]` is a 2D matrix e-class (allocating `n`-element `A * b` vector)
-        c1_ec = g.classes[IdKey(Metatheory.find(g, ch[1]))]
-        for n1 in c1_ec.nodes
-            h1 = get_constant(g, v_head(n1))
-            if (!v_isexpr(n1) && (h1 isa AbstractMatrix || (h1 isa Variable && get(senv.dims, h1, nothing) isa Tuple{Int,Int}))) ||
-               (v_isexpr(n1) && h1 === Tabulate && length(v_children(n1)) == 3)
-                n_est, p_est = _estimate_mat_dims_eclass(g, ch[1], senv, wl)
-                return (2.0 * n_est * p_est, 8.0 * n_est)
-            end
-        end
-    end
-    return nothing
-end
-
-function _witness_dominates(a::StageWitness, b::StageWitness)::Bool
-    # `a` dominates `b` iff `a`'s unbound loop mask is a subset of `b`'s,
-    # `a.outer_stage <= b.outer_stage`, and `a.intrinsic_cost <= b.intrinsic_cost`.
-    ((a.loop_mask & ~b.loop_mask) == 0) || return false
-    a.outer_stage <= b.outer_stage || return false
-    return a.intrinsic_cost <= b.intrinsic_cost
-end
-
-function _insert_pareto!(frontier::Vector{StageWitness}, cand::StageWitness)::Bool
-    for w in frontier
-        _witness_dominates(w, cand) && return false
-    end
-    filter!(w -> !_witness_dominates(cand, w), frontier)
-    push!(frontier, cand)
-    return true
-end
+const MAX_CANDIDATES = 4
 
 """
-    analyze_egraph_stages(g::EGraph{SymTerm}, senv::StageEnv, workload::Workload = Workload()) -> EGraphStageAnalysis
+    analyze_egraph_stages(g::EGraph{SymTerm}, senv::StageEnv, workload = Workload())
 
-Compute grounded Pareto stage-availability witnesses across all e-classes of `g`.
+The best terms of each e-class, for each stage at which one can be computed.
 """
-function analyze_egraph_stages(
-    g::EGraph{SymTerm},
-    senv::StageEnv,
-    workload::Workload = Workload(),
-)::EGraphStageAnalysis
-    unhinted = _without_size_hints(senv)
-    class_ids = sorted_class_ids(g)
-
-    # 1. Identify all binder `Variable`s (`Lambda` / `LetTerm` var tuples) present in `g`
-    binder_bit = Dict{Variable,UInt64}()
-    next_bit = 0
-    for cid in class_ids
-        for n in g.classes[IdKey(cid)].nodes
-            if !v_isexpr(n)
-                cval = get_constant(g, v_head(n))
-                if cval isa Tuple && all(x -> x isa Variable, cval)
-                    for v in cval
-                        vv = v::Variable
-                        if !haskey(binder_bit, vv) && next_bit < 62
-                            next_bit += 1
-                            binder_bit[vv] = UInt64(1) << (next_bit - 1)
-                        end
-                    end
-                end
-            end
-        end
+function analyze_egraph_stages(g::EGraph{SymTerm}, senv::StageEnv, workload::Workload = Workload())
+    ids = sorted_class_ids(g)
+    binders = Set{Variable}()
+    for id in ids, n in g.classes[IdKey(id)].nodes
+        v = v_isexpr(n) ? nothing : get_constant(g, v_head(n))
+        v isa Tuple{Variable,Vararg{Variable}} && union!(binders, v)
     end
-
-    frontiers = Dict{Id,Vector{StageWitness}}(cid => StageWitness[] for cid in class_ids)
-
+    ana = EGraphStageAnalysis(g, senv, workload, binders, Dict{Id,Vector{Candidate}}(id => Candidate[] for id in ids))
     changed = true
     while changed
         changed = false
-        for cid in class_ids
-            nodes = g.classes[IdKey(cid)].nodes
-            f_cid = frontiers[cid]
-
-            for (n_idx, n) in enumerate(nodes)
-                op = get_constant(g, v_head(n))
-                if !v_isexpr(n)
-                    if op isa Variable
-                        if haskey(binder_bit, op)
-                            cand = StageWitness(binder_bit[op], STAGE_COMPILE, 1.0, n_idx, Int[])
-                        else
-                            cand = StageWitness(UInt64(0), stageof(senv, op), 1.0, n_idx, Int[])
-                        end
-                    else
-                        cand = StageWitness(UInt64(0), STAGE_COMPILE, 0.5, n_idx, Int[])
-                    end
-                    changed |= _insert_pareto!(f_cid, cand)
-                    continue
-                end
-
-                ch = v_children(n)
-                # Ensure all children have at least one grounded witness
-                all_grounded = true
-                for child_raw in ch
-                    cc = Metatheory.find(g, child_raw)
-                    if isempty(frontiers[cc])
-                        all_grounded = false
-                        break
-                    end
-                end
-                all_grounded || continue
-
-                if op === Lambda && length(ch) == 2
-                    vars_cid = Metatheory.find(g, ch[1])
-                    body_cid = Metatheory.find(g, ch[2])
-                    # Extract bound variable mask from `vars_cid`
-                    clear_mask = UInt64(0)
-                    vars_w_idx = 1
-                    for (vi, vn) in enumerate(g.classes[IdKey(vars_cid)].nodes)
-                        if !v_isexpr(vn)
-                            vt = get_constant(g, v_head(vn))
-                            if vt isa Tuple
-                                vars_w_idx = 1
-                                for v in vt
-                                    v isa Variable && (clear_mask |= get(binder_bit, v, UInt64(0)))
-                                end
-                                break
-                            end
-                        end
-                    end
-                    for (bw_idx, bw) in enumerate(frontiers[body_cid])
-                        cand = StageWitness(
-                            bw.loop_mask & ~clear_mask,
-                            bw.outer_stage,
-                            0.5 + bw.intrinsic_cost,
-                            n_idx,
-                            Int[vars_w_idx, bw_idx],
-                        )
-                        changed |= _insert_pareto!(f_cid, cand)
-                    end
-                elseif op === Tabulate && length(ch) >= 2
-                    map_cid = Metatheory.find(g, ch[end])
-                    ndoms = length(ch) - 1
-                    trip_prod = 1.0
-                    dom_cost = 0.0
-                    dom_mask = UInt64(0)
-                    dom_st = STAGE_COMPILE
-                    dom_w_idxs = Vector{Int}(undef, ndoms)
-                    for d_i in 1:ndoms
-                        dc = Metatheory.find(g, ch[d_i])
-                        trip_prod *= _estimate_trip_count_eclass(g, dc, senv, workload)
-                        fd = frontiers[dc]
-                        best_d = argmin(j -> (fd[j].loop_mask != 0 ? 1 : 0, fd[j].outer_stage.level, fd[j].intrinsic_cost), eachindex(fd))
-                        wd = fd[best_d]
-                        dom_w_idxs[d_i] = best_d
-                        dom_mask |= wd.loop_mask
-                        wd.outer_stage > dom_st && (dom_st = wd.outer_stage)
-                        dom_cost += wd.intrinsic_cost
-                    end
-                    mem_est = 8.0 * trip_prod
-                    if mem_est <= Float64(workload.memory_budget)
-                        for (mw_idx, mw) in enumerate(frontiers[map_cid])
-                            cand = StageWitness(
-                                dom_mask | mw.loop_mask,
-                                max(dom_st, mw.outer_stage),
-                                dom_cost + trip_prod * mw.intrinsic_cost,
-                                n_idx,
-                                Int[dom_w_idxs..., mw_idx],
-                            )
-                            changed |= _insert_pareto!(f_cid, cand)
-                        end
-                    end
-                elseif op === Reduction && length(ch) == 3
-                    mon_cid = Metatheory.find(g, ch[1])
-                    dom_cid = Metatheory.find(g, ch[2])
-                    map_cid = Metatheory.find(g, ch[3])
-                    trip = _loop_trip_count(g, dom_cid, senv, unhinted, workload)
-                    mon_factor = 1.0
-                    for mn in g.classes[IdKey(mon_cid)].nodes
-                        if !v_isexpr(mn) && get_constant(g, v_head(mn)) isa Union{WelfordMonoid,WelfordCovMonoid,SumLogMonoid}
-                            mon_factor = 0.4
-                            break
-                        end
-                    end
-                    for (dw_idx, dw) in enumerate(frontiers[dom_cid])
-                        for (mw_idx, mw) in enumerate(frontiers[map_cid])
-                            cand = StageWitness(
-                                dw.loop_mask | mw.loop_mask,
-                                max(dw.outer_stage, mw.outer_stage),
-                                dw.intrinsic_cost + mon_factor * trip * mw.intrinsic_cost,
-                                n_idx,
-                                Int[1, dw_idx, mw_idx],
-                            )
-                            changed |= _insert_pareto!(f_cid, cand)
-                        end
-                    end
-                elseif op === GroupedSum && length(ch) == 2
-                    tbl_cid = Metatheory.find(g, ch[1])
-                    kk_cid = Metatheory.find(g, ch[2])
-                    m_trip = _estimate_groupbuild_trip(g, tbl_cid, senv, workload)
-                    for (tw_idx, tw) in enumerate(frontiers[tbl_cid])
-                        for (kw_idx, kw) in enumerate(frontiers[kk_cid])
-                            cand = StageWitness(
-                                tw.loop_mask | kw.loop_mask,
-                                max(tw.outer_stage, kw.outer_stage),
-                                tw.intrinsic_cost + m_trip * kw.intrinsic_cost,
-                                n_idx,
-                                Int[tw_idx, kw_idx],
-                            )
-                            changed |= _insert_pareto!(f_cid, cand)
-                        end
-                    end
-                else
-                    # Check specialized BLAS / QR / dot flop & memory-budget model first
-                    spec = _special_op_cost_and_mem(op, ch, g, senv, workload)
-                    if spec !== nothing && spec[2] > Float64(workload.memory_budget)
-                        continue
-                    end
-                    op_c = spec === nothing ? _op_base_cost(op) : spec[1]
-                    # Cartesian combination over small Pareto frontiers (capped at 2 best per child to stay linear)
-                    m = length(ch)
-                    if m == 0
-                        cand = StageWitness(UInt64(0), STAGE_COMPILE, op_c, n_idx, Int[])
-                        changed |= _insert_pareto!(f_cid, cand)
-                    elseif m == 1
-                        c1 = Metatheory.find(g, ch[1])
-                        for (i1, w1) in enumerate(frontiers[c1])
-                            cand = StageWitness(
-                                w1.loop_mask,
-                                w1.outer_stage,
-                                op_c + w1.intrinsic_cost,
-                                n_idx,
-                                Int[i1],
-                            )
-                            changed |= _insert_pareto!(f_cid, cand)
-                        end
-                    elseif m == 2
-                        c1 = Metatheory.find(g, ch[1])
-                        c2 = Metatheory.find(g, ch[2])
-                        for (i1, w1) in enumerate(frontiers[c1]), (i2, w2) in enumerate(frontiers[c2])
-                            cand = StageWitness(
-                                w1.loop_mask | w2.loop_mask,
-                                max(w1.outer_stage, w2.outer_stage),
-                                op_c + w1.intrinsic_cost + w2.intrinsic_cost,
-                                n_idx,
-                                Int[i1, i2],
-                            )
-                            changed |= _insert_pareto!(f_cid, cand)
-                        end
-                    else
-                        # General n-ary: pick minimum-stage witness per child AND minimum-cost witness per child
-                        idxs_min_stage = Vector{Int}(undef, m)
-                        mask_s = UInt64(0)
-                        st_s = STAGE_COMPILE
-                        cost_s = op_c
-                        for k in 1:m
-                            ck = Metatheory.find(g, ch[k])
-                            fk = frontiers[ck]
-                            best_k = argmin(j -> (fk[j].loop_mask != 0 ? 1 : 0, fk[j].outer_stage.level, fk[j].intrinsic_cost), eachindex(fk))
-                            wk = fk[best_k]
-                            idxs_min_stage[k] = best_k
-                            mask_s |= wk.loop_mask
-                            wk.outer_stage > st_s && (st_s = wk.outer_stage)
-                            cost_s += wk.intrinsic_cost
-                        end
-                        changed |= _insert_pareto!(f_cid, StageWitness(mask_s, st_s, cost_s, n_idx, idxs_min_stage))
-
-                        idxs_min_cost = Vector{Int}(undef, m)
-                        mask_c = UInt64(0)
-                        st_c = STAGE_COMPILE
-                        cost_c = op_c
-                        for k in 1:m
-                            ck = Metatheory.find(g, ch[k])
-                            fk = frontiers[ck]
-                            best_k = argmin(j -> fk[j].intrinsic_cost, eachindex(fk))
-                            wk = fk[best_k]
-                            idxs_min_cost[k] = best_k
-                            mask_c |= wk.loop_mask
-                            wk.outer_stage > st_c && (st_c = wk.outer_stage)
-                            cost_c += wk.intrinsic_cost
-                        end
-                        changed |= _insert_pareto!(f_cid, StageWitness(mask_c, st_c, cost_c, n_idx, idxs_min_cost))
-                    end
-                end
-            end
+        for id in ids, n in g.classes[IdKey(id)].nodes
+            changed |= _add_candidates!(ana, ana.candidates[id], n)
         end
     end
-
-    return EGraphStageAnalysis(g, senv, binder_bit, frontiers)
+    return ana
 end
 
-function _reconstruct_witness(ana::EGraphStageAnalysis, cid_raw::Id, w_idx::Int)
-    cid = Metatheory.find(ana.g, cid_raw)
-    w = ana.frontiers[cid][w_idx]
-    n = ana.g.classes[IdKey(cid)].nodes[w.node_idx]
-    op = get_constant(ana.g, v_head(n))
-    v_isexpr(n) || return op
-    ch = v_children(n)
-    children = Any[_reconstruct_witness(ana, ch[k], w.child_witness_idxs[k]) for k in eachindex(ch)]
-    return TI.maketerm(SymTerm, op, children, nothing)
+candidates(ana::EGraphStageAnalysis, id::Id) = ana.candidates[Metatheory.find(ana.graph, id)]
+
+function _add_candidates!(ana, frontier, n::VecExpr)
+    head = get_constant(ana.graph, v_head(n))
+    v_isexpr(n) || return _insert!(ana, frontier, _leaf_candidate(ana, head))
+    changed = false
+    for args in Iterators.product((candidates(ana, id) for id in v_children(n))...)
+        changed |= _insert!(ana, frontier, _node_candidate(ana, head, args))
+    end
+    return changed
+end
+
+function _leaf_candidate(ana, x)
+    is_loop_variable = x isa Variable && x in ana.binders
+    stage = x isa Variable && !is_loop_variable ? stageof(ana.senv, x) : STAGE_COMPILE
+    return Candidate(x, stage, is_loop_variable ? [x] : Variable[], Pair{Vector{Variable},Float64}[], 0.0, 0.0)
+end
+
+function _node_candidate(ana, head, args)
+    term = construct_term(head, Any[a.term for a in args])
+    len(domain) = trips(domain, ana.senv, ana.workload)
+    open = sort!(unique!(mapreduce(a -> a.open, vcat, args; init = Variable[])); by = var_id)
+    term isa Lambda && setdiff!(open, term.vars)
+    stage = maximum(a -> a.stage, args; init = STAGE_COMPILE)
+    costs = mapreduce(a -> a.costs, vcat, args; init = Pair{Vector{Variable},Float64}[])
+    own = work(term, len)
+    own > 0 && (costs = vcat(costs, [open => own]))
+    for (v, domain) in loops(term)
+        n = len(domain)
+        costs = [v in vars ? filter(!=(v), vars) => n * w : vars => w for (vars, w) in costs]
+    end
+    preparation = sum(a -> a.preparation, args; init = 0.0)
+    memory = sum(a -> a.memory, args; init = 0.0)
+    if stage <= STAGE_CONDITION && isempty(open) && !(term isa Lambda)
+        # Computed once, when data is bound
+        preparation += _total(costs, ana.workload)
+        costs = empty(costs)
+        memory += storage(term, len)
+    end
+    return Candidate(term, stage, open, _merged(costs), preparation, memory)
+end
+
+_total(costs, wl::Workload) =
+    sum(((vars, w),) -> w * Float64(wl.default_loop_trip)^length(vars), costs; init = 0.0)
+
+function _merged(costs)
+    out = empty(costs)
+    for (vars, w) in costs
+        k = findfirst(c -> first(c) == vars, out)
+        k === nothing ? push!(out, vars => w) : (out[k] = vars => last(out[k]) + w)
+    end
+    return out
+end
+
+score(c::Candidate, wl::Workload) = c.preparation + wl.expected_evaluations * _total(c.costs, wl)
+
+_dominates(a::Candidate, b::Candidate, wl) =
+    a.stage <= b.stage && a.memory <= b.memory && score(a, wl) <= score(b, wl) && issubset(a.open, b.open)
+
+function _insert!(ana, frontier, c::Candidate)
+    wl = ana.workload
+    any(old -> _dominates(old, c, wl), frontier) && return false
+    filter!(old -> !_dominates(c, old, wl), frontier)
+    push!(frontier, c)
+    sort!(frontier; by = c -> score(c, wl))
+    length(frontier) <= MAX_CANDIDATES && return true
+    # Keep a candidate for the earliest stage: it can make a larger term available earlier
+    earliest = argmin(k -> frontier[k].stage, eachindex(frontier))
+    dropped = splice!(frontier, earliest == length(frontier) ? length(frontier) - 1 : length(frontier))
+    return dropped !== c
 end
 
 """
-    eclass_available_at(ana::EGraphStageAnalysis, eclass_id::Id, target::Stage) -> Bool
+    extract_stage_witness(ana::EGraphStageAnalysis, id, stage)
 
-Return `true` iff `eclass_id` possesses a grounded closed-loop (`loop_mask == 0`)
-constructive witness computable using only variables available at `<= target`.
+The cheapest term of e-class `id` that can be computed at `stage`, or `nothing`.
 """
-function eclass_available_at(ana::EGraphStageAnalysis, cid_raw::Id, target::Stage)::Bool
-    cid = Metatheory.find(ana.g, cid_raw)
-    for w in ana.frontiers[cid]
-        (w.loop_mask == 0 && w.outer_stage <= target) && return true
-    end
-    return false
+function extract_stage_witness(ana::EGraphStageAnalysis, id::Id, target::Stage)
+    k = findfirst(c -> isempty(c.open) && c.stage <= target, candidates(ana, id))
+    return k === nothing ? nothing : candidates(ana, id)[k].term
 end
 
-"""
-    extract_stage_witness(ana::EGraphStageAnalysis, eclass_id::Id, target::Stage) -> Union{Any, Nothing}
-
-Extract the minimum-cost constructive witness expression in `eclass_id` computable at
-stage `<= target` (with zero unbound loop indices), or `nothing` if none exists.
-"""
-function extract_stage_witness(ana::EGraphStageAnalysis, cid_raw::Id, target::Stage)
-    cid = Metatheory.find(ana.g, cid_raw)
-    best_j = 0
-    best_cost = Inf
-    for (j, w) in enumerate(ana.frontiers[cid])
-        if w.loop_mask == 0 && w.outer_stage <= target && w.intrinsic_cost < best_cost
-            best_cost = w.intrinsic_cost
-            best_j = j
-        end
-    end
-    best_j == 0 && return nothing
-    return _reconstruct_witness(ana, cid, best_j)
-end
+"Whether some term of e-class `id` can be computed at `stage`"
+eclass_available_at(ana::EGraphStageAnalysis, id::Id, target::Stage) =
+    any(c -> isempty(c.open) && c.stage <= target, candidates(ana, id))
 
 """
-    extract_workload_optimal(ana::EGraphStageAnalysis, workload::Workload = Workload(), root::Id = ana.g.root)
+    extract_workload_optimal(ana::EGraphStageAnalysis, id = ana.graph.root)
 
-Extract the globally minimum multi-stage workload expression from `ana.g` under
-`C_total = C_precompute + workload.expected_evaluations * C_eval`:
-any e-class possessing a grounded stage-1 (`<= STAGE_CONDITION`, `loop_mask == 0`)
-witness pays its `intrinsic_cost` ONCE (`1.0 * intrinsic_cost + N_eval * 1.0`) rather
-than `N_eval * intrinsic_cost`!
+The cheapest term of e-class `id` whose summaries fit in the memory budget of the workload.
 """
-function extract_workload_optimal(
-    ana::EGraphStageAnalysis,
-    workload::Workload = Workload(),
-    root_raw::Id = ana.g.root,
-)
-    g = ana.g
-    unhinted = _without_size_hints(ana.senv)
-    N_eval = Float64(workload.expected_evaluations)
-    class_ids = sorted_class_ids(g)
-    best_total = Dict{Id,Float64}()
-    best_choice = Dict{Id,Tuple{Symbol,Int,Vector{Id}}}() # (:stage1, w_idx, []) or (:node, n_idx, children)
-
-    # Seed any e-class that has a `<= STAGE_CONDITION`, `loop_mask == 0` witness with its precompute option
-    for cid in class_ids
-        best_w = 0
-        best_w_cost = Inf
-        for (j, w) in enumerate(ana.frontiers[cid])
-            if w.loop_mask == 0 && w.outer_stage <= STAGE_CONDITION
-                # Trivial literals cost `N_eval * 0.5` inline vs `0.5 + N_eval * 1.0` hoisted
-                c_pre = w.outer_stage == STAGE_COMPILE ? (N_eval * w.intrinsic_cost) : (w.intrinsic_cost + N_eval * 1.0)
-                if c_pre < best_w_cost
-                    best_w_cost = c_pre
-                    best_w = j
-                end
-            end
-        end
-        if best_w != 0
-            best_total[cid] = best_w_cost
-            best_choice[cid] = (:stage1, best_w, Id[])
-        end
-    end
-
-    changed = true
-    while changed
-        changed = false
-        for cid in class_ids
-            nodes = g.classes[IdKey(cid)].nodes
-            cur_best = get(best_total, cid, Inf)
-            for (n_idx, n) in enumerate(nodes)
-                op = get_constant(g, v_head(n))
-                if !v_isexpr(n)
-                    c_leaf = N_eval * 1.0
-                    if c_leaf < cur_best
-                        cur_best = c_leaf
-                        best_total[cid] = c_leaf
-                        best_choice[cid] = (:node, n_idx, Id[])
-                        changed = true
-                    end
-                    continue
-                end
-                ch = v_children(n)
-                all_ready = true
-                ch_ids = Vector{Id}(undef, length(ch))
-                for k in eachindex(ch)
-                    ck = Metatheory.find(g, ch[k])
-                    if !haskey(best_total, ck)
-                        all_ready = false
-                        break
-                    end
-                    ch_ids[k] = ck
-                end
-                all_ready || continue
-
-                c_node = if op === Reduction && length(ch_ids) == 3
-                    trip = _loop_trip_count(g, ch_ids[2], ana.senv, unhinted, workload)
-                    best_total[ch_ids[2]] + trip * best_total[ch_ids[3]]
-                elseif op === GroupedSum && length(ch_ids) == 2
-                    m_trip = _estimate_groupbuild_trip(g, ch_ids[1], ana.senv, workload)
-                    best_total[ch_ids[1]] + m_trip * best_total[ch_ids[2]]
-                elseif op === Tabulate && length(ch_ids) >= 2
-                    ndoms = length(ch_ids) - 1
-                    trip_prod = prod(d_i -> _estimate_trip_count_eclass(g, ch_ids[d_i], ana.senv, workload), 1:ndoms)
-                    if 8.0 * trip_prod > Float64(workload.memory_budget)
-                        Inf
-                    else
-                        sum(d_i -> best_total[ch_ids[d_i]], 1:ndoms; init = 0.0) + trip_prod * best_total[ch_ids[end]]
-                    end
-                else
-                    spec = _special_op_cost_and_mem(op, ch_ids, g, ana.senv, workload)
-                    if spec !== nothing && spec[2] > Float64(workload.memory_budget)
-                        Inf
-                    else
-                        op_c = spec === nothing ? _op_base_cost(op) : spec[1]
-                        N_eval * op_c + sum(ck -> best_total[ck], ch_ids; init = 0.0)
-                    end
-                end
-
-                if c_node + 1e-9 < cur_best
-                    cur_best = c_node
-                    best_total[cid] = c_node
-                    best_choice[cid] = (:node, n_idx, ch_ids)
-                    changed = true
-                end
-            end
-        end
-    end
-
-    function build_opt(cid_in::Id)
-        cid = Metatheory.find(g, cid_in)
-        kind, idx, ch_ids = best_choice[cid]
-        if kind === :stage1
-            return _reconstruct_witness(ana, cid, idx)
-        end
-        n = g.classes[IdKey(cid)].nodes[idx]
-        op = get_constant(g, v_head(n))
-        v_isexpr(n) || return op
-        return TI.maketerm(SymTerm, op, Any[build_opt(ck) for ck in ch_ids], nothing)
-    end
-
-    return build_opt(root_raw)
+function extract_workload_optimal(ana::EGraphStageAnalysis, id::Id = ana.graph.root)
+    cs = candidates(ana, id)
+    k = findfirst(c -> c.memory <= ana.workload.memory_budget, cs)
+    return (k === nothing ? argmin(c -> c.memory, cs) : cs[k]).term
 end
