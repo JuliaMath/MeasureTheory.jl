@@ -972,9 +972,9 @@ end
 
 MeasureTheory.as(d::Arcsine{(:a, :b)}) = TV.as(Real, d.a, d.b)
 MeasureTheory.as(d::CompoundNormal) = TV.as(Array, asℝ, Int(d.n))
-MeasureTheory.as(μ::Dirichlet) = TV.UnitSimplex(MeasureTheory._dirichlet_len(μ))
+MeasureTheory.as(μ::Dirichlet) = TV.UnitSimplex(MeasureTheory._simplex_size(μ))
 MeasureTheory.as(d::Frechet{(:k, :μ, :σ)}) = TV.as(Real, d.μ, TV.∞)
-MeasureTheory.as(d::InverseWishart) = PSDMatrix(MeasureTheory._invwishart_dim(d))
+MeasureTheory.as(d::InverseWishart) = PSDMatrix(MeasureTheory._matrix_size(d))
 MeasureTheory.as(d::LKJCholesky) = CorrCholesky(d.k)
 
 MeasureTheory.as(d::MvNormal{(:μ,)}) = TV.as(Array, length(d.μ))
@@ -1014,7 +1014,7 @@ end
 MeasureTheory.as(::VonMises{()}) = TV.as(Real, -π, π)
 MeasureTheory.as(::VonMises{(:κ,)}) = TV.as(Real, -π, π)
 MeasureTheory.as(d::VonMises{(:μ, :κ)}) = TV.as(Real, d.μ - π, d.μ + π)
-MeasureTheory.as(d::Wishart) = PSDMatrix(MeasureTheory._wishart_dim(d))
+MeasureTheory.as(d::Wishart) = PSDMatrix(MeasureTheory._matrix_size(d))
 
 ###############################################################################
 # 9. `asparams`: transforms from real numbers to parameters
@@ -1067,9 +1067,7 @@ _transform_like(x::_Matrix, s, t) = TV.as(Array, asℝ, size(x)...)
 MeasureTheory.asparams(d::ParameterizedMeasure, s::Union{StaticSymbol{:Σ},StaticSymbol{:Λ}}) =
     PSDMatrix(size(getproperty(d, _name(s)), 1))
 MeasureTheory.asparams(d::Union{Wishart,InverseWishart}, ::StaticSymbol{:ν}) =
-    (p = _matrix_dim(d); p <= 1 ? asℝ₊ : TV.as(Real, float(p - 1), TV.∞))
-_matrix_dim(d::Wishart) = MeasureTheory._wishart_dim(d)
-_matrix_dim(d::InverseWishart) = MeasureTheory._invwishart_dim(d)
+    (p = MeasureTheory._matrix_size(d); p <= 1 ? asℝ₊ : TV.as(Real, float(p - 1), TV.∞))
 MeasureTheory.asparams(d::TriangularDist, ::StaticSymbol{:c}) = TV.as(Real, d.a, d.b)
 
 # All parameters: constants for the fixed ones, and the transforms for the others

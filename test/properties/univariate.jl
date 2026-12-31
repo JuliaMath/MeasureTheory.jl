@@ -297,6 +297,10 @@ function common_laws(fam::Family)
         x = variate(fam, p, u)
         all(d -> approx(logdensityof(d, x), Dists.logpdf(fam.ref(p), x)), fam.variants(p))
     end
+    fam.ref === nothing || check("distproxy is the same distribution", fam.params, level) do p, u
+        x = variate(fam, p, u)
+        all(d -> approx(Dists.logpdf(distproxy(d), x), Dists.logpdf(fam.ref(p), x)), fam.variants(p))
+    end
     fam.ref === nothing || !applies(fam, :moments) || check("mean, var, std match Distributions.jl", fam.params) do p
         m, v = Dists.mean(fam.ref(p)), Dists.var(fam.ref(p))
         all(fam.variants(p)) do d

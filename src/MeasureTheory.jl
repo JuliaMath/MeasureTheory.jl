@@ -213,7 +213,6 @@ include("transforms/ordered.jl")
 include("transforms/psdmatrix.jl")
 
 include("parameterized/wishart.jl")
-include("parameterized/extension-accessors.jl")
 
 include("parameterized.jl")
 include("parameterized/pairwise/normal_normal.jl")
