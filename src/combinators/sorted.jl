@@ -96,27 +96,19 @@ MeasureBase.mspace_elsize(d::Sorted) = (d.n,)
 MeasureBase.Adapt.adapt_structure(to, d::Sorted) =
     Sorted(MeasureBase.Adapt.adapt(to, d.μ), d.n)
 
-function _sorted_batch_ties(X::AbstractVector, ::Type{R}) where {R<:Real}
-    return R(_sorted_tie_logfact(X))
-end
-
+# The log of the number of orders that ties have in common, for each column of `X`
 function _sorted_batch_ties(X::AbstractArray, ::Type{R}) where {R<:Real}
-    n = size(X, 1)
-    if n <= 1
-        return FillArrays.Zeros{R}(Base.tail(size(X)))
-    end
-    if MeasureBase._is_host_array(X)
-        Xc = reshape(X, n, :)
-        ties = R[R(_sorted_tie_logfact(@view(Xc[:, j]))) for j in axes(Xc, 2)]
-        return reshape(ties, Base.tail(size(X)))
-    end
-    eq_adj = selectdim(X, 1, 1:(n - 1)) .== selectdim(X, 1, 2:n)
-    any(eq_adj) || return zero(R)
-    Xc_host = Array(reshape(X, n, :))
-    ties = R[R(_sorted_tie_logfact(@view(Xc_host[:, j]))) for j in axes(Xc_host, 2)]
-    out = similar(X, R, Base.tail(size(X)))
-    copyto!(out, reshape(ties, Base.tail(size(X))))
-    return out
+    MeasureBase._is_host_array(X) && return _sorted_tie_logfacts(X, R)
+    # Ties are rare, so look for them on the device before copying
+    any(selectdim(X, 1, 1:(size(X, 1) - 1)) .== selectdim(X, 1, 2:size(X, 1))) || return zero(R)
+    ties = _sorted_tie_logfacts(Array(X), R)
+    return ties isa AbstractArray ? copyto!(similar(X, R, size(ties)), ties) : ties
+end
+_sorted_tie_logfacts(x::AbstractVector, ::Type{R}) where {R} = R(_sorted_tie_logfact(x))
+function _sorted_tie_logfacts(X::AbstractArray, ::Type{R}) where {R}
+    size(X, 1) <= 1 && return FillArrays.Zeros{R}(Base.tail(size(X)))
+    columns = reshape(X, size(X, 1), :)
+    return reshape(R[_sorted_tie_logfact(@view(columns[:, j])) for j in axes(columns, 2)], Base.tail(size(X)))
 end
 
 @inline _sorted_batch_mask(X::AbstractVector) = issorted(X)

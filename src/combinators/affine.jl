@@ -117,9 +117,10 @@ end
 
 @inline _plus(y, μ) = (_check_shift(y, μ); y .+ μ)
 @inline _minus(y, μ) = (_check_shift(y, μ); y .- μ)
-# Lazy, because it's often only an intermediate result
+# Lazy, because it's often only an intermediate result. On a device, only a broadcast can read the elements.
 @inline function _minus(y::AbstractArray{<:Any,N}, μ::AbstractArray{<:Any,N}) where {N}
     _check_leading_dims(y, size(μ))
+    MeasureBase._is_host_array(y) || return y .- μ
     T = typeof(zero(eltype(y)) - zero(eltype(μ)))
     data = (y, μ)
     return MappedArrays.ReadonlyMultiMappedArray{T,N,typeof(data),typeof(-)}(-, data)

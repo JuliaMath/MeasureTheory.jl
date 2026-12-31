@@ -3310,6 +3310,7 @@ include("supposition.jl")
 include("known_values.jl")
 include("nonparametrics.jl")
 include("regressions.jl")
+include("device_arrays.jl")
 include("properties.jl")
 
 @testset "v0.20 extension decoupling and review regression suite" begin
