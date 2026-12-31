@@ -101,8 +101,8 @@ julia> w = [densityof(posterior, (p = p, σ = σ)) for p in ps, σ in σs];
 
 julia> w ./= sum(w);
 
-julia> sum(w .* ps), sum(w .* σs')
-(0.625, 3.2687280128469904)
+julia> round.((sum(w .* ps), sum(w .* σs')); digits = 4)
+(0.625, 3.2687)
 ```
 
 These are the posterior means of `p` and `σ`. The first can be checked by hand: only the number of dry days says anything about `p`, so its posterior is `Beta(2 + 18, 2 + 10)`, with mean 20/32 = 0.625.
