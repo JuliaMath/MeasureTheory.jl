@@ -94,8 +94,20 @@ assemble_codegen_theory(senv::StageEnv; kwargs...) =
 struct OrderedSum <: AbstractMonoid end
 _order_sums(t) = rebuild(_order_sums, t)
 _order_sums(::SumMonoid) = OrderedSum()
+function _order_sums(t::SymCall)
+    # A Float32 dot can round to zero even when the wider sum is nonzero.
+    # Keep the original operation where rounding could change a decision.
+    f, args = t.op, t.args
+    if f === dot || (f === (*) && length(args) == 2 && args[1] isa SymCall && args[1].op === adjoint)
+        return SymCall(_apply, Any[f, _order_sums.(args)...])
+    end
+    return rebuild(_order_sums, t)
+end
 _restore_sums(t) = rebuild(_restore_sums, t)
 _restore_sums(::OrderedSum) = SumMonoid()
+
+_contains_sum(t) = t isa SymTerm && TI.isexpr(t) && any(_contains_sum, TI.arguments(t))
+_contains_sum(::SumMonoid) = true
 
 # Only pass a summary through operations that preserve a nonfinite result
 # and cannot distinguish the two zeros, even in a derivative. For example,
@@ -112,7 +124,10 @@ function _protect_sums(t::SymCall)
         return SymCall(f, Any[_protect_sums(args[1]), _order_sums(args[2])])
     end
     positive_power = f in (^, checked_pow) && length(args) == 2 && args[2] isa Integer && args[2] > 0
-    safe = positive_power || f in (+, -, *, abs2, float, wide, inexact, checked_mul)
+    # log1pexp is smooth at zero, so a logistic predictor can use a guarded
+    # dot. Keep explicit sums ordered because log1pexp(-Inf) is finite.
+    smooth = f === log1pexp && !_contains_sum(t)
+    safe = positive_power || smooth || f in (+, -, *, dot, abs2, float, wide, inexact, checked_mul)
     return safe ? rebuild(_protect_sums, t) : _order_sums(t)
 end
 

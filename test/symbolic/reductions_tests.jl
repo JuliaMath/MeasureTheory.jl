@@ -306,6 +306,10 @@ using Random
         reciprocal = exp(bcast(inv, Xβ)[1])
         kw = (X = zeros(UInt8, 2, 2), β = [-2.0, -2.0])
         @test StagedRunner(compile_staged(reciprocal))(; kw...) == eval_scalar(reciprocal; kw...) == Inf
+        scaled = exp(bcast(/, α_v, Xβ)[1])
+        @test StagedRunner(compile_staged(scaled))(; kw..., α = 1.0) == Inf
+        positive = IfTerm(symgt(bcast(*, α_v, Xβ)[1], 0.0), 1.0, 2.0)
+        @test StagedRunner(compile_staged(positive))(; X = Int8[1 0; 1 0], β = Int8[1, 2], α = 1.0) == 1.0
         @test SC.desugar(GetIndex(bcast(+, α_v, Xβ), Any[iv])) === nothing
         by_element = SC.scalar_broadcasts(Sum(1:n_v, @λ i -> bcast(+, α_v, bcast(*, 2.0, Xβ))[i]))
         @test by_element isa IfTerm && by_element.cond == SymCall(isa, Any[α_v, Number]) && by_element.else_branch == -Inf

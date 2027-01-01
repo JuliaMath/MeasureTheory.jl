@@ -103,6 +103,15 @@ end
         product = IndexedProduct(1:n, @λ i -> Normal(exp(c / (X[i, :]' * β)), 1.0))
         @test staged_logdensity(product, y, senv; n = 2, X = rows, y = ys, β = b, c = 1.0) == -Inf
 
+        # At half an ulp, a Float32 dot can round to zero while a widened sum
+        # is positive. Compare to the definition on this platform's BLAS.
+        select = IndexedProduct(1:n, @λ i -> Normal(IfTerm(symgt(dot(symview(X, i, :), β), 0.0), 1.0, 2.0), 1.0))
+        plan = compile_measure_logdensity(select, y, senv)
+        data = repeat(Float32[1 0x1p-24 -1], 2, 1)
+        kw = (n = 2, X = data, y = ys, β = ones(Float32, 3))
+        @test StagedRunner(plan)(; kw...) ≈ eval_scalar(plan.definition; kw...)
+        @test runner(; kw..., X = -data, c = 1.0) ≈ eval_scalar(runner.plan.definition; kw..., X = -data, c = 1.0)
+
         # A zero primal can have nonzero derivatives.
         logits = IndexedProduct(1:n, @λ i -> Bernoulli(logitp = dot(symview(X, i, :), β)))
         env = StageEnv(model_args = [n, X], conditioned = [y], eval_vars = [β])
