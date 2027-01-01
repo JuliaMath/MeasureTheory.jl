@@ -92,9 +92,8 @@ MB.insupportof(μ::OnlySMF, x) = insupportof(μ.d, x)
         y = rand(Xoshiro(s), t)
         lo ≤ y ≤ hi && insupportof(t, y) && safe_density(t, x) && (insupportof(t, x) == (isfinite(x) && lo ≤ x ≤ hi))
     end
-    # `insupportof` of a MeasureBase restriction compares before checking the type
-    check("truncated rejects wrong types", normals, interval; examples = 20, broken = true) do d, (lo, hi)
-        rejects_wrong_types(truncated(d, lo, hi))
+    check("truncated rejects wrong types", normals, interval; examples = 20) do d, (lo, hi)
+        wrong_types_are_errors(truncated(d, lo, hi))
     end
     check("censoring moves the tails onto atoms", normals, interval, between(0.001, 0.999)) do d, (lo, hi), u
         c = censor(d, lo, hi)
