@@ -226,20 +226,22 @@ function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES; preserve_trace = f
     if :algebra in names || :pushforward_product in names || :bind in names || :integral in names
         append!(rules, SymbolicCodegen.BINDER_THEORY)
     end
-    :algebra in names && append!(rules, ALGEBRA_THEORY)
     :pushforward_product in names && append!(rules, PUSHFORWARD_THEORY)
+    # Generative plans can compose deterministic maps and resolve lexical
+    # binders. Even a link can round a draw differently, and a power can
+    # use a vectorized sampler that consumes a different random stream.
+    preserve_trace && return rules
+
+    :algebra in names && append!(rules, ALGEBRA_THEORY)
     :statistical in names && append!(rules, LINK_THEORY)
-    if !preserve_trace
-        :cone_weight in names && append!(rules, POTENTIAL_THEORY)
-        :mass_marginal in names && append!(rules, LET_QUERY_THEORY)
-        :pushforward_product in names && append!(rules, _projection_theory(names))
-        :bind in names && append!(rules, BIND_THEORY)
-        :mixture in names && append!(rules, MIXTURE_THEORY)
-        :integral in names && append!(rules, INTEGRAL_THEORY)
-        :integral in names && :mass_marginal in names && append!(rules, MASS_INTEGRAL_THEORY)
-        (:statistical in names || :conjugacy in names) && append!(rules, COLLAPSE_THEORY)
-        # A power may use a vectorized sampler with a different random stream.
-        :indexed_product in names && append!(rules, INDEXED_PRODUCT_THEORY)
-    end
+    :cone_weight in names && append!(rules, POTENTIAL_THEORY)
+    :mass_marginal in names && append!(rules, LET_QUERY_THEORY)
+    :pushforward_product in names && append!(rules, _projection_theory(names))
+    :bind in names && append!(rules, BIND_THEORY)
+    :mixture in names && append!(rules, MIXTURE_THEORY)
+    :integral in names && append!(rules, INTEGRAL_THEORY)
+    :integral in names && :mass_marginal in names && append!(rules, MASS_INTEGRAL_THEORY)
+    (:statistical in names || :conjugacy in names) && append!(rules, COLLAPSE_THEORY)
+    :indexed_product in names && append!(rules, INDEXED_PRODUCT_THEORY)
     return rules
 end

@@ -281,6 +281,19 @@ end
         @test rand(actual, materialize(trace)) == [rand(expected, d) for _ in 1:32]
         @test rand(actual, UInt64) == rand(expected, UInt64)
     end
+    # A sampler can round differently after a change of parameters. The
+    # next step may use that last bit to choose a branch.
+    s = variable(:s)
+    for d in (Normal(0., inv(sqrt(s))), Exponential(λ = exp(s)), Normal(1 / (1 + exp(-s)), 1.))
+        model = tosym(d)
+        trace = samplingplan(model; collapse = false)
+        @test alphaequiv(trace, model)
+        @test !alphaequiv(densityplan(model), model)
+        for x in (0.11, 0.5, 3.4, 8.5)
+            draw(t, seed) = rand(Xoshiro(seed), materialize(t, Dict(s => x)))
+            @test all(seed -> draw(trace, seed) == draw(model, seed), 1:20)
+        end
+    end
 end
 
 @testset "Gaussian marginalization through deterministic intermediates" begin

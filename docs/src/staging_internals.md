@@ -47,8 +47,12 @@ the entire range of the original table.
 In `Symbolic`, the `:bind` rules add alternative ways to compose kernels and
 deterministic maps. They run alongside the `:statistical` rules, so a newly
 exposed conjugate pair can collapse in the same graph. Exchanging draws
-requires independence and evidence that both measures are σ-finite. A
-generative sampling plan excludes rules that could delete or reorder draws.
+requires independence and evidence that both measures are σ-finite. In a
+generative sampling plan the e-graph can resolve binders and compose maps.
+It keeps the original parameterization and leaves an indexed product in
+place, even when all factors are identical. Drawing a vector in one call
+can consume a different sequence of random bits from drawing one element
+at a time.
 
 The `:mixture` and `:integral` rules can turn a latent variable into a single
 loop over its support, distribute an integral over a sum of measures, or
