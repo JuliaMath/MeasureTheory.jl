@@ -137,7 +137,7 @@ julia> logdensityof(d2, [1.7, -0.2]) ≈ logdensityof(d, [1.7, -0.2])
 true
 ```
 
-[`MvStudentT`](@ref), [`Wishart`](@ref) and [`InverseWishart`](@ref) accept the same matrix keywords. In those families, `Σ` is the scatter matrix. For example, the covariance of a multivariate Student's t with `ν > 2` is `ν / (ν - 2) * Σ`.
+[`MvStudentT`](@ref), [`Wishart`](@ref) and [`InverseWishart`](@ref) accept the same matrix keywords. In every family `Σ == σ * σ'`, but only in `MvNormal` is it the covariance. For example, the covariance of a multivariate Student's t with `ν > 2` is `ν / (ν - 2) * Σ`.
 
 !!! warning "Matrix or factor?"
     The positional forms `MvNormal(μ, σ)` and `MvStudentT(ν, μ, σ)` take a **factor**. The forms `Wishart(ν, Σ)` and `InverseWishart(ν, Σ)` take a **matrix**. In Distributions.jl, `MvNormal(μ, Σ)` takes a covariance matrix. To pass that same matrix here, write `MvNormal(μ = μ, Σ = Σ)`.

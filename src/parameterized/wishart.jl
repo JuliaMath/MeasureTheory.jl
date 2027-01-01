@@ -28,7 +28,7 @@ end
     Wishart(; ν, kwargs...)
 
 Wishart distribution on `p × p` symmetric positive definite matrices with `ν > p - 1` degrees of freedom and the mean
-`ν * Σ`. The scatter matrix has the same forms as for [`MvNormal`](@ref):
+`ν * Σ`. `Σ` can be given in the same forms as for [`MvNormal`](@ref):
 
 - `Σ`: a matrix or a `Cholesky` factorization
 - `Λ`: its inverse, as a matrix or a `Cholesky` factorization
@@ -59,8 +59,8 @@ Keyword aliases: `df` / `nu` → `ν`, `S` / `Ψ` / `Psi` → `Σ`.
     InverseWishart(; ν, kwargs...)
 
 Inverse Wishart distribution on `p × p` symmetric positive definite matrices, with `ν > p - 1` degrees of freedom. If
-`X ~ InverseWishart(ν, Σ)`, then `inv(X) ~ Wishart(ν, inv(Σ))`. The mean is `Σ / (ν - p - 1)` for `ν > p + 1`. The
-scatter matrix has the same forms `Σ`, `Λ`, `σ` and `λ` as for [`Wishart`](@ref).
+`X ~ InverseWishart(ν, Σ)`, then `inv(X) ~ Wishart(ν, inv(Σ))`. The mean is `Σ / (ν - p - 1)` for `ν > p + 1`. `Σ`
+can be given in the same forms `Σ`, `Λ`, `σ` and `λ` as for [`Wishart`](@ref).
 
 Keyword aliases: `df` / `nu` → `ν`, `Ψ` / `Psi` / `S` → `Σ`.
 """ InverseWishart
