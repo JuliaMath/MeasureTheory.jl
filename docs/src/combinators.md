@@ -168,7 +168,7 @@ julia> csmf(database, 200)
 0.2381033055535443
 ```
 
-`csmf(μ, x)` is the probability above `x`, and `smf(μ, x)` is the probability up to `x`, usually called the cumulative distribution function. The name stands for _Stieltjes measure function_, which also exists for measures that aren't probabilities.
+For this response-time distribution, the Stieltjes measure function `smf(database, 200)` gives the probability of a response within 200 ms. Its complement `csmf(database, 200)` gives the probability of waiting longer.
 
 But if the log only contains requests that were answered in time, we don't even know how many are missing. That's [`truncated`](@ref). The probability beyond the limit is gone, and the rest is scaled up so that the total is 1 again:
 
