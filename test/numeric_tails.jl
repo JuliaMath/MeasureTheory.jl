@@ -117,6 +117,65 @@ using MeasureTheory.SpecialFunctions: erfc, loggamma
         @test logcsmf(InverseGaussian(1e-10, 1e-240), 1e297) ≈ -5e76 rtol = 2e-14
     end
 
+    @testset "BetaPrime variance near the boundary" begin
+        for T in (Float32, Float64)
+            # The first case came from the Float32 property test. In the
+            # second, ν + 1 rounds to 2 even though the variance is finite.
+            for ν in (T(1.0000041651983247), nextfloat(one(T)))
+                μ = T(0.3) / ν
+                d = BetaPrime(; μ, ν)
+                α, β = BigFloat(μ) * BigFloat(ν), BigFloat(ν) + 1
+                v = α * (α + β - 1) / ((β - 2) * (β - 1)^2)
+                @test var(d) isa T
+                @test std(d) isa T
+                @test var(d) ≈ T(v) rtol = 4eps(T)
+                @test std(d) ≈ T(sqrt(v)) rtol = 4eps(T)
+                ∂μ = ForwardDiff.derivative(t -> var(BetaPrime(μ = t, ν = ν)), μ)
+                ∂ν = ForwardDiff.derivative(t -> var(BetaPrime(μ = μ, ν = t)), ν)
+                @test ∂μ ≈ (1 + 2μ) / (ν - 1) rtol = 4eps(T)
+                @test ∂ν ≈ -T(v) / (ν - 1) rtol = 4eps(T)
+            end
+            for ν in (prevfloat(one(T)), one(T))
+                d = BetaPrime(μ = T(0.3), ν = ν)
+                @test var(d) === T(Inf)
+                @test std(d) === T(Inf)
+            end
+        end
+        # Here d(var)/dν overflows, while d(std)/dν is finite.
+        for T in (Float16, Float32, Float64)
+            μ, ν = sqrt(floatmax(T) * eps(T)) / 4, nextfloat(one(T))
+            σ = std(BetaPrime(; μ, ν))
+            ∂ν = ForwardDiff.derivative(t -> std(BetaPrime(μ = μ, ν = t)), ν)
+            @test isfinite(σ)
+            @test ∂ν ≈ -σ / (2 * (ν - 1)) rtol = 8eps(T)
+            ∂μ = ForwardDiff.derivative(t -> var(BetaPrime(μ = t, ν = ν)), μ)
+            @test ∂μ ≈ (1 + 2μ) / (ν - 1) rtol = 8eps(T)
+
+            # Dividing a subnormal α by β - 1 first loses precision in μ.
+            α = floatmin(T) * sqrt(eps(T))
+            β = T(2) + sqrt(eps(T)) / 2
+            a, b = BigFloat(α), BigFloat(β)
+            v = a * (a + b - 1) / ((b - 2) * (b - 1)^2)
+            @test var(BetaPrime(α, β)) ≈ T(v) rtol = 4eps(T)
+            @test std(BetaPrime(α, β)) ≈ T(sqrt(v)) rtol = 4eps(T)
+        end
+        # Squaring a large denominator used to lose the derivative in ForwardDiff 0.10.
+        @test ForwardDiff.derivative(t -> var(BetaPrime(μ = 1e75, ν = t)), 1e200) ≈ -1e-250
+        ∂β = ForwardDiff.derivative(t -> std(BetaPrime(1e200, t)), 1e200)
+        @test ∂β ≈ -1.25 * sqrt(2.0) * 1e-300
+        μ, ν = nextfloat(0.0), 1 + 35eps()
+        ∂ν = ForwardDiff.derivative(t -> var(BetaPrime(μ = μ, ν = t)), ν)
+        @test ∂ν ≈ -μ / (ν - 1)^2 rtol = 4eps()
+        @test var(BetaPrime(3, 4)) === 1.0
+        @test ForwardDiff.gradient(p -> var(BetaPrime(p...)), [3.0, 4.0]) ≈ [0.5, -1.0]
+        @test ForwardDiff.gradient(p -> std(BetaPrime(p...)), [3.0, 4.0]) ≈ [0.25, -0.5]
+        @test var(BetaPrime(1e200, 1e200)) ≈ 2e-200
+        @test var(BetaPrime(μ = 1e200, ν = 1e100)) ≈ 1e300
+        # A standard deviation can be representable even if its square is not.
+        @test std(BetaPrime(1e-300, 1e100)) ≈ 1e-250
+        @test std(BetaPrime(μ = 1e200, ν = 2.0)) ≈ 1e200
+    end
+
     @testset "Imbalanced beta shapes" begin
         # The minimum of n uniforms has the Beta(1, n) distribution.
         for n in (10_000, 10^12)
