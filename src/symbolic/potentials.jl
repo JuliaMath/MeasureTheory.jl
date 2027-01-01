@@ -299,7 +299,7 @@ function _normal_batch(m, s, a, b, t, stats)
     u, se = a * float(s), t / sqrt(n)
     r = hypot(u, se)
     centered = (anchor - b) + shift
-    mean = _posterior_mean(m, centered, 0., s, se, u, r)
+    mean = _posterior_mean(m, centered, 0., s, se, a, u, r)
     sd = _posterior_sd(s, se, r)
     z = (((anchor - b) - a * float(m)) + shift) / r
     evidence = -n * (log(2π) + (rms / t)^2) / 2 - (n - 1) * log(t) - log(n) / 2 - log(r) - z^2 / 2

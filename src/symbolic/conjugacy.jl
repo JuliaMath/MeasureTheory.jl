@@ -83,20 +83,41 @@ function conjugate(::Type{Normal}, ::Type{Normal}, prior::NamedTuple, likelihood
     u = _call(*, a, _call(float, s))
     r = _numeric(hypot, u, t)
     r isa Real && !(0 < r < Inf) && return nothing
-    marginal = _dist(Normal; μ = _call(+, _call(*, a, m), b), σ = r)
-    posterior(y) = _dist(Normal; μ = _numeric(_posterior_mean, m, y, b, s, t, u, r),
+    marginal = _dist(Normal; μ = _affine_location(a, m, b), σ = r)
+    posterior(y) = _dist(Normal; μ = _numeric(_posterior_mean, m, y, b, s, t, a, u, r),
                          σ = _numeric(_posterior_sd, s, t, r))
     return marginal, posterior
 end
+
+_affine_location(a, m, b) = _is(a, 1) && _is(b, 0) ? m : _call(+, _call(*, a, _call(float, m)), b)
 
 # With u = a*s and r = hypot(u,t), the posterior sd is s*t/r. Divide
 # the larger scale first so that a representable product never has to
 # pass through s², t² or s*t. The two mean weights are normalized too.
 _posterior_sd(s, t, r) = s < t || !isfinite(s / r) ? s * (t / r) : t * (s / r)
-function _posterior_mean(m, y, b, s, t, u, r)
-    iszero(u) && return float(m)
-    c, d = t / r, u / r
-    return (m * c) * c + ((float(y) - b) * d) * (s / r)
+function _posterior_mean(m, y, b, s, t, a, u, r)
+    iszero(a) && return float(m)
+    c, d, k = t / r, u / r, s / r
+    residual = float(y) - b
+    offset = residual * d
+    result = (m * c) * c + offset * k
+    if _ordinary_factor(u) && _ordinary_factor(d) && _ordinary_factor(k) &&
+       (iszero(residual) || _ordinary_factor(offset)) && isfinite(result)
+        return result
+    end
+    # A slope too small even for a*s may still yield a representable
+    # gain a*s²/r². Recompute from the original operands, including a.
+    return _wide_mean(typeof(result), m, y, b, s, t, a)
+end
+function _ordinary_factor(x)
+    v = abs(MeasureTheory._primal_val(x))
+    return floatmin(typeof(v)) <= v < Inf
+end
+@noinline function _wide_mean(::Type{T}, m, y, b, s, t, a) where {T}
+    # Promotion preserves the partials of a dual number.
+    μ, obs, shift, σ, τ, slope, _ = promote(m, y, b, s, t, a, one(BigFloat))
+    value = (μ * τ^2 + (obs - shift) * slope * σ^2) / ((slope * σ)^2 + τ^2)
+    return convert(T, value)
 end
 
 _dist(family; parameters...) = Dist(family, KwArg[KwArg(k, v) for (k, v) in parameters])

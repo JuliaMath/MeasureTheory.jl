@@ -14,6 +14,42 @@ function score(model; optimize = true)
     return x -> bound(; point = x)
 end
 
+@testset "A finite posterior mean survives extreme scale ratios" begin
+    av, sv, tv, yv = variable.((:a, :s, :t, :y))
+    template = posterior(Normal(0., sv), @λ(x -> Normal(av*x, tv)), yv)
+    for (a, s, t, y) in (
+        (1e-320, 1e200, 1e-200, 0.), (1e-320, 1e200, 1e-200, 1e-200),
+        (1e300, 1e-160, 1e170, 1e300), (1e-200, 1e-200, 1e-300, 1e-300),
+        (-1e-200, 1e-200, 1e-300, 1e-300),
+    )
+        gain(n) = big(a) * s * s / ((big(a)*s)^2 + big(t)^2 / n)
+        expected = Float64(gain(1) * y)
+        @test materialize(posterior(Normal(0., s), @λ(x -> Normal(a*x, t)), y)).μ ≈ expected
+        @test materialize(template; a, s, t, y).μ ≈ expected
+        batch = posterior(Normal(0., s), @λ(x -> Normal(a*x, t)^2), [y, y])
+        @test materialize(batch).μ ≈ Float64(gain(2) * y)
+        at_observation = z -> materialize(template; a, s, t, y = z*y).μ
+        @test ForwardDiff.derivative(at_observation, 1.) ≈ expected
+    end
+    at_slope(z) = materialize(template; a = z, s = 2., t = 1., y = 3.).μ
+    @test ForwardDiff.derivative(at_slope, 0.) ≈ 12
+end
+
+@testset "Gaussian translation cannot wrap an integer location" begin
+    m = variable(:m)
+    for (μ, shift) in ((typemax(Int), 1), (typemin(Int), -1), (UInt8(255), 1))
+        expected = float(μ) + shift
+        for value in (μ, m)
+            prior = Normal(value, 1.)
+            law = simplify(SymBind(prior, @λ(x -> Normal(x + shift, 1.))))
+            env = Dict(m => μ)
+            @test materialize(law, env).μ == expected
+            @test materialize(Integral(@λ(x -> x + shift), prior), env) == expected
+            @test materialize(Integral(abs2, prior), env) ≈ abs2(float(μ)) + 1.
+        end
+    end
+end
+
 @testset "Conditioning preserves representable scales and shapes" begin
     s = variable(:s)
     symbolic = posterior(Normal(0.0, s), @λ(x -> Normal(x, s)), 0.0)

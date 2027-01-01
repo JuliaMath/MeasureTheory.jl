@@ -81,10 +81,10 @@ function _scalar_moment(f, m::Dist)
         μ = SymCall(MeasureTheory.mean, (m,))
         σ = SymCall(MeasureTheory.std, (m,))
     end
-    center = _call(+, _call(*, a, μ), b)
+    center = _affine_location(a, μ, b)
     squared === nothing && return center
     spread = _call(*, a, σ)
-    return _call(+, _call(abs2, center), _call(abs2, spread))
+    return _call(+, _call(abs2, _call(float, center)), _call(abs2, _call(float, spread)))
 end
 
 # The mass of a joint or its second marginal integrates the mass of

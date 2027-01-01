@@ -133,6 +133,15 @@ end
     @test simplify(SymBind(MvNormal(m, reshape(m, 2, 1)), @λ(t -> MvNormal(t, 1.)))) isa SymBind
     @test simplify(SymBind(prior, @λ(t -> MvNormal(t, zeros(2, 2))))) isa SymBind
     @test simplify(SymBind(prior, @λ(t -> MvNormal(t, zeros(3, 2))))) isa SymBind
+    factor = variable(:factor)
+    dynamic = simplify(SymBind(prior, @λ(t -> MvNormal(t, factor))))
+    other = simplify(SymBind(MvNormal(m, factor), @λ(t -> MvNormal(t, 1.))))
+    for bad in (zeros(2, 2), ones(2, 2), [Inf 0.; 0. 1.], 0., -1., Inf)
+        @test_throws ArgumentError materialize(dynamic; factor = bad)
+        @test_throws ArgumentError materialize(other; factor = bad)
+    end
+    @test_throws DimensionMismatch materialize(dynamic; factor = zeros(3, 2))
+    @test logdensityof(materialize(dynamic; factor = L), m) ≈ logdensityof(MvNormal(; Σ = 2P), m)
     @test logdensityof(materialize(simplify(SymBind(prior, @λ(t -> MvNormal(t, 1.))))), m) ≈
         logdensityof(MvNormal(; Σ = P + I), m)
     for s in (1e-120, 1e120)

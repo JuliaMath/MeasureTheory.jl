@@ -99,6 +99,7 @@ function _root_factor(p, n)
     F = isempty(p) ? 1. : only(p)
     S = F isa Real ? LinearAlgebra.Diagonal(fill(float(F), n)) : float(F)
     size(S) == (n, n) || throw(DimensionMismatch("Expected a square Gaussian factor of size $n"))
+    _full_scatter(p) || throw(ArgumentError("A Gaussian factor must be finite and have full rank"))
     return haskey(p, :λ) ? S \ LinearAlgebra.I : S
 end
 
