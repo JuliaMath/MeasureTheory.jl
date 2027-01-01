@@ -2396,6 +2396,9 @@ end
     @test mc isa InfiniteMarkovChain
     @test mc == markov_chain(Normal(), walk)
     @test massof(mc) == 1
+    @test massof(markov_chain(x -> 2 * Normal(x, 0.5), Normal())) isa MeasureBase.UnknownMass
+    @test_throws ArgumentError markov_chain(Normal(), Normal(), 5)
+    @test occursin("InfiniteMarkovChain", sprint(show, mc))
     @test_throws ArgumentError markov_chain(Normal(), Normal())
     @test_throws ArgumentError markov_chain(Normal(), 3)
     @test_throws ArgumentError markov_chain(3, Normal())
@@ -2405,10 +2408,16 @@ end
     path = rand(rng, mc)
     after_draw = copy(rng)
     @test path isa MarkovPath
+    @test firstindex(path) == 1
+    @test occursin("replayable draw", sprint(show, path))
     @test Base.IteratorSize(typeof(path)) isa Base.IsInfinite
     @test insupportof(mc, path)
     @test insupportof(mc, testvalue(mc))
+    @test first(testvalue(mc), 3) == zeros(3)
     @test !insupportof(mc, [1.0])
+    other = markov_chain(x -> Dirac(x), Dirac(0))
+    @test_throws ArgumentError insupportof(other, path)
+    @test !insupportof(project_finite(other, 1:3).measure, first(path, 3))
     @test_throws ArgumentError logdensityof(mc, path)
 
     later = path[14]
@@ -2455,6 +2464,10 @@ end
     v = rand(Xoshiro(3), vector_walk)
     @test first(v, 6) == v[1:6]
     @test all(x -> length(x) == 2, first(v, 6))
+    initial = MvNormal(μ = [0.25, 0.5], σ = [1.0 0.0; 0.0 1.0])
+    chain32 = MeasureBase.Adapt.adapt(Array{Float32}, markov_chain(Dirac, initial))
+    @test eltype(chain32.initial.μ) === Float32
+    @test chain32.transition === Dirac
 
     mixed = rand(Xoshiro(4), markov_chain(x -> Dirac(x + 0.5), Dirac(1)))
     @test first(mixed) === 1 && mixed[2] === 1.5
