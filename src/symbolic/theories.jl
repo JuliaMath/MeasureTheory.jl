@@ -46,6 +46,30 @@ const POTENTIAL_THEORY = @theory f h m k y begin
     LogDensity(m, y) => _offer(:nested_density, _nested_score(_term(_egraph, m), _term(_egraph, y)))
 end
 
+# A beta step can share the observation between the evidence and posterior.
+# Answer the query in that scope. The binder theory then sees which uses
+# remain, without copying a large observation into both expressions.
+const LET_QUERY_THEORY = @theory m begin
+    Normalize(m) => _let_query(Normalize, _term(_egraph, m))
+    Mass(m) => _let_query(Mass, _term(_egraph, m))
+    LogMass(m) => _let_query(LogMass, _term(_egraph, m))
+end
+_let_query(_, _) = nothing
+function _let_query(Q, m::LetTerm)
+    if Q === Normalize && any(rhs -> isempty(freevars(rhs)), m.rhss)
+        # A closed binding might be an impossible observation. The
+        # assumption that free parameters are valid doesn't apply to it.
+        ℓ = total_mass(Logarithmic(), m.body)
+        ℓ isa LogMass && return nothing
+        evidence = LetTerm(m.vars, m.rhss, ℓ)
+        isempty(freevars(evidence)) && _finite_if_known(evidence) || return nothing
+    end
+    query = Q(m.body)
+    result = simplify_node(query, (:mass_marginal,))
+    isequal(query, result) && return nothing
+    return _canonical(LetTerm(m.vars, m.rhss, result))
+end
+
 _unary(f) = f isa Lambda && length(f.vars) == 1
 _identity(f) = _unary(f) && isequal(f.body, only(f.vars))
 
@@ -207,6 +231,7 @@ function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES; preserve_trace = f
     :statistical in names && append!(rules, LINK_THEORY)
     if !preserve_trace
         :cone_weight in names && append!(rules, POTENTIAL_THEORY)
+        :mass_marginal in names && append!(rules, LET_QUERY_THEORY)
         :pushforward_product in names && append!(rules, _projection_theory(names))
         :bind in names && append!(rules, BIND_THEORY)
         :mixture in names && append!(rules, MIXTURE_THEORY)

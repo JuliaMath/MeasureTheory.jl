@@ -89,7 +89,11 @@ function conjugate(::Type{Normal}, ::Type{Normal}, prior::NamedTuple, likelihood
     return marginal, posterior
 end
 
-_affine_location(a, m, b) = _is(a, 1) && _is(b, 0) ? m : _call(+, _call(*, a, _call(float, m)), b)
+function _affine_location(a, m, b)
+    _is(a, 1) && _is(b, 0) && return m
+    _is(a, 1) && m isa Integer && iszero(m) && return b
+    return _call(+, _call(*, a, _call(float, m)), b)
+end
 
 # With u = a*s and r = hypot(u,t), the posterior sd is s*t/r. Divide
 # the larger scale first so that a representable product never has to
@@ -135,6 +139,18 @@ _sd_of(p::NamedTuple{(:logσ,)}) = exp(p.logσ)
 # accept a slope and a shift independent of x, including nested shifts.
 _affine_mean(μ, x) = μ == x ? (1, 0) : nothing
 function _affine_mean(μ::SymCall, x)
+    μ.op === float && length(μ.args) == 1 && return _affine_mean(only(μ.args), x)
+    if μ.op === _posterior_mean && length(μ.args) == 8
+        # With fixed gain the posterior mean is linear in the three locations.
+        # Use the same stable kernel for the slope and the intercept, so an
+        # inverse channel can serve as another Gaussian likelihood.
+        m, y, b, s, t, a, u, r = μ.args
+        any(v -> x in freevars(v), (s, t, a, u, r)) && return nothing
+        lines = map(v -> x in freevars(v) ? _affine_mean(v, x) : (0, v), (m, y, b))
+        any(isnothing, lines) && return nothing
+        component(f) = _numeric(_posterior_mean, map(f, lines)..., s, t, a, u, r)
+        return component(first), component(last)
+    end
     if μ.op === (-) && length(μ.args) == 1
         line = _affine_mean(only(μ.args), x)
         return line === nothing ? nothing : _negative_line(line)

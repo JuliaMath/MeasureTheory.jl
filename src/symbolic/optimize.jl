@@ -44,7 +44,9 @@ function _cost_function(g, objective)
         # already have a usable density even if the mass is unknown.
         if op === LogWeight && is_function(g[first(v_children(n))].data.term)
             cost += INTEGRAL_COST
-        elseif op in (Mass, LogMass) && g[first(v_children(n))].data.term isa Weight
+        elseif op in (Mass, LogMass) && g[first(v_children(n))].data.term isa Union{Weight,LetTerm}
+            # A shared observation can hide the work of a mass query.
+            # Prefer the formula even if it contains an exponential.
             cost += INTEGRAL_COST / 2
         elseif op === LogDensity && g[first(v_children(n))].data.term isa Superpose
             # Prefer a sum of component scores once a common reference is known.

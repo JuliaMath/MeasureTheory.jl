@@ -35,8 +35,50 @@ end
     @test ForwardDiff.derivative(at_slope, 0.) ≈ 12
 end
 
+@testset "Inverting a Gaussian chain agrees with composing its inverses" begin
+    y, z = variable.((:y, :z))
+    prior = Normal(0.5, 1.2)
+    k = @λ(x -> Normal(x, 0.35))
+    l = @λ(x -> Normal(x, 0.65))
+    inverse = posterior(prior, k, y)
+    pushed = simplify(SymBind(prior, k))
+    for obs in (1.8, z)
+        mid = posterior(pushed, l, obs)
+        composed = simplify(SymBind(mid, Lambda(y, inverse)))
+        direct = posterior(prior, @λ(x -> Normal(x, hypot(0.35, 0.65))), obs)
+        @test composed isa Dist
+        if composed isa Dist
+            env = Dict(z => 1.8)
+            actual = materialize(composed, env)
+            expected = materialize(direct, env)
+            @test actual.μ ≈ expected.μ
+            @test actual.σ ≈ expected.σ
+            @test logdensityof(actual, 0.2) ≈ logdensityof(expected, 0.2)
+        end
+    end
+    # The gain must be independent of the variable being integrated out.
+    for nonlinear in (posterior(prior, k, y^2), posterior(prior, @λ(x -> Normal(y*x, 1.)), y))
+        @test simplify(SymBind(Normal(), Lambda(y, nonlinear))) isa SymBind
+    end
+    # A conditional mean can depend on the outer variable through all three
+    # locations. The linear map to the prior mean here is itself a marginal.
+    m = simplify(SymBind(Normal(y, 2.), @λ(x -> Normal(2x + 1, 3.))))
+    nested = posterior(m, @λ(x -> Normal(x + 3y, 5.)), 5y + 2)
+    law = simplify(SymBind(prior, Lambda(y, nested)))
+    @test law isa Dist
+    if law isa Dist
+        actual = materialize(law)
+        # m = 2y + 1, the effective observation is 2y + 2, and the gain is 1/2.
+        @test actual.μ ≈ 2*0.5 + 1.5
+        @test actual.σ ≈ hypot(2*1.2, 5/sqrt(2))
+    end
+end
+
 @testset "Gaussian translation cannot wrap an integer location" begin
     m = variable(:m)
+    # A zero location exposes the shift itself, including its literal type.
+    shifted = SymBind(Normal(0, 2), @λ(x -> Normal(x + 3, 1)))
+    @test simplify(shifted) == tosym(Normal(3, sqrt(5.)))
     for (μ, shift) in ((typemax(Int), 1), (typemin(Int), -1), (UInt8(255), 1))
         expected = float(μ) + shift
         for value in (μ, m)

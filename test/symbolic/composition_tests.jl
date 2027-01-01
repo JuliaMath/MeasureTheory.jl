@@ -26,6 +26,24 @@ end
 allocated(run, x) = @allocated run(; x)
 allocated(run, u, v) = @allocated run(; u, v)
 
+@testset "A shared observation keeps its scope in a posterior or evidence query" begin
+    y, z = variable.((:y, :z))
+    t = LetTerm([y => 2z + 1], LogWeight(-y^2, Normal(y, 1.)))
+    @test equivalent(graph(Normalize(t)), Normal(2z + 1, 1.))
+    @test simplify(Normalize(t)) == tosym(Normal(2z + 1, 1.))
+    logevidence = SymCall(float, (-(2z + 1)^2,))
+    @test equivalent(graph(LogMass(t)), logevidence)
+    @test equivalent(graph(Mass(t)), exp(logevidence))
+    for (Q, expected) in ((Mass, exp(-9.)), (LogMass, -9.))
+        score = simplify(Q(t))
+        @test occurrences(score, Q) == 0
+        @test materialize(score; z = 1.) ≈ expected
+    end
+    invalid = LetTerm([y => SymCall(identity, (4,))], LogWeight(LogDensity(Binomial(3, z), y), Normal(y, 1.)))
+    @test occurrences(simplify(Normalize(invalid)), Normalize) == 1
+    @test !equivalent(graph(Normalize(invalid)), Normal(SymCall(identity, (4,)), 1.))
+end
+
 @testset "Capture-free composition of maps" begin
     x, y = variable.((:x, :y))
     # x is free in the second map, even when the first map happens to bind it.
