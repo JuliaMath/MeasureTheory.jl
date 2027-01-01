@@ -238,7 +238,8 @@ function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES; preserve_trace = f
         :integral in names && append!(rules, INTEGRAL_THEORY)
         :integral in names && :mass_marginal in names && append!(rules, MASS_INTEGRAL_THEORY)
         (:statistical in names || :conjugacy in names) && append!(rules, COLLAPSE_THEORY)
+        # A power may use a vectorized sampler with a different random stream.
+        :indexed_product in names && append!(rules, INDEXED_PRODUCT_THEORY)
     end
-    :indexed_product in names && append!(rules, INDEXED_PRODUCT_THEORY)
     return rules
 end

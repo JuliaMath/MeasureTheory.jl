@@ -270,6 +270,17 @@ end
             @test rand(actual, UInt64) == rand(expected, UInt64)
         end
     end
+    # An array sampler may draw in batches. Even if all distributions are
+    # identical, drawing one value per index can consume a different stream.
+    for d in (Normal(), Exponential())
+        model = IndexedProduct(1:32, @λ i -> d)
+        trace = samplingplan(model; collapse = false)
+        @test trace isa IndexedProduct
+        @test samplingplan(model) isa Power
+        actual, expected = Xoshiro(42), Xoshiro(42)
+        @test rand(actual, materialize(trace)) == [rand(expected, d) for _ in 1:32]
+        @test rand(actual, UInt64) == rand(expected, UInt64)
+    end
 end
 
 @testset "Gaussian marginalization through deterministic intermediates" begin
