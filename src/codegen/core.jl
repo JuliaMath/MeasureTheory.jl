@@ -112,13 +112,17 @@ end
 """
     Lambda(vars::Vector{Variable}, body)
 
-A transparent mathematical binder `vars ↦ body`.
+A transparent mathematical binder `vars ↦ body`. Parameters bind simultaneously
+and must have distinct identities. They can share a display name.
 """
 struct Lambda <: SymTerm
     vars::Vector{Variable}
     body::Any
 
-    Lambda(vars::Vector{Variable}, body) = new(vars, tosym(body))
+    function Lambda(vars::Vector{Variable}, body)
+        allunique(vars) || throw(ArgumentError("Lambda parameters must have distinct identities"))
+        return new(vars, tosym(body))
+    end
 end
 
 Lambda(v::Variable, body) = Lambda(Variable[v], body)

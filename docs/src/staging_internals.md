@@ -11,6 +11,29 @@ work that uses only the data from the work that needs the current parameters.
 The following notes are for contributors working on the compiler. The internal functions below can
 change between versions. Model code can use the [Symbolic API](api_symbolic.md).
 
+## What must a rewrite preserve?
+
+Two variables can print with the same name and refer to different inputs.
+Each free variable keeps its identity. A `Lambda` binds distinct parameters
+simultaneously. A `LetTerm` binds them one at a time, so a closure made in
+one definition keeps its meaning if a later definition reuses a name.
+Before graph insertion and common subexpression elimination, the compiler
+chooses canonical identifiers for bound variables by the height of the
+binders below them. Sibling copies of the same function then compare equal.
+The tests check these names against a separate representation that counts
+the distance back to the binder at each occurrence (de Bruijn indices).
+
+The scalar language assumes pure computations. A call evaluates its arguments
+even when the function ignores one. A conditional evaluates only the selected
+branch. Moving a possible bounds or domain error across that boundary can
+change the result.
+
+For measures, the query determines which observations must agree. A density
+calculation needs a common reference across latent states before it can add
+their scores or compare likelihoods. A plan requested with `collapse = false`
+also preserves the sequence of draws. Tests compare that plan with direct
+sampling, including the next value from the same random number generator.
+
 ## Which steps use the e-graph?
 
 Both optimizers use `SymbolicCodegen.BINDER_THEORY` for application, sequential

@@ -253,6 +253,25 @@ end
     @test a == b
 end
 
+@testset "A generative plan consumes exactly the original draws" begin
+    prior = Normal()
+    shared = SymPushforward(@λ(x -> (x, x)), prior)
+    separate = Product(prior, prior)
+    chain = SymBind(prior, @λ x -> Normal(2x, 0.5))
+    for seed in (1, 42, 730)
+        for (model, draw) in (
+            (shared, rng -> (x = rand(rng, prior); (x, x))),
+            (separate, rng -> (rand(rng, prior), rand(rng, prior))),
+            (chain, rng -> rand(rng, Normal(2rand(rng, prior), 0.5))),
+        )
+            planned = materialize(samplingplan(model; collapse = false))
+            actual, expected = Xoshiro(seed), Xoshiro(seed)
+            @test rand(actual, planned) == draw(expected)
+            @test rand(actual, UInt64) == rand(expected, UInt64)
+        end
+    end
+end
+
 @testset "Gaussian marginalization through deterministic intermediates" begin
     k = @λ y -> Normal(y, 1)
     fields = @λ x -> (a = x + 1, b = 1)
@@ -373,6 +392,22 @@ end
     pairs = [v => TupleTerm([p, p]) for (v, p) in zip(names, [x; names[1:end-1]])]
     packed = LetTerm(pairs, last(names))
     @test occurrences(simplify(packed), TupleTerm) == depth
+end
+
+@testset "A closure captures a value before a later binding shadows it" begin
+    x, u, f, z = variable.((:x, :u, :f, :z))
+    for later in (u, variable(:u))
+        term = LetTerm([u => x + 1, f => Lambda(z, u * z), later => u + 2], Apply(f, later))
+        for t in (term, beta_reduce(term), scoped_cse_and_licm(term), simplify(term))
+            @test freevars(t) == Set([x])
+            @test eval_scalar(t; x = 2) == 15
+        end
+        for optimize in (true, false)
+            run = bind_stages!(StagedRunner(compile_staged(term; optimize)))
+            @test run(; x = 2) == 15
+            @test ForwardDiff.derivative(a -> run(; x = a), 2.0) == 8
+        end
+    end
 end
 
 @testset "Shared data and coefficients inside sums" begin
