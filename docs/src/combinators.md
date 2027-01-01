@@ -19,7 +19,8 @@ The functions on this page build a measure from smaller ones. Whatever you build
 | [values that were only kept inside a range](@ref limits) | `truncated(μ, lo, hi)` |
 | [a sample in increasing order](@ref order) | `Sorted(μ, n)` |
 | [the `r`th smallest of `n` values](@ref order) | `OrderStatistic(μ, n, r)` |
-| [the sum of two independent values](@ref sums) | `convolve(μ, ν)` |
+| [the superposition of two measures](@ref sums) | `μ + ν` |
+| [the distribution of a sum of independent draws](@ref sums) | `convolve(μ, ν)` |
 | [a function of a random value](@ref functions) | `pushfwd(f, μ)` |
 | [a parameter that is random itself](@ref marginals) | `prior ▷ model` |
 
@@ -213,14 +214,28 @@ julia> densityof(Sorted(coin, 3), [false, false, true]) ≈ 3 * 0.6^2 * 0.4
 true
 ```
 
-## [Sums](@id sums)
+## [Adding measures and adding draws](@id sums)
 
-[`convolve`](@ref) describes the sum of two independent values. It uses a closed form when there is one:
+`μ + ν` is the [superposition](@ref superpose) of two measures. It adds their masses on each set. If `μ` and `ν` are probability measures, `μ + ν` has total mass 2.
+
+If `X` and `Y` are independent draws from those two distributions, [`convolve`](@ref) gives the distribution of `X + Y`. Its total mass is 1.
 
 ```jldoctest combinators
-julia> convolve(Normal(1.0, 3.0), Normal(2.0, 4.0))
+julia> μ, ν = Normal(1.0, 3.0), Normal(2.0, 4.0);
+
+julia> μ + ν
+SuperpositionMeasure((Normal(μ = 1.0, σ = 3.0), Normal(μ = 2.0, σ = 4.0)))
+
+julia> convolve(μ, ν)
 Normal(μ = 3.0, σ = 5.0)
 
+julia> massof(μ + ν), massof(convolve(μ, ν))
+(static(2.0), static(1.0))
+```
+
+`convolve` uses a closed form when it knows one.
+
+```jldoctest combinators
 julia> convolve(Exponential(λ = 2.0), Gamma(k = 3.0, λ = 2.0))
 Gamma(k = 4.0, λ = 2.0)
 
@@ -228,20 +243,18 @@ julia> convolve(Poisson(2.5), Poisson(4.0))
 Poisson(λ = 6.5,)
 ```
 
-These sums have closed forms:
-
-| Sum | Result | Condition |
-|:---|:---|:---|
-| `Normal` + `Normal` | `Normal` | |
-| `MvNormal` + `MvNormal` | `MvNormal` | the covariances add up to one with full rank |
-| `CompoundNormal` + `CompoundNormal` | `CompoundNormal` | same length |
-| `Gamma` or `Exponential` + `Gamma` or `Exponential` | `Gamma` | same scale or rate |
-| `ChiSq` + `ChiSq` | `ChiSq` | |
-| `Poisson` + `Poisson` | `Poisson` | |
-| `Skellam` + `Skellam` or `Poisson` | `Skellam` | |
-| `Binomial` or `Bernoulli` + `Binomial` or `Bernoulli` | `Binomial` | same probability |
-| `NegativeBinomial` or `Geometric` + `NegativeBinomial` or `Geometric` | `NegativeBinomial` | same probability |
-| `Dirac(a)` + any measure | the measure, shifted by `a` | |
+| `μ` | `ν` | `convolve(μ, ν)` | Condition |
+|:---|:---|:---|:---|
+| `Normal` | `Normal` | `Normal` | |
+| `MvNormal` | `MvNormal` | `MvNormal` | the sum of the covariances has full rank |
+| `CompoundNormal` | `CompoundNormal` | `CompoundNormal` | same length |
+| `Gamma` or `Exponential` | `Gamma` or `Exponential` | `Gamma` | same scale or rate |
+| `ChiSq` | `ChiSq` | `ChiSq` | |
+| `Poisson` | `Poisson` | `Poisson` | |
+| `Skellam` | `Skellam` or `Poisson` | `Skellam` | |
+| `Binomial` or `Bernoulli` | `Binomial` or `Bernoulli` | `Binomial` | same probability |
+| `NegativeBinomial` or `Geometric` | `NegativeBinomial` or `Geometric` | `NegativeBinomial` | same probability |
+| `Dirac(a)` | any measure | `ν` shifted by `a` | |
 
 For a sum without a closed form, you can still draw from it and compute moments when the components have them.
 
