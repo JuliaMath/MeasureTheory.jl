@@ -549,7 +549,16 @@ _add_schedules!(_, _, ::Lambda, _) = nothing
 function _add_schedules!(schedules, stage, t::SymTerm, definitions)
     kind = loop_kind(t, D -> _resolve(definitions, D))
     kind === nothing || push!(schedules, LoopSchedule(stage, kind, _domain(t)))
-    TI.isexpr(t) && foreach(a -> _add_schedules!(schedules, stage, a, definitions), TI.arguments(t))
+    TI.isexpr(t) || return nothing
+    for a in TI.arguments(t)
+        if kind !== nothing && a isa Lambda
+            # Count inner reductions called by this loop. A standalone
+            # lambda is a value and does not itself schedule its body.
+            _add_schedules!(schedules, stage, a.body, copy(definitions))
+        else
+            _add_schedules!(schedules, stage, a, definitions)
+        end
+    end
     return nothing
 end
 
@@ -563,6 +572,7 @@ loop_kind(::GuardedReduction, _) = :guarded_fused
 loop_kind(::Tabulate, _) = :tabulate
 function loop_kind(t::Reduction, resolve)
     t.monoid isa ProductMonoid && return :fused
+    t.monoid isa LogSumExpMonoid && return :logsumexp
     D = resolve(t.domain)
     return D isa SymCall && D.op === groups ? :grouped_unique : :loop
 end

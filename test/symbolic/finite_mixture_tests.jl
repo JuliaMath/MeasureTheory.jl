@@ -77,6 +77,42 @@ end
     @test logdensityof(materialize(simplify(weighted)), 0.5) ≈ 0.7 + logdensityof(Normal(1., 0.5), 0.5)
 end
 
+@testset "A finite marginal and an atom use their respective references" begin
+    y, p = variable.((:y, :p))
+    m = SymBind(Bernoulli(p), @λ(i -> Normal(IfTerm(i, 1., -1.), 1.)))
+    lp(x) = logaddexp(log(0.3) + logdensityof(Normal(1., 1.), x), log(0.7) + logdensityof(Normal(-1., 1.), x))
+    joint = Superpose(Scale(0.2, DiracTerm(0.)), Scale(0.8, m))
+    @test alphaequiv(samplingplan(joint; collapse = false), joint)
+    @test simplify(Superpose(ZeroMeasure(), Normal())) == tosym(Normal())
+    @test simplify(Superpose(ZeroMeasure(), ZeroMeasure())) == ZeroMeasure()
+    for optimize in (true, false)
+        run = bind_stages!(StagedRunner(compile_measure_logdensity(joint, y; optimize)))
+        @test run(; y = 0., p = 0.3) ≈ log(0.2)
+        @test run(; y = 0.2, p = 0.3) ≈ log(0.8) + lp(0.2)
+        zero = Superpose(ZeroMeasure(), m)
+        run = bind_stages!(StagedRunner(compile_measure_logdensity(zero, y; optimize)))
+        @test run(; y = 0., p = 0.3) ≈ lp(0.)
+    end
+end
+
+@testset "Finite support survives a preceding elimination and nested loops" begin
+    p, y = variable.((:p, :y))
+    for (prior, d, domain) in (
+        (Binomial(), Binomial(1, 0.5), 0:1),
+        (SymBind(Beta(2., 3.), @λ(t -> Binomial(3, t))), MeasureTheory.BetaBinomial(3, 2., 3.), 0:3),
+    )
+        marginal = SymBind(prior, @λ(i -> Normal(i, 1.)))
+        expected = foldl(logaddexp, (logdensityof(d, i) + logdensityof(Normal(i, 1.), 0.3) for i in domain))
+        @test bind_stages!(StagedRunner(compile_measure_logdensity(marginal, y)))(; y = 0.3) ≈ expected
+    end
+    chain = SymBind(Bernoulli(p), @λ(i -> SymBind(Bernoulli(IfTerm(i, 0.75, 0.25)),
+                                                   @λ(j -> Normal(IfTerm(j, 1., -1.), 1.)))))
+    plan = compile_measure_logdensity(chain, y)
+    @test last(explain(plan).stages).loops == [:logsumexp, :logsumexp]
+    expected = logaddexp(log(0.4) + logdensityof(Normal(1., 1.), 0.2), log(0.6) + logdensityof(Normal(-1., 1.), 0.2))
+    @test bind_stages!(StagedRunner(plan))(; y = 0.2, p = 0.3) ≈ expected
+end
+
 @testset "A density query reaches a finite marginal inside a larger model" begin
     y, p = variable.((:y, :p))
     k = @λ(t -> Normal(IfTerm(t, 1., -1.), 1.))

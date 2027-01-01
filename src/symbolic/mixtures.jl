@@ -4,14 +4,33 @@
 
 _components(g, cs) = SymbolicCodegen._terms(g, cs)
 function _superpose(parts)
-    isempty(parts) && return ZeroMeasure()
-    length(parts) == 1 && return only(parts)
-    return nothing
+    live = filter(c -> !(c isa ZeroMeasure), parts)
+    isempty(live) && return ZeroMeasure()
+    length(live) == 1 && return only(live)
+    return length(live) == length(parts) ? nothing : Superpose(live)
 end
 
 function _mixture_density(parts, y)
-    _common_root(parts) === nothing && return nothing
-    return foldl(logaddexp, (LogDensity(m, y) for m in parts))
+    if _common_root(parts) !== nothing
+        return foldl(logaddexp, (LogDensity(m, y) for m in parts))
+    end
+    # The runtime can join distinct references if each component has a
+    # density. Supply the marginal as a density on its own root, only
+    # inside this query. Drawing from the original bind stays available.
+    explicit = map(_density_component, parts)
+    isequal(parts, explicit) && return nothing
+    return _canonical(LogDensity(Superpose(explicit), y))
+end
+_density_component(m) = m
+function _density_component(m::SymBind)
+    r = root_measure(m)
+    r === nothing && return m
+    x = variable(:point)
+    return LogWeight(Lambda(x, _finite_score(m.base, m.kernel, x)), r)
+end
+function _density_component(m::Union{Scale,Weight,LogWeight,RestrictTerm})
+    base = _density_component(m.base)
+    return base === m.base ? m : typeof(m)(first(TI.arguments(m)), base)
 end
 
 # Keep an entire finite support as one loop. Neither compilation nor
@@ -22,7 +41,8 @@ function _support(m::Dist)
     are_valid(m) || return nothing
     m.ctor === Bernoulli && return (false, true)
     p = parameters(m)
-    m.ctor === Binomial && haskey(p, :n) && return SymCall(_binomial_domain, (p.n,))
+    m.ctor === Binomial && isempty(p) && return 0:1
+    m.ctor in (Binomial, BetaBinomial) && haskey(p, :n) && return SymCall(_binomial_domain, (p.n,))
     if m.ctor === Categorical && keys(p) in ((:p,), (:logp,))
         return SymCall(eachindex, (only(p),))
     end
