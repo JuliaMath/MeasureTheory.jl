@@ -5,7 +5,7 @@
 
 using .MeasureTheory:
     BetaBinomial, BetaPrime, Dirichlet, Gumbel, InverseGamma, LKJCholesky, Laplace, Multinomial, MvNormal,
-    NegativeBinomial, NormalInvChiSq, ScaledInvChiSq, SnedecorF, StudentT
+    DirichletMultinomial, NegativeBinomial, NormalInvChiSq, ScaledInvChiSq, SnedecorF, StudentT
 
 ###############################################################################
 # Families, by type. `test/symbolic/properties/simplify.jl` compares these with the package's own
@@ -17,7 +17,9 @@ const PartOfReals = Union{
     Type{ScaledInvChiSq},
 }
 const OnIntegers = Union{Type{Bernoulli},Type{Poisson},Type{Binomial},Type{NegativeBinomial},Type{BetaBinomial}}
-const Multivariate = Union{Type{Dirichlet},Type{MvNormal},Type{Multinomial},Type{LKJCholesky},Type{NormalInvChiSq}}
+const Multivariate = Union{
+    Type{Dirichlet},Type{DirichletMultinomial},Type{MvNormal},Type{Multinomial},Type{LKJCholesky},Type{NormalInvChiSq},
+}
 
 "Whether each member of a family is a probability measure"
 is_normalized_family(_) = false
@@ -40,7 +42,8 @@ is_valid_parameter(_, ::Val{:p}, x::Real) = 0 <= x <= 1
 is_valid_parameter(_, ::Val{:n}, x::Real) = MeasureTheory._isnonneg_int(x)
 is_valid_parameter(_, ::Union{Val{:μ},Val{:logσ},Val{:logλ},Val{:logβ},Val{:logitp},Val{:a},Val{:b}}, x::Real) = isfinite(x)
 is_valid_parameter(::Type{Beta}, ::Val{:μ}, x::Real) = 0 < x < 1
-is_valid_parameter(::Type{Dirichlet}, ::Val{:α}, x::AbstractArray{<:Real}) = all(MeasureTheory._ispos_real, x)
+is_valid_parameter(::Union{Type{Dirichlet},Type{DirichletMultinomial}}, ::Val{:α}, x::AbstractArray{<:Real}) =
+    all(MeasureTheory._ispos_real, x)
 is_valid_parameter(::Type{Poisson}, ::Val{:λ}, x::Real) = MeasureTheory._isnonneg_real(x)
 is_valid_parameter(::Type{NegativeBinomial}, ::Val{:p}, x::Real) = 0 <= x < 1
 
@@ -50,6 +53,12 @@ function are_valid(d::Dist)
         p = parameters(d)
         if get(p, :a, nothing) isa Real && get(p, :b, nothing) isa Real
             return MeasureTheory.valid_params(Uniform(p.a, p.b))
+        end
+    elseif d.ctor === DirichletMultinomial
+        p = parameters(d)
+        categories = get(p, :α, get(p, :logα, get(p, :μ, nothing)))
+        if categories isa AbstractVector && isempty(categories) && p.n isa Real
+            return iszero(p.n)
         end
     end
     return all(a -> is_valid_parameter(d.ctor, Val(a.key), a.val), d.kwargs)

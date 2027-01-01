@@ -54,18 +54,45 @@ _normalized(m::Normalize, _) = m
 _normalized(m::LogWeight, t) = _can_normalize(m.logpotential) ? _normalized(m.base, Normalize(m.base)) : t
 _can_normalize(ℓ) = !is_function(ℓ)
 _can_normalize(ℓ::Real) = isfinite(ℓ)
+function _can_normalize(ℓ::GetField)
+    t = ℓ.obj
+    ℓ.field === :evidence && t isa SymCall || return true
+    if t.op === _normal_batch
+        stats = last(t.args)
+        isempty(freevars(stats)) && !_finite_if_known(symfield(stats, :rms)) && return false
+    end
+    return _finite_if_known(ℓ)
+end
+function _can_normalize(ℓ::SymCall)
+    ℓ.op in (_beta_evidence, _gamma_evidence) || return true
+    # The data alone can establish impossibility even for an unknown prior.
+    c = last(ℓ.args)
+    return _finite_if_known(c) && _finite_if_known(ℓ)
+end
 # If evidence is known, discarding a zero likelihood would turn an impossible
 # observation into a proper posterior. A symbolic observation is assumed valid.
 function _can_normalize(ℓ::Union{LogDensity,LogDensityRel})
     d = ℓ isa LogDensity ? ℓ.measure : ℓ.target
     d isa ZeroMeasure && return false
-    if d isa Dist && d.ctor === BetaBinomial && ℓ.point isa Real
+    if d isa Dist && d.ctor in (BetaBinomial, NegativeBinomial, Bernoulli) && ℓ.point isa Real
         p = parameters(d)
         # The prior parameters can be unknown even when the data are impossible.
         isinteger(ℓ.point) && ℓ.point >= 0 || return false
-        n = get(p, :n, nothing)
+        n = d.ctor === Bernoulli ? 1 : get(p, :n, nothing)
         n isa Real && ℓ.point > n && return false
+    elseif d isa Dist && d.ctor === DirichletMultinomial && ℓ.point isa AbstractVector
+        p = parameters(d)
+        categories = get(p, :α, get(p, :logα, get(p, :μ, nothing)))
+        categories isa AbstractVector && length(categories) != length(ℓ.point) && return false
+        if p.n isa Real
+            MeasureTheory._counts_add_up(p.n, ℓ.point) || return false
+        else
+            all(MeasureTheory._isnonneg_int, ℓ.point) || return false
+        end
     end
+    return _finite_if_known(ℓ)
+end
+function _finite_if_known(ℓ)
     isempty(freevars(ℓ)) || return true
     # An unknown density or a point of the wrong shape cannot establish
     # that the weight is finite. Keep the normalization in either case.

@@ -5,6 +5,7 @@
 #   eval.jl          the value of each term
 #   relations.jl     mass, reference measures and singularity
 #   conjugacy.jl     known marginals and posteriors
+#   potentials.jl    adding log likelihoods and integrating them against priors
 #   simplify.jl      simplification, by type of term
 #   theories.jl      rules for the e-graph
 #   optimize.jl      choosing the best form of a term
@@ -23,14 +24,15 @@ import DensityInterface
 import InverseFunctions
 import LinearAlgebra
 import TermInterface as TI
-using LogExpFunctions: log1pexp, logistic, xlog1py, xlogy
-using Metatheory: RewriteRule, SaturationParams, @theory, extract!, saturate!, v_isexpr
+using LogExpFunctions: log1pexp, logaddexp, logistic, xlog1py, xlogy
+using Metatheory: RewriteRule, SaturationParams, @theory, extract!, saturate!, v_isexpr, v_children
 using SpecialFunctions: logbeta, loggamma
 
 include("terms.jl")
 include("eval.jl")
 include("relations.jl")
 include("conjugacy.jl")
+include("potentials.jl")
 include("simplify.jl")
 include("theories.jl")
 include("optimize.jl")
@@ -43,6 +45,7 @@ end
 
 export KwArg, kw, ZeroMeasure, LebesgueTerm, CountingTerm, DiracTerm, Dist, HalfTerm
 export Scale, Weight, LogWeight, RestrictTerm, Superpose
+export LogMonomialPotential, LogLinearPotential, QuadraticPotential
 export Product, NamedProduct, Power, IndexedProduct, SymPushforward, SymBind, Joint, Scan
 export Mass, LogMass, Marginal, Disintegrate, Conditioned
 export Normalize, NormalizeAndMass, LogDensity, LogDensityRel

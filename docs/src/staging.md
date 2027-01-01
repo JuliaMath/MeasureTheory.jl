@@ -210,6 +210,28 @@ The optional fourth argument of `condition_measure` specifies the reference meas
 
 Simplification of relative densities holds almost everywhere. For example, `simplify(LogDensityRel(d, d, x))` gives zero even at a point outside the support of `d`, where a direct calculation might give `NaN`. Evaluate the original term if the behavior at such a point matters.
 
+### When the posterior doesn't tell the whole story
+
+Suppose two trays each hold five seeds. Seeing three sprouts in the first tray and one in the second gives the same posterior as seeing two in each. The second outcome is twice as probable, because there are twice as many ways to choose the four sprouts. Keep the unnormalized measure to ask both questions.
+
+```jldoctest staging
+julia> trays = Joint(Beta(2., 3.), @λ p -> Binomial(5, p)^2);
+
+julia> updated(counts) = condition_measure(trays, 2, counts);
+
+julia> materialize(simplify(normalize_measure(updated([3, 1]))))
+Beta(α = 6.0, β = 9.0)
+
+julia> evidence(counts) = materialize(simplify(LogMass(updated(counts))));
+
+julia> evidence([2, 2]) - evidence([3, 1]) ≈ log(2)
+true
+```
+
+The shared `p` is drawn once. To compile the joint density of the counts with `p` integrated out, use `compile_measure_logdensity(SymBind(trays.base, trays.kernel), y, env)`. When `y` is conditioned data, the plan can reuse the counts and the sum of log binomial coefficients across evaluations of the prior parameters.
+
+The e-graph also recognizes repeated Bernoulli, Poisson and Gaussian observations, and individual Multinomial observations with a Dirichlet prior. You can supply a log likelihood directly with `LogWeight` and `LogMonomialPotential(a, b, c)` for probabilities, `LogLinearPotential(a, b, c)` for rates, or `QuadraticPotential(J, h, c)` for a scalar Gaussian. Each includes the additive constant `c` in the log evidence. Use a nonnegative rate increment or precision and ensure that the updated shapes are positive.
+
 ## Adding a family
 
 To let plans see into another family of measures, add a method of [`density_formula`](@ref Symbolic.density_formula). It gives conditions for a point to be in the support, and the log-density if they hold. The arguments are variables, so write the formula with ordinary functions:

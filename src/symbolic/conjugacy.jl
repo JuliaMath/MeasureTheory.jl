@@ -22,6 +22,55 @@ end
 # Shapes may be integers, even narrow ones. A count must not wrap the shape.
 _increment(a, n) = _call(+, _call(float, a), n)
 
+function conjugate(::Type{Beta}, ::Type{Bernoulli}, prior::NamedTuple{(:α, :β)}, likelihood::NamedTuple{(:p,)}, x)
+    likelihood.p == x || return nothing
+    (; α, β) = prior
+    predicted = _dist(Bernoulli; logitp = log(α) - log(β))
+    return predicted, k -> _dist(Beta; α = _increment(α, k), β = _increment(β, 1 - k))
+end
+
+function conjugate(::Type{Dirichlet}, ::Type{Multinomial}, prior::NamedTuple{(:α,)}, like::NamedTuple{(:n, :p)}, x)
+    (; α), (; n, p) = prior, like
+    p == x && !(x in freevars(n)) || return nothing
+    return _dist(DirichletMultinomial; n, α), counts -> _dist(Dirichlet; α = SymCall(_concentrations, (α, counts)))
+end
+function _concentrations(α, counts)
+    axes(α) == axes(counts) || throw(DimensionMismatch("One count per category is required"))
+    return float.(α) .+ counts
+end
+
+# NegativeBinomial counts successes in this package, so its odds are the
+# scale of the mixing Gamma. Keep log rates in log space.
+_gamma_params(::NamedTuple) = nothing
+_gamma_params(::@NamedTuple{}) = (1.0, 0.0)
+_gamma_params(p::NamedTuple{(:k,)}) = (p.k, 0.0)
+_gamma_params(p::NamedTuple{(:k, :λ)}) = (p.k, log(p.λ))
+_gamma_params(p::NamedTuple{(:k, :σ)}) = (p.k, -log(p.σ))
+_gamma_params(p::NamedTuple{(:k, :logλ)}) = (p.k, p.logλ)
+_gamma_params(p::NamedTuple{(:k, :logσ)}) = (p.k, -_call(float, p.logσ))
+
+function _gamma_posterior(prior, k, logλ, a, b)
+    shape = _increment(k, a)
+    if haskey(prior, :λ) || keys(prior) in ((), (:k,))
+        return _dist(Gamma; k = shape, λ = _increment(get(prior, :λ, 1.), b))
+    end
+    return _dist(Gamma; k = shape, logλ = _numeric(_add_log_rate, logλ, b))
+end
+
+# log(b) has an infinite derivative at zero. The log of the new rate
+# is differentiable there, including for a zero initial tilt.
+_rate_change(l, b) = iszero(b) ? zero(l) : iszero(MeasureTheory._primal_val(b)) ?
+    b * exp(-l) : log1pexp(log(b) - l)
+_add_log_rate(l, b) = iszero(MeasureTheory._primal_val(b)) ? l + _rate_change(l, b) : logaddexp(l, log(b))
+function conjugate(::Type{Gamma}, ::Type{Poisson}, prior::NamedTuple, likelihood::NamedTuple{(:λ,)}, x)
+    likelihood.λ == x || return nothing
+    pars = _gamma_params(prior)
+    pars === nothing && return nothing
+    k, logλ = pars
+    return _dist(NegativeBinomial; r = k, logitp = -_call(float, logλ)),
+           y -> _gamma_posterior(prior, k, logλ, y, 1)
+end
+
 # Pure numeric kernels can run immediately on constants, or in generated code
 # when some inputs are variables. No symbolic numbers enter the kernels.
 _numeric(f, xs...) = all(x -> x isa Real, xs) ? f(xs...) : SymCall(f, xs)

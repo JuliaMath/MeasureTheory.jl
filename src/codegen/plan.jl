@@ -504,9 +504,10 @@ _inputs(t, senv) = filter(v -> !is_parameter(senv, v), ordered_freevars(t))
 
 function _stage_function(bindings, is_known)
     outputs = Variable[v for (v, _) in bindings]
-    values = LetTerm(
-        outputs, Any[scoped_cse_and_licm(_mark_nonempty(t, is_known)) for (_, t) in bindings], TupleTerm(outputs),
-    )
+    # Two outputs can project different fields of the same expensive summary.
+    # Give them a common scope so the data are traversed just once.
+    rhss = [_mark_nonempty(t, is_known) for (_, t) in bindings]
+    values = scoped_cse_and_licm(LetTerm(outputs, rhss, TupleTerm(outputs)))
     return LazyFunction(ordered_freevars(values), values)
 end
 

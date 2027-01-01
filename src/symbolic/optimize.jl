@@ -29,7 +29,18 @@ _own_cost(::Type{Power}) = 2.0
 _own_cost(::Type{IndexedProduct}) = 15.0
 _own_cost(::Union{Type{SymBind},Type{Joint},Type{Marginal},Type{Disintegrate},Type{Conditioned}}) = 40.0
 
-_cost_function(objective) = (n, op, costs) -> v_isexpr(n) ? term_cost(objective, op, sum(costs; init = 0.0)) : 1.0
+function _cost_function(g, objective)
+    return function (n, op, costs)
+        v_isexpr(n) || return 1.0
+        cost = term_cost(objective, op, sum(costs; init = 0.0))
+        # A functional weight still has an integral to do. Prefer a known
+        # normalizer and posterior even when their formulas are longer.
+        if op === LogWeight && is_function(g[first(v_children(n))].data.term)
+            cost += 100.0
+        end
+        return cost
+    end
+end
 
 """
     optimize(term; theories = DEFAULT_THEORY_NAMES, objective = SimplicityObjective(), budget)
@@ -49,7 +60,7 @@ function optimize(
     # preserve draw order, especially when a bind is equal to its own base.
     preserve_trace = objective isa GenerativeTraceObjective
     saturate!(g, assemble_egraph_theory(theories; preserve_trace), budget)
-    best = extract!(g, _cost_function(objective))
+    best = extract!(g, _cost_function(g, objective))
     # Simplification collapses the steps that this objective is meant to keep
     return objective isa GenerativeTraceObjective ? best : _simplify_fully(best, theories)
 end

@@ -65,6 +65,9 @@ end
     n = _trials(d)
     (α, β) = _betabinom_ab(d)
     _y = _clamp_count(y, n)
+    if isinf(_betabinom_total(d)) && isfinite(α) && isfinite(β)
+        return convert(_numtype(d, y), _logchoose(n, _y) + _large_beta_moment(α, β, _y, n - _y))
+    end
     if n > 4096 && _primal_val(α) > 0 && _primal_val(β) > 0
         return convert(_numtype(d, y), _betabinom_logpmf(float(n), float(_y), α, β))
     end
@@ -72,6 +75,13 @@ end
     ℓ = _logchoose(n, _y) + _log_rising(α, logα, _y) + _log_rising(β, logβ, n - _y) -
         _log_rising(_betabinom_total(d), log(_betabinom_total(d)), n)
     return convert(_numtype(d, y), ℓ)
+end
+
+# When even the sum of the two finite shapes overflows, adding an
+# ordinary trial count cannot change either shape at working precision.
+@inline function _large_beta_moment(α, β, a, b)
+    odds = _logratio(α, β)
+    return -a * _log1pexp(-odds) - b * _log1pexp(odds)
 end
 
 # Bayes' rule at the posterior mean p. Multiplying the binomial likelihood

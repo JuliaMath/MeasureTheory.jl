@@ -246,8 +246,11 @@ end
 # marginals for both paths, without reparametrizing ordinary distributions.
 _needs_elimination(t) = t isa SymTerm && TI.isexpr(t) && any(_needs_elimination, TI.arguments(t))
 _needs_elimination(::Union{SymBind,Marginal,Conditioned,Disintegrate}) = true
-_density_definition(m) = _needs_elimination(m) ?
-    densityplan(m; theories = (:bind, :conjugacy, :pushforward_product, :mass_marginal, :indexed_product)) : m
+const DENSITY_THEORIES = (:bind, :conjugacy, :pushforward_product, :mass_marginal, :indexed_product, :cone_weight)
+function _density_definition(m, x)
+    q = LogDensity(m, x)
+    return _needs_elimination(m) ? densityplan(q; theories = DENSITY_THEORIES) : q
+end
 
 """
     compile_measure_logdensity(measure, point, senv::StageEnv = StageEnv();
@@ -267,6 +270,6 @@ function compile_measure_logdensity(
     measure, point, senv::StageEnv = StageEnv();
     workload::Workload = Workload(), optimize::Bool = true, group_covariates::Bool = false,
 )
-    definition = LogDensity(_density_definition(tosym(measure)), point)
+    definition = _density_definition(tosym(measure), point)
     return compile_staged(expand_logdensity(definition), senv; definition, workload, optimize, group_covariates)
 end

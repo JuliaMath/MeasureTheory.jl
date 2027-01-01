@@ -23,6 +23,12 @@ end
 
 _term(g, class) = SymbolicCodegen.representative(g, class)
 
+const POTENTIAL_THEORY = @theory f h m k y begin
+    LogWeight(f, LogWeight(h, m)) => _combine_weights(_term(_egraph, f), _term(_egraph, h), _term(_egraph, m))
+    LogWeight(f, m) => _tilted(_term(_egraph, f), _term(_egraph, m))
+    LogDensity(SymBind(m, k), y) => _predictive(_term(_egraph, m), _term(_egraph, k), _term(_egraph, y))
+end
+
 _unary(f) = f isa Lambda && length(f.vars) == 1
 _identity(f) = _unary(f) && isequal(f.body, only(f.vars))
 
@@ -180,6 +186,7 @@ function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES; preserve_trace = f
     :pushforward_product in names && append!(rules, PUSHFORWARD_THEORY)
     :statistical in names && append!(rules, LINK_THEORY)
     if !preserve_trace
+        :cone_weight in names && append!(rules, POTENTIAL_THEORY)
         :pushforward_product in names && append!(rules, _projection_theory(names))
         :bind in names && append!(rules, BIND_THEORY)
         (:statistical in names || :conjugacy in names) && append!(rules, COLLAPSE_THEORY)
