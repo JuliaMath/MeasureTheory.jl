@@ -16,7 +16,7 @@ const PartOfReals = Union{
     Type{Uniform},Type{Beta},Type{BetaPrime},Type{Exponential},Type{InverseGamma},Type{Gamma},Type{SnedecorF},
     Type{ScaledInvChiSq},
 }
-const OnIntegers = Union{Type{Bernoulli},Type{Poisson},Type{Binomial},Type{NegativeBinomial},Type{BetaBinomial}}
+const OnIntegers = Union{Type{Bernoulli},Type{Poisson},Type{Binomial},Type{NegativeBinomial},Type{BetaBinomial},Type{Categorical}}
 const Multivariate = Union{
     Type{Dirichlet},Type{DirichletMultinomial},Type{MvNormal},Type{Multinomial},Type{LKJCholesky},Type{NormalInvChiSq},
 }
@@ -60,6 +60,9 @@ function are_valid(d::Dist)
         if categories isa AbstractVector && isempty(categories) && p.n isa Real
             return iszero(p.n)
         end
+    elseif d.ctor === Categorical
+        p = parameters(d)
+        length(p) == 1 && only(p) isa AbstractVector{<:Real} && return MeasureTheory.valid_params(Categorical(; p...))
     end
     return all(a -> is_valid_parameter(d.ctor, Val(a.key), a.val), d.kwargs)
 end
@@ -98,6 +101,17 @@ total_mass(scale, m::Weight) = is_function(m.potential) ? _unknown(scale, m) :
 total_mass(scale, m::LogWeight) = is_function(m.logpotential) ? _unknown(scale, m) :
     _times(scale, _exp(scale, m.logpotential), total_mass(scale, m.base))
 total_mass(scale, m::Union{Product,NamedProduct}) = _total_mass(scale, m.factors)
+function total_mass(scale, m::Superpose)
+    total = _number(scale, 0.)
+    for part in m.components
+        mass = total_mass(scale, part)
+        mass === nothing && return nothing
+        total = _plus_mass(scale, total, mass)
+    end
+    return total
+end
+_plus_mass(::Linear, a, b) = _sum(a, b)
+_plus_mass(::Logarithmic, a, b) = _is(a, -Inf) ? b : _is(b, -Inf) ? a : logaddexp(a, b)
 total_mass(scale, m::Power) = _repeated(scale, total_mass(scale, m.base), m.dims)
 function total_mass(scale, m::IndexedProduct)
     sets, k = _index_sets(m), m.kernel
@@ -202,6 +216,14 @@ root_measure(m::LebesgueTerm) = m.domain isa MeasureBase.RealValues ? m : nothin
 root_measure(m::CountingTerm) = m.domain isa MeasureBase.IntegerValues ? m : nothing
 root_measure(m::Union{HalfTerm,Scale,Weight,LogWeight,RestrictTerm}) = root_measure(m.base)
 root_measure(m::Normalize) = root_measure(m.measure)
+root_measure(m::Superpose) = _common_root(m.components)
+root_measure(m::IfTerm) = _common_root((m.then_branch, m.else_branch))
+function _common_root(parts)
+    isempty(parts) && return nothing
+    r = root_measure(first(parts))
+    r === nothing && return nothing
+    return all(p -> root_measure(p) == r, Iterators.drop(parts, 1)) ? r : nothing
+end
 root_measure(m::Product) = _root(Product, m.factors)
 root_measure(m::NamedProduct) = _root(fs -> NamedProduct(m.names, fs), m.factors)
 # Densities of infinite products don't refer to a product of the root measures

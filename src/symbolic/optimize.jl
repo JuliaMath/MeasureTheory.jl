@@ -43,6 +43,9 @@ function _cost_function(g, objective)
         # already have a usable density even if the mass is unknown.
         if op === LogWeight && is_function(g[first(v_children(n))].data.term)
             cost += INTEGRAL_COST
+        elseif op === LogDensity && g[first(v_children(n))].data.term isa Superpose
+            # Prefer a sum of component scores once a common reference is known.
+            cost += INTEGRAL_COST
         end
         return cost
     end

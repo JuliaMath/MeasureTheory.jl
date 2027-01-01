@@ -9,6 +9,7 @@
 #   potentials.jl    adding log likelihoods and integrating them against priors
 #   simplify.jl      simplification, by type of term
 #   theories.jl      rules for the e-graph
+#   mixtures.jl      finite latent states and sums of measures
 #   optimize.jl      choosing the best form of a term
 #   families.jl      formulas for log-densities of parametric families
 #   bridge.jl        log-densities of measures as sums over data
@@ -37,6 +38,7 @@ include("gaussian.jl")
 include("potentials.jl")
 include("simplify.jl")
 include("theories.jl")
+include("mixtures.jl")
 include("optimize.jl")
 include("families.jl")
 include("bridge.jl")

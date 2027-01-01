@@ -262,6 +262,27 @@ true
 
 For a vector of observations the kernel can be `@λ x -> MvNormal(A*x + b, R)`. The second argument is a square factor of the noise covariance. Use `MvNormal(; μ = A*x + b, Σ = V)` for the covariance itself. The rule requires full-dimensional Gaussian laws and noise independent of `x`. A known rectangular factor stays symbolic because its density can use a subspace as its reference.
 
+### Finite mixtures
+
+A finite latent variable gives a loop over its possible values. Here both observations share one coin flip. The two observations are independent conditional on the flip.
+
+```jldoctest staging
+julia> coin = Bernoulli(0.3);
+
+julia> pair = SymBind(coin, @λ b -> Power(Normal(IfTerm(b, 1., -1.), 1.), 2));
+
+julia> point = variable(:point);
+
+julia> score = densityplan(LogDensity(pair, point));
+
+julia> materialize(score; point = [-1., 1.]) ≈ 2logdensityof(Normal(), 0.) - 2
+true
+```
+
+Putting `Power` outside the bind would flip a new coin for each observation. The e-graph can sum over a Bernoulli, Binomial or Categorical prior when every state uses the same reference measure for the observations. It combines scores in log space and skips the likelihood for states of zero probability. A Categorical law shares the computation of its normalizing constant across states.
+
+For a `Superpose`, masses add even when the reference measures differ. Densities can be added directly only for a common reference. For example, a point mass at zero mixed with a continuous normal needs the runtime's treatment of the atom.
+
 ## Adding a family
 
 To let plans see into another family of measures, add a method of [`density_formula`](@ref Symbolic.density_formula). It gives conditions for a point to be in the support, and the log-density if they hold. The arguments are variables, so write the formula with ordinary functions:

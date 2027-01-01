@@ -42,7 +42,7 @@ SymbolicCodegen.runtime(t::Scale) = (_scaled, Any[t.factor, t.base])
 SymbolicCodegen.runtime(t::Weight) = (_weighted, Any[t.potential, t.base])
 SymbolicCodegen.runtime(t::LogWeight) = (_logweighted, Any[t.logpotential, t.base])
 SymbolicCodegen.runtime(t::RestrictTerm) = (MeasureBase.restrict, Any[t.predicate, t.base])
-SymbolicCodegen.runtime(t::Superpose) = (MeasureBase.superpose, t.components)
+SymbolicCodegen.runtime(t::Superpose) = isempty(t.components) ? (_zero_measure, ()) : (MeasureBase.superpose, t.components)
 SymbolicCodegen.runtime(t::Product) = (MeasureBase.productmeasure, Any[TupleTerm(t.factors)])
 SymbolicCodegen.runtime(t::NamedProduct) = (MeasureBase.productmeasure, Any[NamedTupleTerm(t.names, t.factors)])
 SymbolicCodegen.runtime(t::Power) = (MeasureBase.powermeasure, Any[t.base, t.dims])
@@ -60,9 +60,19 @@ function SymbolicCodegen.runtime(t::Normalize)
     # recover its integral. Ask the same e-graph used by simplify while
     # the likelihood is still visible, even inside a product.
     if _has_likelihood(m)
-        m = optimize(m; theories = (:cone_weight,))
+        m = optimize(m; theories = (:cone_weight, :mixture))
+        # A finite prior may have an arbitrary likelihood, with no named
+        # family for its posterior. Preserve its evidence even in the tails.
+        if _has_likelihood(m) && _support(m) !== nothing
+            ℓ = optimize(LogMass(m); theories = (:mass_marginal, :cone_weight, :mixture))
+            ℓ isa LogMass || return (_normalize_finite, (m, ℓ))
+        end
     end
     return (LinearAlgebra.normalize, (m,))
+end
+function _normalize_finite(m, ℓ)
+    isfinite(ℓ) || throw(ArgumentError("Can't normalize a measure of zero or infinite mass"))
+    return MeasureBase.NormalizedMeasure(m, ℓ)
 end
 _has_likelihood(_) = false
 _has_likelihood(m::LogWeight) = is_function(m.logpotential) || _has_likelihood(m.base)

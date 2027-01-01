@@ -42,6 +42,7 @@ const POTENTIAL_THEORY = @theory f h m k y begin
     LogWeight(f, LogWeight(h, m)) => _combine_weights(_term(_egraph, f), _term(_egraph, h), _term(_egraph, m))
     LogWeight(f, m) => _tilted(_term(_egraph, f), _prior(_egraph, m))
     LogDensity(SymBind(m, k), y) => _predictive(_prior(_egraph, m), _term(_egraph, k), _term(_egraph, y))
+    LogDensity(m, y) => _nested_score(_term(_egraph, m), _term(_egraph, y))
 end
 
 _unary(f) = f isa Lambda && length(f.vars) == 1
@@ -185,11 +186,13 @@ The groups of rules that [`optimize`](@ref) can use:
 - `:mass_marginal`: masses, marginals, and conditioning
 - `:indexed_product`: products over an index set
 - `:reference_rel`: relative densities
+- `:mixture`: linearity of superposition and marginal densities over finite supports
 - `:statistical`: links and conjugate pairs
 - `:conjugacy`: conjugate pairs alone, without changing the parametrization of a density
 """
 const DEFAULT_THEORY_NAMES = (
     :algebra, :cone_weight, :pushforward_product, :bind, :mass_marginal, :indexed_product, :reference_rel, :statistical,
+    :mixture,
 )
 
 function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES; preserve_trace = false)
@@ -204,6 +207,7 @@ function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES; preserve_trace = f
         :cone_weight in names && append!(rules, POTENTIAL_THEORY)
         :pushforward_product in names && append!(rules, _projection_theory(names))
         :bind in names && append!(rules, BIND_THEORY)
+        :mixture in names && append!(rules, MIXTURE_THEORY)
         (:statistical in names || :conjugacy in names) && append!(rules, COLLAPSE_THEORY)
     end
     :indexed_product in names && append!(rules, INDEXED_PRODUCT_THEORY)
