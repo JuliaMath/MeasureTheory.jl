@@ -176,7 +176,7 @@ The cost of the operation at the root of `term`, without its arguments and the f
 calls in a loop. `len(domain)` estimates the length of a domain.
 """
 work(_, _) = 0.0
-work(::Union{GetIndex,IfTerm,Tabulate}, _) = 1.0
+work(::Union{Apply,GetField,GetIndex,IfTerm,Tabulate}, _) = 1.0
 # Even a loop-invariant body requires one reduction per element.
 work(t::Reduction, len) = len(t.domain)
 work(t::SymCall, len) = call_work(t.op, t.args, len)
@@ -271,11 +271,20 @@ function _node_candidate(ana, head, args)
     term = construct_term(head, Any[a.term for a in args])
     len(domain) = trips(domain, ana.senv, ana.workload)
     open = sort!(unique!(mapreduce(a -> a.open, vcat, args; init = Variable[])); by = var_id)
-    term isa Lambda && setdiff!(open, term.vars)
+    term isa Union{Lambda,LetTerm} && setdiff!(open, term.vars)
     stage = maximum(a -> a.stage, args; init = STAGE_COMPILE)
     costs = mapreduce(a -> a.costs, vcat, args; init = Pair{Vector{Variable},Float64}[])
     own = work(term, len)
     own > 0 && (costs = vcat(costs, [open => own]))
+    if term isa LetTerm
+        # A let-bound value is used in the loops of its definition. It doesn't
+        # introduce another loop. Resolve later bindings before earlier ones.
+        for i in reverse(eachindex(term.vars))
+            v, deps = term.vars[i], args[i + 2].open
+            costs = [v in vars ? sort!(union(setdiff(vars, [v]), deps); by = var_id) => w : vars => w
+                     for (vars, w) in costs]
+        end
+    end
     for (v, domain) in loops(term)
         n = len(domain)
         costs = [v in vars ? filter(!=(v), vars) => n * w : vars => w for (vars, w) in costs]

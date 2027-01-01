@@ -71,7 +71,8 @@ struct Logarithmic end
     total_mass(scale::Union{Linear,Logarithmic}, μ)
 
 The mass of `μ`, or its logarithm, as a term. It contains [`Mass`](@ref) or [`LogMass`](@ref) of
-the parts of `μ` whose mass isn't known.
+the parts of `μ` whose mass isn't known. The linear calculation returns `nothing` if the
+product needs to be computed in log space, see `_linear_mass`.
 """
 total_mass(scale, μ) = _unknown(scale, μ)
 _unknown(::Linear, μ) = Mass(μ)
@@ -106,18 +107,15 @@ function total_mass(scale, m::Union{Joint,SymBind})
     mass = total_mass(scale, m.kernel.body)
     return isdisjoint(m.kernel.vars, freevars(mass)) ? _times(scale, mass, total_mass(scale, m.base)) : _unknown(scale, m)
 end
-function total_mass(scale, m::Normalize)
-    # There is no way to normalize a measure whose mass is zero or infinite
-    mass = total_mass(Linear(), m.measure)
-    return mass isa Real && 0 < mass < Inf ? _one(scale) : _unknown(scale, m)
-end
+total_mass(scale, m::Normalize) = _is_normalizable(m.measure) ? _one(scale) : _unknown(scale, m)
 _total_mass(scale, factors) = foldl((a, f) -> _times(scale, a, total_mass(scale, f)), factors; init = _one(scale))
 
 _one(::Linear) = 1
 _one(::Logarithmic) = 0.0
 _number(::Linear, x) = _float_weight(x)
 _number(::Logarithmic, x) = x isa Real && x < 0 ? NaN : log(x)
-_exp(::Linear, ℓ) = exp(ℓ)
+# Defer exponentiation until all log weights have been combined.
+_exp(::Linear, ℓ) = nothing
 _exp(::Logarithmic, ℓ) = _float_weight(ℓ)
 _element_count(dims) = foldl(*, _dims(dims); init = 1)
 function _repeated(scale, mass, dims)
@@ -125,25 +123,58 @@ function _repeated(scale, mass, dims)
     n = _element_count(dims)
     # An empty product has mass one even if the log mass of a factor is infinite.
     _is(n, 0) && return _one(scale)
+    mass === nothing && return nothing
     result = _repeat(scale, mass, n)
+    result === nothing && return nothing
     return n isa SymTerm ? IfTerm(symeq(n, 0), _one(scale), result) : result
 end
-_repeat(::Linear, mass, n) = mass^n
+_repeat(::Linear, mass, n) = _needs_logs(mass) ? nothing : _representable_product(mass^n)
 _repeat(::Logarithmic, mass, n) = n * mass
 # A part of mass zero makes the whole zero, even if another part is infinite
 _times(::Linear, a, b) = _is(a, 0) || _is(b, 0) ? 0 : _product(a, b)
 _times(::Logarithmic, a, b) = _is(a, -Inf) || _is(b, -Inf) ? -Inf : _sum(a, b)
-_product(a::Real, b::Real) = a * b
-_product(a, b) = _call(*, a, b)
+_product(a::Real, b::Real) = _representable_product(a * b)
+function _product(a, b)
+    _is(a, 1) && return b
+    _is(b, 1) && return a
+    # A single symbolic multiplication rounds only the final answer. Reusing
+    # it as an intermediate factor can lose an otherwise representable mass.
+    (_needs_logs(a) || _needs_logs(b)) && return nothing
+    return _call(*, a, b)
+end
+_needs_logs(x) = x === nothing || x isa IfTerm || x isa SymCall && x.op in (*, ^)
+_representable_product(x::SymTerm) = x
+function _representable_product(x::Real)
+    # A dual can have a nonzero derivative even when its value underflows.
+    v = MeasureTheory._primal_val(x)
+    0 < v < Inf || return nothing
+    v isa AbstractFloat && v < floatmin(typeof(v)) && return nothing
+    return x
+end
 _sum(a::Real, b::Real) = a + b
 _sum(a, b) = _call(+, a, b)
+
+# Keep ordinary products like 2^3 exact. Switch to logs for log weights,
+# nested symbolic products, and intermediate overflow or underflow. A
+# discarded draw can use the log mass directly, without exponentiating it.
+function _apply_mass(linear, logarithmic, m)
+    mass = total_mass(Linear(), m)
+    mass === nothing || return linear(mass)
+    ℓ = total_mass(Logarithmic(), m)
+    return ℓ isa LogMass ? linear(Mass(ℓ.measure)) : logarithmic(ℓ)
+end
+_linear_mass(m) = _apply_mass(identity, exp, m)
+
+# A finite log mass certifies that the mass is finite and strictly positive
+# even when its exponential is outside the range of the floating point type.
+_is_normalizable(m) = (ℓ = total_mass(Logarithmic(), m); ℓ isa Real && isfinite(ℓ))
 
 """
     is_probability(μ) -> Union{Bool,Nothing}
 
 Whether `μ` has mass 1, or `nothing` if that isn't known.
 """
-is_probability(μ) = _is_one(total_mass(Linear(), tosym(μ)))
+is_probability(μ) = _is_one(_linear_mass(tosym(μ)))
 _is_one(_) = nothing
 _is_one(mass::Real) = mass == 1
 
@@ -264,5 +295,5 @@ function is_mutually_singular(μ, ν)
     shares_null_sets((relation, m)) = relation !== REL_UNKNOWN && _is_nonzero(m)
     return any(shares_null_sets, zip(relations, (μ, ν))) ? false : nothing
 end
-_is_zero(μ) = _is(total_mass(Linear(), tosym(μ)), 0)
-_is_nonzero(μ) = (mass = total_mass(Linear(), tosym(μ)); mass isa Real && mass > 0)
+_is_zero(μ) = _is(total_mass(Logarithmic(), tosym(μ)), -Inf)
+_is_nonzero(μ) = (ℓ = total_mass(Logarithmic(), tosym(μ)); ℓ isa Real && ℓ > -Inf)

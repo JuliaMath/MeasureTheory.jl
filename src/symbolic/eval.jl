@@ -91,10 +91,14 @@ _volume_style(::InverseFunctions.NoInverse) = MeasureBase.PushfwdRootMeasure()
 
 # Transitions that don't use the index make a `MarkovChain`
 _runtime_chain(kernel, t) = (ScanMeasure, Any[t.init, kernel, t.index_set])
-function _runtime_chain(kernel::Lambda, t)
+function _transition(kernel::Lambda)
     index..., x = kernel.vars
-    isdisjoint(index, freevars(kernel.body)) || return (ScanMeasure, Any[t.init, kernel, t.index_set])
-    return (MeasureTheory.markov_chain, Any[t.init, Lambda(x, kernel.body), length(tosym(t.index_set)) + 1])
+    return isdisjoint(index, freevars(kernel.body)) ? Lambda(x, kernel.body) : kernel
+end
+function _runtime_chain(kernel::Lambda, t)
+    step = _transition(kernel)
+    length(step.vars) == 1 || return (ScanMeasure, Any[t.init, kernel, t.index_set])
+    return (MeasureTheory.markov_chain, Any[t.init, step, length(tosym(t.index_set)) + 1])
 end
 
 "A Markov chain whose transition also depends on the index. See [`Scan`](@ref)."
