@@ -66,7 +66,14 @@ end
     (α, β) = _betabinom_ab(d)
     _y = _clamp_count(y, n)
     if isinf(_betabinom_total(d)) && isfinite(α) && isfinite(β)
-        return convert(_numtype(d, y), _logchoose(n, _y) + _large_beta_moment(α, β, _y, n - _y))
+        a, b, _ = _widened(α, β)
+        # A sum of narrow shapes can overflow well before a trial count is
+        # negligible. Widen first, then use the binomial limit if necessary.
+        if isfinite(a + b)
+            return convert(_numtype(d, y), _betabinom_logpmf(float(n), float(_y), a, b))
+        end
+        p, q, _ = _beta_shares(a, b)
+        return convert(_numtype(d, y), _log_binomial_term(float(n), float(_y), p, q))
     end
     if n > 4096 && _primal_val(α) > 0 && _primal_val(β) > 0
         return convert(_numtype(d, y), _betabinom_logpmf(float(n), float(_y), α, β))
@@ -81,7 +88,7 @@ end
 # ordinary trial count cannot change either shape at working precision.
 @inline function _large_beta_moment(α, β, a, b)
     odds = _logratio(α, β)
-    return -a * _log1pexp(-odds) - b * _log1pexp(odds)
+    return -(a * _log1pexp(-odds)) - b * _log1pexp(odds)
 end
 
 # Bayes' rule at the posterior mean p. Multiplying the binomial likelihood
@@ -93,13 +100,13 @@ function _betabinom_logpmf(n, k, α, β)
     return _log_binomial_term(n, k, p, q) + _log_beta_term(α, β, p, q) - _log_beta_term(a, b, p, q)
 end
 
-Statistics.mean(d::BetaBinomial{(:n, :α, :β)}) = _to_numtype(d, _trials(d) * (d.α / _betabinom_total(d)))
+Statistics.mean(d::BetaBinomial{(:n, :α, :β)}) = _to_numtype(d, _trials(d) * first(_beta_shares(_betabinom_ab(d)...)))
 Statistics.mean(d::BetaBinomial{(:n, :μ, :ν)}) = _to_numtype(d, _trials(d) * d.μ)
 Statistics.mean(d::BetaBinomial{(:n, :logitμ, :ν)}) = _to_numtype(d, _trials(d) * logistic(d.logitμ))
 function Statistics.var(d::BetaBinomial)
-    (α, β) = _betabinom_ab(d)
-    n, s = _trials(d), _betabinom_total(d)
-    return _to_numtype(d, n * (α / s) * (β / s) * ((s + n) / (s + 1)))
+    p, q, fraction = _beta_shares(_betabinom_ab(d)...)
+    n = float(_trials(d))
+    return _to_numtype(d, n * p * q * (1 + (n - 1) * fraction))
 end
 Statistics.std(d::BetaBinomial) = sqrt(var(d))
 

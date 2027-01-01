@@ -3,6 +3,7 @@ module PotentialTests
 using Test, ForwardDiff
 using MeasureTheory, MeasureTheory.Symbolic
 using MeasureTheory: BetaBinomial, NegativeBinomial, Dirichlet, Multinomial, DirichletMultinomial
+using MeasureTheory.SpecialFunctions: logbeta
 using MeasureTheory.SymbolicCodegen.Metatheory: SaturationParams, saturate!, addexpr!, in_same_class
 import MeasureTheory.Symbolic as S
 import MeasureTheory.SymbolicCodegen as SC
@@ -69,6 +70,32 @@ end
 end
 
 @testset "Finite evidence and derivatives at the limits of the parameterizations" begin
+    for n in (4, UInt(4)), k in (0x02, UInt(2))
+        @test logdensityof(BetaBinomial(n, 1e308, 1e308), k) ≈ log(6/16)
+        m = LogWeight(LogMonomialPotential(k, n - k), Beta(1e308, 1e308))
+        @test materialize(simplify(LogMass(m))) ≈ -4log(2.)
+    end
+    for a in (Float16(40000), 1e308)
+        d = Beta(a, a)
+        @test MeasureTheory.mean(d) == materialize(Integral(identity, d)) == 0.5
+        variance = 0.25 / (2big(a) + 1)
+        @test MeasureTheory.var(d) ≈ typeof(a)(variance)
+        for n in (4000, 20000)
+            k = n ÷ 2
+            counts = BetaBinomial(n, a, a)
+            @test MeasureTheory.mean(counts) == k
+            @test MeasureTheory.var(counts) ≈ typeof(a)(n * (0.25 + (n-1) * variance))
+            # Enough bits to resolve an increment of one at the larger concentration.
+            reference = setprecision(BigFloat, 1300) do
+                s = big(a)
+                logbeta(s + k, s + n - k) - logbeta(s, s)
+            end
+            logchoose = -log1p(big(n)) - logbeta(big(n - k + 1), big(k + 1))
+            @test logdensityof(counts, k) ≈ typeof(a)(reference + logchoose)
+            m = LogWeight(LogMonomialPotential(k, n - k), d)
+            @test materialize(simplify(LogMass(m))) ≈ Float64(reference)
+        end
+    end
     for (n, y) in ((1, 0), (4, 2), (5000, 2500))
         @test logdensityof(BetaBinomial(n, 1e308, 1e308), y) ≈ logdensityof(Binomial(n, 0.5), y)
         m = LogWeight(LogMonomialPotential(y, n - y), Beta(1e308, 1e308))
@@ -86,6 +113,22 @@ end
     @test ForwardDiff.derivative(x -> materialize(gamma; b = x), 0.) ≈ -2exp(-1.)
     gamma_post = simplify(normalize_measure(LogWeight(LogLinearPotential(0., b), Gamma(k = 2., logλ = 1.))))
     @test ForwardDiff.derivative(x -> materialize(gamma_post; b = x).logλ, 0.) ≈ exp(-1.)
+end
+
+@testset "Large counts retain the central log probability" begin
+    y, p, n = variable.((:y, :p, :n))
+    for trials in (10^15, typemax(Int))
+        k = trials ÷ 2
+        reference = Float64(-log1p(big(trials)) - logbeta(big(trials - k + 1), big(k + 1)) - trials * log(big(2)))
+        @test logdensityof(BetaBinomial(trials, 1e308, 1e308), k) ≈ reference
+        for (d, parameter) in ((Binomial(n, p), 0.5), (Binomial(n = n, logitp = p), 0.))
+            @test logdensityof(materialize(d; n = trials, p = parameter), k) ≈ reference
+            for optimize in (true, false)
+                score = bind_stages!(StagedRunner(compile_measure_logdensity(d, y; optimize)))
+                @test score(; n = trials, p = parameter, y = k) ≈ reference
+            end
+        end
+    end
 end
 
 @testset "Counts with the same posterior can have different evidence" begin

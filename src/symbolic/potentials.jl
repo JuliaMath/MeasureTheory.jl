@@ -114,7 +114,7 @@ function _update(f::LogMonomialPotential, ::Type{Beta}, prior::NamedTuple{(:α, 
 end
 _positive_shape(x) = !(x isa Real) || MeasureTheory._ispos_real(x)
 function _beta_evidence(α, β, a, b, c)
-    s, t = float(α), float(β)
+    s, t, _ = MeasureTheory._widened(α, β)
     isinf(s + t) && isfinite(s) && isfinite(t) && return c + MeasureTheory._large_beta_moment(s, t, a, b)
     if isinteger(a) && a >= 0 && isinteger(b) && b >= 0
         return c + _rising(s, a) + _rising(t, b) - _rising(s + t, float(a) + b)

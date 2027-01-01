@@ -103,7 +103,8 @@ density_formula(::Type{Binomial}, (; n, p)::NamedTuple{(:n, :p)}, x) =
     (_is_count_up_to(x, n), _log_binomial(n, x) + xlogy(x, p) + xlog1py(_failures(n, x), -p))
 density_formula(::Type{Binomial}, (; logitp, n)::NamedTuple{(:logitp, :n)}, x) =
     (_is_count_up_to(x, n), _log_binomial(n, x) - x * log1pexp(-logitp) - _failures(n, x) * log1pexp(logitp))
-_is_count_up_to(x, n) = Any[_is_count(x); symle(x, n)]
+# Large counts need the family's cancellation-resistant density.
+_is_count_up_to(x, n) = [_is_count(x); symle(x, n); symle(n, MeasureTheory._BINOMIAL_DIRECT_LIMIT)]
 # Keep the failure count together when separating a sum. Distributing a large
 # logit or the derivative of log1p(-p) over n - x can erase the other terms
 # when all trials succeed. The ordinary log coefficient is exact at x = 0, n.
