@@ -341,6 +341,20 @@ end
 function _normal_batch(m, s, a, b, t, stats)
     (; n, anchor, shift, rms) = stats
     n <= 0 && return (mean = m, sd = s, evidence = n == 0 ? 0. : -Inf)
+    args = (m, s, a, b, t, anchor, shift, rms)
+    result = _normal_batch_values(n, args...)
+    all(isfinite, result) && result.sd > 0 && return result
+    return _wide_batch(typeof(result), n, args)
+end
+
+# The residual or a*s can overflow even when the posterior and log evidence
+# fit. Widen only the summary, preserving the partials of each dual number.
+@noinline function _wide_batch(::Type{T}, n, args) where {T}
+    wide = map(x -> x * one(BigFloat), args)
+    return convert(T, _normal_batch_values(n, wide...))
+end
+
+function _normal_batch_values(n, m, s, a, b, t, anchor, shift, rms)
     u, se = a * float(s), t / sqrt(n)
     r = hypot(u, se)
     centered = (anchor - b) + shift

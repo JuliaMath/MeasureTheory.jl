@@ -333,6 +333,26 @@ end
     @test simplify(normalize_measure(LogWeight(@λ(x -> sin(x)), Normal()))) isa Normalize
 end
 
+@testset "Finite Gaussian updates with an unrepresentable intermediate" begin
+    # Work in units of the common scale. Neither the residual nor a*s
+    # has to be representable for the log evidence and posterior to be.
+    s = 1e308
+    for (m, a, b, y) in ((0., 1., -1., 1.), (1., 1., 0., -1.), (0., 2., 0., 1.))
+        joint = Joint(Normal(m*s, s), @λ x -> Normal(a*x + b*s, s)^2)
+        raw = condition_measure(joint, 2, fill(y*s, 2))
+        v = 1 + 2a^2
+        evidence = -log(2π) - 2log(s) - log(v)/2 - (y - a*m - b)^2/v
+        @test materialize(simplify(LogMass(raw))) ≈ evidence
+        posterior = materialize(simplify(normalize_measure(raw)))
+        @test posterior.μ / s ≈ (m + 2a*(y - b)) / v
+        @test posterior.σ / s ≈ 1 / sqrt(v)
+    end
+    shift = variable(:shift)
+    joint = Joint(Normal(0., s), @λ x -> Normal(x + shift*s, s)^2)
+    ℓ = simplify(LogMass(condition_measure(joint, 2, [s, s])))
+    @test ForwardDiff.derivative(z -> materialize(ℓ; shift = z), -1.) ≈ 4/3
+end
+
 @testset "Gaussian replicates share a single latent value" begin
     n, y, b = variable.((:n, :y, :b))
     env = StageEnv(conditioned = [n, y], eval_vars = [b])
