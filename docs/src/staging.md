@@ -194,7 +194,7 @@ julia> simplify(marginal(joint, 2))
 BetaBinomial(n = n#1, α = 2.0, β = 2.0)
 
 julia> posterior = simplify(normalize_measure(condition_measure(joint, 2, k)))
-Beta(α = +(2.0, k#9), β = -(+(2.0, n#1), k#9))
+Beta(α = +(2.0, k#9), β = +(2.0, -(n#1, k#9)))
 ```
 
 The first is the distribution of `k`, and the second is that of `p` once we know `k`. (Numbers like `#1` tell variables with the same name apart.) With values for its variables, a symbolic measure becomes an ordinary one:

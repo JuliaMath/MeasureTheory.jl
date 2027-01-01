@@ -252,7 +252,7 @@ struct SymCall <: SymTerm
     op::Any
     args::Vector{Any}
 
-    SymCall(op, args::AbstractVector) = new(op, Any[tosym(a) for a in args])
+    SymCall(op, args::Union{AbstractVector,Tuple}) = new(op, Any[tosym(a) for a in args])
 end
 
 sortof(::SymCall) = SORT_POINT

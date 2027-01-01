@@ -1,0 +1,85 @@
+module EliminationTests
+
+using Test
+using MeasureTheory, MeasureTheory.Symbolic
+using MeasureTheory: BetaBinomial
+using ForwardDiff
+
+posterior(prior, likelihood, y) = simplify(normalize_measure(condition_measure(Joint(prior, likelihood), 2, y)))
+
+function score(model; optimize = true)
+    point = variable(:point)
+    plan = compile_measure_logdensity(model, point; optimize)
+    bound = bind_stages!(StagedRunner(plan))
+    return x -> bound(; point = x)
+end
+
+@testset "Conditioning preserves representable scales and shapes" begin
+    s = variable(:s)
+    symbolic = posterior(Normal(0.0, s), @λ(x -> Normal(x, s)), 0.0)
+    @testset "Gaussian scale $σ" for σ in (1.0, 1e-100, 1e100, 1e-200, 1e200)
+        direct = posterior(Normal(0.0, σ), @λ(x -> Normal(x, σ)), 0.0)
+        expected = Normal(0.0, σ / sqrt(2.0))
+        for post in (materialize(direct), materialize(symbolic; s = σ))
+            @test logdensityof(post, 0.0) ≈ logdensityof(expected, 0.0)
+        end
+        value(t) = logdensityof(materialize(symbolic; s = t), 0.0)
+        @test ForwardDiff.derivative(value, σ) ≈ -1 / σ
+        observed = simplify(marginal(Joint(Normal(0.0, σ), @λ(x -> Normal(x, σ))), 2))
+        @test logdensityof(materialize(observed), σ) ≈ logdensityof(Normal(0.0, hypot(σ, σ)), σ)
+    end
+    # With zero slope the posterior is the prior even when s / t overflows.
+    prior = Normal(2.0, 1e300)
+    unchanged = posterior(prior, @λ(x -> Normal(0.0 * x, 1e-300)), 0.0)
+    @test logdensityof(materialize(unchanged), 1.0) ≈ logdensityof(prior, 1.0)
+    b = variable(:b)
+    symbolic = posterior(Beta(2.0, b), @λ(p -> Binomial(5, p)), 5)
+    @testset "Beta shape $β" for β in (3.0, 1e-20)
+        direct = posterior(Beta(2.0, β), @λ(p -> Binomial(5, p)), 5)
+        for post in (materialize(direct), materialize(symbolic; b = β))
+            @test logdensityof(post, 0.5) ≈ logdensityof(Beta(7.0, β), 0.5)
+        end
+    end
+    for (a, n, k) in ((0xff, 0x02, 0x01), (typemax(Int), 5, 1))
+        observed = posterior(Beta(a, a), @λ(p -> Binomial(n, p)), k)
+        post = materialize(observed)
+        @test post.α == float(a) + k
+        @test post.β == float(a) + (n - k)
+    end
+end
+
+@testset "Affine elimination with a variable slope" begin
+    a = variable(:a)
+    model = SymBind(Normal(1.0, 2.0), @λ z -> Normal(a * z - 3, 1.0))
+    reduced = simplify(model)
+    @test reduced isa Dist
+    for k in (-2.0, 0.0, 3.0)
+        @test logdensityof(materialize(reduced; a = k), 0.2) ≈ logdensityof(Normal(k - 3, hypot(2k, 1)), 0.2)
+    end
+    @test simplify(SymBind(Normal(), @λ z -> Normal(-z, 1))) == tosym(Normal(0.0, sqrt(2.0)))
+end
+
+@testset "A compiled marginal uses its closed form even on the fallback path" begin
+    gaussian = SymBind(Normal(), @λ z -> Normal(2z + 3, 1.0))
+    counts = SymBind(Beta(2.0, 3.0), @λ p -> Binomial(10, p))
+    for optimize in (true, false)
+        for m in (densityplan(gaussian), gaussian)
+            f = score(m; optimize)
+            @test f(1.7) ≈ logdensityof(Normal(3.0, sqrt(5.0)), 1.7)
+            @test ForwardDiff.derivative(f, 1.7) ≈ 0.26
+            @test f(Inf) == -Inf
+        end
+        for m in (densityplan(counts), counts)
+            f = score(m; optimize)
+            @test f(4) ≈ logdensityof(BetaBinomial(10, 2.0, 3.0), 4)
+            @test f(-1) == f(11) == -Inf
+        end
+    end
+    # The automatic pass must not silently reparametrize an ordinary density
+    # at a rounding-sensitive endpoint.
+    η = variable(:η)
+    p = compile_measure_logdensity(Bernoulli(1 / (1 + exp(-η))), 0)
+    @test StagedRunner(p)(; η = 40.0) == -Inf
+end
+
+end # module

@@ -241,6 +241,14 @@ end
 
 ###############################################################################
 
+# A bind returns only the second draw. Its density needs an integral over
+# the first draw, so the joint's density is not a fallback. Resolve such
+# marginals for both paths, without reparametrizing ordinary distributions.
+_needs_elimination(t) = t isa SymTerm && TI.isexpr(t) && any(_needs_elimination, TI.arguments(t))
+_needs_elimination(::Union{SymBind,Marginal,Conditioned,Disintegrate}) = true
+_density_definition(m) = _needs_elimination(m) ?
+    densityplan(m; theories = (:bind, :conjugacy, :pushforward_product, :mass_marginal, :indexed_product)) : m
+
 """
     compile_measure_logdensity(measure, point, senv::StageEnv = StageEnv();
                                workload = Workload(), optimize = true, group_covariates = false) -> StagedPlan
@@ -251,11 +259,14 @@ A plan for `logdensityof(measure, point)`, where the measure and the point conta
 The result is the same up to rounding: `-Inf` outside the support, and an error for a point of
 the wrong shape or type. The error comes from [`bind_stages!`](@ref) already, if it doesn't depend
 on parameters.
+
+For a marginal with a known closed form, both the definition and the optimized code
+use that density. This includes the definition used when `optimize = false`.
 """
 function compile_measure_logdensity(
     measure, point, senv::StageEnv = StageEnv();
     workload::Workload = Workload(), optimize::Bool = true, group_covariates::Bool = false,
 )
-    definition = LogDensity(measure, point)
+    definition = LogDensity(_density_definition(tosym(measure)), point)
     return compile_staged(expand_logdensity(definition), senv; definition, workload, optimize, group_covariates)
 end

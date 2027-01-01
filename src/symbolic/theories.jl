@@ -165,6 +165,7 @@ The groups of rules that [`optimize`](@ref) can use:
 - `:indexed_product`: products over an index set
 - `:reference_rel`: relative densities
 - `:statistical`: links and conjugate pairs
+- `:conjugacy`: conjugate pairs alone, without changing the parametrization of a density
 """
 const DEFAULT_THEORY_NAMES = (
     :algebra, :cone_weight, :pushforward_product, :bind, :mass_marginal, :indexed_product, :reference_rel, :statistical,
@@ -181,7 +182,7 @@ function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES; preserve_trace = f
     if !preserve_trace
         :pushforward_product in names && append!(rules, _projection_theory(names))
         :bind in names && append!(rules, BIND_THEORY)
-        :statistical in names && append!(rules, COLLAPSE_THEORY)
+        (:statistical in names || :conjugacy in names) && append!(rules, COLLAPSE_THEORY)
     end
     :indexed_product in names && append!(rules, INDEXED_PRODUCT_THEORY)
     return rules
