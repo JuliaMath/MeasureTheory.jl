@@ -112,6 +112,18 @@ end
         @test StagedRunner(plan)(; kw...) ≈ eval_scalar(plan.definition; kw...)
         @test runner(; kw..., X = -data, c = 1.0) ≈ eval_scalar(runner.plan.definition; kw..., X = -data, c = 1.0)
 
+        # Even the sign can be wrong. The first product rounds to 1 in
+        # Float32. Summing the rounded products in Float64 gives 2^-27,
+        # while the exact dot product is -2^-27.
+        δ = Float32(2.0^-13)
+        data = repeat(Float32[(1 - δ) 0x1p-27 -1], 2, 1)
+        kw = (n = 2, X = data, y = ys, β = Float32[1 + δ, 1, 1])
+        @test StagedRunner(plan)(; kw...) ≈ eval_scalar(plan.definition; kw...)
+        @test runner(; kw..., X = -data, c = 1.0) ≈ eval_scalar(runner.plan.definition; kw..., X = -data, c = 1.0)
+        by_row = IndexedProduct(1:n, @λ i -> Normal(IfTerm(symgt(X[i, :]' * β, 0.0), 1.0, 2.0), 1.0))
+        indexed = compile_measure_logdensity(by_row, y, senv)
+        @test StagedRunner(indexed)(; kw...) ≈ eval_scalar(indexed.definition; kw...)
+
         # A zero primal can have nonzero derivatives.
         logits = IndexedProduct(1:n, @λ i -> Bernoulli(logitp = dot(symview(X, i, :), β)))
         env = StageEnv(model_args = [n, X], conditioned = [y], eval_vars = [β])
@@ -124,6 +136,11 @@ end
         weighted = Sum(1:n, @λ i -> c * x[i])
         # Summing -1 and 1 gives +0.0. Taking c out of the sum gives -0.0.
         @test run_staged(exp(1 / weighted), s; n = 2, x = [1.0, -1.0], c = -1.0) == Inf
+        # The marker must have turned back into an ordinary sum before code generation.
+        @test SC._contains_sum(SC.optimize_scalar(exp(1 / weighted), s))
+        # log1pexp(-Inf) would conceal the overflow in sum(x) * c.
+        xs = fill(floatmax(Float64), 2)
+        @test same_value(SC.log1pexp(weighted), s; n = 2, x = xs, c = -inv(floatmax(Float64)))
         magnitude = StagedRunner(compile_staged(abs(weighted), s))
         @test ForwardDiff.derivative(a -> magnitude(; n = 2, x = [-3.0, 1.0], c = a), 0.0) == -2.0
         choice = IfTerm(symgt(weighted, 0.0), 1.0, 2.0)

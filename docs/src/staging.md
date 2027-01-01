@@ -111,6 +111,10 @@ julia> ℓ(a = [2.0, 1.2, 3.8], b = 2.0, σ = 0.4)
 
 This time the plan goes through the data once per evaluation, and does as little as possible for each datum. The size and type of the data are only checked when it's bound, and everything that's the same for all data is moved out of the loop.
 
+Rounding can also make a loop necessary. Take `x = [1.0, -1.0]` and `c = -1.0`. Adding the two products `c * x[i]` gives `+0.0`. Computing `c * sum(x)` gives `-0.0`. The zeros compare equal, but their reciprocals have opposite signs. A plan can therefore keep a sum inside a reciprocal or a comparison in its original order. If your model calls for `c * sum(x)`, writing it that way lets the plan compute the sum once.
+
+The same consideration applies to a dot product. Near zero, changing the order of the additions can change which branch a model takes. When evaluating the original dot product, `X[i, :]` copies a row of a matrix. Use `view(X, i, :)` if a view is appropriate for your model.
+
 ## How much faster?
 
 These example timings compare one call to `logdensityof` with one evaluation of a bound plan. They exclude compilation and binding. The actual times depend on the machine, Julia version and model. The regressions have a matrix `X` with four covariates, as in `For(i -> Normal(dot(X[i, :], β), σ), 1:n)`. The gradient is that of the logistic regression, from ForwardDiff. In the last row, `logdensityof` is already fast, so a plan only helps if there's a lot of data.
