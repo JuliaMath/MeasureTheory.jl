@@ -27,6 +27,29 @@ end
     @test simplify(LogMass(LogWeight(@λ(p -> log(p)), Beta(2., 3.)))) ≈ log(2 / 5)
 end
 
+@testset "Projecting out a dependent factor keeps a usable density" begin
+    prior = Cauchy()
+    j = Joint(NamedProduct((θ = prior,)),
+              @λ(r -> NamedProduct((y = LogWeight(sin(symfield(r, :θ)), Normal()),))), :merge)
+    weighted = simplify(SymPushforward(@λ(r -> symfield(r, :θ)), j))
+    @test weighted isa LogWeight
+    @test logdensityof(materialize(weighted), 0.35) ≈ logdensityof(prior, 0.35) + sin(0.35)
+end
+
+@testset "A raw normalization can use the analytically known log mass" begin
+    prior = Normal(-2., 0.3)
+    raw = LogWeight(@λ(x -> -0.3*x^2), prior)
+    posterior = Normalize(raw)
+    precision = 1 / 0.3^2 + 0.6
+    expected = Normal(-2. / (0.3^2 * precision), inv(sqrt(precision)))
+    for p in (posterior, Normalize(Scale(0.5, raw)), simplify(posterior))
+        @test logdensityof(materialize(p), -2.) ≈ logdensityof(expected, -2.)
+    end
+    joint = NamedProduct((a = posterior, b = prior))
+    @test logdensityof(materialize(joint), (a = 0., b = 1.)) ≈ logdensityof(expected, 0.) + logdensityof(prior, 1.)
+    @test_throws ArgumentError logdensityof(materialize(Normalize(LogWeight(@λ(x -> sin(x)), prior))), 0.)
+end
+
 @testset "Structured potentials keep their constants" begin
     a, b = LogMonomialPotential(3, 2, log(10.0)), LogMonomialPotential(1, 4, log(5.0))
     tilted = LogWeight(a, LogWeight(b, Beta(2., 3.)))

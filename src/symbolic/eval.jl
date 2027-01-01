@@ -54,7 +54,19 @@ SymbolicCodegen.runtime(t::SymPushforward) = (_pushforward, Any[t.map, t.base])
 SymbolicCodegen.runtime(t::SymBind) = (MeasureBase.mbind, Any[t.kernel, t.base])
 SymbolicCodegen.runtime(t::Joint) = (MeasureBase.mbind, Any[t.kernel, t.base, t.combinator === :merge ? merge : tuple])
 SymbolicCodegen.runtime(t::Scan) = _runtime_chain(t.kernel, t)
-SymbolicCodegen.runtime(t::Normalize) = (LinearAlgebra.normalize, Any[t.measure])
+function SymbolicCodegen.runtime(t::Normalize)
+    m = t.measure
+    # Once a likelihood becomes an ordinary closure, the runtime cannot
+    # recover its integral. Ask the same e-graph used by simplify while
+    # the likelihood is still visible, even inside a product.
+    if _has_likelihood(m)
+        m = optimize(m; theories = (:cone_weight,))
+    end
+    return (LinearAlgebra.normalize, (m,))
+end
+_has_likelihood(_) = false
+_has_likelihood(m::LogWeight) = is_function(m.logpotential) || _has_likelihood(m.base)
+_has_likelihood(m::Scale) = _has_likelihood(m.base)
 SymbolicCodegen.runtime(t::Mass) = (MeasureBase.massof, Any[t.measure])
 SymbolicCodegen.runtime(t::LogMass) = (_logmass, Any[t.measure])
 SymbolicCodegen.runtime(t::NormalizeAndMass) = (MeasureTheory.normalize_and_mass, Any[t.measure])

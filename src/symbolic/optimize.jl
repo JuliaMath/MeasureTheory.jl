@@ -35,8 +35,10 @@ function _cost_function(g, objective)
         cost = term_cost(objective, op, sum(costs; init = 0.0))
         # A functional weight still has an integral to do. Prefer a known
         # normalizer and posterior even when their formulas are longer.
+        # Keep this below the cost of a joint. A weighted projection may
+        # already have a usable density even if the mass is unknown.
         if op === LogWeight && is_function(g[first(v_children(n))].data.term)
-            cost += 100.0
+            cost += 30.0
         end
         return cost
     end
