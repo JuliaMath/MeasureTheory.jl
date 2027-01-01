@@ -112,8 +112,10 @@ Our paper [Applied Measure Theory for Probabilistic Modeling](https://doi.org/10
 | `logdensity_rel(μ, ν, x)` | log-density relative to another measure |
 | `rand(μ)`, `rand(μ^n)` | one draw, or `n` of them |
 | `mean(μ)`, `var(μ)`, `std(μ)` | moments, if they have a formula |
-| `smf(μ, x)`, `csmf(μ, x)` | probability up to `x`, and above `x` |
-| `invsmf(μ, p)` | quantile |
+| `smf(μ, x)` | [Stieltjes measure function](@ref smf) at `x` (usually the CDF for a probability distribution) |
+| `smf(μ, a, b)` | mass of `(a, b]` for `a ≤ b` |
+| `csmf(μ, x)` | mass above `x` for a finite measure |
+| `invsmf(μ, p)` | generalized inverse of `smf` (the quantile for a CDF) |
 | `insupportof(μ, x)` | is `x` possible? |
 | `massof(μ)` | total mass |
 

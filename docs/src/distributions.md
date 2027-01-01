@@ -19,7 +19,9 @@ julia> mean(battery), std(battery)
 (5.0, 2.0000000000000004)
 ```
 
-The battery has a warranty of two years. How many of them fail before that? And after how many years have 90% failed? `smf` is the cumulative distribution function (CDF), and `invsmf` is its inverse, the quantile function:
+What fraction of batteries fail within the two-year warranty? How long does it take for 90% to fail?
+
+[`smf`](@ref) evaluates the _Stieltjes measure function_, which generalizes the cumulative distribution function (CDF). For this `Gamma` distribution, the CDF `smf(battery, t)` gives the probability of failure by year `t`. [`invsmf`](@ref) gives the corresponding quantile.
 
 ```jldoctest batteries
 julia> smf(battery, 2)
@@ -29,7 +31,7 @@ julia> invsmf(battery, 0.9)
 7.672805801492002
 ```
 
-For `a ≤ b`, `smf(d, a, b)` gives the probability of the interval `(a, b]`. A reading equal to `a` is excluded and one equal to `b` is included. This matters for counts and other outcomes with positive probability at an endpoint. The second line uses `csmf`, the complement of the CDF, to find the probability of lasting more than ten years.
+For `a ≤ b`, `smf(μ, a, b)` gives the mass of the interval `(a, b]`. It excludes `a` and includes `b`, which matters when either endpoint has positive mass. Here we use it to find the probability of failure between years four and six. We use [`csmf`](@ref) to find the probability of lasting more than ten years.
 
 ```jldoctest batteries
 julia> smf(battery, 4, 6)
@@ -113,7 +115,7 @@ julia> invlogcsmf(battery, -1000)
 
 For continuous families that use the incomplete gamma or beta functions, such as `Gamma`, `Beta` and `StudentT`, parts of the CDF and quantile calculation use `Float64`. A `BigFloat` result can therefore have only double precision.
 
-[`VonMises`](@ref) and [`Skellam`](@ref) have no CDF.
+MeasureTheory doesn't implement `smf` for [`VonMises`](@ref) or [`Skellam`](@ref).
 
 ## Vectors
 
@@ -186,7 +188,16 @@ julia> logdensityof(prior, (μ = 12.0, σ = 2.0)) ≈ -log(2.0)
 true
 ```
 
-`Dirac(x)` is the opposite: it always gives `x`.
+Lebesgue measure on the real line has infinite mass. For this measure, `smf` uses `F(x) = x`. The same interval `(4, 6]` that gave a probability for the battery now gives a length.
+
+```jldoctest batteries
+julia> smf(Lebesgue(ℝ), 4, 6)
+2
+```
+
+In general, the mass of `(a, b]` is `F(b) - F(a)`. Adding a constant to `F` leaves every interval mass unchanged. For a probability measure on the real line, the CDF is the choice of `F` that tends to zero as `x` tends to `-∞`.
+
+`Dirac(x)` puts all its mass at a single point, `x`.
 
 ## Distributions.jl
 
