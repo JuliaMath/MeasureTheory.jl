@@ -100,7 +100,9 @@ propagates_nan(
 stay as they are, since they would turn NaN into a decision.
 """
 totalize(t) = t
-totalize(t::Union{Lambda,TupleTerm,GetIndex,Tabulate}) = rebuild(totalize, t)
+# A projection can hide a NaN at any other position of the original table or
+# tuple. Leave its arguments strict so a domain error there remains visible.
+totalize(t::Union{Lambda,TupleTerm,Tabulate}) = rebuild(totalize, t)
 totalize(t::IfTerm) = IfTerm(t.cond, totalize(t.then_branch), totalize(t.else_branch))
 totalize(t::Reduction) = t.monoid isa AllTrueMonoid ? t : rebuild(totalize, t)
 totalize(t::SymCall) = propagates_nan(t.op) ? SymCall(total(t.op), Any[totalize(a) for a in t.args]) : t
@@ -150,6 +152,15 @@ end
 # The name of the value of `t`, after adding what is needed to compute it to `scope`
 _name!(_, t) = t
 _name!(scope, l::Lambda) = Lambda(l.vars, _as_block(inner_scope(scope), l.body))
+function _name!(scope, t::LetTerm)
+    # Substitute names, never their definitions. Expanding the definitions of
+    # shared arguments here would undo the e-graph's work before CSE can run.
+    names = Dict{Variable,Any}()
+    for (v, rhs) in zip(t.vars, t.rhss)
+        names[v] = _name!(scope, substitute(rhs, names))
+    end
+    return _name!(scope, substitute(t.body, names))
+end
 function _name!(scope, t::SymTerm)
     TI.isexpr(t) || return t
     is_value(t) || return rebuild(a -> _name!(scope, a), t)
@@ -182,8 +193,8 @@ function _always_used!(out, t::SymTerm)
 end
 _unconditional(t) = TI.arguments(t)
 _unconditional(t::IfTerm) = Any[t.cond]
+_unconditional(t::LetTerm) = () # references to local names must stay inside the let
 
-_name_arguments!(scope, t::LetTerm) = _name!(scope, substitute(t.body, _inlined(t)))
 _name_arguments!(scope, t::Reduction) =
     Reduction(t.monoid, _name!(scope, t.domain), _name_loop!(scope, t.map, _runs(t.domain)))
 _name_arguments!(scope, t::SymCall) = t.op === l2_qr_eval_ssq ?
@@ -209,14 +220,6 @@ function _name_loop!(scope, l::Lambda, runs_once::Bool)
     foreach(((t, v),) -> v in moved && (scope.names[t] = v), inner.names)
     return Lambda(l.vars, _block(inside, result))
 end
-
-function _inlined(t::LetTerm)
-    subs = Dict{Variable,Any}()
-    foreach((v, rhs) -> subs[v] = substitute(rhs, subs), t.vars, t.rhss)
-    return subs
-end
-inline_lets(t) = rebuild(inline_lets, t)
-inline_lets(t::LetTerm) = inline_lets(substitute(t.body, _inlined(t)))
 
 ###############################################################################
 # Stages
@@ -246,6 +249,26 @@ function hoist!(s::StageBindings, senv::StageEnv, t::SymTerm, bound::Vector{Vari
     return rebuild(a -> hoist!(s, senv, a, inner), t)
 end
 
+function hoist!(s::StageBindings, senv::StageEnv, t::LetTerm, bound::Vector{Variable} = Variable[])
+    # Schedule definitions in scope order. A prepared value gets a stage name,
+    # so later loops that use it can run at the same stage, in a later pass.
+    # Keep the other bindings local, even when a sibling loop is ready.
+    names = Dict{Variable,Variable}()
+    local_bindings = Pair{Variable,Any}[]
+    for (v, rhs) in zip(t.vars, t.rhss)
+        value = hoist!(s, senv, substitute(rhs, names), bound)
+        if value isa Variable && !(value in bound) && stageof(senv, value) <= s.stage
+            names[v] = value
+        else
+            delete!(names, v)
+            push!(local_bindings, v => value)
+            bound = vcat(bound, v)
+        end
+    end
+    body = hoist!(s, senv, substitute(t.body, names), bound)
+    return isempty(local_bindings) ? body : LetTerm(local_bindings, body)
+end
+
 function bind!(s::StageBindings, senv, t)
     return get!(s.names, t) do
         # Each loop gets its own variable, to be merged with others over the same domain
@@ -258,6 +281,7 @@ function bind!(s::StageBindings, senv, t)
 end
 _bind_loops!(_, _, t) = t
 _bind_loops!(_, _, l::Lambda) = l
+_bind_loops!(s, senv, t::LetTerm) = hoist!(s, senv, t)
 _bind_loops!(s, senv, t::SymTerm) =
     isempty(loops(t)) ? rebuild(a -> _bind_loops!(s, senv, a), t) : bind!(s, senv, t)
 
@@ -427,7 +451,7 @@ function compile_staged(
     define = LazyFunction(Any[_inputs(definition, senv), _parameters(definition, senv)], definition)
     optimize ||
         return StagedPlan(definition, senv, StagePlan[], definition, _schedules(STAGE_EVAL => definition), define, define)
-    term, guards = split_guards(scalar_broadcasts(fold_scalar_constants(inline_lets(beta_reduce(_capture_literals(tosym(expr)))))))
+    term, guards = split_guards(scalar_broadcasts(fold_scalar_constants(_capture_literals(tosym(expr)))))
     # The default stage applies to inputs. A loop index is only known inside
     # its loop, even when all unlisted inputs are known before evaluation.
     stages = Dict(v => stageof(senv, v) for v in freevars(definition))

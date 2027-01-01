@@ -19,11 +19,16 @@ fold_scalar_constants(t) = _fold(rebuild(fold_scalar_constants, t))
 
 _fold(t) = t
 _fold(t::IfTerm) = t.cond isa Bool ? (t.cond ? t.then_branch : t.else_branch) : t
-_fold(t::GetField) = _fold_field(t.obj, t)
-_fold_field(_, t) = t
-function _fold_field(obj::NamedTupleTerm, t)
-    k = findfirst(==(t.field), obj.names)
-    return k === nothing ? t : obj.vals[k]
+_field_projection(_, _) = nothing
+function _field_projection(obj::NamedTupleTerm, field)
+    k = findfirst(==(field), obj.names)
+    return k === nothing ? nothing : _projection(obj.vals, k)
+end
+function _projection(values, k)
+    k isa Bool && return nothing
+    1 <= k <= length(values) || return nothing
+    all(i -> i == k || _discardable(values[i]), eachindex(values)) || return nothing
+    return values[k]
 end
 function _fold(t::SymCall)
     never_throws(t.op) && all(_is_number, t.args) || return _fold_call(t.op, t.args, t)

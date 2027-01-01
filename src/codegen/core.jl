@@ -601,6 +601,11 @@ ordered_freevars(term) = _freevars!(Variable[], term, Variable[])
 _freevars!(out, _, _) = out
 _freevars!(out::Set, v::Variable, bound) = v in bound ? out : push!(out, v)
 _freevars!(out::Vector, v::Variable, bound) = v in bound || v in out ? out : push!(out, v)
+function _freevars!(counts::Dict{Variable,Int}, v::Variable, bound)
+    v in bound || (counts[v] = get(counts, v, 0) + 1)
+    return counts
+end
+_uses(t) = _freevars!(Dict{Variable,Int}(), t, Variable[])
 _freevars!(out, l::Lambda, bound) = _freevars!(out, l.body, vcat(bound, l.vars))
 function _freevars!(out, lt::LetTerm, bound)
     for (v, rhs) in zip(lt.vars, lt.rhss)
@@ -645,6 +650,19 @@ function substitute(lt::LetTerm, subs::AbstractDict{Variable,<:Any})
     return LetTerm(vars, rhss, substitute(lt.body, active))
 end
 
+# Before moving another expression into a let's scope, give the bindings
+# private names. A variable is in scope in the later definitions only.
+function _open_let(t::LetTerm)
+    names = Dict{Variable,Variable}()
+    bindings = Pair{Variable,Any}[]
+    for (v, rhs) in zip(t.vars, t.rhss)
+        y = variable(var_name(v))
+        push!(bindings, y => substitute(rhs, names))
+        names[v] = y
+    end
+    return bindings, substitute(t.body, names)
+end
+
 # Binders for `vars` that capture nothing `active` is about to insert under them. A renamed
 # binder is added to `active`.
 function _bind_fresh!(active::Dict{Variable,Any}, vars::Vector{Variable})
@@ -658,17 +676,69 @@ end
 """
     beta_reduce(term)
 
-Recursively reduce `Apply(Lambda(vars, body), args)` redexes via capture-avoiding
-substitution.
+Reduce applications of transparent lambdas. An argument used several times is evaluated
+once, in a `LetTerm`. The same instantiation is used by the e-graph's application rule.
 """
 beta_reduce(t) = rebuild(beta_reduce, t)
 beta_reduce(t::Apply) = _beta_apply(beta_reduce(t.fn), Any[beta_reduce(a) for a in t.args])
 
 _beta_apply(fn, args) = Apply(fn, args)
-function _beta_apply(fn::Lambda, args)
-    length(fn.vars) == length(args) ||
-        throw(ArgumentError("Lambda arity mismatch: expected $(length(fn.vars)), got $(length(args))"))
-    return beta_reduce(substitute(fn.body, Dict{Variable,Any}(zip(fn.vars, args))))
+_beta_apply(fn::Lambda, args) = beta_reduce(_instantiate(fn.vars, fn.body, args))
+
+# Arguments have simultaneous scope, whereas a let binds sequentially. Fresh names keep
+# a binding from capturing a free variable in a later argument or in the body.
+function _instantiate(vars, body, args)
+    length(vars) == length(args) ||
+        throw(ArgumentError("Lambda arity mismatch: expected $(length(vars)), got $(length(args))"))
+    uses = _uses(body)
+    subs = Dict{Variable,Any}()
+    shared = Pair{Variable,Any}[]
+    for (v, arg) in zip(vars, args)
+        if _share(arg, v, uses, body)
+            name = variable(var_name(v))
+            push!(shared, name => arg)
+            subs[v] = name
+        else
+            subs[v] = arg
+        end
+    end
+    result = substitute(body, subs)
+    return isempty(shared) ? result : LetTerm(shared, result)
+end
+_compound(t) = t isa SymTerm && TI.isexpr(t)
+
+# A call and a let both evaluate arguments eagerly. Dropping an unused argument,
+# or moving it behind a condition, must not swallow e.g. a domain or bounds error.
+_discardable(t) = !_compound(t)
+_discardable(::Lambda) = true
+_discardable(t::TupleTerm) = all(_discardable, t.elems)
+_discardable(t::NamedTupleTerm) = all(_discardable, t.vals)
+function _discardable(t::SymCall)
+    # A variable can be a vector or matrix. Scaling a numeric input by a
+    # literal has no shape constraint. Adding arrays or multiplying two
+    # unknowns can fail even if neither operand throws on its own.
+    t.op === (*) && length(t.args) == 2 || return false
+    a, b = t.args
+    return a isa Real && b isa Variable || b isa Real && a isa Variable
+end
+
+_eager(_, _) = false
+_eager(t::Variable, v) = t == v
+_eager(::Lambda, _) = false
+_eager(t::IfTerm, v) = _eager(t.cond, v)
+_eager(t::SymTerm, v) = TI.isexpr(t) && any(a -> _eager(a, v), TI.arguments(t))
+function _eager(t::LetTerm, v)
+    for (name, rhs) in zip(t.vars, t.rhss)
+        _eager(rhs, v) && return true
+        name == v && return false
+    end
+    return _eager(t.body, v)
+end
+
+function _share(arg, v, uses, body)
+    _compound(arg) || return false
+    n = get(uses, v, 0)
+    return n > 1 || !(_discardable(arg) || n == 1 && _eager(body, v))
 end
 
 """

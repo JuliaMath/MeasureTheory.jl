@@ -228,6 +228,13 @@ end
             @test iid_agrees(p -> Bernoulli(logitp = p), (η,), [η > 0, η > 0])
             @test iid_agrees(p -> Bernoulli(logitp = p), (η,), [true, false])
         end
+        binomial_logit(n, η) = Binomial(n = n, logitp = η)
+        @test staged_iid(binomial_logit, (3, 1e200), [3]) == 0.0
+        @test staged_iid(binomial_logit, (3, -1e200), [0, 0]) == 0.0
+        @test iid_agrees(binomial_logit, (3, 1e200), [2, 3])
+        p = prevfloat(1.0)
+        ℓ = staged_iid(Binomial, (3, ForwardDiff.Dual(p, 1.0)), [3])
+        @test only(ForwardDiff.partials(ℓ)) ≈ 3 / p
         @test iid_agrees(p -> Poisson(λ = p), (Inf,), [1, 2])
         @test same_value(Sum(1:n, @λ i -> (x[i] * c)^2), s; n = 2, x = [1e200, 1e200], c = 1e-200)
     end
@@ -428,9 +435,16 @@ end
         for m in (For(i -> Normal(i, 1.0), 3), For((i, j) -> Normal(i, j), 2, 2), For(i -> Normal(i, 1.0), Base.OneTo(3)))
             @test expand_logdensity(tosym(m), p) == LogDensity(m, p)
         end
-        # The mean is not `x` plus a constant, so this is not one of the known conjugate pairs
+        # A nonlinear mean still requires the original kernel.
+        nonlinear = Joint(Normal(1.0, 2.0), @λ x -> Normal(x^2, 1.5))
+        @test simplify(marginal(nonlinear, 2)) isa SymBind
+        @test logdensityof(materialize(simplify(condition_measure(nonlinear, 2, 0.2))), 0.8) ≈
+              logdensityof(Normal(1.0, 2.0), 0.8) + logdensityof(Normal(0.8^2, 1.5), 0.2)
+    end
+
+    @testset "A fixed slope scales the prior variance by its square" begin
         scaled = Joint(Normal(1.0, 2.0), @λ x -> Normal(2 * x, 1.5))
-        @test simplify(marginal(scaled, 2)) isa SymBind
+        @test simplify(marginal(scaled, 2)) == tosym(Normal(2.0, sqrt(4.0^2 + 1.5^2)))
         @test logdensityof(materialize(simplify(condition_measure(scaled, 2, 0.2))), 0.8) ≈
               logdensityof(Normal(1.0, 2.0), 0.8) + logdensityof(Normal(1.6, 1.5), 0.2)
     end

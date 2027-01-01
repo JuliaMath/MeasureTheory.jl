@@ -23,13 +23,30 @@ _if(name, theories, value, otherwise) = name in theories ? something(value(), So
 simplify_node(m::Scale, theories) = _if(:cone_weight, theories, () -> _scale(m.factor, m.base), m)
 _scale(c, base) = _is(c, 1) ? base : _is(c, 0) ? ZeroMeasure() : Scale(c, base)
 _scale(c, base::ZeroMeasure) = base
-_scale(c, base::Scale) = _scale(_times(Linear(), _float_weight(c), _float_weight(base.factor)), base.base)
+function _scale(c, base::Scale)
+    _is(c, 0) && return ZeroMeasure()
+    _is(c, 1) && return base
+    # Each factor contributes its own logarithm when materialized. Keep
+    # symbolic and dual factors separate so their values and derivatives
+    # need never pass through a product that overflows or underflows.
+    a, b = _float_weight(c), _float_weight(base.factor)
+    a isa AbstractFloat && b isa AbstractFloat || return Scale(c, base)
+    product = _times(Linear(), a, b)
+    return product === nothing ? Scale(c, base) : _scale(product, base.base)
+end
 
 simplify_node(m::LogWeight, theories) = _if(:cone_weight, theories, () -> _logweight(m.logpotential, m.base), m)
 _logweight(ℓ, base) = _is(ℓ, 0) ? base : _is(ℓ, Inf) ? Scale(Inf, base) : _is(ℓ, -Inf) ? ZeroMeasure() : LogWeight(ℓ, base)
 _logweight(ℓ::Lambda, base) = isdisjoint(ℓ.vars, freevars(ℓ.body)) ? _logweight(ℓ.body, base) : LogWeight(ℓ, base)
 _logweight(ℓ::Real, base::LogWeight) = is_function(base.logpotential) ? LogWeight(ℓ, base) :
     _logweight(_times(Logarithmic(), _float_weight(ℓ), _float_weight(base.logpotential)), base.base)
+
+# A discarded draw contributes its whole mass. Keep explicit scales and unknown
+# masses as such. For a composite measure, exponentiating each log weight before
+# combining them would give zero for weights like +1000 and -1000.
+_with_mass(base, m::Scale) = _scale(m.factor, _with_mass(base, m.base))
+_with_mass(base, m) = _apply_mass(c -> _scale(c, base), ℓ -> _is(ℓ, 0) ? base : _logweight(ℓ, base), m)
+_with_masses(base, factors) = foldl(_with_mass, factors; init = base)
 
 simplify_node(m::Normalize, theories) = _normalized(m.measure, m)
 _normalized(m, t) = is_probability(m) === true ? m : t
@@ -62,34 +79,27 @@ end
 _normalized(m::Union{Scale,Weight}, t) = _normalized_scale(m isa Scale ? m.factor : m.potential, m.base, t)
 _normalized_scale(c, base, t) = is_function(c) || c isa Real && !(0 < c < Inf) ? t : _normalized(base, Normalize(base))
 _normalized(m::Product, t) = _is_normalizable(m) ? Product(Any[_normalized(f, Normalize(f)) for f in m.factors]) : t
-# Zero times infinity is zero, so the product may be finite where a factor isn't
-_is_normalizable(m) = (mass = total_mass(Linear(), m); mass isa Real && 0 < mass < Inf)
 
 simplify_node(m::NormalizeAndMass, theories) =
-    TupleTerm(Any[simplify_node(Normalize(m.measure), theories), total_mass(Linear(), m.measure)])
+    TupleTerm(Any[simplify_node(Normalize(m.measure), theories), _linear_mass(m.measure)])
 
 ###############################################################################
 # Mass
 
-simplify_node(m::Mass, theories) = _if(:mass_marginal, theories, () -> total_mass(Linear(), m.measure), m)
+simplify_node(m::Mass, theories) = _if(:mass_marginal, theories, () -> _linear_mass(m.measure), m)
 simplify_node(m::LogMass, theories) = _if(:mass_marginal, theories, () -> total_mass(Logarithmic(), m.measure), m)
 
 ###############################################################################
-# Functions of random variables
-
-simplify_node(m::SymPushforward, theories) = _if(:pushforward_product, theories, () -> _push(m.map, m.base, theories), m)
+# Projections of products, for the pushforward theory
 
 _push(_, _, _) = nothing
-_push(f, base::DiracTerm, _) = DiracTerm(beta_reduce(Apply(f, Any[base.atom])))
 function _push(f::Lambda, base, theories)
     length(f.vars) == 1 || return nothing
     x = only(f.vars)
-    f.body == x && return base
     coordinate = _projection(f.body, x)
     coordinate === nothing || return _projected(base, coordinate, theories)
     return _push_body(x, f.body, base, theories)
 end
-_push(f::Lambda, base::DiracTerm, _) = DiracTerm(beta_reduce(Apply(f, Any[base.atom])))
 
 # `i` for `x[i]`, `:name` for `x.name`
 _projection(_, _) = nothing
@@ -99,8 +109,6 @@ _projected(_, _, _) = nothing
 _projected(m::Union{Product,NamedProduct,Joint}, coordinate, theories) = simplify_node(Marginal(m, coordinate), theories)
 
 _push_body(_, _, _, _) = nothing
-_push_body(x, body, base::SymPushforward, _) =
-    base.map isa Lambda ? SymPushforward(Lambda(base.map.vars, beta_reduce(Lambda(x, body)(base.map.body))), base.base) : nothing
 function _push_body(x, body, base::NamedProduct, theories)
     fields = _fields(body, x)
     fields === base.names && body isa NamedTupleTerm && body.names === base.names && return base
@@ -108,14 +116,14 @@ function _push_body(x, body, base::NamedProduct, theories)
     if length(base.names) == 1
         y = variable(only(base.names))
         body = _replace_field_access(body, x, only(base.names), y)
-        return x in freevars(body) ? nothing : simplify_node(SymPushforward(Lambda(y, body), only(base.factors)), theories)
+        return x in freevars(body) ? nothing : SymPushforward(Lambda(y, body), only(base.factors))
     end
     fields !== nothing && body isa TupleTerm && fields ⊆ base.names || return nothing
-    kept, mass = _select(base, unique(fields))
-    allunique(fields) && return simplify_node(Scale(mass, Product(kept)), theories)
+    kept, omitted = _select(base, unique(fields))
+    allunique(fields) && return _with_masses(Product(kept), omitted)
     length(kept) < length(base.factors) || return nothing
     rest = NamedProduct(Tuple(unique(fields)), kept)
-    return simplify_node(Scale(mass, SymPushforward(Lambda(x, body), rest)), theories)
+    return _with_masses(SymPushforward(Lambda(x, body), rest), omitted)
 end
 
 # `(:a, :b)` if the body is `(x.a, x.b)`, with or without names
@@ -124,10 +132,10 @@ _fields(t::TupleTerm, x) = _all_fields(t.elems, x)
 _fields(t::NamedTupleTerm, x) = _all_fields(t.vals, x)
 _all_fields(ts, x) = all(t -> t isa GetField && t.obj == x, ts) ? Tuple(t.field for t in ts) : nothing
 
-# The factors with these names, and the mass of the others
+# The factors with these names, and the factors left out
 function _select(m::NamedProduct, names)
     positions = Int[findfirst(==(name), m.names) for name in names]
-    return m.factors[positions], _total_mass(Linear(), m.factors[setdiff(eachindex(m.factors), positions)])
+    return m.factors[positions], m.factors[setdiff(eachindex(m.factors), positions)]
 end
 
 "`t` with `replacement` in place of `x.field`"
@@ -157,45 +165,38 @@ _marginal_of(m::LogWeight, coords, theories) = is_function(m.logpotential) ? not
     simplify_node(LogWeight(m.logpotential, simplify_node(Marginal(m.base, coords), theories)), theories)
 function _marginal_of(m::Product, k::Integer, theories)
     checkbounds(m.factors, k)
-    mass = _total_mass(Linear(), m.factors[setdiff(eachindex(m.factors), k)])
-    return simplify_node(Scale(mass, m.factors[k]), theories)
+    return _with_masses(m.factors[k], m.factors[setdiff(eachindex(m.factors), k)])
 end
 function _marginal_of(m::NamedProduct, name::Symbol, theories)
     name in m.names || return nothing
-    (factor,), mass = _select(m, (name,))
-    return simplify_node(Scale(mass, factor), theories)
+    (factor,), omitted = _select(m, (name,))
+    return _with_masses(factor, omitted)
 end
 function _marginal_of(m::NamedProduct, names::Tuple{Vararg{Symbol}}, theories)
     names ⊆ m.names && allunique(names) || return nothing
-    kept, mass = _select(m, names)
-    return simplify_node(Scale(mass, NamedProduct(names, kept)), theories)
+    kept, omitted = _select(m, names)
+    return _with_masses(NamedProduct(names, kept), omitted)
 end
 
 function _marginal_of(m::IndexedProduct, coords, theories)
-    m.kernel isa Lambda && length(m.kernel.vars) == length(_index_sets(m)) && allunique(coords) || return nothing
-    mass = _mass_without(m, coords)
-    mass === nothing && return nothing
-    return simplify_node(Scale(mass, _selected(m, coords)), theories)
+    sets = _index_sets(m)
+    m.kernel isa Lambda && length(m.kernel.vars) == length(sets) && allunique(coords) || return nothing
+    dims = _product_dims(m.index_set)
+    dims === nothing && return nothing
+    if all(d -> d isa AbstractArray, sets)
+        omitted = (_factor(m, k) for k in 1:length(first(sets)) if !(k in coords))
+        return _with_masses(_selected(m, coords), omitted)
+    end
+    ℓ = total_mass(Logarithmic(), m.kernel.body)
+    isdisjoint(m.kernel.vars, freevars(ℓ)) || return nothing
+    rest = _repeated(Logarithmic(), ℓ, _element_count(dims) - length(coords))
+    return simplify_node(LogWeight(rest, _selected(m, coords)), theories)
 end
 _selected(m, k::Integer) = _factor(m, k)
 _selected(m, ks::Tuple) = Product(Any[_factor(m, k) for k in ks])
 function _selected(m, ks::AbstractVector)
     selected = map(d -> Any[_element_at(d, k) for k in ks], _index_sets(m))
     return IndexedProduct(length(selected) == 1 ? only(selected) : selected, m.kernel)
-end
-
-# The mass of the factors at other positions, or `nothing` if it isn't known
-function _mass_without(m::IndexedProduct, coords)
-    sets = _index_sets(m)
-    dims = _product_dims(m.index_set)
-    dims === nothing && return nothing
-    if all(d -> d isa AbstractArray, sets)
-        return _total_mass(Linear(), Any[_factor(m, k) for k in 1:length(first(sets)) if !(k in coords)])
-    end
-    mass = total_mass(Linear(), m.kernel.body)
-    _is(mass, 1) && return 1
-    n = _element_count(dims)
-    return isdisjoint(m.kernel.vars, freevars(mass)) ? mass^(n - length(coords)) : nothing
 end
 
 function _marginal_of(m::Joint, coordinate, theories)

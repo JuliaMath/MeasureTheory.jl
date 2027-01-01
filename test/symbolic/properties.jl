@@ -22,8 +22,8 @@ import TransformVariables as TV
 
 const SC = MeasureTheory.SymbolicCodegen
 
-include("../supposition_compat.jl")
-include("../properties/common.jl")
+include(joinpath(@__DIR__, "..", "supposition_compat.jl"))
+include(joinpath(@__DIR__, "..", "properties", "common.jl"))
 
 # Much of the time goes into compiling the code of each random expression
 const FEW = max(1, EXAMPLES ÷ 2)
@@ -97,10 +97,10 @@ end
 interpret(plan, env) = @something fast_value(plan, env) eval_scalar(plan.definition, env)
 
 @testset "Symbolic property tests" begin
-    include("properties/terms.jl")
-    include("properties/staging.jl")
-    include("properties/models.jl")
-    include("properties/simplify.jl")
+    include(joinpath(@__DIR__, "properties", "terms.jl"))
+    include(joinpath(@__DIR__, "properties", "staging.jl"))
+    include(joinpath(@__DIR__, "properties", "models.jl"))
+    include(joinpath(@__DIR__, "properties", "simplify.jl"))
 end
 
 end # module

@@ -16,7 +16,7 @@ module Symbolic
 
 using ..MeasureTheory
 using ..SymbolicCodegen
-using ..SymbolicCodegen: _call, _is, fold_float_arithmetic, rebuild, term_graph, wide_term
+using ..SymbolicCodegen: _call, _canonical, _is, fold_float_arithmetic, rebuild, term_graph, wide_term
 using MeasureBase
 using MeasureBase: AbstractMeasure
 import DensityInterface

@@ -52,15 +52,26 @@ _emit(v::Variable, names, _) = _lookup(names, v)
 _emit(m::OpaqueMap, _, _) = _literal(m.f)
 _emit(t::IfTerm, names, counter) =
     Expr(:if, _emit(t.cond, names, counter), _emit(t.then_branch, names, counter), _emit(t.else_branch, names, counter))
-function _emit(t::LetTerm, names, counter)
-    names = copy(names)
+_emit(t::LetTerm, names, counter) =
+    _emit_bindings(t.vars, t.rhss, t.body, names, counter; sequential = true)
+function _emit(t::Apply, names, counter)
+    l = t.fn
+    l isa Lambda && length(l.vars) == length(t.args) ||
+        return invoke(_emit, Tuple{SymTerm,Any,Any}, t, names, counter)
+    # The unoptimized definition can contain direct calls. Nesting generated
+    # functions here can defeat inference even for a two-argument subtraction.
+    # Emit every argument once in the caller's scope, including unused ones.
+    return _emit_bindings(l.vars, t.args, l.body, names, counter; sequential = false)
+end
+function _emit_bindings(vars, rhss, body, names, counter; sequential)
+    inner = copy(names)
     block = Expr(:block)
-    for (v, rhs) in zip(t.vars, t.rhss)
-        code = _emit(rhs, names, counter)
-        names[v] = _new_name(counter)
-        push!(block.args, :($(names[v]) = $code))
+    for (v, rhs) in zip(vars, rhss)
+        code = _emit(rhs, sequential ? inner : names, counter)
+        inner[v] = _new_name(counter)
+        push!(block.args, :($(inner[v]) = $code))
     end
-    push!(block.args, _emit(t.body, names, counter))
+    push!(block.args, _emit(body, inner, counter))
     return block
 end
 function _emit(t::SymTerm, names, counter)

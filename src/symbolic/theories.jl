@@ -23,12 +23,120 @@ end
 
 _term(g, class) = SymbolicCodegen.representative(g, class)
 
+_unary(f) = f isa Lambda && length(f.vars) == 1
+_identity(f) = _unary(f) && isequal(f.body, only(f.vars))
+
+# The binder of g can occur free in f, even when the two maps were built separately.
+# Apply both to a fresh argument. The application rules reduce the result in the graph.
+function _compose(f, g)
+    u = variable(:u)
+    return _canonical(Lambda(u, f(g(u))))
+end
+
+const PUSHFORWARD_THEORY = @theory f g m x begin
+    SymPushforward(f, m) => _identity(_term(_egraph, f)) ? _term(_egraph, m) : nothing
+    SymPushforward(f, DiracTerm(x)) --> DiracTerm(Apply(f, x))
+    SymPushforward(f, SymPushforward(g, m)) => _compose_push(_term(_egraph, f), _term(_egraph, g), _term(_egraph, m))
+end
+
+_compose_push(f, g, m) = _unary(f) && _unary(g) && !_identity(f) && !_identity(g) ?
+    SymPushforward(_compose(f, g), m) : nothing
+
+# Projection can discard a draw, even though it preserves the output law.
+function _projection_theory(names)
+    return @theory f m begin
+        SymPushforward(f, m) => _canonical(_push(_term(_egraph, f), _term(_egraph, m), names))
+    end
+end
+
+# Laws of bind. The results are other ways to get the same measure. They can
+# consume different random draws, so only use them when a trace isn't required.
+const BIND_THEORY = @theory m n k h f x vs c begin
+    SymBind(DiracTerm(x), k) --> Apply(k, x)
+    SymBind(Scale(c, m), k) --> Scale(c, SymBind(m, k))
+    SymPushforward(f, Scale(c, m)) --> Scale(c, SymPushforward(f, m))
+    SymBind(m, Lambda(vs::Tuple, DiracTerm(x))) => _deterministic(_term(_egraph, m), vs, _term(_egraph, x))
+    SymBind(m, k) => _constant_bind(_term(_egraph, m), _term(_egraph, k))
+    Joint(m, k, :tuple) => _tuple_joint(_term(_egraph, m), _term(_egraph, k))
+    SymBind(SymPushforward(f, m), k) => _bind_map(_term(_egraph, m), _term(_egraph, f), _term(_egraph, k))
+    SymPushforward(f, SymBind(m, k)) => _map_bind(_term(_egraph, f), _term(_egraph, m), _term(_egraph, k))
+    SymBind(SymBind(m, k), h) => _nest(_term(_egraph, m), _term(_egraph, k), _term(_egraph, h))
+    SymBind(m, Lambda(vs::Tuple, SymBind(n, h))) =>
+        _unnest(_term(_egraph, m), vs, _term(_egraph, n), _term(_egraph, h))
+    SymBind(m, Lambda(vs::Tuple, SymBind(n, h))) =>
+        _exchange(_term(_egraph, m), vs, _term(_egraph, n), _term(_egraph, h))
+end
+
+function _deterministic(m, vs, x)
+    length(vs) == 1 || return nothing
+    return isequal(x, only(vs)) ? m : _canonical(SymPushforward(Lambda(vs, x), m))
+end
+
+_constant(k) = _unary(k) && !(only(k.vars) in freevars(k.body))
+function _constant_bind(m, k)
+    _constant(k) || return nothing
+    return _canonical(_with_mass(k.body, m))
+end
+
+function _tuple_joint(m, k)
+    _unary(k) || return nothing
+    _constant(k) && return Product(m, k.body)
+    m isa DiracTerm || return nothing
+    y = variable(:y)
+    return _canonical(SymPushforward(Lambda(y, (m.atom, y)), k(m.atom)))
+end
+
+_bind_map(m, f, k) = _unary(f) && _unary(k) && !_identity(f) ? SymBind(m, _compose(k, f)) : nothing
+
+# Moving f or h under k's binder requires a fresh name. Even sibling lambdas
+# in a canonical term can have identical names.
+function _map_bind(f, m, k)
+    _unary(f) && _unary(k) && !_identity(f) || return nothing
+    u = variable(:u)
+    return _canonical(SymBind(m, Lambda(u, SymPushforward(f, substitute(k.body, only(k.vars) => u)))))
+end
+
+function _nest(m, k, h)
+    # A constant continuation can make the whole bind equal to its base.
+    # Reassociating that cycle would generate arbitrarily deep kernels.
+    _unary(k) && _unary(h) && !_constant(k) && !_constant(h) && !(k.body isa DiracTerm) || return nothing
+    u = variable(:u)
+    return _canonical(SymBind(m, Lambda(u, SymBind(substitute(k.body, only(k.vars) => u), h))))
+end
+function _unnest(m, vs, n, h)
+    length(vs) == 1 && _unary(h) && !_constant(h) || return nothing
+    x = only(vs)
+    x in freevars(n) && !(x in freevars(h)) || return nothing
+    return _canonical(SymBind(SymBind(m, Lambda(x, n)), h))
+end
+
+# Finite measures and the standard countable and Lebesgue bases are σ-finite.
+# In particular, unknown mass and an infinite scale are not proofs of σ-finiteness.
+function _sigma_finite(m)
+    ℓ = total_mass(Logarithmic(), m)
+    return ℓ isa Real && ℓ < Inf
+end
+_sigma_finite(m::LebesgueTerm) = m.domain isa MeasureBase.RealValues
+_sigma_finite(m::CountingTerm) = m.domain isa MeasureBase.IntegerValues
+
+function _exchange(m, vs, n, h)
+    length(vs) == 1 && _unary(h) || return nothing
+    x = only(vs)
+    x in freevars(n) && return nothing
+    x in freevars(h) && !_constant(h) || return nothing
+    _sigma_finite(m) && _sigma_finite(n) || return nothing
+    y = variable(:y)
+    body = substitute(h.body, only(h.vars) => y)
+    return _canonical(SymBind(n, Lambda(y, SymBind(m, Lambda(x, body)))))
+end
+
 # `y` for `x ~ prior; y ~ likelihood(x)`, with and without `x`
 const COLLAPSE_THEORY = @theory prior k begin
     SymBind(prior, k) => _collapsed(_term(_egraph, prior), _term(_egraph, k))
 end
 _collapsed(_, _) = nothing
 function _collapsed(prior::Dist, k::Lambda)
+    _unary(k) || return nothing
     pair = conjugate(prior, only(k.vars), k.body)
     return pair === nothing ? nothing : first(pair)
 end
@@ -52,19 +160,29 @@ The groups of rules that [`optimize`](@ref) can use:
 - `:algebra`: arithmetic
 - `:cone_weight`: scaled and weighted measures
 - `:pushforward_product`: functions of random variables
+- `:bind`: deterministic transitions, composition and independent draws
 - `:mass_marginal`: masses, marginals, and conditioning
 - `:indexed_product`: products over an index set
 - `:reference_rel`: relative densities
 - `:statistical`: links and conjugate pairs
 """
 const DEFAULT_THEORY_NAMES = (
-    :algebra, :cone_weight, :pushforward_product, :mass_marginal, :indexed_product, :reference_rel, :statistical,
+    :algebra, :cone_weight, :pushforward_product, :bind, :mass_marginal, :indexed_product, :reference_rel, :statistical,
 )
 
-function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES)
+function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES; preserve_trace = false)
     rules = RewriteRule[]
+    if :algebra in names || :pushforward_product in names || :bind in names
+        append!(rules, SymbolicCodegen.BINDER_THEORY)
+    end
     :algebra in names && append!(rules, ALGEBRA_THEORY)
-    :statistical in names && append!(rules, LINK_THEORY, COLLAPSE_THEORY)
+    :pushforward_product in names && append!(rules, PUSHFORWARD_THEORY)
+    :statistical in names && append!(rules, LINK_THEORY)
+    if !preserve_trace
+        :pushforward_product in names && append!(rules, _projection_theory(names))
+        :bind in names && append!(rules, BIND_THEORY)
+        :statistical in names && append!(rules, COLLAPSE_THEORY)
+    end
     :indexed_product in names && append!(rules, INDEXED_PRODUCT_THEORY)
     return rules
 end

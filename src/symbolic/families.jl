@@ -100,8 +100,12 @@ density_formula(::Type{Poisson}, (; logλ)::NamedTuple{(:logλ,)}, x) =
     (_is_count(x), x * logλ - exp(logλ) - loggamma(x + 1))
 
 density_formula(::Type{Binomial}, (; n, p)::NamedTuple{(:n, :p)}, x) =
-    (_is_count_up_to(x, n), _log_binomial(n, x) + xlogy(x, p) + xlog1py(n - x, -p))
+    (_is_count_up_to(x, n), _log_binomial(n, x) + xlogy(x, p) + xlog1py(_failures(n, x), -p))
 density_formula(::Type{Binomial}, (; logitp, n)::NamedTuple{(:logitp, :n)}, x) =
-    (_is_count_up_to(x, n), _log_binomial(n, x) - x * log1pexp(-logitp) - (n - x) * log1pexp(logitp))
+    (_is_count_up_to(x, n), _log_binomial(n, x) - x * log1pexp(-logitp) - _failures(n, x) * log1pexp(logitp))
 _is_count_up_to(x, n) = Any[_is_count(x); symle(x, n)]
-_log_binomial(n, x) = -log1p(n) - logbeta(n - x + 1, x + 1)
+# Keep the failure count together when separating a sum. Distributing a large
+# logit or the derivative of log1p(-p) over n - x can erase the other terms
+# when all trials succeed. The ordinary log coefficient is exact at x = 0, n.
+_failures(n, x) = SymCall(MeasureTheory._centered, [n, x])
+_log_binomial(n, x) = SymCall(MeasureTheory._logchoose, [n, x])

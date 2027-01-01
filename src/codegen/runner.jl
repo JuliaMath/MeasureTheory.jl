@@ -10,12 +10,13 @@ time.
 It uses the arrays that it was bound to, without a copy. After changing one of them, bind the
 plan again.
 """
-struct BoundStagedCallable{T,Names,Accepted,IsDensity,F,V<:NamedTuple,D<:Tuple}
+struct BoundStagedCallable{T,Names,Accepted,IsDensity,F,V<:NamedTuple,D<:Tuple,G}
     plan::StagedPlan
     variables::Dict{Symbol,Variable}
     fast::F             # `nothing` if only the definition can be used
     frozen_env::V
     data::D
+    fallback::G
 end
 
 Base.show(io::IO, ::BoundStagedCallable{T,Names}) where {T,Names} =
@@ -71,18 +72,18 @@ is_logdensity(_) = false
     b::BoundStagedCallable{T,Names,Accepted,IsDensity}, parameters::Tuple,
 ) where {T,Names,Accepted,IsDensity}
     P = result_type(T, parameters...)
-    R = IsDensity ? P : Any
     if b.fast !== nothing && fits_double(P)
-        x = _as(R, b.fast(values(b.frozen_env), parameters))
+        value = b.fast(values(b.frozen_env), parameters)
+        x = IsDensity ? _as(P, value) : value
         usable(x) && return x
     end
-    return _evaluate_definition(R, b, parameters)
+    return IsDensity ? _evaluate_definition(P, b, parameters) : b.fallback(b.data, parameters)
 end
 
 _as(::Type{T}, x) where {T} = convert(T, x)::T
 _as(::Type{Any}, x) = x
 
-# Rarely needed, so it is only compiled when it is, and not looked into for the fast path
+# The log-density has a known result type, so its fallback can stay lazy.
 @noinline function _evaluate_definition(::Type{R}, b, parameters) where {R}
     f = Base.inferencebarrier(compiled(b.plan.define))
     return _as(R, f(b.data, parameters))
@@ -190,8 +191,11 @@ function bind_stages!(runner::StagedRunner, env::AbstractDict{Variable,<:Any} = 
     T = promote_type(runner.precision, map(precision, data)...)
     fast = known === nothing ? nothing : compiled(plan.evaluate)
     density = is_logdensity(plan.definition)
-    return BoundStagedCallable{T,names,accepted,density,typeof(fast),typeof(frozen_env),typeof(data)}(
-        plan, runner.variables, fast, frozen_env, data,
+    # Other expressions need inference to see both paths. Hiding the definition
+    # behind an inference barrier would box even a successful scalar result.
+    fallback = density ? nothing : compiled(plan.define)
+    return BoundStagedCallable{T,names,accepted,density,typeof(fast),typeof(frozen_env),typeof(data),typeof(fallback)}(
+        plan, runner.variables, fast, frozen_env, data, fallback,
     )
 end
 

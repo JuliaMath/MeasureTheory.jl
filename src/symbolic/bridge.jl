@@ -25,6 +25,10 @@ _expand(q::LogDensityRel) = _relative(q.target, q.base, q)
 The expansion of `LogDensity(measure, point)`. To support a new kind of measure, add a method.
 """
 expand_logdensity(m, x) = LogDensity(m, x)
+function expand_logdensity(m::LetTerm, x)
+    bindings, measure = SymbolicCodegen._open_let(m)
+    return LetTerm(bindings, expand_logdensity(measure, x))
+end
 
 # `value` under `conditions` and those that `value` itself depends on. They are checked in
 # order, so the shape of `x` has to come first.
@@ -86,7 +90,7 @@ end
 expand_logdensity(m::Joint, x) = m.kernel isa Lambda ? _expand_joint(Val(m.combinator), m, x) : LogDensity(m, x)
 function _expand_joint(::Val{:tuple}, m, x)
     first_point, second_point = _element(x, 1), _element(x, 2)
-    second = beta_reduce(m.kernel(first_point))
+    second = SymbolicCodegen.reduce_binders(m.kernel(first_point))
     return _guarded(
         _is_tuple(x, 2), expand_logdensity(m.base, first_point) + expand_logdensity(second, second_point), m, x,
     )
@@ -101,7 +105,7 @@ function _expand_joint(::Val{:merge}, m, x)
     names = _names(m)
     names === nothing && return LogDensity(m, x)
     first_point, second_point = _merged_points(m, x)
-    second = fold_scalar_constants(beta_reduce(m.kernel(first_point)))
+    second = SymbolicCodegen.reduce_binders(m.kernel(first_point))
     return _guarded(
         _has_names(x, names), expand_logdensity(m.base, first_point) + expand_logdensity(second, second_point), m, x,
     )
@@ -181,7 +185,12 @@ function expand_logdensity(m::Scan, x)
     return _guarded(conditions, start + steps, m, x)
 end
 _step(_, _, _) = nothing
-_step(f::Lambda, t, previous) = beta_reduce(Apply(f, length(f.vars) == 1 ? Any[previous] : Any[t, previous]))
+function _step(f::Lambda, t, previous)
+    # Use the same calling convention as the materialized chain. A homogeneous
+    # transition never reads the index set, even when the kernel names a time.
+    step = _transition(f)
+    return SymbolicCodegen.reduce_binders(length(step.vars) == 1 ? step(previous) : step(t, previous))
+end
 
 """
     has_size(x, is_real::Bool, dims...)
