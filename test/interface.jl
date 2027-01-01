@@ -372,6 +372,7 @@ const NOT_APPLICABLE = Dict(
         T => "its draws are infinite, so they have no density" for T in (
             :IID,
             :InfiniteIID,
+            :InfiniteMarkovChain,
             :InfiniteGaussianProcess,
             :StickBreaking,
             :StickBreakingIIDPredictive,

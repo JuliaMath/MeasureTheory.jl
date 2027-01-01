@@ -2390,6 +2390,98 @@ end
     @test rand(censor(Normal(), ForwardDiff.Dual(-1.0, 1.0), 1.5)) isa Real
 end
 
+@testset "Replayable Markov paths" begin
+    walk = x -> Normal(x, 0.5)
+    mc = markov_chain(walk, Normal())
+    @test mc isa InfiniteMarkovChain
+    @test mc == markov_chain(Normal(), walk)
+    @test massof(mc) == 1
+    @test massof(markov_chain(x -> 2 * Normal(x, 0.5), Normal())) isa MeasureBase.UnknownMass
+    @test_throws ArgumentError markov_chain(Normal(), Normal(), 5)
+    @test occursin("InfiniteMarkovChain", sprint(show, mc))
+    @test_throws ArgumentError markov_chain(Normal(), Normal())
+    @test_throws ArgumentError markov_chain(Normal(), 3)
+    @test_throws ArgumentError markov_chain(3, Normal())
+    @test_throws ArgumentError markov_chain(Normal(), walk, 0)
+
+    rng = Xoshiro(77)
+    path = rand(rng, mc)
+    after_draw = copy(rng)
+    @test path isa MarkovPath
+    @test firstindex(path) == 1
+    @test occursin("replayable draw", sprint(show, path))
+    @test Base.IteratorSize(typeof(path)) isa Base.IsInfinite
+    @test insupportof(mc, path)
+    @test insupportof(mc, testvalue(mc))
+    @test first(testvalue(mc), 3) == zeros(3)
+    @test !insupportof(mc, [1.0])
+    other = markov_chain(x -> Dirac(x), Dirac(0))
+    @test_throws ArgumentError insupportof(other, path)
+    @test !insupportof(project_finite(other, 1:3).measure, first(path, 3))
+    @test_throws ArgumentError logdensityof(mc, path)
+
+    later = path[14]
+    xs = first(path, 20)
+    @test path[begin] == first(xs)
+    @test later == xs[14]
+    @test xs == collect(Iterators.take(path, 20))
+    @test path[3:11] == xs[3:11]
+    @test isempty(path[1:0])
+    @test_throws BoundsError path[0]
+    @test_throws BoundsError path[-1:2]
+    @test first(rand(Xoshiro(77), mc), 20) == xs
+    @test eltype(first(rand(Xoshiro(77), Float32, mc), 5)) === Float32
+
+    # Starting a new pass must not move an existing one. A saved position replays too.
+    a, state = iterate(path)
+    tail = Iterators.rest(path, state)
+    @test a == first(path)
+    @test first(tail, 4) == xs[2:5]
+    @test first(path, 7) == xs[1:7]
+    @test first(tail, 6) == xs[2:7]
+    @test first(Iterators.zip(path, path), 8) == collect(zip(xs[1:8], xs[1:8]))
+    @test rng == after_draw
+    @test first(rand(rng, mc), 20) != xs
+    @test first(path, 20) == xs
+
+    # Constructing the draw and reading the first state need no transitions.
+    calls = Ref(0)
+    counter = markov_chain(Dirac(0)) do x
+        calls[] += 1
+        Dirac(x + 1)
+    end
+    q = rand(Xoshiro(4), counter)
+    @test calls[] == 0
+    @test first(q) == 0 && calls[] == 0
+    @test q[4:6] == [3, 4, 5] && calls[] == 5
+    @test q[2] == 1 && calls[] == 6
+
+    # A path has no growing prefix. With immutable scalar parameters the entire draw is bits.
+    @test isbits(path)
+    vector_walk = markov_chain(Normal()^2) do x
+        Normal(sum(x), 1.0)^2
+    end
+    v = rand(Xoshiro(3), vector_walk)
+    @test first(v, 6) == v[1:6]
+    @test all(x -> length(x) == 2, first(v, 6))
+    initial = MvNormal(μ = [0.25, 0.5], σ = [1.0 0.0; 0.0 1.0])
+    chain32 = MeasureBase.Adapt.adapt(Array{Float32}, markov_chain(Dirac, initial))
+    @test eltype(chain32.initial.μ) === Float32
+    @test chain32.transition === Dirac
+
+    mixed = rand(Xoshiro(4), markov_chain(x -> Dirac(x + 0.5), Dirac(1)))
+    @test first(mixed) === 1 && mixed[2] === 1.5
+    @test first(mixed, 3) == [1, 1.5, 2]
+
+    prefix = project_finite(mc, 1:20)
+    @test prefix.measure == markov_chain(walk, Normal(), 20)
+    @test prefix.distinct_indices == prefix.slot_map == 1:20
+    @test logdensityof(prefix.measure, xs) ≈
+          logdensityof(Normal(), xs[1]) + sum(t -> logdensityof(walk(xs[t - 1]), xs[t]), 2:20)
+    @test_throws ArgumentError project_finite(mc, 2:4)
+    @test_throws ArgumentError project_finite(mc, 1:0)
+end
+
 @testset "Sequential MarkovChain, Autoregressive, and projective infinite measures" begin
     # 0. Guardrail: DynamicIterators-free implementation and Project.toml
     proj_txt = read(joinpath(@__DIR__, "..", "Project.toml"), String)

@@ -66,7 +66,7 @@ Version 0.20 uses MeasureBase 0.15. The following changes affect common model co
 | `prior ⊙ ℓ` for a likelihood `ℓ` | `mintegrate(ℓ, prior)` gives the unnormalized posterior. The operator `ν ⊙ f` now pulls a measure back along a function. |
 | `params(d)` | `paramsof(d)` retrieves the parameters of a family. |
 | `insupport(d, x)` | `insupportof(d, x)` tests whether the value is in the support. |
-| `Chain(transition, initial)` for a trajectory | `markov_chain(transition, initial, n)` describes a finite trajectory of `n` values, including the initial one. See [Markov chains](@ref). |
+| `Chain(transition, initial)` for a trajectory | Use `markov_chain(transition, initial)` for a replayable infinite path. Add `n` for a finite trajectory of `n` values, including the initial one. See [Markov chains](@ref). |
 | `TV` and `transform` from MeasureTheory | Install TransformVariables, then use `import TransformVariables as TV` and `TV.transform(t, z)`. |
 
 If you used `NegativeBinomial(r, p)`, check whether you relied on its density or on its old sampler. In 0.19 the two used opposite conventions for `p`. Both now use the probability of the event being counted, as in the old density. To reproduce the old sampler's distribution, use `NegativeBinomial(r, 1 - p)`.

@@ -19,6 +19,7 @@ const ComparedByValue = Union{
     Sorted,
     For,
     MarkovChain,
+    InfiniteMarkovChain,
     Autoregressive,
     InfiniteIID,
     InfiniteGaussianProcess,

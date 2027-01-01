@@ -717,7 +717,7 @@ check("ScaleFree is scale invariant and total", scale, scale, any_real) do a, x,
 end
 
 ###############################################################################
-covers!(:MarkovChain, :Autoregressive, :InfiniteIID, :InfiniteGaussianProcess)
+covers!(:MarkovChain, :InfiniteMarkovChain, :Autoregressive, :InfiniteIID, :InfiniteGaussianProcess)
 @testset "Sequential measures" begin
     ar1 = params(a = between(-1.5, 1.5), s = positive(0.1, 5.0), s0 = positive(0.1, 5.0))
     check("MarkovChain is the chain rule", ar1, vectors(reals, 1, 9)) do p, x
@@ -725,6 +725,14 @@ covers!(:MarkovChain, :Autoregressive, :InfiniteIID, :InfiniteGaussianProcess)
         r = logdensityof(Normal(0.0, p.s0), x[1]) + sum(t -> logdensityof(step(x[t - 1]), x[t]), 2:length(x); init = 0.0)
         approx(logdensityof(markov_chain(Normal(0.0, p.s0), step, length(x)), x), r) &&
             approx(logdensityof(markov_chain(step, Normal(0.0, p.s0), length(x)), x), r)
+    end
+    check("a replayed prefix follows the finite Markov chain", ar1, seed, Data.Integers(1, 16)) do p, s, n
+        mc = markov_chain(y -> Normal(p.a * y, p.s), Normal(0.0, p.s0))
+        path = rand(Xoshiro(s), mc)
+        finite = project_finite(mc, 1:n).measure
+        child = Xoshiro(rand(Xoshiro(s), UInt64))
+        xs = rand(child, finite)
+        path[n] == last(xs) && first(path, n) == xs && path[1:n] == xs
     end
     check("a discrete MarkovChain sums to one", vectors(probability, 3), Data.Integers(1, 6)) do p, n
         d = markov_chain(Bernoulli(p[1]), y -> Bernoulli(y == 1 ? p[2] : p[3]), n)

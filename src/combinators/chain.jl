@@ -1,10 +1,10 @@
 # DynamicIterators-free sequential & projective infinite stochastic process measures:
-# - `MarkovChain` / `markov_chain` (first-order Markov trajectory measures)
+# - `markov_chain` for finite `MarkovChain` trajectories and replayable `MarkovPath` draws from `InfiniteMarkovChain`
 # - `Autoregressive` / `autoregressive` & `interpolate_kernels` (context-growing sequence measures)
 # - `InfiniteIID`, `InfiniteGaussianProcess`, `MemoizedSequence`, `MemoizedGPRealization`,
 #   and `project_finite` (projective infinite measures with persistent lazy realizations).
 
-export MarkovChain, markov_chain
+export MarkovChain, InfiniteMarkovChain, MarkovPath, markov_chain
 export Autoregressive, autoregressive, interpolate_kernels
 export MemoizedSequence, InfiniteIID, InfiniteGaussianProcess, MemoizedGPRealization, project_finite
 
@@ -29,11 +29,24 @@ struct MarkovChain{I<:AbstractMeasure,K} <: AbstractMeasure
 end
 
 """
-    markov_chain(transition, initial::AbstractMeasure, n::Integer)
-    markov_chain(initial::AbstractMeasure, transition, n::Integer)
+    InfiniteMarkovChain(initial::AbstractMeasure, transition)
 
-A [`MarkovChain`](@ref) with `n` values. The first one is drawn from `initial`, and each later one from
-`transition(x)`, where `x` is the value before it.
+The measure of an infinite path with initial measure `initial` and transition kernel
+`transition`. See [`markov_chain`](@ref) and [`MarkovPath`](@ref).
+"""
+struct InfiniteMarkovChain{I<:AbstractMeasure,K} <: AbstractMeasure
+    initial::I
+    transition::K
+end
+
+"""
+    markov_chain(transition, initial::AbstractMeasure[, n::Integer])
+    markov_chain(initial::AbstractMeasure, transition[, n::Integer])
+
+Draw the first state from `initial` and each later state from `transition(x)`, where `x`
+is the previous state. Supply `n` for a [`MarkovChain`](@ref) with `n` states, including
+the initial one. Omit `n` for an [`InfiniteMarkovChain`](@ref). A draw from the latter
+is a replayable [`MarkovPath`](@ref).
 
 ```jldoctest
 julia> walk = markov_chain(Normal(0.0, 1.0), 3) do x
@@ -44,11 +57,17 @@ julia> logdensityof(walk, [0.2, 0.9, 0.7])
 -2.4505212384941277
 ```
 """
+markov_chain(initial::AbstractMeasure, transition) = InfiniteMarkovChain(initial, transition)
+markov_chain(transition, initial::AbstractMeasure) = InfiniteMarkovChain(initial, transition)
+markov_chain(::AbstractMeasure, ::AbstractMeasure) = _throw_markov_transition()
+markov_chain(::AbstractMeasure, ::Integer) = _throw_markov_transition()
+markov_chain(::Integer, ::AbstractMeasure) = _throw_markov_transition()
 markov_chain(initial::AbstractMeasure, transition, n::Integer) =
     MarkovChain(initial, transition, n)
 markov_chain(transition, initial::AbstractMeasure, n::Integer) =
     MarkovChain(initial, transition, n)
-markov_chain(::AbstractMeasure, ::AbstractMeasure, ::Integer) =
+markov_chain(::AbstractMeasure, ::AbstractMeasure, ::Integer) = _throw_markov_transition()
+_throw_markov_transition() =
     throw(ArgumentError("The transition of a Markov chain has to be a function that returns a measure, like `x -> Normal(x, 1.0)`"))
 
 MeasureBase.Adapt.adapt_structure(to, mc::MarkovChain) =
@@ -95,7 +114,7 @@ end
     X2 = Union{X1,_inferred_type(_step_testvalue, K, X1)}
     return X2 === X1 ? X1 : Any
 end
-@inline _steptypes(mc::MarkovChain{I}) where {I} =
+@inline _steptypes(mc::Union{MarkovChain{I},InfiniteMarkovChain{I}}) where {I} =
     (Core.Typeof(mc.transition), _mc_statetype(I, Core.Typeof(mc.transition)))
 
 # The measure of step `t`, given an array that has the earlier steps
@@ -228,6 +247,90 @@ function Pretty.tile(mc::MarkovChain)
         [Pretty.tile(mc.initial), Pretty.literal(string(mc.transition)), Pretty.tile(mc.n)];
         prefix = :MarkovChain,
     )
+end
+
+# A path owns a seed. Each traversal gets its own RNG and carries just the current state.
+"""
+    MarkovPath
+
+An infinite draw from an [`InfiniteMarkovChain`](@ref). Each pass starts from the same
+private seed, so `first(path, n)` gives the same values each time. Indexing `path[i]`
+replays the first `i` steps. Iterate once to read many consecutive values.
+
+The transition must depend only on the current state and fixed parameters. All
+randomness should come from sampling the measure it returns. Leave mutable states
+unchanged, since the next step uses the value just yielded. A state that draws
+additional values on demand must itself be queried in a reproducible order.
+Each pass uses a local `Xoshiro` generator. Exact replay assumes the same Julia
+and package versions.
+
+Compare finite prefixes to compare values or to check support under a different
+chain. Use `project_finite(chain, 1:n).measure` for the first `n` states.
+"""
+struct MarkovPath{T,M<:InfiniteMarkovChain,S}
+    chain::M
+    seed::S
+end
+
+Base.firstindex(::MarkovPath) = 1
+Base.IteratorSize(::Type{<:MarkovPath}) = Base.IsInfinite()
+Base.IteratorEltype(::Type{<:MarkovPath}) = Base.EltypeUnknown()
+Base.show(io::IO, p::MarkovPath) = print(io, "a replayable draw from ", p.chain)
+
+_path_seed(rng) = rand(rng, UInt64)
+_path_seed(rng::ConstantRNG) = rng
+_path_rng(seed::UInt64) = Random.Xoshiro(seed)
+_path_rng(rng::Random.Xoshiro) = copy(rng)
+_path_rng(rng::ConstantRNG) = rng
+
+function MeasureBase.rand_impl(ctx::GenContext, mc::InfiniteMarkovChain)
+    seed = _path_seed(MeasureBase.get_rng(ctx))
+    return MarkovPath{MeasureBase.get_precision(ctx),typeof(mc),typeof(seed)}(mc, seed)
+end
+
+# Copy a saved RNG before advancing so that a suspended traversal can itself be replayed.
+function _path_step(::MarkovPath{T}, start, measure) where {T}
+    rng = _path_rng(start)
+    x = MeasureBase.rand_impl(GenContext{T}(rng), measure)
+    return x, (rng, x)
+end
+
+Base.iterate(p::MarkovPath) = _path_step(p, p.seed, p.chain.initial)
+Base.iterate(p::MarkovPath, (rng, x)) = _path_step(p, rng, p.chain.transition(x))
+
+function Base.getindex(p::MarkovPath, i::Integer)
+    i ≥ 1 || throw(BoundsError(p, i))
+    return first(Iterators.drop(p, i - 1))
+end
+function Base.getindex(p::MarkovPath, r::AbstractUnitRange{<:Integer})
+    isempty(r) && return first(p, 0)
+    first(r) ≥ 1 || throw(BoundsError(p, r))
+    return first(Iterators.drop(p, first(r) - 1), length(r))
+end
+
+MeasureBase.testvalue(::Type{T}, mc::InfiniteMarkovChain) where {T} =
+    MeasureBase.rand_impl(GenContext{_float_type(T)}(ConstantRNG()), mc)
+
+function MeasureBase.massof(mc::InfiniteMarkovChain)
+    _steps_normalized(_steptypes(mc)...) && return MeasureBase.massof(mc.initial)
+    return MeasureBase.UnknownMass()
+end
+
+MeasureBase.Adapt.adapt_structure(to, mc::InfiniteMarkovChain) =
+    InfiniteMarkovChain(MeasureBase.Adapt.adapt(to, mc.initial), MeasureBase.Adapt.adapt(to, mc.transition))
+
+function MeasureBase.insupportof(mc::InfiniteMarkovChain, p::MarkovPath)
+    p.chain == mc && return true
+    throw(ArgumentError("Check support under a different chain on a finite prefix with project_finite"))
+end
+MeasureBase.insupportof(::InfiniteMarkovChain, _) = false
+
+function MeasureBase.logdensityof_impl(::InfiniteMarkovChain, _)
+    throw(ArgumentError("Use logdensityof(project_finite(chain, 1:n).measure, first(path, n)) for a finite prefix"))
+end
+
+function Pretty.tile(mc::InfiniteMarkovChain)
+    Pretty.list_layout([Pretty.tile(mc.initial), Pretty.literal(string(mc.transition))]; prefix = :InfiniteMarkovChain)
 end
 
 ###############################################################################
@@ -652,10 +755,14 @@ MeasureBase.testvalue(::Type{T}, gp::InfiniteGaussianProcess) where {T} =
     _make_gp_realization(MeasureBase.GenContext{T <: AbstractFloat ? T : Float64}(ConstantRNG()), gp)
 
 """
+    project_finite(μ::InfiniteMarkovChain, indices::AbstractUnitRange{<:Integer})
     project_finite(μ::InfiniteIID, indices::AbstractVector{<:Integer})
     project_finite(μ::InfiniteGaussianProcess, indices::AbstractVector{<:Real})
 
-The measure of the values at the given indices, as a named tuple with these fields:
+For an infinite Markov chain, use a nonempty prefix `1:n`. Skipping a state would
+require integrating it out of the transition kernels.
+
+The result is a named tuple with these fields:
 
 - `distinct_indices`: the indices without repetitions
 - `measure`: the measure of the values at `distinct_indices`
@@ -671,6 +778,13 @@ julia> p.slot_map == [1, 2, 1]
 true
 ```
 """
+function project_finite(mc::InfiniteMarkovChain, indices::AbstractUnitRange{<:Integer})
+    first(indices) == 1 && !isempty(indices) || throw(ArgumentError("Use a nonempty prefix 1:n for a Markov chain"))
+    n = length(indices)
+    measure = MarkovChain(mc.initial, mc.transition, n)
+    return (; distinct_indices = 1:n, measure, slot_map = 1:n)
+end
+
 function project_finite(inf::InfiniteIID, indices::AbstractVector{<:Integer})
     distinct = Int[]
     pos_of = Dict{Int,Int}()

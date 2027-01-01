@@ -8,7 +8,7 @@ In the measures on this page, values depend on the ones before them, or on their
 
 ## Markov chains
 
-In a Markov chain, each value depends on the previous one. [`markov_chain`](@ref) takes a function that gives the measure of the next value, the measure of the first value, and the length. Here, a rainy day is followed by another one with probability 0.7, and a dry day is followed by a rainy one with probability 0.2:
+In a Markov chain, each value depends on the previous one. [`markov_chain`](@ref) takes a function that gives the measure of the next value, the measure of the first value, and optionally the length. Here, a rainy day is followed by another one with probability 0.7, and a dry day is followed by a rainy one with probability 0.2:
 
 ```jldoctest processes
 julia> using MeasureTheory
@@ -22,6 +22,32 @@ true
 ```
 
 That's the probability of a dry first day, times those of the four transitions. The states can be anything that has a measure: numbers, vectors, or named tuples.
+
+### An infinite path you can replay
+
+Omit the length to draw an entire path before deciding how far to follow it. Here we look at the first five steps of a random walk, then revisit three of them and follow the same walk further.
+
+```jldoctest processes
+julia> using Random
+
+julia> walk = markov_chain(x -> Normal(x, 0.5), Normal());
+
+julia> path = rand(Xoshiro(71), walk);
+
+julia> start = first(path, 5);
+
+julia> path[3:5] == start[3:5] && first(path, 10)[1:5] == start
+true
+
+julia> finite = project_finite(walk, 1:5).measure;
+
+julia> isfinite(logdensityof(finite, start))
+true
+```
+
+The draw stores the chain and a private seed. Each pass has its own random number generator and current state. With fixed-size states, the memory needed to follow the path stays constant. Materializing a prefix with `first` stores the values you request.
+
+Indexing `path[i]` replays from the beginning. For consecutive states, use a loop over `path` or `Iterators.take(path, n)`. Keep the transition deterministic given its input and fixed parameters. Put the randomness in the measure it returns. If a state is an array, make a copy before modifying it. The next transition uses that state.
 
 ## Example: a noisy sensor
 
