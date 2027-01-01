@@ -5,6 +5,7 @@
 #   eval.jl          the value of each term
 #   relations.jl     mass, reference measures and singularity
 #   conjugacy.jl     known marginals and posteriors
+#   gaussian.jl      elimination of affine Gaussian blocks
 #   potentials.jl    adding log likelihoods and integrating them against priors
 #   simplify.jl      simplification, by type of term
 #   theories.jl      rules for the e-graph
@@ -25,13 +26,14 @@ import InverseFunctions
 import LinearAlgebra
 import TermInterface as TI
 using LogExpFunctions: log1pexp, logaddexp, logistic, xlog1py, xlogy
-using Metatheory: RewriteRule, SaturationParams, @theory, extract!, saturate!, v_isexpr, v_children
+using Metatheory: RewriteRule, SaturationParams, @theory, extract!, saturate!, v_isexpr, v_children, v_head, get_constant
 using SpecialFunctions: logbeta, loggamma
 
 include("terms.jl")
 include("eval.jl")
 include("relations.jl")
 include("conjugacy.jl")
+include("gaussian.jl")
 include("potentials.jl")
 include("simplify.jl")
 include("theories.jl")

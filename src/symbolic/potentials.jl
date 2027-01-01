@@ -77,6 +77,16 @@ end
 function _tilted(f::Lambda, m::Dist)
     _unary(f) && are_valid(m) || return nothing
     x = only(f.vars)
+    if f.body isa LogDensity && f.body.measure isa Dist
+        # A bind may have exposed a conjugate prior only after the original
+        # joint had been expressed as a likelihood weighting its base.
+        q = f.body
+        x in freevars(q.point) && return nothing
+        pair = conjugate(m, x, q.measure)
+        pair === nothing && return nothing
+        predictive, posterior = pair
+        return LogWeight(LogDensity(predictive, q.point), posterior(q.point))
+    end
     if m.ctor === Normal && f.body isa LogDensity
         return _normal_replicates(parameters(m), f.body, x)
     end

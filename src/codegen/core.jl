@@ -438,6 +438,14 @@ for op in (:+, :-, :*, :/)
     end
 end
 
+for op in (:+, :-)
+    @eval begin
+        Base.$op(a::SymTerm, b::AbstractVector{<:Real}) = SymCall(Base.$op, (a, b))
+        Base.$op(a::AbstractVector{<:Real}, b::SymTerm) = SymCall(Base.$op, (a, b))
+    end
+end
+Base.:*(A::AbstractMatrix{<:Real}, x::SymTerm) = SymCall(*, (A, x))
+
 Base.:\(a::SymTerm, b::Union{SymTerm,Number}) = b / a
 Base.:\(a::Number, b::SymTerm) = b / a
 

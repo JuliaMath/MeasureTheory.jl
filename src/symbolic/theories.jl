@@ -23,10 +23,25 @@ end
 
 _term(g, class) = SymbolicCodegen.representative(g, class)
 
+# A closed form can have more nodes than the bind it eliminates. Look
+# for family constructors in the whole class, including those added in a
+# previous round of saturation. Do not change the scalar cost analysis.
+function _prior(g, class)
+    t = _term(g, class)
+    t isa Dist && return t
+    for n in g[class.id].nodes
+        v_isexpr(n) || continue
+        F = get_constant(g, v_head(n))
+        F isa Type{<:AbstractMeasure} || continue
+        return SymbolicCodegen.construct_term(F, [g[id].data.term for id in v_children(n)])
+    end
+    return t
+end
+
 const POTENTIAL_THEORY = @theory f h m k y begin
     LogWeight(f, LogWeight(h, m)) => _combine_weights(_term(_egraph, f), _term(_egraph, h), _term(_egraph, m))
-    LogWeight(f, m) => _tilted(_term(_egraph, f), _term(_egraph, m))
-    LogDensity(SymBind(m, k), y) => _predictive(_term(_egraph, m), _term(_egraph, k), _term(_egraph, y))
+    LogWeight(f, m) => _tilted(_term(_egraph, f), _prior(_egraph, m))
+    LogDensity(SymBind(m, k), y) => _predictive(_prior(_egraph, m), _term(_egraph, k), _term(_egraph, y))
 end
 
 _unary(f) = f isa Lambda && length(f.vars) == 1
@@ -138,7 +153,7 @@ end
 
 # `y` for `x ~ prior; y ~ likelihood(x)`, with and without `x`
 const COLLAPSE_THEORY = @theory prior k begin
-    SymBind(prior, k) => _collapsed(_term(_egraph, prior), _term(_egraph, k))
+    SymBind(prior, k) => _collapsed(_prior(_egraph, prior), _term(_egraph, k))
 end
 _collapsed(_, _) = nothing
 function _collapsed(prior::Dist, k::Lambda)

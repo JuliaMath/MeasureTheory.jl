@@ -238,6 +238,30 @@ The shared `p` is drawn once. To compile the joint density of the counts with `p
 
 The e-graph also recognizes repeated Bernoulli, Poisson and Gaussian observations, and individual Multinomial observations with a Dirichlet prior. You can supply a log likelihood directly with `LogWeight` and `LogMonomialPotential(a, b, c)` for probabilities, `LogLinearPotential(a, b, c)` for rates, or `QuadraticPotential(J, h, c)` for a scalar Gaussian. Each includes the additive constant `c` in the log evidence. Use a nonnegative rate increment or precision and ensure that the updated shapes are positive.
 
+### Gaussian vectors
+
+A linear measurement of a Gaussian vector is Gaussian. For example, suppose the two coordinates of `x` are independent standard normals. The observation `x[1] - x[2]` with independent noise of standard deviation `0.5` has variance `2.25`.
+
+```jldoctest staging
+julia> using LinearAlgebra: dot
+
+julia> prior = MvNormal(zeros(2), 1.);
+
+julia> sensor = @λ x -> Normal(dot([1., -1.], x), 0.5);
+
+julia> predicted = materialize(densityplan(SymBind(prior, sensor)));
+
+julia> logdensityof(predicted, 0.2) ≈ logdensityof(Normal(0., 1.5), 0.2)
+true
+
+julia> measured = condition_measure(Joint(prior, sensor), 2, 0.2);
+
+julia> materialize(simplify(normalize_measure(measured))).μ ≈ [0.2, -0.2] / 2.25
+true
+```
+
+For a vector of observations the kernel can be `@λ x -> MvNormal(A*x + b, R)`. The second argument is a square factor of the noise covariance. Use `MvNormal(; μ = A*x + b, Σ = V)` for the covariance itself. The rule requires full-dimensional Gaussian laws and noise independent of `x`. A known rectangular factor stays symbolic because its density can use a subspace as its reference.
+
 ## Adding a family
 
 To let plans see into another family of measures, add a method of [`density_formula`](@ref Symbolic.density_formula). It gives conditions for a point to be in the support, and the log-density if they hold. The arguments are variables, so write the formula with ordinary functions:

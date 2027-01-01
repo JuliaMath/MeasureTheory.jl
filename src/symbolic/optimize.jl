@@ -27,7 +27,11 @@ _own_cost(::Union{typeof(inv),typeof(/)}) = 4.0
 _own_cost(::typeof(sqrt)) = 3.0
 _own_cost(::Type{Power}) = 2.0
 _own_cost(::Type{IndexedProduct}) = 15.0
-_own_cost(::Union{Type{SymBind},Type{Joint},Type{Marginal},Type{Disintegrate},Type{Conditioned}}) = 40.0
+# Eliminating a latent draw or an integral can involve several factors
+# shared by the mean, covariance and evidence. Extraction sees a tree,
+# so it counts those factors several times before staging shares them.
+const INTEGRAL_COST = 256.0
+_own_cost(::Union{Type{SymBind},Type{Joint},Type{Marginal},Type{Disintegrate},Type{Conditioned}}) = 2INTEGRAL_COST
 
 function _cost_function(g, objective)
     return function (n, op, costs)
@@ -38,7 +42,7 @@ function _cost_function(g, objective)
         # Keep this below the cost of a joint. A weighted projection may
         # already have a usable density even if the mass is unknown.
         if op === LogWeight && is_function(g[first(v_children(n))].data.term)
-            cost += 30.0
+            cost += INTEGRAL_COST
         end
         return cost
     end
