@@ -45,7 +45,7 @@ true
 | `σ` | Scale, as in `Gamma(k, σ)` or `Weibull(k, σ)` | For vectors it can be a matrix factor. |
 | `λ` | Rate or inverse scale, `1 / σ` | In `Poisson` and `NegativeBinomial` it's the mean count. In `InverseGaussian(μ, λ)` it's the shape, with variance `μ^3 / λ`. |
 | `σ²`, `τ` | Variance and precision in `Normal` | In `NormalInvChiSq`, `σ²` is a prior scale squared. In `CompoundNormal`, `τ` is the standard deviation of the shared random effect. |
-| `Σ`, `Λ` | Scatter matrix and its inverse | In `MvNormal`, `Σ` is the covariance. In `MvStudentT`, the covariance is `ν / (ν - 2) * Σ` for `ν > 2`. |
+| `Σ`, `Λ` | `σ * σ'` and its inverse, for a matrix factor `σ` | In `MvNormal`, `Σ` is the covariance. In `MvStudentT`, the covariance is `ν / (ν - 2) * Σ` for `ν > 2`. In `Wishart`, the mean is `ν * Σ`. |
 | `ϕ` | Dispersion | Variance is `ϕ * μ^2` in `Gamma`, `InverseGamma` and `LogNormal`, and `ϕ * μ^3` in `InverseGaussian`. |
 | `s²` | Scale squared | `ScaledInvChiSq(ν, s²)` |
 
