@@ -40,6 +40,10 @@ end
 
 # `log(λ^k * exp(-λ) / k!)`
 @inline function _poisson_logprob(k, λ, logλ)
+    if k > _COUNT_DIRECT_LIMIT && isfinite(k) && k / 2 <= λ <= 2 * float(k)
+        count, rate, _ = _widened(k, λ)
+        return _log_gamma_term(count, rate)
+    end
     logfactorial = loggamma(_succ(k))
     # For a huge count, the terms can be `Inf - Inf`
     return ifelse(isinf(logfactorial), -logfactorial, _mul_logp(k, logλ) - λ - logfactorial)

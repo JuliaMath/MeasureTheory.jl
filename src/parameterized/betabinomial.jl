@@ -65,7 +65,7 @@ end
     n = _trials(d)
     (α, β) = _betabinom_ab(d)
     _y = _clamp_count(y, n)
-    if (n > _BINOMIAL_DIRECT_LIMIT || isinf(_betabinom_total(d))) && _primal_val(α) > 0 && _primal_val(β) > 0
+    if (n > _COUNT_DIRECT_LIMIT || isinf(_betabinom_total(d))) && _primal_val(α) > 0 && _primal_val(β) > 0
         return convert(_numtype(d, y), _betabinom_counts(float(_y), float(n - _y), α, β))
     end
     logα, logβ = _betabinom_logab(d)

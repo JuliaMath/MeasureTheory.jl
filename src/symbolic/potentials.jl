@@ -210,7 +210,6 @@ function _replicates(prior, q::LogDensity, x)
     return _batch(prior.ctor, parameters(prior), m.base.ctor, parameters(m.base), x, m.dims, y)
 end
 _batch(_, _, _, _, _, _, _) = nothing
-_coefficients(T, stats) = T(symfield(stats, :a), symfield(stats, :b), symfield(stats, :c))
 function _batch(::Type{Beta}, prior, ::Type{Binomial}, p::NamedTuple{(:n, :p)}, x, dims, y)
     p.p == x && !(x in freevars(p.n)) || return nothing
     return _binomial_update(prior, SymCall(_binomial_stats, (p.n, dims, y)))
@@ -221,7 +220,19 @@ function _batch(::Type{Beta}, prior, ::Type{Bernoulli}, p::NamedTuple{(:p,)}, x,
 end
 function _batch(::Type{Gamma}, prior, ::Type{Poisson}, p::NamedTuple{(:λ,)}, x, dims, y)
     p.λ == x || return nothing
-    return _update(_coefficients(LogLinearPotential, SymCall(_poisson_stats, (dims, y))), Gamma, prior)
+    pars = _gamma_params(prior)
+    pars === nothing && return nothing
+    k, logλ = pars
+    stats = SymCall(_poisson_stats, (dims, y))
+    post = _gamma_posterior(prior, k, logλ, symfield(stats, :a), symfield(stats, :b))
+    return LogWeight(SymCall(_poisson_evidence, (k, logλ, stats)), post)
+end
+function _poisson_evidence(k, logλ, stats)
+    (; a, b, c) = stats
+    iszero(b) && return c
+    # The pooled count is Gamma-Poisson with exposure b. Its split
+    # over observations is independent of the prior.
+    return c + logdensityof(NegativeBinomial(r = k, logitp = log(b) - logλ), a)
 end
 
 _binomial_update(_, _) = nothing
@@ -232,7 +243,7 @@ function _binomial_update(prior::NamedTuple{(:α, :β)}, stats)
 end
 function _binomial_evidence(α, β, stats)
     (; a, b, c) = stats
-    a + b <= MeasureTheory._BINOMIAL_DIRECT_LIMIT && return _beta_evidence(α, β, a, b, c)
+    a + b <= MeasureTheory._COUNT_DIRECT_LIMIT && return _beta_evidence(α, β, a, b, c)
     return c + MeasureTheory._betabinom_counts(a, b, α, β)
 end
 
@@ -244,7 +255,7 @@ function _binomial_stats(n, dims, y)
     _check_batch(dims, y)
     MeasureTheory._isnonneg_int(n) || throw(DomainError(n, "Expected a nonnegative trial count"))
     a = b = c = 0.0
-    large = n > MeasureTheory._BINOMIAL_DIRECT_LIMIT
+    large = n > MeasureTheory._COUNT_DIRECT_LIMIT
     for v in y
         MeasureTheory._isnonneg_int(v) && v <= n || return (a = 0., b = 0., c = -Inf)
         k, m = float(v), MeasureTheory._centered(n, v)
@@ -265,19 +276,24 @@ function _binomial_stats(n, dims, y)
         a += k
         b += m
     end
-    if !large && a + b > MeasureTheory._BINOMIAL_DIRECT_LIMIT
+    if !large && a + b > MeasureTheory._COUNT_DIRECT_LIMIT
         c -= MeasureTheory._logchoose(a + b, a)
     end
     return (; a, b, c)
 end
 function _poisson_stats(dims, y)
     _check_batch(dims, y)
-    s = PoissonSuffStat()
+    a = b = c = 0.0
     for v in y
         MeasureTheory._isnonneg_int(v) || return (a = 0., b = 0., c = -Inf)
-        s = MeasureTheory.insert(s, v)
+        # Given the first b+1 observations' total, the last count is
+        # Binomial with probability 1/(b+1). Accumulate that probability
+        # in one pass without large log-factorials.
+        iszero(b) || (c += MeasureTheory._log_binomial_counts(float(v), a, inv(b + 1), b / (b + 1)))
+        a += v
+        b += 1
     end
-    return (a = s.∑x, b = float(s.n), c = -s.∑logfact)
+    return (; a, b, c)
 end
 
 # Keep the centered form for a Gaussian sample. Turning this into a

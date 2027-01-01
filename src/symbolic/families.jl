@@ -95,16 +95,17 @@ density_formula(::Type{Bernoulli}, (; logitp)::NamedTuple{(:logitp,)}, x) =
     (_is_binary(x), IfTerm(symeq(x, 1), -log1pexp(-logitp), -log1pexp(logitp)))
 
 density_formula(::Type{Poisson}, ::@NamedTuple{}, x) = (_is_count(x), -1.0 - loggamma(x + 1))
-density_formula(::Type{Poisson}, (; λ)::NamedTuple{(:λ,)}, x) = (_is_count(x), xlogy(x, λ) - λ - loggamma(x + 1))
+density_formula(::Type{Poisson}, (; λ)::NamedTuple{(:λ,)}, x) = (_direct_count(x), xlogy(x, λ) - λ - loggamma(x + 1))
 density_formula(::Type{Poisson}, (; logλ)::NamedTuple{(:logλ,)}, x) =
-    (_is_count(x), x * logλ - exp(logλ) - loggamma(x + 1))
+    (_direct_count(x), x * logλ - exp(logλ) - loggamma(x + 1))
 
 density_formula(::Type{Binomial}, (; n, p)::NamedTuple{(:n, :p)}, x) =
     (_is_count_up_to(x, n), _log_binomial(n, x) + xlogy(x, p) + xlog1py(_failures(n, x), -p))
 density_formula(::Type{Binomial}, (; logitp, n)::NamedTuple{(:logitp, :n)}, x) =
     (_is_count_up_to(x, n), _log_binomial(n, x) - x * log1pexp(-logitp) - _failures(n, x) * log1pexp(logitp))
 # Large counts need the family's cancellation-resistant density.
-_is_count_up_to(x, n) = [_is_count(x); symle(x, n); symle(n, MeasureTheory._BINOMIAL_DIRECT_LIMIT)]
+_direct_count(x) = [_is_count(x); symle(x, MeasureTheory._COUNT_DIRECT_LIMIT)]
+_is_count_up_to(x, n) = [_is_count(x); symle(x, n); symle(n, MeasureTheory._COUNT_DIRECT_LIMIT)]
 # Keep the failure count together when separating a sum. Distributing a large
 # logit or the derivative of log1p(-p) over n - x can erase the other terms
 # when all trials succeed. The ordinary log coefficient is exact at x = 0, n.

@@ -3,7 +3,7 @@ module PotentialTests
 using Test, ForwardDiff
 using MeasureTheory, MeasureTheory.Symbolic
 using MeasureTheory: BetaBinomial, NegativeBinomial, Dirichlet, Multinomial, DirichletMultinomial
-using MeasureTheory.SpecialFunctions: digamma, logbeta
+using MeasureTheory.SpecialFunctions: digamma, logbeta, loggamma
 using MeasureTheory.SymbolicCodegen.Metatheory: SaturationParams, saturate!, addexpr!, in_same_class
 import MeasureTheory.Symbolic as S
 import MeasureTheory.SymbolicCodegen as SC
@@ -225,6 +225,40 @@ end
     @test !insupportof(DirichletMultinomial(6, α), [typemax(Int), typemax(Int), 8])
     @test is_probability(tosym(DirichletMultinomial(6, Float64[]))) !== true
     @test is_probability(tosym(DirichletMultinomial(0, Float64[]))) === true
+end
+
+@testset "Large Poisson counts retain their score and marginal evidence" begin
+    y, rate = variable.((:y, :rate))
+    for count in (10^15, typemax(Int))
+        n = big(count)
+        expected = Float64(n * log(n) - n - loggamma(n + 1))
+        for (law, parameter) in ((Poisson(rate), float(count)), (Poisson(logλ = rate), log(count)))
+            @test logdensityof(materialize(law; rate = parameter), count) ≈ expected
+            for optimize in (true, false)
+                run = bind_stages!(StagedRunner(compile_measure_logdensity(law, y; optimize)))
+                @test run(; rate = parameter, y = count) ≈ expected
+            end
+        end
+        λ = 1. / count
+        for r in (1, 2)
+            obs = fill(count, r)
+            prior = Gamma(k = 2., λ = λ)
+            kernel = @λ(x -> Poisson(x)^r)
+            raw = condition_measure(Joint(prior, kernel), 2, obs)
+            e = Float64(loggamma(2 + r*n) - r*loggamma(n + 1) +
+                        2log(big(λ)) - (2 + r*n)*log(big(λ) + r))
+            @test materialize(simplify(LogMass(raw))) ≈ e
+            if r == 1
+                @test logdensityof(materialize(simplify(SymBind(prior, @λ(x -> Poisson(x))))), count) ≈ e
+            end
+            m = SymBind(Gamma(k = 2., λ = rate), kernel)
+            run = bind_stages!(StagedRunner(compile_measure_logdensity(m, y)))
+            score(t) = run(; y = obs, rate = t)
+            @test score(λ) ≈ e
+            gradient = 2 / big(λ) - (2 + r*n) / (big(λ) + r)
+            @test ForwardDiff.derivative(score, λ) ≈ Float64(gradient)
+        end
+    end
 end
 
 @testset "Gamma rates stay in log space" begin
