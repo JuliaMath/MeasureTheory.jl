@@ -132,6 +132,8 @@ For a single evaluation, making the plan and compiling the generated code can co
 
 The plan aims to reproduce `logdensityof` up to rounding. For example, if an observation is outside the support, the generated formula may be invalid. The plan falls back to the original definition when a support check fails or the computed value or any of its derivatives is nonfinite. In linear regression, a QR factorization may lose precision when the fitted values are large relative to the noise and the residuals. The plan checks for this cancellation and can evaluate the original sum over observations. To compare with the definition directly, use `optimize = false` when compiling the plan.
 
+If all predictor values are equal, the predictor and intercept columns are dependent. The sum of squares is still smooth in the predictors, but the QR factors need not be. Even nearly equal values can give inaccurate derivatives. When ForwardDiff supplies dual numbers to the factorization, the plan evaluates the original model. With fixed data, gradients with respect to the coefficients can still reuse the triangular summary.
+
 If the observations have the wrong size or type, you usually get an error when binding the data.
 
 ```jldoctest staging

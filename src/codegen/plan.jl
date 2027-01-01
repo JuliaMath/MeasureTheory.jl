@@ -412,8 +412,9 @@ are known. `senv` tells when each variable is known.
 
 The result is the value of `definition` up to rounding, which must be equal to `expr` where
 `expr` is finite. Results can include tuples, arrays and moment summaries. The definition is
-evaluated as written if any result or derivative is nonfinite, a least-squares summary loses
-too many digits to cancellation, a sum over data has no terms, or `optimize = false`.
+evaluated as written if any result or derivative is nonfinite, a sum over data has no terms,
+or `optimize = false`. The same applies if a least-squares summary loses too many digits to
+cancellation or would require differentiating a QR factorization.
 
 With `group_covariates = true`, data with equal covariates are evaluated together. This is
 worthwhile if there are few distinct ones.
@@ -427,11 +428,13 @@ function compile_staged(
     optimize ||
         return StagedPlan(definition, senv, StagePlan[], definition, _schedules(STAGE_EVAL => definition), define, define)
     term, guards = split_guards(scalar_broadcasts(fold_scalar_constants(inline_lets(beta_reduce(_capture_literals(tosym(expr)))))))
-    # The stages of the variables, and of the summaries as they get names
-    known = StageEnv(copy(senv.stages), senv.default_stage, senv.dims)
+    # The default stage applies to inputs. A loop index is only known inside
+    # its loop, even when all unlisted inputs are known before evaluation.
+    stages = Dict(v => stageof(senv, v) for v in freevars(definition))
+    known = StageEnv(stages, STAGE_EVAL, senv.dims)
     is_known(stage) = t -> expr_stage(t, known) <= stage
     prepared = is_known(last(PREPARATION_STAGES))
-    core = totalize(optimize_scalar(term, senv; workload, group_covariates))
+    core = totalize(optimize_scalar(term, known; workload, group_covariates))
     domains = _loop_domains!(_loop_domains!(Any[], term), core)
     append!(guards, SymCall(is_nonempty, Any[D]) for D in domains if prepared(D) && !_is_groups(D))
 

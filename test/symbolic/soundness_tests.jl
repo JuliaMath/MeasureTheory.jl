@@ -635,6 +635,47 @@ end
     end
 end
 
+@testset "Derivatives with respect to nearly dependent regression columns" begin
+    n, X, y, β, s = map(variable, (:n, :X, :y, :β, :s))
+    stages = StageEnv(model_args = [n, X], conditioned = [y], eval_vars = [β, s])
+    model = For(i -> Normal(dot(symview(X, i, :), β), s), 1:n)
+    b, σ = [-10.0, -10.0], 0.05000000000000001
+    direct(t, z, θ) = logdensityof(For(i -> Normal(θ[1] + θ[2] * t[i], σ), eachindex(t)), z)
+
+    # Exercise both a stored factorization and the reduction a few rows at a time.
+    for prefer_qr in (true, false)
+        plan = compile_measure_logdensity(model, y, stages; workload = Workload(; prefer_qr))
+        runner = StagedRunner(plan)
+        bind(t, z) = bind_stages!(runner; n = length(t), X = hcat(ones(length(t)), t), y = z)
+        for (xs, ys) in (
+            ([-10.0, -10.0], [-10.0, -9.988899230957031]),
+            (fill(-10.0, 3), [-10.0, 10.0, -10.0]),
+            ([0.0, eps(10.0), 2 * eps(10.0)], [-10.0, 10.0, -10.0]),
+        )
+            bound = bind(xs, ys)
+            @test has_summaries(bound)
+            @test !has_summaries(bind(ForwardDiff.Dual.(xs, 1.0), ys))
+            @test ForwardDiff.gradient(t -> bind(t, ys)(; β = b, s = σ), xs) ≈
+                  ForwardDiff.gradient(t -> direct(t, ys, b), xs) rtol = 1e-9
+            @test ForwardDiff.gradient(z -> bind(xs, z)(; β = b, s = σ), ys) ≈
+                  ForwardDiff.gradient(z -> direct(xs, z, b), ys)
+            @test ForwardDiff.gradient(θ -> bound(; β = θ, s = σ), b) ≈
+                  ForwardDiff.gradient(θ -> direct(xs, ys, θ), b)
+        end
+    end
+end
+
+@testset "An outer loop index is not a conditioned input" begin
+    n, m, X, Y, a, b, i, j = map(variable, (:n, :m, :X, :Y, :a, :b, :i, :j))
+    stages = StageEnv(eval_vars = [a, b], default_stage = STAGE_CONDITION)
+    expr = Sum(1:m, Lambda(j, Sum(1:n, Lambda(i, (Y[i, j] - a - b * X[i, j])^2))))
+    runner = StagedRunner(compile_staged(expr, stages))
+    xs = fill(-10.0, 3, 2)
+    ys = [-10.0 -10.0; 10.0 10.0; -10.0 -10.0]
+    staged(t) = runner(; n = 3, m = 2, X = t, Y = ys, a = -10.0, b = -10.0)
+    @test ForwardDiff.gradient(staged, xs) ≈ 20 .* (ys .+ 10 .+ 10 .* xs)
+end
+
 @testset "Rebinding notices changes in a captured predictor" begin
     a, b, y = map(variable, (:a, :b, :y))
     xs = [1.0, 2.0, 3.0]

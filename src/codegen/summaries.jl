@@ -145,7 +145,14 @@ end
 
 _entry(i, f) = wide(f(i))
 _entry(i, (J, f)::Tuple) = wide(f(i, first(J)))
-_entry_type(domain, blocks) = promote_type(map(b -> typeof(_entry(first(domain), b)), blocks)...)
+function _entry_type(domain, blocks)
+    T = promote_type(map(b -> typeof(_entry(first(domain), b)), blocks)...)
+    # At dependent columns the QR factors need not be differentiable even
+    # though the sum of squares is. Let the runner use the definition for
+    # dual-valued inputs to the factorization. Coefficients are applied later.
+    T <: AbstractFloat || throw(ArgumentError("QR summaries require floating-point entries"))
+    return T
+end
 
 """
     l2_qr_design(domain, blocks...)
