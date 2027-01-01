@@ -114,19 +114,19 @@ _plus_mass(::Linear, a, b) = _sum(a, b)
 _plus_mass(::Logarithmic, a, b) = _is(a, -Inf) ? b : _is(b, -Inf) ? a : logaddexp(a, b)
 total_mass(scale, m::Power) = _repeated(scale, total_mass(scale, m.base), m.dims)
 function total_mass(scale, m::IndexedProduct)
-    sets, k = _index_sets(m), m.kernel
-    k isa Lambda && length(k.vars) == length(sets) || return _unknown(scale, m)
-    dims = _product_dims(m.index_set)
+    k = m.kernel
+    dims = _product_dims(m.index_set, k)
     dims === nothing && return _unknown(scale, m)
     mass = total_mass(scale, k.body)
     if isdisjoint(k.vars, freevars(mass))
         return _repeated(scale, mass, dims)
     end
+    sets = _index_sets(m)
     all(d -> d isa AbstractArray, sets) || return _unknown(scale, m)
     return _total_mass(scale, Any[_factor(m, i) for i in 1:length(first(sets))])
 end
 function total_mass(scale, m::Union{Joint,SymBind})
-    m.kernel isa Lambda || return _unknown(scale, m)
+    _unary(m.kernel) || return _unknown(scale, m)
     mass = total_mass(scale, m.kernel.body)
     return isdisjoint(m.kernel.vars, freevars(mass)) ? _times(scale, mass, total_mass(scale, m.base)) : _unknown(scale, m)
 end
@@ -229,10 +229,15 @@ root_measure(m::NamedProduct) = _root(fs -> NamedProduct(m.names, fs), m.factors
 # Densities of infinite products don't refer to a product of the root measures
 root_measure(m::Power) = _has_finite_size(m) ? _root(((r,),) -> Power(r, m.dims), Any[m.base]) : nothing
 function root_measure(m::IndexedProduct)
-    m.kernel isa Lambda || return nothing
-    dims = _product_dims(m.index_set)
+    k = m.kernel
+    dims = _product_dims(m.index_set, k)
     dims === nothing && return nothing
-    return _root(((r,),) -> Power(r, dims), Any[m.kernel.body])
+    r = root_measure(k.body)
+    r === nothing && return nothing
+    # Each factor may live in a space of a different dimension. In that
+    # case the index and the array supplying its values belong to the root.
+    isdisjoint(k.vars, freevars(r)) && return Power(r, dims)
+    return _canonical(IndexedProduct(m.index_set, Lambda(k.vars, r)))
 end
 function _root(combine, parts)
     roots = Any[root_measure(p) for p in parts]
@@ -264,7 +269,8 @@ is_equivalent_to_root(m::Scale) = m.factor isa Real && m.factor > 0 && is_equiva
 is_equivalent_to_root(m::LogWeight) = m.logpotential isa Real && m.logpotential > -Inf && is_equivalent_to_root(m.base)
 is_equivalent_to_root(m::Union{Product,NamedProduct}) = all(is_equivalent_to_root, m.factors)
 is_equivalent_to_root(m::Power) = is_equivalent_to_root(m.base)
-is_equivalent_to_root(m::IndexedProduct) = m.kernel isa Lambda && is_equivalent_to_root(m.kernel.body)
+is_equivalent_to_root(m::IndexedProduct) =
+    _product_dims(m.index_set, m.kernel) !== nothing && is_equivalent_to_root(m.kernel.body)
 
 "Whether `μ` is known to be concentrated on countably many points"
 is_atomic(_) = false

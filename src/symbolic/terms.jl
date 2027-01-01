@@ -200,10 +200,11 @@ _index_sets(D::Tuple) = D
 _index_sets(D::TupleTerm) = Tuple(D.elems)
 _index_sets(m::IndexedProduct) = _index_sets(m.index_set)
 
-# A power needs the full shape, not just the number of factors. An unknown
-# array may be a matrix, and different arrays must agree in size.
-function _product_dims(D)
+# Replacing a product by a power also removes the call to the kernel.
+# Check its arity and the full shape of every index array first.
+function _product_dims(D, kernel)
     sets = _index_sets(D)
+    kernel isa Lambda && length(kernel.vars) == length(sets) || return nothing
     isempty(sets) && return nothing
     length(sets) == 1 && return _domain_dims(first(sets))
     all(d -> d isa AbstractArray, sets) || return nothing

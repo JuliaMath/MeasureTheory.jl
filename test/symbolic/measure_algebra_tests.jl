@@ -4,6 +4,7 @@ using Test
 using Random: Xoshiro
 using MeasureTheory, MeasureTheory.Symbolic
 using MeasureBase: logdensityof
+import MeasureTheory.Symbolic as S
 
 @testset "Reference measures and supports" begin
     # The count coordinate lives on a subset of the integers.
@@ -34,6 +35,37 @@ using MeasureBase: logdensityof
     )
         @test is_probability(d) === nothing
         @test simplify(normalize_measure(d)) isa Normalize
+    end
+end
+
+@testset "An indexed reference keeps the dimensions of each factor in scope" begin
+    f = @λ i -> Normal()^i
+    a, b = IndexedProduct([1, 2], f), IndexedProduct([2, 1], f)
+    @test length.(rand(Xoshiro(42), materialize(a))) == [1, 2]
+    @test length.(rand(Xoshiro(42), materialize(b))) == [2, 1]
+    r = S.root_measure(a)
+    @test isempty(freevars(r))
+    @test alphaequiv(r, IndexedProduct([1, 2], @λ i -> Power(LebesgueTerm(), i)))
+    @test reference_relation(a, b) === REL_UNKNOWN
+    @test reference_relation(a, IndexedProduct([1, 2], @λ j -> Cauchy()^j)) === REL_EQUIVALENT
+
+    # A latent mean leaves the reference unchanged, a latent dimension does not.
+    fixed = SymBind(Bernoulli(0.5), @λ x -> IndexedProduct([1, 2], @λ i -> Normal(x, 1)^i))
+    moving = SymBind(Bernoulli(0.5), @λ x -> IndexedProduct([1, 2], @λ i -> Normal()^(i + x)))
+    @test alphaequiv(S.root_measure(fixed), r)
+    @test S.root_measure(moving) === nothing
+end
+
+@testset "Eliminating a kernel still requires the right number of inputs" begin
+    pair = @λ (i, j) -> Normal()
+    wrong = IndexedProduct(1:2, pair)
+    @test_throws ArgumentError rand(Xoshiro(42), materialize(wrong))
+    @test simplify(wrong) isa IndexedProduct
+    @test S.root_measure(wrong) === nothing
+    @test simplify(IndexedProduct((1:2, 3:4), pair)) == Power(Normal(), 2)
+    for m in (wrong, SymBind(Normal(), pair), Joint(Normal(), pair))
+        @test is_probability(m) === nothing
+        @test simplify(Mass(m)) isa Mass
     end
 end
 

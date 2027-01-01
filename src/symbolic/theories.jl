@@ -195,7 +195,7 @@ end
 _as_power(_, _) = nothing
 function _as_power(I, k::Lambda)
     isdisjoint(k.vars, freevars(k.body)) || return nothing
-    dims = _product_dims(I)
+    dims = _product_dims(I, k)
     return dims === nothing ? nothing : Power(k.body, dims)
 end
 

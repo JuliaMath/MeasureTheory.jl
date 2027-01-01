@@ -209,10 +209,10 @@ function _marginal_of(m::NamedProduct, names::Tuple{Vararg{Symbol}}, theories)
 end
 
 function _marginal_of(m::IndexedProduct, coords, theories)
-    sets = _index_sets(m)
-    m.kernel isa Lambda && length(m.kernel.vars) == length(sets) && allunique(coords) || return nothing
-    dims = _product_dims(m.index_set)
+    dims = _product_dims(m.index_set, m.kernel)
     dims === nothing && return nothing
+    allunique(coords) || return nothing
+    sets = _index_sets(m)
     if all(d -> d isa AbstractArray, sets)
         omitted = (_factor(m, k) for k in 1:length(first(sets)) if !(k in coords))
         return _with_masses(_selected(m, coords), omitted)
@@ -230,7 +230,7 @@ function _selected(m, ks::AbstractVector)
 end
 
 function _marginal_of(m::Joint, coordinate, theories)
-    m.kernel isa Lambda || return nothing
+    _unary(m.kernel) || return nothing
     return _marginal_of_joint(Val(m.combinator), m, coordinate, theories)
 end
 _marginal_of_joint(::Val, _, _, _) = nothing
