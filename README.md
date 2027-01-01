@@ -72,29 +72,37 @@ julia> ForwardDiff.gradient(logdensityof(ℓ), [0.6, 3.0])
   0.13247863247863312
 ```
 
-The [rain gauge page](https://juliamath.github.io/MeasureTheory.jl/stable/rain-gauge/) in the docs goes on to fit this model, add a prior, and use the result.
+The [rain gauge page](https://juliamath.github.io/MeasureTheory.jl/dev/rain-gauge/) in the docs goes on to fit this model, add a prior, and use the result.
 
 ## Closed forms when they exist
 
-With a [conjugate prior](https://juliamath.github.io/MeasureTheory.jl/stable/conjugate/), `|` gives the exact posterior, and `▷` gives the predictive distribution:
+Suppose we have three measurements from a normal distribution with unknown mean and variance. What can we predict about the next one?
+
+Start with a [conjugate prior](https://juliamath.github.io/MeasureTheory.jl/dev/conjugate/). The `|` operator updates it with the data, giving us the posterior distribution `post` over the mean and variance.
 
 ```julia-repl
 julia> prior = NormalInvChiSq(μ = 0.0, σ² = 1.0, κ = 1.0, ν = 2.0);
 
 julia> post = prior | suffstat(iid(Normal()), [1.2, 0.7, 2.1])
 NormalInvChiSq(μ = 1.0, σ² = 0.868, κ = 4.0, ν = 5.0)
+```
 
-julia> post ▷ Normal
+`post ▷ Normal` gives the distribution of the next measurement. Imagine drawing parameters from `post`, then taking one more measurement from the corresponding normal distribution. Here MeasureTheory averages over `post` exactly and returns a Student's *t* distribution.
+
+```julia-repl
+julia> predictive = post ▷ Normal
 StudentT(ν = 5.0, μ = 1.0, σ = 1.04163)
 ```
 
+You can also write `mbind(Normal, post)`. To type `▷` in the Julia REPL, enter `\triangleright` and press Tab.
+
 ## What else is there?
 
-- [Distributions](https://juliamath.github.io/MeasureTheory.jl/stable/distributions/), many with a choice of parameters: `Normal` takes a standard deviation `σ`, a precision `τ`, `logσ` and others
-- [Ways to combine them](https://juliamath.github.io/MeasureTheory.jl/stable/combinators/): products, mixtures, truncation, order statistics, convolutions
-- [Processes](https://juliamath.github.io/MeasureTheory.jl/stable/processes/), including Markov chains and autoregressive sequences
-- [Bayesian nonparametrics](https://juliamath.github.io/MeasureTheory.jl/stable/nonparametrics/), such as Dirichlet and Pitman-Yor processes
-- [Transforms](https://juliamath.github.io/MeasureTheory.jl/stable/vartransform/) between measures, and between parameters and unconstrained space
+- [Distributions](https://juliamath.github.io/MeasureTheory.jl/dev/distributions/), many with a choice of parameters: `Normal` takes a standard deviation `σ`, a precision `τ`, `logσ` and others
+- [Ways to combine them](https://juliamath.github.io/MeasureTheory.jl/dev/combinators/): products, mixtures, truncation, order statistics, convolutions
+- [Processes](https://juliamath.github.io/MeasureTheory.jl/dev/processes/), including Markov chains and autoregressive sequences
+- [Bayesian nonparametrics](https://juliamath.github.io/MeasureTheory.jl/dev/nonparametrics/), such as Dirichlet and Pitman-Yor processes
+- [Transforms](https://juliamath.github.io/MeasureTheory.jl/dev/vartransform/) between measures, and between parameters and unconstrained space
 
 ## Why measures?
 
@@ -105,12 +113,12 @@ Real models are full of things that a single normalized density can't describe: 
 MeasureTheory 0.20 requires Julia 1.10 or later. In the Julia REPL, press `]` and run
 
 ```
-pkg> add MeasureTheory@0.20
+pkg> add https://github.com/JuliaMath/MeasureTheory.jl#main
 ```
 
-To try 0.20 before registration, use `add https://github.com/JuliaMath/MeasureTheory.jl#release-0.20` instead.
+Once 0.20 is registered, use `add MeasureTheory@0.20` to install that release.
 
-The gradient example also needs `add ForwardDiff`. See [the manual](https://juliamath.github.io/MeasureTheory.jl/stable/) for the other optional packages and [the upgrade guide](https://juliamath.github.io/MeasureTheory.jl/stable/#Upgrading-from-0.19) for changes since 0.19.
+The gradient example also needs `add ForwardDiff`. See [the manual](https://juliamath.github.io/MeasureTheory.jl/dev/) for the other optional packages and [the upgrade guide](https://juliamath.github.io/MeasureTheory.jl/dev/#Upgrading-from-0.19) for changes since 0.19.
 
 ## Getting help
 
