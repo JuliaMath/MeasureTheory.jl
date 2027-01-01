@@ -348,9 +348,10 @@ function _check_path(x, D)
 end
 
 const DENSITY_THEORIES = (:bind, :conjugacy, :pushforward_product, :mass_marginal, :indexed_product, :cone_weight, :mixture)
-function _density_definition(m, x)
+function _density_definition(m, x, diagnostics)
     q = LogDensity(m, x)
-    return _needs_elimination(m) ? densityplan(q; theories = DENSITY_THEORIES) : q
+    _needs_elimination(m) || return q
+    return optimize(q; theories = DENSITY_THEORIES, objective = DensityObjective(), diagnostics)
 end
 
 """
@@ -371,6 +372,7 @@ function compile_measure_logdensity(
     measure, point, senv::StageEnv = StageEnv();
     workload::Workload = Workload(), optimize::Bool = true, group_covariates::Bool = false,
 )
-    definition = _density_definition(tosym(measure), point)
-    return compile_staged(expand_logdensity(definition), senv; definition, workload, optimize, group_covariates)
+    diagnostics = SymbolicCodegen.PlanDiagnostics(workload)
+    definition = _density_definition(tosym(measure), point, diagnostics)
+    return compile_staged(expand_logdensity(definition), senv; definition, workload, optimize, group_covariates, diagnostics)
 end

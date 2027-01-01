@@ -94,6 +94,31 @@ Base.@kwdef struct Workload
     prefer_qr::Bool = true
 end
 
+# The record kept by a plan contains no e-graph, candidate terms, or data.
+struct SaturationInfo
+    phase::Symbol
+    reason::Symbol
+    iterations::Int
+    classes::Int
+    nodes::Int
+    alternatives::Vector{Pair{Symbol,Int}}
+end
+
+struct CostEstimate
+    preparation::Float64
+    evaluation::Float64
+    bytes::Float64
+    score::Float64
+    selected::Bool
+end
+
+struct PlanDiagnostics
+    workload::Workload
+    saturation::Vector{SaturationInfo}
+    candidates::Vector{CostEstimate}
+end
+PlanDiagnostics(w::Workload) = PlanDiagnostics(w, SaturationInfo[], CostEstimate[])
+
 ###############################################################################
 # Loops: which variables range over which domain
 
@@ -349,7 +374,20 @@ end
 The cheapest term of e-class `id` whose summaries fit in the memory budget of the workload.
 """
 function extract_workload_optimal(ana::EGraphStageAnalysis, id::Id = ana.graph.root)
+    return _chosen(ana, id).term
+end
+function _chosen(ana, id)
     cs = candidates(ana, id)
     k = findfirst(c -> c.memory <= ana.workload.memory_budget, cs)
-    return (k === nothing ? argmin(c -> c.memory, cs) : cs[k]).term
+    return k === nothing ? argmin(c -> c.memory, cs) : cs[k]
 end
+
+function _extract(d::PlanDiagnostics, ana)
+    root, wl = ana.graph.root, ana.workload
+    best = _chosen(ana, root)
+    for c in candidates(ana, root)
+        push!(d.candidates, CostEstimate(c.preparation, _total(c.costs, wl), c.memory, score(c, wl), c === best))
+    end
+    return best.term
+end
+_extract(::Nothing, ana) = extract_workload_optimal(ana)

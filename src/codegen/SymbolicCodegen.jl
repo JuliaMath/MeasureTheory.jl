@@ -13,6 +13,7 @@
 #   plan.jl          from an expression to a plan
 #   fingerprints.jl  noticing changes in data
 #   runner.jl        running a plan
+#   explain.jl       inspecting a plan and tracing a single evaluation
 
 module SymbolicCodegen
 
@@ -31,6 +32,7 @@ include("emit.jl")
 include("plan.jl")
 include("fingerprints.jl")
 include("runner.jl")
+include("explain.jl")
 
 export SymTerm, SymSort, sortof, tosym
 export SORT_POINT, SORT_MAP, SORT_MEASURE, SORT_KERNEL, SORT_QUERY
@@ -49,5 +51,6 @@ export is_finite_domain, domain_length_expr, fold_scalar_constants
 export scoped_cse_and_licm, emit_julia_expr
 export StagePlan, StagedPlan, compile_staged, BoundStagedCallable, StagedRunner, bind_stages!
 export is_optimized, prepared_bindings, parameter_names, has_summaries, prepared_values, preparation_counts
+export explain
 
 end # module SymbolicCodegen

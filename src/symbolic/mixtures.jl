@@ -109,10 +109,10 @@ const MIXTURE_THEORY = @theory cs f k m vs c y begin
     SymPushforward(f, LogWeight(c, m)) =>
         _factor_out(_push_map, _term(_egraph, c), _term(_egraph, m), _term(_egraph, f))
     LogDensity(Superpose(cs...), y) =>
-        _mixture_density(_components(_egraph, cs), _term(_egraph, y))
+        _offer(:superpose, _mixture_density(_components(_egraph, cs), _term(_egraph, y)))
     LogDensity(SymBind(m, k), y) =>
-        _finite_score(_prior(_egraph, m), _term(_egraph, k), _term(_egraph, y))
-    LogWeight(f, m) => _finite_update(_prior(_egraph, m), _term(_egraph, f))
+        _offer(:finite_sum, _finite_score(_prior(_egraph, m), _term(_egraph, k), _term(_egraph, y)))
+    LogWeight(f, m) => _offer(:finite_posterior, _finite_update(_prior(_egraph, m), _term(_egraph, f)))
     LogMass(LogWeight(f, m)) => _finite_logsum(_prior(_egraph, m), _term(_egraph, f))
     Mass(LogWeight(f, m)) => _finite_mass(_prior(_egraph, m), _term(_egraph, f))
 end

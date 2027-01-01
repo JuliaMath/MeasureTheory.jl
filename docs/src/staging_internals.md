@@ -27,6 +27,13 @@ exposed conjugate pair can collapse in the same graph. Exchanging draws
 requires independence and evidence that both measures are σ-finite. A
 generative sampling plan excludes rules that could delete or reorder draws.
 
+The `:mixture` and `:integral` rules can turn a latent variable into a single
+loop over its support, distribute an integral over a sum of measures, or
+change variables under a pushforward. A conditional density can become
+a log potential. The `:cone_weight` rules combine such potentials and
+preserve the evidence along with the new distribution. These alternatives
+share one measure e-graph.
+
 Lexical substitution and canonical naming implement the binding operations
 used by the rules. The measure optimizer also evaluates queries such as mass
 and conditioning with its existing tree simplifier. Density expansion can
@@ -36,11 +43,21 @@ computations in their lexical scopes.
 
 ## From a measure to an expression
 
-[`compile_measure_logdensity`](@ref Symbolic.compile_measure_logdensity) keeps the original density as its
-definition. It also expands the density into an expression whose sums and support checks the compiler
+[`compile_measure_logdensity`](@ref Symbolic.compile_measure_logdensity) first resolves marginal
+densities, including those inside products and joints. A raw bind can be sampled even when
+its density needs integration. In that case the resolved density supplies the definition
+for both the fallback and `optimize = false`. Ordinary family densities retain their
+original parametrization. The compiler expands the definition into an expression whose sums and support checks it
 can inspect. In the growth model each observation contributes a squared residual and a normalization
 term. The residual depends on the coefficients, but the matrix of weeks, intercepts and heights does
 not. A QR factorization of that matrix can be shared by all evaluations.
+
+[`explain`](@ref SymbolicCodegen.explain) records the measure saturation when the density
+needs one, then the scalar saturation when enabled. Proposal counts include repeat
+applications of the named dynamic rules in later iterations. The candidates are the
+remaining scalar choices after pruning. Inspect the selected candidate and the scheduled
+loops to see what the compiler actually chose. A bound plan records the preparation
+decision at the time of binding. Inspecting a later evaluation leaves that record intact.
 
 ```@autodocs
 Modules = [Symbolic]

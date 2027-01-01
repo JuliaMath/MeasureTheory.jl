@@ -63,15 +63,16 @@ is the same measure. Its density may differ on a set of measure zero, and in rou
 function optimize(
     term; theories = DEFAULT_THEORY_NAMES, objective::AbstractObjective = SimplicityObjective(),
     budget::SaturationParams = SaturationParams(timeout = 8, eclasslimit = 1500, enodelimit = 6000, timer = false),
+    diagnostics = nothing,
 )
-    is_tracing() && return untraced(() -> optimize(term; theories, objective, budget))
+    is_tracing() && return untraced(() -> optimize(term; theories, objective, budget, diagnostics))
     t = _simplify_fully(tosym(term), theories)
     t isa SymTerm && TI.isexpr(t) || return t
     g = term_graph(t)
     # Equal measures need not generate the same trace. A cost preference alone cannot
     # preserve draw order, especially when a bind is equal to its own base.
     preserve_trace = objective isa GenerativeTraceObjective
-    saturate!(g, assemble_egraph_theory(theories; preserve_trace), budget)
+    SymbolicCodegen._saturate!(diagnostics, :measure, g, assemble_egraph_theory(theories; preserve_trace), budget)
     best = extract!(g, _cost_function(g, objective))
     # Simplification collapses the steps that this objective is meant to keep
     return objective isa GenerativeTraceObjective ? best : _simplify_fully(best, theories)

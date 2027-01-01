@@ -389,6 +389,7 @@ used, so any number of runners can share it.
 - `eval_expr`: the value in terms of what the preparation computes, and of the parameters
 - `schedules`: the loops that run at each stage
 - `evaluate`, `define`: the functions for `eval_expr` and for `definition`
+- `diagnostics` records the saturation and extraction decisions used by [`explain`](@ref).
 """
 struct StagedPlan
     definition::Any
@@ -398,6 +399,7 @@ struct StagedPlan
     schedules::Vector{LoopSchedule}
     evaluate::LazyFunction
     define::LazyFunction
+    diagnostics::PlanDiagnostics
 end
 
 "Whether the plan computes anything before the parameters are known"
@@ -447,11 +449,12 @@ worthwhile if there are few distinct ones.
 function compile_staged(
     expr, senv::StageEnv = StageEnv();
     definition = expr, workload::Workload = Workload(), optimize::Bool = true, group_covariates::Bool = false,
+    diagnostics::PlanDiagnostics = PlanDiagnostics(workload),
 )
     definition = tosym(definition)
     define = LazyFunction(Any[_inputs(definition, senv), _parameters(definition, senv)], definition)
     optimize ||
-        return StagedPlan(definition, senv, StagePlan[], definition, _schedules(STAGE_EVAL => definition), define, define)
+        return StagedPlan(definition, senv, StagePlan[], definition, _schedules(STAGE_EVAL => definition), define, define, diagnostics)
     term, guards = split_guards(scalar_broadcasts(fold_scalar_constants(_capture_literals(tosym(expr)))))
     # The default stage applies to inputs. A loop index is only known inside
     # its loop, even when all unlisted inputs are known before evaluation.
@@ -459,7 +462,7 @@ function compile_staged(
     known = StageEnv(stages, STAGE_EVAL, senv.dims)
     is_known(stage) = t -> expr_stage(t, known) <= stage
     prepared = is_known(last(PREPARATION_STAGES))
-    core = totalize(optimize_scalar(term, known; workload, group_covariates))
+    core = totalize(optimize_scalar(term, known; workload, group_covariates, diagnostics))
     domains = _loop_domains!(_loop_domains!(Any[], term), core)
     # Either part of a partition may be empty even when its parent is not.
     # A branch tests this itself. Track its domain through stage bindings
@@ -486,7 +489,7 @@ function compile_staged(
     schedules = _schedules((s.stage => LetTerm(s.bindings, 0) for s in preparation)..., STAGE_EVAL => eval_expr)
     evaluate = LazyFunction(Any[frozen, parameters], eval_expr)
     _check_variables(definition, preparation, eval_expr)
-    return StagedPlan(definition, senv, preparation, eval_expr, schedules, evaluate, define)
+    return StagedPlan(definition, senv, preparation, eval_expr, schedules, evaluate, define, diagnostics)
 end
 
 # Everything that a plan computes must follow from the variables of the definition. A rewrite that

@@ -3,6 +3,29 @@
 
 using Metatheory: @theory, EGraphs, RewriteRule, SaturationParams, saturate!
 
+# A dynamic rule may match but decline to propose a term. Count only
+# actual proposals, including rediscoveries in later iterations. Scope
+# the counters to the saturation so concurrent compilations stay separate.
+const _OFFERS = ScopedValue{Union{Nothing,Dict{Symbol,Int}}}(nothing)
+function _offer(name, term)
+    counts = _OFFERS[]
+    if counts !== nothing && term !== nothing
+        counts[name] = get(counts, name, 0) + 1
+    end
+    return term
+end
+
+function _saturate!(d, phase, g, rules, budget)
+    d === nothing && return saturate!(g, rules, budget)
+    counts = Dict{Symbol,Int}()
+    report = with(_OFFERS => counts) do
+        saturate!(g, rules, budget)
+    end
+    push!(d.saturation, SaturationInfo(phase, report.reason, report.iterations, length(g.classes),
+                                      length(g.memo), sort!(collect(counts); by = first)))
+    return report
+end
+
 # A sum of negative zero products can be -0.0 where dot gives +0.0.
 # For integer inputs the sum deliberately gives NaN. A reciprocal or comparison
 # can hide either discrepancy before the runner checks the final result.
@@ -185,12 +208,12 @@ Rules that add the summaries of [`separate_sum`](@ref), [`square_sum`](@ref) and
 function make_reduction_theory(senv::StageEnv; workload::Workload = Workload(), group_covariates::Bool = false)
     isdata(v) = stageof(senv, v) <= STAGE_CONDITION
     # `rewrite(domain, i, body)` for a sum over a known domain that isn't itself a summary
-    function apply(rewrite, g, D, vars, b)
+    function apply(name, rewrite, g, D, vars, b)
         length(vars) == 1 || return nothing
         domain, i, body = representative(g, D), only(vars), representative(g, b)
         all(isdata, ordered_freevars(domain)) || return nothing
         all(v -> v == i || isdata(v), ordered_freevars(body)) && return nothing
-        return _canonical(rewrite(domain, i, body))
+        return _offer(name, _canonical(rewrite(domain, i, body)))
     end
     separated(D, i, body) = separate_sum(D, i, body, isdata)
     partitioned(D, i, body) = partition_sum(D, i, body, isdata)
@@ -198,13 +221,13 @@ function make_reduction_theory(senv::StageEnv; workload::Workload = Workload(), 
     grouped(D, i, body) = grouped_sum(D, i, body, isdata; any_key = group_covariates)
     rules = @theory m D vars b args begin
         LetTerm(vars::Tuple, b, args...) => _narrow_let(vars, representative(_egraph, b), _terms(_egraph, args))
-        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(separated, _egraph, D, vars, b)
-        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(partitioned, _egraph, D, vars, b)
-        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(squares(false), _egraph, D, vars, b)
-        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(grouped, _egraph, D, vars, b)
+        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(:separate, separated, _egraph, D, vars, b)
+        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(:partition, partitioned, _egraph, D, vars, b)
+        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(:squares, squares(false), _egraph, D, vars, b)
+        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(:grouped, grouped, _egraph, D, vars, b)
     end
     workload.prefer_qr && append!(rules, @theory m D vars b begin
-        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(squares(true), _egraph, D, vars, b)
+        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(:qr, squares(true), _egraph, D, vars, b)
     end)
     return rules
 end
@@ -270,9 +293,10 @@ The cheapest term equal to `term` for the given stages and workload.
 function optimize_scalar(
     term, senv::StageEnv; workload::Workload = Workload(), group_covariates::Bool = false,
     budget::SaturationParams = SaturationParams(timeout = 12, eclasslimit = 2000, enodelimit = 8000, timer = false),
+    diagnostics = nothing,
 )
     term isa SymTerm && TI.isexpr(term) || return term
     g = term_graph(_protect_sums(term))
-    saturate!(g, assemble_codegen_theory(senv; workload, group_covariates), budget)
-    return _restore_sums(extract_workload_optimal(analyze_egraph_stages(g, senv, workload)))
+    _saturate!(diagnostics, :scalar, g, assemble_codegen_theory(senv; workload, group_covariates), budget)
+    return _restore_sums(_extract(diagnostics, analyze_egraph_stages(g, senv, workload)))
 end

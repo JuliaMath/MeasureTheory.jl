@@ -40,9 +40,10 @@ end
 
 const POTENTIAL_THEORY = @theory f h m k y begin
     LogWeight(f, LogWeight(h, m)) => _combine_weights(_term(_egraph, f), _term(_egraph, h), _term(_egraph, m))
-    LogWeight(f, m) => _tilted(_term(_egraph, f), _prior(_egraph, m))
-    LogDensity(SymBind(m, k), y) => _predictive(_prior(_egraph, m), _term(_egraph, k), _term(_egraph, y))
-    LogDensity(m, y) => _nested_score(_term(_egraph, m), _term(_egraph, y))
+    LogWeight(f, m) => _offer(:posterior, _tilted(_term(_egraph, f), _prior(_egraph, m)))
+    LogDensity(SymBind(m, k), y) =>
+        _offer(:predictive, _predictive(_prior(_egraph, m), _term(_egraph, k), _term(_egraph, y)))
+    LogDensity(m, y) => _offer(:nested_density, _nested_score(_term(_egraph, m), _term(_egraph, y)))
 end
 
 _unary(f) = f isa Lambda && length(f.vars) == 1
@@ -78,7 +79,7 @@ const BIND_THEORY = @theory m n k h f x vs c begin
     SymBind(Scale(c, m), k) --> Scale(c, SymBind(m, k))
     SymPushforward(f, Scale(c, m)) --> Scale(c, SymPushforward(f, m))
     SymBind(m, Lambda(vs::Tuple, DiracTerm(x))) => _deterministic(_term(_egraph, m), vs, _term(_egraph, x))
-    SymBind(m, k) => _constant_bind(_term(_egraph, m), _term(_egraph, k))
+    SymBind(m, k) => _offer(:unused_draw, _constant_bind(_term(_egraph, m), _term(_egraph, k)))
     Joint(m, k, :tuple) => _tuple_joint(_term(_egraph, m), _term(_egraph, k))
     SymBind(SymPushforward(f, m), k) => _bind_map(_term(_egraph, m), _term(_egraph, f), _term(_egraph, k))
     SymPushforward(f, SymBind(m, k)) => _map_bind(_term(_egraph, f), _term(_egraph, m), _term(_egraph, k))
@@ -86,7 +87,7 @@ const BIND_THEORY = @theory m n k h f x vs c begin
     SymBind(m, Lambda(vs::Tuple, SymBind(n, h))) =>
         _unnest(_term(_egraph, m), vs, _term(_egraph, n), _term(_egraph, h))
     SymBind(m, Lambda(vs::Tuple, SymBind(n, h))) =>
-        _exchange(_term(_egraph, m), vs, _term(_egraph, n), _term(_egraph, h))
+        _offer(:exchange, _exchange(_term(_egraph, m), vs, _term(_egraph, n), _term(_egraph, h)))
 end
 
 function _deterministic(m, vs, x)
@@ -154,7 +155,7 @@ end
 
 # `y` for `x ~ prior; y ~ likelihood(x)`, with and without `x`
 const COLLAPSE_THEORY = @theory prior k begin
-    SymBind(prior, k) => _collapsed(_prior(_egraph, prior), _term(_egraph, k))
+    SymBind(prior, k) => _offer(:conjugacy, _collapsed(_prior(_egraph, prior), _term(_egraph, k)))
 end
 _collapsed(_, _) = nothing
 function _collapsed(prior::Dist, k::Lambda)

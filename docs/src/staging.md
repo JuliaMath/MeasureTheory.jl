@@ -167,6 +167,24 @@ true
 
 Each bound function keeps a reference to its input arrays. After mutating an array, bind again and use the new bound function. This also applies to arrays captured by the model. Pass changing data as variables so the plan can track which summaries depend on them. Tasks can evaluate the same bound function concurrently while the data remain unchanged. A runner serializes calls to `bind_stages!`, so give each task its own runner if they bind different data frequently. They can use the same plan.
 
+### What did the compiler choose?
+
+[`explain`](@ref SymbolicCodegen.explain) shows the e-graphs used to compile the plan, how saturation stopped and which loops remain. Each candidate has an estimate of preparation work, work per evaluation and storage. The compiler ranks the candidates for the expected number of evaluations, subject to the memory budget. The work units are for comparison and do not measure elapsed time.
+
+On a bound plan you can see which stages ran again. To check whether a particular call used the generated formula or fell back to its definition, supply the parameters as a named tuple. This evaluates the model once.
+
+```jldoctest staging
+julia> report = explain(revised);
+
+julia> (report.stages[1].status, report.stages[2].status)
+(:reused, :computed)
+
+julia> call = explain(revised, (a = 3., b = 2., σ = 1.5));
+
+julia> (call.path, call.value == revised(a = 3., b = 2., σ = 1.5))
+(:optimized, true)
+```
+
 ## Writing a model with variables
 
 The compiler understands products, powers, `For`, joint distributions, weights and Markov chains. It has formulas for common parameterizations of `Normal`, `Cauchy`, `Uniform`, `Gamma`, `Exponential`, `Beta`, `Bernoulli`, `Binomial` and `Poisson`. A family without a formula can still use `logdensityof` when the symbolic code can represent its parameters. The speedup depends on how much work can be done at binding time.
