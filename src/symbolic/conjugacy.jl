@@ -16,17 +16,28 @@ function conjugate(::Type{Beta}, ::Type{Binomial}, prior::NamedTuple{(:α, :β)}
     (; α, β), (; n, p) = prior, likelihood
     p == x && !(x in freevars(n)) || return nothing
     # Count failures before adding the prior. (β + n) - n can lose a small β entirely.
-    return _dist(BetaBinomial; n, α, β), k -> _dist(Beta; α = _increment(α, k), β = _increment(β, n - k))
+    return _dist(BetaBinomial; n, α, β), k -> _beta_posterior(α, β, n, k)
 end
 
 # Shapes may be integers, even narrow ones. A count must not wrap the shape.
 _increment(a, n) = _call(+, _call(float, a), n)
 
+function _count_shape(shape, count, trials)
+    # The whole support fits, so even an unknown observation can use
+    # integer arithmetic. Promote narrow priors before the addition.
+    if shape isa Integer && trials isa Integer && 0 <= shape <= typemax(Int) &&
+       0 <= trials <= typemax(Int) - Int(shape)
+        return _call(+, Int(shape), count)
+    end
+    return _increment(shape, count)
+end
+_beta_posterior(α, β, n, k) = _dist(Beta; α = _count_shape(α, k, n), β = _count_shape(β, n - k, n))
+
 function conjugate(::Type{Beta}, ::Type{Bernoulli}, prior::NamedTuple{(:α, :β)}, likelihood::NamedTuple{(:p,)}, x)
     likelihood.p == x || return nothing
     (; α, β) = prior
     predicted = _dist(Bernoulli; logitp = log(α) - log(β))
-    return predicted, k -> _dist(Beta; α = _increment(α, k), β = _increment(β, 1 - k))
+    return predicted, k -> _beta_posterior(α, β, 1, k)
 end
 
 function conjugate(::Type{Dirichlet}, ::Type{Multinomial}, prior::NamedTuple{(:α,)}, like::NamedTuple{(:n, :p)}, x)

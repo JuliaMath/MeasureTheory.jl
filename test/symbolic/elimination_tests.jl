@@ -133,6 +133,23 @@ end
     end
 end
 
+@testset "Known safe counts preserve integer posterior parameters" begin
+    # Tilde's posterior and predictive examples retain the integer family.
+    prior = Beta(2, 2)
+    k = variable(:k)
+    for (kernel, count, expected) in (
+        (@λ(p -> Binomial(10, p)), 7, (9, 5)), (@λ(p -> Bernoulli(p)), 1, (3, 2)),
+    )
+        for obs in (count, k)
+            q = posterior(prior, kernel, obs)
+            d = materialize(q, Dict(k => count))
+            @test (d.α, d.β) === expected
+            predicted = materialize(simplify(SymBind(q, @λ(p -> Binomial(5, p)))), Dict(k => count))
+            @test (predicted.α, predicted.β) === expected
+        end
+    end
+end
+
 @testset "Affine elimination with a variable slope" begin
     a = variable(:a)
     model = SymBind(Normal(1.0, 2.0), @λ z -> Normal(a * z - 3, 1.0))
