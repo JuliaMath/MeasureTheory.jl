@@ -10,6 +10,7 @@
 #   simplify.jl      simplification, by type of term
 #   theories.jl      rules for the e-graph
 #   mixtures.jl      finite latent states and sums of measures
+#   integrals.jl     integrals, changes of variables and moments
 #   optimize.jl      choosing the best form of a term
 #   families.jl      formulas for log-densities of parametric families
 #   bridge.jl        log-densities of measures as sums over data
@@ -39,6 +40,7 @@ include("potentials.jl")
 include("simplify.jl")
 include("theories.jl")
 include("mixtures.jl")
+include("integrals.jl")
 include("optimize.jl")
 include("families.jl")
 include("bridge.jl")
@@ -51,7 +53,7 @@ export KwArg, kw, ZeroMeasure, LebesgueTerm, CountingTerm, DiracTerm, Dist, Half
 export Scale, Weight, LogWeight, RestrictTerm, Superpose
 export LogMonomialPotential, LogLinearPotential, QuadraticPotential
 export Product, NamedProduct, Power, IndexedProduct, SymPushforward, SymBind, Joint, Scan
-export Mass, LogMass, Marginal, Disintegrate, Conditioned
+export Mass, LogMass, Integral, Marginal, Disintegrate, Conditioned
 export Normalize, NormalizeAndMass, LogDensity, LogDensityRel
 export marginal, condition_measure, normalize_measure
 export materialize

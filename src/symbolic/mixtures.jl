@@ -55,7 +55,7 @@ function _finite_score(m, kernel, y)
 end
 
 _finite_logsum(m, f) = _finite_loop(LogSumExp, m, f)
-function _finite_loop(collect_scores, m, f)
+function _finite_loop(collect_scores, m, f, contribution = _component_score)
     _unary(f) || return nothing
     domain = _support(m)
     domain === nothing && return nothing
@@ -65,7 +65,7 @@ function _finite_loop(collect_scores, m, f)
     law = share ? variable(:law) : m
     i = variable(:state)
     w = substitute(f.body, only(f.vars) => i)
-    loop = collect_scores(domain, Lambda(i, _component_score(law, i, w)))
+    loop = collect_scores(domain, Lambda(i, contribution(law, i, w)))
     return _canonical(share ? LetTerm([law => m], loop) : loop)
 end
 _categorical(m) = m isa Dist && m.ctor === Categorical

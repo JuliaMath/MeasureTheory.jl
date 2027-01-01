@@ -61,12 +61,9 @@ function SymbolicCodegen.runtime(t::Normalize)
     # the likelihood is still visible, even inside a product.
     if _has_likelihood(m)
         m = optimize(m; theories = (:cone_weight, :mixture))
-        # A finite prior may have an arbitrary likelihood, with no named
-        # family for its posterior. Preserve its evidence even in the tails.
-        if _has_likelihood(m) && _support(m) !== nothing
-            ℓ = optimize(LogMass(m); theories = (:mass_marginal, :cone_weight, :mixture))
-            ℓ isa LogMass || return (_normalize_finite, (m, ℓ))
-        end
+        # The evidence may be known even without a posterior family.
+        ℓ = _known_mass(LogMass(m))
+        ℓ === nothing || return (_normalize_finite, (m, ℓ))
     end
     return (LinearAlgebra.normalize, (m,))
 end
@@ -76,10 +73,25 @@ function _normalize_finite(m, ℓ)
 end
 _has_likelihood(_) = false
 _has_likelihood(m::LogWeight) = is_function(m.logpotential) || _has_likelihood(m.base)
+_has_likelihood(m::Weight) = is_function(m.potential) || _has_likelihood(m.base)
 _has_likelihood(m::Scale) = _has_likelihood(m.base)
-SymbolicCodegen.runtime(t::Mass) = (MeasureBase.massof, Any[t.measure])
-SymbolicCodegen.runtime(t::LogMass) = (_logmass, Any[t.measure])
-SymbolicCodegen.runtime(t::NormalizeAndMass) = (MeasureTheory.normalize_and_mass, Any[t.measure])
+function _known_mass(q)
+    _has_likelihood(q.measure) || return nothing
+    t = optimize(q; theories = (:mass_marginal, :cone_weight, :mixture, :integral))
+    return _pending_mass(t) ? nothing : t
+end
+_pending_mass(::Union{Mass,LogMass,Integral}) = true
+_pending_mass(t) = t isa SymTerm && TI.isexpr(t) && any(_pending_mass, TI.arguments(t))
+function SymbolicCodegen.runtime(t::Union{Mass,LogMass})
+    value = _known_mass(t)
+    value === nothing || return (identity, (value,))
+    return (t isa Mass ? MeasureBase.massof : _logmass, (t.measure,))
+end
+function SymbolicCodegen.runtime(t::NormalizeAndMass)
+    m = t.measure
+    _has_likelihood(m) && return (tuple, (Normalize(m), Mass(m)))
+    return (MeasureTheory.normalize_and_mass, (m,))
+end
 SymbolicCodegen.runtime(t::LogDensity) = (DensityInterface.logdensityof, Any[t.measure, t.point])
 SymbolicCodegen.runtime(t::LogDensityRel) = (MeasureBase.logdensity_rel, Any[t.target, t.base, t.point])
 SymbolicCodegen.runtime(t::Union{Marginal,Disintegrate,Conditioned}) =

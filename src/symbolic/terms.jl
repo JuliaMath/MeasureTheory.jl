@@ -300,6 +300,23 @@ The logarithm of the total mass of `measure`.
 @term LogMass(measure)
 
 """
+    Integral(integrand, measure)
+
+The integral of a real-valued function with respect to a measure. Write the
+function as a symbolic lambda to expose its structure to [`simplify`](@ref).
+For example, `Integral(@λ(x -> x^2), Normal())` is the second moment. The
+measure need not be normalized. As usual, a signed integrand must be integrable.
+Queries without a known formula stay symbolic.
+"""
+@term Integral(integrand, measure)
+Integral(f::Function, m) = Integral(lift_function(f, :x), m)
+function Integral(f::Union{typeof(identity),typeof(abs2)}, m)
+    v = variable(:x)
+    return Integral(Lambda(v, f(v)), m)
+end
+SymbolicCodegen.sortof(::Integral) = SORT_QUERY
+
+"""
     NormalizeAndMass(measure)
 
 Both [`Normalize`](@ref)`(measure)` and [`Mass`](@ref)`(measure)`, as a tuple. This is what

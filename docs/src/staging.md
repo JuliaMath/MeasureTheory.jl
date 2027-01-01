@@ -283,6 +283,25 @@ Putting `Power` outside the bind would flip a new coin for each observation. The
 
 For a `Superpose`, masses add even when the reference measures differ. Densities can be added directly only for a common reference. For example, a point mass at zero mixed with a continuous normal needs the runtime's treatment of the atom.
 
+### Expectations and unnormalized integrals
+
+For the mixture above, a single observation has conditional mean either 1 or −1 and conditional variance 1. Its second moment is 2 in either case.
+
+```jldoctest staging
+julia> observation = SymBind(coin, @λ b -> Normal(IfTerm(b, 1., -1.), 1.));
+
+julia> materialize(Integral(identity, observation)) ≈ -0.4
+true
+
+julia> materialize(Integral(abs2, observation)) ≈ 2
+true
+
+julia> materialize(Integral(@λ(x -> (x - 2)^2), Scale(3., Normal(2., 1.))))
+3.0
+```
+
+[`Integral`](@ref Symbolic.Integral) keeps the mass of its measure. It can change variables under a pushforward, integrate the two draws of a bind in order, and sum over a finite support or the parts of a superposition. Affine functions and their squares have formulas for several common scalar families. Use `@λ` to make the structure of a function visible. When no formula is available, `simplify` leaves an integral and `materialize` raises an error.
+
 ## Adding a family
 
 To let plans see into another family of measures, add a method of [`density_formula`](@ref Symbolic.density_formula). It gives conditions for a point to be in the support, and the log-density if they hold. The arguments are variables, so write the formula with ordinary functions:

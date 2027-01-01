@@ -31,6 +31,7 @@ _own_cost(::Type{IndexedProduct}) = 15.0
 # shared by the mean, covariance and evidence. Extraction sees a tree,
 # so it counts those factors several times before staging shares them.
 const INTEGRAL_COST = 256.0
+_own_cost(::Type{Integral}) = INTEGRAL_COST
 _own_cost(::Union{Type{SymBind},Type{Joint},Type{Marginal},Type{Disintegrate},Type{Conditioned}}) = 2INTEGRAL_COST
 
 function _cost_function(g, objective)
@@ -43,6 +44,8 @@ function _cost_function(g, objective)
         # already have a usable density even if the mass is unknown.
         if op === LogWeight && is_function(g[first(v_children(n))].data.term)
             cost += INTEGRAL_COST
+        elseif op in (Mass, LogMass) && g[first(v_children(n))].data.term isa Weight
+            cost += INTEGRAL_COST / 2
         elseif op === LogDensity && g[first(v_children(n))].data.term isa Superpose
             # Prefer a sum of component scores once a common reference is known.
             cost += INTEGRAL_COST
