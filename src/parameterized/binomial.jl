@@ -52,7 +52,7 @@ const _BINOMIAL_DIRECT_LIMIT = 4096
         # the log likelihood can cancel to nearly machine precision.
         p, q = prob(s), coprob(s)
         if _primal_val(p) > 0 && _primal_val(q) > 0
-            return convert(_numtype(d, y), _log_binomial_term(float(n), float(_y), p, q))
+            return convert(_numtype(d, y), _log_binomial_counts(float(_y), float(n - _y), p, q))
         end
     end
     ℓ = _logchoose(n, _y) + _mul_logp(_y, logprob(s)) + _mul_logp(n - _y, logcoprob(s))

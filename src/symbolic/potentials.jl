@@ -87,9 +87,7 @@ function _tilted(f::Lambda, m::Dist)
         predictive, posterior = pair
         return LogWeight(LogDensity(predictive, q.point), posterior(q.point))
     end
-    if m.ctor === Normal && f.body isa LogDensity
-        return _normal_replicates(parameters(m), f.body, x)
-    end
+    f.body isa LogDensity && return _replicates(m, f.body, x)
     p = _potential(m.ctor, f.body, x)
     return p === nothing ? nothing : _tilted(p, m)
 end
@@ -204,25 +202,38 @@ end
 
 # The summary is an expression in the observations. It can be cached at
 # binding time even when the hyperparameters are still unknown.
-function _potential(F, q::LogDensity, x)
+function _replicates(prior, q::LogDensity, x)
+    prior.ctor === Normal && return _normal_replicates(parameters(prior), q, x)
     m, y = q.measure, q.point
     m isa Power && m.base isa Dist && _has_finite_size(m) || return nothing
     (x in freevars(y) || x in freevars(m.dims)) && return nothing
-    return _batch(F, m.base.ctor, parameters(m.base), x, m.dims, y)
+    return _batch(prior.ctor, parameters(prior), m.base.ctor, parameters(m.base), x, m.dims, y)
 end
-_batch(_, _, _, _, _, _) = nothing
+_batch(_, _, _, _, _, _, _) = nothing
 _coefficients(T, stats) = T(symfield(stats, :a), symfield(stats, :b), symfield(stats, :c))
-function _batch(::Type{Beta}, ::Type{Binomial}, p::NamedTuple{(:n, :p)}, x, dims, y)
+function _batch(::Type{Beta}, prior, ::Type{Binomial}, p::NamedTuple{(:n, :p)}, x, dims, y)
     p.p == x && !(x in freevars(p.n)) || return nothing
-    return _coefficients(LogMonomialPotential, SymCall(_binomial_stats, (p.n, dims, y)))
+    return _binomial_update(prior, SymCall(_binomial_stats, (p.n, dims, y)))
 end
-function _batch(::Type{Beta}, ::Type{Bernoulli}, p::NamedTuple{(:p,)}, x, dims, y)
+function _batch(::Type{Beta}, prior, ::Type{Bernoulli}, p::NamedTuple{(:p,)}, x, dims, y)
     p.p == x || return nothing
-    return _coefficients(LogMonomialPotential, SymCall(_binomial_stats, (1, dims, y)))
+    return _binomial_update(prior, SymCall(_binomial_stats, (1, dims, y)))
 end
-function _batch(::Type{Gamma}, ::Type{Poisson}, p::NamedTuple{(:λ,)}, x, dims, y)
+function _batch(::Type{Gamma}, prior, ::Type{Poisson}, p::NamedTuple{(:λ,)}, x, dims, y)
     p.λ == x || return nothing
-    return _coefficients(LogLinearPotential, SymCall(_poisson_stats, (dims, y)))
+    return _update(_coefficients(LogLinearPotential, SymCall(_poisson_stats, (dims, y))), Gamma, prior)
+end
+
+_binomial_update(_, _) = nothing
+function _binomial_update(prior::NamedTuple{(:α, :β)}, stats)
+    (; α, β) = prior
+    post = _dist(Beta; α = _increment(α, symfield(stats, :a)), β = _increment(β, symfield(stats, :b)))
+    return LogWeight(SymCall(_binomial_evidence, (α, β, stats)), post)
+end
+function _binomial_evidence(α, β, stats)
+    (; a, b, c) = stats
+    a + b <= MeasureTheory._BINOMIAL_DIRECT_LIMIT && return _beta_evidence(α, β, a, b, c)
+    return c + MeasureTheory._betabinom_counts(a, b, α, β)
 end
 
 function _check_batch(dims, y)
@@ -233,11 +244,29 @@ function _binomial_stats(n, dims, y)
     _check_batch(dims, y)
     MeasureTheory._isnonneg_int(n) || throw(DomainError(n, "Expected a nonnegative trial count"))
     a = b = c = 0.0
+    large = n > MeasureTheory._BINOMIAL_DIRECT_LIMIT
     for v in y
         MeasureTheory._isnonneg_int(v) && v <= n || return (a = 0., b = 0., c = -Inf)
-        a += v
-        b += MeasureTheory._centered(n, v)
-        c += MeasureTheory._logchoose(n, v)
+        k, m = float(v), MeasureTheory._centered(n, v)
+        if large
+            # Condition on the pooled count. Each split has a hypergeometric
+            # probability. Evaluate it as a ratio of binomial probabilities
+            # near their peaks, so no large combinatorial terms cancel.
+            if !iszero(a + b)
+                total = (a + k) + (b + m)
+                p, q = (a + k) / total, (b + m) / total
+                c += MeasureTheory._log_binomial_counts(a, b, p, q) +
+                     MeasureTheory._log_binomial_counts(k, m, p, q) -
+                     MeasureTheory._log_binomial_counts(a + k, b + m, p, q)
+            end
+        else
+            c += MeasureTheory._logchoose(n, v)
+        end
+        a += k
+        b += m
+    end
+    if !large && a + b > MeasureTheory._BINOMIAL_DIRECT_LIMIT
+        c -= MeasureTheory._logchoose(a + b, a)
     end
     return (; a, b, c)
 end

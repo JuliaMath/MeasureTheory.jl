@@ -3,7 +3,7 @@ module PotentialTests
 using Test, ForwardDiff
 using MeasureTheory, MeasureTheory.Symbolic
 using MeasureTheory: BetaBinomial, NegativeBinomial, Dirichlet, Multinomial, DirichletMultinomial
-using MeasureTheory.SpecialFunctions: logbeta
+using MeasureTheory.SpecialFunctions: digamma, logbeta
 using MeasureTheory.SymbolicCodegen.Metatheory: SaturationParams, saturate!, addexpr!, in_same_class
 import MeasureTheory.Symbolic as S
 import MeasureTheory.SymbolicCodegen as SC
@@ -126,6 +126,38 @@ end
             for optimize in (true, false)
                 score = bind_stages!(StagedRunner(compile_measure_logdensity(d, y; optimize)))
                 @test score(; n = trials, p = parameter, y = k) ≈ reference
+            end
+        end
+    end
+end
+
+@testset "Rare failures and large batches retain their probability" begin
+    y, b = variable.((:y, :b))
+    for n in (10^15, typemax(Int))
+        # Complementary events must agree even when float(n) == float(n - 2).
+        rare = Binomial(n = n, logitp = -log(n))
+        common = Binomial(n = n, logitp = log(n))
+        @test logdensityof(common, n - 2) ≈ logdensityof(rare, 2)
+        for r in (1, 2)
+            kernel = @λ(p -> Binomial(n, p)^r)
+            raw = Joint(Beta(2., 3.), kernel)
+            marginal = SymBind(Beta(2., b), kernel)
+            f = bind_stages!(StagedRunner(compile_measure_logdensity(marginal, y)))
+            for k in (n ÷ 2, n - 2)
+                obs = fill(k, r)
+                a, d = r*big(k), r*big(n - k)
+                coeff = -log1p(big(n)) - logbeta(big(n - k) + 1, big(k) + 1)
+                ref = Float64(r*coeff + logbeta(2 + a, 3 + d) - logbeta(big(2), big(3)))
+                if r == 1
+                    @test logdensityof(BetaBinomial(n, 2., 3.), k) ≈ ref
+                end
+                q = condition_measure(raw, 2, obs)
+                @test materialize(simplify(LogMass(q))) ≈ ref
+                @test materialize(simplify(normalize_measure(q))).β ≈ Float64(3 + d)
+                value(t) = f(; y = obs, b = t)
+                @test value(3.) ≈ ref
+                gradient = digamma(Float64(3 + d)) - digamma(Float64(5 + a + d)) + digamma(5.) - digamma(3.)
+                @test ForwardDiff.derivative(value, 3.) ≈ gradient
             end
         end
     end

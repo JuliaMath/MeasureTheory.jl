@@ -64,6 +64,9 @@ function _can_normalize(ℓ::GetField)
     return _finite_if_known(ℓ)
 end
 function _can_normalize(ℓ::SymCall)
+    if ℓ.op === _binomial_evidence
+        return _finite_if_known(symfield(last(ℓ.args), :c)) && _finite_if_known(ℓ)
+    end
     ℓ.op in (_beta_evidence, _gamma_evidence) || return true
     # The data alone can establish impossibility even for an unknown prior.
     c = last(ℓ.args)

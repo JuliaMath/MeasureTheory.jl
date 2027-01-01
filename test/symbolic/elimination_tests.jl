@@ -124,6 +124,13 @@ end
         @test post.α == float(a) + k
         @test post.β == float(a) + (n - k)
     end
+    # Tilde's one-success property case. Even an ordinary shape changes
+    # by several ulps if the count of failures is computed left to right.
+    shape = nextfloat(0.1)
+    for kernel in (@λ(p -> Binomial(1, p)), @λ(p -> Bernoulli(p)))
+        post = materialize(posterior(Beta(shape, shape), kernel, 1))
+        @test post.β === shape
+    end
 end
 
 @testset "Affine elimination with a variable slope" begin

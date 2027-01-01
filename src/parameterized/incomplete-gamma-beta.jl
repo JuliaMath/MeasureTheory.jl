@@ -75,11 +75,14 @@ end
 
 # A binomial probability with no subtraction of large logarithms when
 # k is near n*p. For 0 < k < n, C(n,k) = n / (k * (n-k) * B(k,n-k)).
-function _log_binomial_term(n, k, p, q)
-    m = n - k
+_log_binomial_term(n, k, p, q) = _log_binomial_counts(k, n - k, p, q)
+
+# Keep both counts. A small failure count can disappear if we first
+# round the trial and success counts to floating point and subtract.
+function _log_binomial_counts(k, m, p, q)
     iszero(k) && return m * _log_of_part(q, p)
     iszero(m) && return k * _log_of_part(p, q)
-    return _log_beta_term(k, m, p, q) + log(n / k / m)
+    return _log_beta_term(k, m, p, q) + log((k + m) / k / m)
 end
 
 # `α - (α + β) * x`, without cancellation for a huge `α` or `β`
