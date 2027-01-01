@@ -369,12 +369,14 @@ struct StagePlan
     compute::LazyFunction
 end
 
-"A loop that a plan runs: at which `stage`, which `kind`, and over which `domain`"
+"A loop that a plan runs, with the loops nested in its body."
 struct LoopSchedule
     stage::Stage
     kind::Symbol
     domain::Any
+    nested::Vector{LoopSchedule}
 end
+LoopSchedule(stage, kind, domain) = LoopSchedule(stage, kind, domain, LoopSchedule[])
 
 """
     StagedPlan
@@ -387,7 +389,7 @@ used, so any number of runners can share it.
 - `preparation`: a [`StagePlan`](@ref) for each stage before the evaluation, in order. There is none
   if the plan isn't optimized.
 - `eval_expr`: the value in terms of what the preparation computes, and of the parameters
-- `schedules`: the loops that run at each stage
+- `schedules` gives the outer passes at each stage. Each pass lists its inner loops in `nested`.
 - `evaluate`, `define`: the functions for `eval_expr` and for `definition`
 - `diagnostics` records the saturation and extraction decisions used by [`explain`](@ref).
 """
@@ -548,13 +550,16 @@ end
 _add_schedules!(_, _, ::Lambda, _) = nothing
 function _add_schedules!(schedules, stage, t::SymTerm, definitions)
     kind = loop_kind(t, D -> _resolve(definitions, D))
-    kind === nothing || push!(schedules, LoopSchedule(stage, kind, _domain(t)))
+    loop = kind === nothing ? nothing : LoopSchedule(stage, kind, _domain(t))
+    loop === nothing || push!(schedules, loop)
     TI.isexpr(t) || return nothing
     for a in TI.arguments(t)
-        if kind !== nothing && a isa Lambda
-            # Count inner reductions called by this loop. A standalone
-            # lambda is a value and does not itself schedule its body.
-            _add_schedules!(schedules, stage, a.body, copy(definitions))
+        if loop !== nothing && a isa Lambda
+            # Inner reductions run per item. A standalone lambda is a
+            # value and does not itself schedule its body.
+            local_defs = copy(definitions)
+            foreach(v -> delete!(local_defs, v), a.vars)
+            _add_schedules!(loop.nested, stage, a.body, local_defs)
         else
             _add_schedules!(schedules, stage, a, definitions)
         end

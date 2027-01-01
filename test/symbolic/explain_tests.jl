@@ -64,6 +64,18 @@ end
     @test isempty(explain(compile_staged(3.)).saturation)
 end
 
+@testset "An inner loop is not a second pass over the observations" begin
+    x = variable(:x)
+    nested = Sum(1:4, @λ i -> Sum(1:3, @λ j -> x[i, j]))
+    plan = compile_staged(nested; optimize = false)
+    @test length(plan.schedules) == 1
+    outer = first(plan.schedules)
+    @test outer.domain == 1:4
+    @test only(outer.nested).domain == 1:3
+    @test last(explain(plan).stages).loops == [:loop, :loop]
+    @test isempty(compile_staged(@λ(i -> Sum(1:3, @λ(j -> x[i, j]))); optimize = false).schedules)
+end
+
 @testset "Binding records survive reuse and changes in data" begin
     n, y, a = variable.((:n, :y, :a))
     env = StageEnv(model_args = [n], conditioned = [y], eval_vars = [a])

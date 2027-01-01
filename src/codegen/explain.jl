@@ -25,7 +25,7 @@ end
     explain(bound::BoundStagedCallable, parameters::NamedTuple)
 
 Inspect a plan without evaluating it. The result has `stages` with input names,
-bindings, check counts and scheduled loops, and `saturation` with the size,
+bindings, check counts and scheduled loops (including inner loops), and `saturation` with the size,
 stop reason and iterations of each e-graph. Its `alternatives` count proposals
 from named dynamic rules, including rediscoveries. A proposal can lose during
 extraction. The `candidates` are the final scalar alternatives, with estimates
@@ -43,10 +43,19 @@ function explain(b::BoundStagedCallable{T,Names,Accepted}, parameters::NamedTupl
     return _evaluate(b, _select(parameters, Val(Names), Val(Accepted)), Val(true))
 end
 
+function _loop_kinds!(kinds, loops, stage)
+    for loop in loops
+        loop.stage == stage || continue
+        push!(kinds, loop.kind)
+        _loop_kinds!(kinds, loop.nested, stage)
+    end
+    return kinds
+end
+
 function _explain(plan, info)
     d = plan.diagnostics
     stages = StageSummary[]
-    kinds(stage) = Symbol[s.kind for s in plan.schedules if s.stage == stage]
+    kinds(stage) = _loop_kinds!(Symbol[], plan.schedules, stage)
     inputs, params = plan.define.arguments
     for (k, s) in enumerate(plan.preparation)
         supplied = Symbol[var_name(v) for v in inputs if _input_stage(plan, v) == k]
