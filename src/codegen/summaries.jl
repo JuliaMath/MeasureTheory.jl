@@ -15,6 +15,17 @@
     return M.n * checked_pow(t, 2) + checked_div(checked_div(M.m2, s), s)
 end
 
+# Keep the indices themselves, including repeated or non-contiguous
+# indices. Never evaluate a branch on a row belonging to the other one.
+function partition_rows(domain, predicate::F) where {F}
+    yes, no = eltype(domain)[], eltype(domain)[]
+    for i in domain
+        push!(predicate(i) ? yes : no, i)
+    end
+    return (yes, no)
+end
+selected_rows(partition, branch) = branch ? first(partition) : last(partition)
+
 ###############################################################################
 # Groups
 
@@ -190,14 +201,45 @@ The same summary as `l2_qr_project(l2_qr_design(domain, blocks...), domain, z)`,
 over the data that stores a few rows at a time instead of the whole factorization.
 """
 function l2_triangle(domain, z::F, blocks::Vararg{Any,B}) where {F,B}
+    buffer = _triangle_buffer(domain, z, blocks)
+    return _summary!(buffer, domain, z, blocks)
+end
+
+function _triangle_buffer(domain, z, blocks)
     P = sum(_width, blocks)
-    columns = (blocks..., z)
     # The first `P + 1` rows hold the triangle of the rows seen so far
-    buffer = zeros(_entry_type(domain, columns), 4 * (P + 1) + 32, P + 1)
-    _triangle!(buffer, domain, columns)
+    return zeros(_entry_type(domain, (blocks..., z)), 4 * (P + 1) + 32, P + 1)
+end
+
+function _summary!(buffer, domain, z, blocks)
+    P = size(buffer, 2) - 1
+    _triangle!(buffer, domain, (blocks..., z))
     return LeastSquares(
         permutedims(buffer[1:P, 1:P]), buffer[1:P, P + 1], abs(buffer[P + 1, P + 1]), map(_axis, blocks),
     )
+end
+
+"""
+    grouped_triangles(table, domain, z, blocks...)
+
+One triangular least-squares summary per group. Bucket the original indices
+in linear time so that the QR scratch space can be reused across groups.
+Only the summaries survive preparation.
+"""
+function grouped_triangles(tbl::GroupedTable{I}, domain, z::F, blocks::Vararg{Any,B}) where {I,F,B}
+    rows = Vector{I}(undef, length(tbl.labels))
+    ends = cumsum(tbl.counts)
+    pos = ends .- tbl.counts
+    for (i, k) in zip(domain, tbl.labels)
+        pos[k] += 1
+        rows[pos[k]] = i
+    end
+    buffer = _triangle_buffer(domain, z, blocks)
+    return map(groups(tbl)) do k
+        first_row = ends[k] - tbl.counts[k] + 1
+        fill!(buffer, zero(eltype(buffer)))
+        _summary!(buffer, view(rows, first_row:ends[k]), z, blocks)
+    end
 end
 
 # A function of its own, since the element type of `buffer` may not be inferred above

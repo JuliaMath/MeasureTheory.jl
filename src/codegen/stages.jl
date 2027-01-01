@@ -109,11 +109,13 @@ loops(t::SymCall) = call_loops(t.op, t.args...)
 
 call_loops(_, args...) = Pair{Variable,Any}[]
 call_loops(::typeof(group_by), domain, key) = _pairs(key, domain)
+call_loops(::typeof(partition_rows), domain, predicate) = _pairs(predicate, domain)
 call_loops(::typeof(reduce_grouped), _, _, domain, f) = _pairs(f, domain)
 call_loops(::typeof(l2_qr_design), domain, blocks...) = mapreduce(b -> _block_loops(domain, b), vcat, blocks)
 call_loops(::typeof(l2_qr_project), _, domain, z) = _pairs(z, domain)
 call_loops(::typeof(l2_triangle), domain, z, blocks...) =
     vcat(_pairs(z, domain), call_loops(l2_qr_design, domain, blocks...))
+call_loops(::typeof(grouped_triangles), _, domain, z, blocks...) = call_loops(l2_triangle, domain, z, blocks...)
 call_loops(::typeof(l2_qr_eval_ssq), S, _, θ...) =
     mapreduce((f, J) -> J === nothing ? _pairs(f) : _pairs(f, J), vcat, θ, block_axes(S))
 
@@ -123,8 +125,12 @@ _block_loops(domain, block) = _pairs(block, domain)
 _block_loops(domain, block::TupleTerm) = _pairs(block.elems[2], domain, block.elems[1])
 
 # For each block of columns in a least-squares summary, its domain, or `nothing` for a column
-block_axes(S::SymCall) = S.op === l2_qr_project ? block_axes(S.args[1]) :
-                         map(_block_axis, S.args[(S.op === l2_triangle ? 3 : 2):end])
+block_axes(S::GetIndex) = block_axes(S.arr)
+function block_axes(S::SymCall)
+    S.op === l2_qr_project && return block_axes(S.args[1])
+    first_block = S.op === grouped_triangles ? 4 : S.op === l2_triangle ? 3 : 2
+    return map(_block_axis, S.args[first_block:end])
+end
 _block_axis(_) = nothing
 _block_axis(block::TupleTerm) = block.elems[1]
 
@@ -142,6 +148,7 @@ trips(D::SymTerm, senv::StageEnv, wl::Workload) = Float64(max(size_hint(D, senv)
 trips(D::SymCall, senv::StageEnv, wl::Workload) = call_trips(D.op, D.args, D, senv, wl)
 call_trips(_, _, D, senv, wl) = Float64(max(size_hint(D, senv), wl.default_loop_trip))
 call_trips(::typeof(groups), _, _, _, wl) = wl.default_loop_trip / 8
+call_trips(::typeof(selected_rows), args, _, senv, wl) = trips(first(args).args[1], senv, wl) / 2
 call_trips(::typeof(eachindex), args, _, senv, wl) = trips(args[1], senv, wl)
 function call_trips(::typeof(axes), args, D, senv, wl)
     n = size_hint(D, senv)
@@ -186,6 +193,7 @@ call_work(::typeof(Base.Broadcast.materialize), args, len) = 4 * len(args[1])
 call_work(::typeof(sumsq_about), _, _) = 12.0
 call_work(::typeof(l2_qr_design), args, len) = 2 * len(args[1]) * _columns(SymCall(l2_qr_design, args), len)^2
 call_work(::typeof(l2_triangle), args, len) = 3 * len(args[1]) * _columns(SymCall(l2_triangle, args), len)^2
+call_work(::typeof(grouped_triangles), args, len) = 3 * len(args[2]) * _columns(SymCall(grouped_triangles, args), len)^2
 call_work(::typeof(l2_qr_project), args, len) = 2 * len(args[2]) * _columns(args[1], len)
 call_work(::typeof(l2_qr_eval_ssq), args, len) = 5 + _columns(args[1], len)^2 / 2
 _columns(S, len) = sum(J -> J === nothing ? 1.0 : len(J), block_axes(S))
@@ -196,7 +204,12 @@ storage(t::Tabulate, len) = 8 * prod(len, t.domains)
 storage(t::SymCall, len) = call_storage(t.op, t.args, len)
 call_storage(_, _, _) = 0.0
 call_storage(::typeof(group_by), args, len) = 16 * len(args[1])
+call_storage(::typeof(partition_rows), args, len) = 8 * len(args[1])
 call_storage(::typeof(reduce_grouped), args, len) = 32 * len(SymCall(groups, Any[args[2]]))
+function call_storage(::typeof(grouped_triangles), args, len)
+    p = _columns(SymCall(grouped_triangles, args), len)
+    return 8 * len(SymCall(groups, (args[1],))) * (p^2 + 2p + 1)
+end
 call_storage(::typeof(l2_qr_design), args, len) = 8 * len(args[1]) * _columns(SymCall(l2_qr_design, args), len)
 call_storage(::Union{typeof(l2_qr_project),typeof(l2_triangle)}, args, len) = 0.0
 

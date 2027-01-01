@@ -67,6 +67,7 @@ end
 is_nonempty(domain) = !isempty(domain)
 # There is a group if the domain that was grouped isn't empty, which is checked by itself
 _is_groups(D) = D isa SymCall && D.op === groups
+_is_subset(D) = D isa SymCall && D.op === selected_rows
 
 "`t` with each domain that `is_known`, and so has been checked, as a `NonEmpty` one"
 _mark_nonempty(t, is_known) = rebuild(a -> _mark_nonempty(a, is_known), t)
@@ -90,7 +91,7 @@ _loop_domains!(domains, _) = domains
 propagates_nan(op) = never_throws(op)
 propagates_nan(
     ::Union{typeof(sumsq_about),typeof(l2_qr_eval_ssq),typeof(l2_qr_project),typeof(l2_qr_design),
-            typeof(l2_triangle),typeof(reduce_grouped)},
+            typeof(l2_triangle),typeof(reduce_grouped),typeof(grouped_triangles)},
 ) = true
 
 """
@@ -460,7 +461,12 @@ function compile_staged(
     prepared = is_known(last(PREPARATION_STAGES))
     core = totalize(optimize_scalar(term, known; workload, group_covariates))
     domains = _loop_domains!(_loop_domains!(Any[], term), core)
-    append!(guards, SymCall(is_nonempty, Any[D]) for D in domains if prepared(D) && !_is_groups(D))
+    # Either part of a partition may be empty even when its parent is not.
+    # A branch tests this itself. Track its domain through stage bindings
+    # so a prepared reduction can still use its neutral element.
+    subsets = Set{Variable}()
+    checked(stage) = D -> !_is_subset(D) && !(D in subsets) && is_known(stage)(D)
+    append!(guards, SymCall(is_nonempty, [D]) for D in domains if prepared(D) && !_is_groups(D) && !_is_subset(D))
 
     preparation = StagePlan[]
     for stage in PREPARATION_STAGES
@@ -469,11 +475,12 @@ function compile_staged(
         checks = _bind_guards!(s, known, now)
         core, guards = hoist!(s, known, core), Any[hoist!(s, known, g) for g in later]
         bindings = fuse_loops(s)
-        push!(preparation, StagePlan(stage, checks, bindings, s.flags, _stage_function(bindings, is_known(stage))))
+        union!(subsets, (v for (v, t) in bindings if _is_subset(t)))
+        push!(preparation, StagePlan(stage, checks, bindings, s.flags, _stage_function(bindings, checked(stage))))
     end
 
     guarded = foldr((g, t) -> IfTerm(g, t, NaN), guards; init = core)
-    eval_expr = scoped_cse_and_licm(_mark_nonempty(guarded, prepared))
+    eval_expr = scoped_cse_and_licm(_mark_nonempty(guarded, checked(last(PREPARATION_STAGES))))
     parameters = _parameters(definition, senv)
     frozen = filter(v -> !(v in parameters), ordered_freevars(eval_expr))
     schedules = _schedules((s.stage => LetTerm(s.bindings, 0) for s in preparation)..., STAGE_EVAL => eval_expr)
@@ -556,7 +563,12 @@ function loop_kind(t::Reduction, resolve)
     D = resolve(t.domain)
     return D isa SymCall && D.op === groups ? :grouped_unique : :loop
 end
-loop_kind(t::SymCall, _) = t.op === reduce_grouped ? :scatter_group : nothing
+function loop_kind(t::SymCall, _)
+    t.op === reduce_grouped && return :scatter_group
+    t.op === grouped_triangles && return :grouped_qr
+    t.op === partition_rows && return :partition
+    return nothing
+end
 _domain(t::Union{Reduction,GuardedReduction}) = t.domain
 _domain(t::Tabulate) = Tuple(t.domains)
-_domain(t::SymCall) = t.args[3]
+_domain(t::SymCall) = t.op === partition_rows ? t.args[1] : t.op === grouped_triangles ? t.args[2] : t.args[3]

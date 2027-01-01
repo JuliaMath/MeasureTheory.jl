@@ -453,11 +453,36 @@ function separate_sum(domain, i::Variable, body, isdata)
     return foldl(+, moved)
 end
 
+"""
+    partition_sum(domain, i, body, isdata)
+
+Split a conditional sum on a data-only predicate. Both sums go back into
+the e-graph, so ordinary rows can use a summary while e.g. censored rows
+still use a loop. A branch with no rows must not evaluate its parameters.
+"""
+partition_sum(_, _, _, _) = nothing
+function partition_sum(domain, i, t::IfTerm, isdata)
+    scope = LoopScope(i, isdata)
+    i in freevars(t.cond) && is_known(t.cond, scope) || return nothing
+    # Two full passes over disjoint subsets save no row visits. Require at
+    # least one branch to have an evaluation independent of the row count.
+    collapses(p) = is_separated(p) || least_squares(domain, i, _call(checked_mul, p.data, p.atom), isdata) !== nothing
+    any(b -> all(collapses, separate(b, scope)), (t.then_branch, t.else_branch)) || return nothing
+    indices = SymCall(partition_rows, (domain, Lambda(i, t.cond)))
+    function branch(body, take)
+        _is(body, 0) && return 0.
+        D = SymCall(selected_rows, (indices, take))
+        return IfTerm(SymCall(is_nonempty, (D,)), Sum(i, D, inexact_term(body)), 0.)
+    end
+    return _call(+, branch(t.then_branch, true), branch(t.else_branch, false))
+end
+
 ###############################################################################
 # Sums of squares
 
-"A sum over `i` of `((response(i) + Σ_b θ_b * column_b(i)) / scale)²`"
+"A multiple of the sum over `i` of `((response(i) + Σ_b θ_b * column_b(i)) / scale)²`"
 struct LinearResidual
+    factor::Any
     response::Any
     scale::Any
     columns::Vector{Part}
@@ -478,11 +503,13 @@ function least_squares(domain, i::Variable, body, isdata)
     parts = separate(numerator, scope)
     all(is_separated, parts) || return nothing
     known(p) = p.axis === nothing && all(isdata, ordered_freevars(p.coef))
-    root = _call(sqrt, weight)
+    # A Gaussian log likelihood has a *negative* coefficient. Only take
+    # square roots of weights that actually vary by row.
+    factor, root = i in freevars(weight) ? (1, _call(sqrt, weight)) : (weight, 1)
     scaled(p) = _call(checked_mul, root, p.data)
     response = _sum_of(_call(checked_mul, p.coef, scaled(p)) for p in parts if known(p))
     columns = [Part(p.coef, scaled(p), nothing, p.axis) for p in parts if !known(p)]
-    return LinearResidual(response, scale, columns)
+    return LinearResidual(factor, response, scale, columns)
 end
 
 # `(w, u)` such that the term is `w * u²`
@@ -550,7 +577,9 @@ or a least-squares summary. Otherwise `nothing`.
 function square_sum(domain, i::Variable, body, isdata; store_factorization::Bool)
     r = least_squares(domain, i, body, isdata)
     r === nothing && return nothing
-    return something(_location_sum(domain, i, r), _least_squares_sum(domain, i, r; store_factorization))
+    ssq = _location_sum(domain, i, r)
+    ssq === nothing && (ssq = _least_squares_sum(domain, i, r; store_factorization))
+    return _call(checked_mul, r.factor, ssq)
 end
 
 ###############################################################################
@@ -596,9 +625,16 @@ function _group_total(p::Part, tbl, domain, i, k, isdata)
         return _call(checked_mul, p.coef, i in freevars(p.data) ? reduced(SumMonoid(), p.data) : _call(checked_mul, counts, p.data))
     end
     r = least_squares(domain, i, _call(checked_mul, p.data, p.atom), isdata)
-    μ = r === nothing ? nothing : _location(r)
-    μ === nothing && return nothing
-    return _call(checked_mul, p.coef, SymCall(sumsq_about, Any[reduced(WelfordMonoid(), r.response), μ, r.scale]))
+    r === nothing && return nothing
+    factor = _call(checked_mul, p.coef, r.factor)
+    μ = _location(r)
+    if μ !== nothing
+        return _call(checked_mul, factor, SymCall(sumsq_about, (reduced(WelfordMonoid(), r.response), μ, r.scale)))
+    end
+    blocks = map(c -> _block(c, i), r.columns)
+    summaries = SymCall(grouped_triangles, (tbl, domain, Lambda(i, r.response), blocks...))
+    ssq = SymCall(l2_qr_eval_ssq, (GetIndex(summaries, [k]), r.scale, map(_coefficients, r.columns)...))
+    return _call(checked_mul, factor, ssq)
 end
 
 # The largest known subterms that depend on `i` and are used as an index, as in `θ[g[i]]`. With
@@ -637,7 +673,7 @@ is_finite_domain(::Union{AbstractArray,Tuple}) = true
 is_finite_domain(t::SymCall) = _is_finite_domain(t.op, t.args)
 _is_finite_domain(_, _) = nothing
 _is_finite_domain(::Colon, args) = !any(a -> a isa Real && isinf(a), args)
-_is_finite_domain(::Union{typeof(eachindex),typeof(axes),typeof(groups)}, _) = true
+_is_finite_domain(::Union{typeof(eachindex),typeof(axes),typeof(groups),typeof(selected_rows)}, _) = true
 
 """
     domain_length_expr(domain)

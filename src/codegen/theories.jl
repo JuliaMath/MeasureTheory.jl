@@ -193,11 +193,13 @@ function make_reduction_theory(senv::StageEnv; workload::Workload = Workload(), 
         return _canonical(rewrite(domain, i, body))
     end
     separated(D, i, body) = separate_sum(D, i, body, isdata)
+    partitioned(D, i, body) = partition_sum(D, i, body, isdata)
     squares(store) = (D, i, body) -> square_sum(D, i, body, isdata; store_factorization = store)
     grouped(D, i, body) = grouped_sum(D, i, body, isdata; any_key = group_covariates)
     rules = @theory m D vars b args begin
         LetTerm(vars::Tuple, b, args...) => _narrow_let(vars, representative(_egraph, b), _terms(_egraph, args))
         Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(separated, _egraph, D, vars, b)
+        Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(partitioned, _egraph, D, vars, b)
         Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(squares(false), _egraph, D, vars, b)
         Reduction(m::SumMonoid, D, Lambda(vars::Tuple, b)) => apply(grouped, _egraph, D, vars, b)
     end

@@ -89,7 +89,7 @@ julia> θ
  0.18615850635319875
 ```
 
-## When the data can't be summarized
+## Summaries by group
 
 The seedlings didn't start at the same height. Let each have its own `a`:
 
@@ -105,11 +105,17 @@ StagedPlan(1 loop per evaluation)
 
 julia> ℓ = bind_stages!(StagedRunner(plan); data...);
 
-julia> ℓ(a = [2.0, 1.2, 3.8], b = 2.0, σ = 0.4)
--6.4697972319324135
+julia> round(ℓ(a = [2.0, 1.2, 3.8], b = 2.0, σ = 0.4); digits = 8)
+-6.46979723
 ```
 
-This time the plan goes through the data once per evaluation, and does as little as possible for each datum. The size and type of the data are only checked when it's bound, and everything that's the same for all data is moved out of the loop.
+The loop now visits the three plants. Each has a triangular summary built from all its weeks and heights, so adding more observations per plant leaves the number of iterations unchanged. For a model with many predictors or few evaluations, the cost and memory estimates can favor a direct loop.
+
+## Conditional observations
+
+A data-dependent condition can leave just part of a sum to compute at each evaluation. For example, in `Sum(i, eachindex(y), IfTerm(missing_flag[i], 0., -0.5 * abs2(y[i] - μ)))`, the plan can summarize the observed values at binding. Replace the zero with a log tail probability for a censored observation and only those tail probabilities require individual evaluations. If the condition depends on `μ`, it must be evaluated again when `μ` changes.
+
+## When the original order matters
 
 Rounding can also make a loop necessary. Take `x = [1.0, -1.0]` and `c = -1.0`. Adding the two products `c * x[i]` gives `+0.0`. Computing `c * sum(x)` gives `-0.0`. The zeros compare equal, but their reciprocals have opposite signs. A plan can therefore keep a sum inside a reciprocal or a comparison in its original order. If your model calls for `c * sum(x)`, writing it that way lets the plan compute the sum once.
 
