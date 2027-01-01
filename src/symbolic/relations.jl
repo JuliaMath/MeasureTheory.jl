@@ -239,6 +239,23 @@ function _root(combine, parts)
     return nothing in roots ? nothing : combine(roots)
 end
 
+# The same condition applies when summing out a latent state and when
+# reweighting it by its likelihood. No state can choose the density's units.
+function _invariant_root(m, x)
+    r = root_measure(m)
+    return r === nothing || x in freevars(r) ? nothing : r
+end
+
+# Bayes' rule compares densities at the same observation for different
+# values of x. The reference can be unknown if it is independent of x.
+# In particular a mixture can have a fixed atom and a continuous part,
+# even though their joint reference isn't a product of standard roots.
+_fixed_reference(m, x) = !(x in freevars(m)) || _invariant_root(m, x) !== nothing
+_fixed_reference(m::Union{HalfTerm,Scale,Weight,LogWeight,RestrictTerm}, x) = _fixed_reference(m.base, x)
+_fixed_reference(m::Normalize, x) = _fixed_reference(m.measure, x)
+_fixed_reference(m::Superpose, x) = all(p -> _fixed_reference(p, x), m.components)
+_fixed_reference(m::Union{Product,NamedProduct}, x) = all(p -> _fixed_reference(p, x), m.factors)
+
 "Whether `μ` has the same null sets as `root_measure(μ)`. `false` means that this isn't known."
 is_equivalent_to_root(_) = false
 is_equivalent_to_root(d::Dist) = is_positive_family(d.ctor) && are_valid(d)

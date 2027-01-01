@@ -383,6 +383,9 @@ The measure of the other coordinates when coordinate `target` is `obs`, as a
 [`Conditioned`](@ref). For a joint distribution of parameters and data, `obs` is the data, and
 the result is the posterior, before it is normalized. Its mass is the density of the observation
 relative to `reference`, or the usual density of the observation for `:auto`.
+Automatic likelihood weighting requires a reference that stays fixed as the
+latent value varies. When this cannot be established, the query remains
+symbolic. You can supply a single measure dominating all the likelihoods.
 """
 condition_measure(μ, target, obs, reference = :auto) = Conditioned(μ, target, obs, reference)
 

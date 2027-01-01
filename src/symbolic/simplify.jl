@@ -335,9 +335,19 @@ _bayes_named(body::NamedProduct, m, target::Symbol, reference) = body.names === 
 _bayes_named(body::NamedProduct, m, target::Tuple{Vararg{Symbol}}, reference) = body.names === target ?
     _weighted_by(body, :obs, m, reference) : nothing
 function _weighted_by(likelihood, name, m, reference)
+    _unary(m.kernel) || return nothing
+    x = only(m.kernel.vars)
+    if reference === :auto
+        _fixed_reference(likelihood, x) || return nothing
+    elseif x in freevars(reference)
+        # The supplied reference belongs to the caller's scope.
+        fresh = variable(:state)
+        likelihood = substitute(likelihood, x => fresh)
+        x = fresh
+    end
     y = variable(name)
     ℓ = _observed_density(likelihood, y, reference)
-    return Lambda(y, LogWeight(Lambda(m.kernel.vars, ℓ), m.base))
+    return Lambda(y, LogWeight(Lambda(x, ℓ), m.base))
 end
 
 ###############################################################################

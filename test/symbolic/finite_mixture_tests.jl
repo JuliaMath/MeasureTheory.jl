@@ -77,6 +77,52 @@ end
     @test logdensityof(materialize(simplify(weighted)), 0.5) ≈ 0.7 + logdensityof(Normal(1., 0.5), 0.5)
 end
 
+@testset "Conditioning cannot compare densities on a moving reference" begin
+    prior = Binomial(4, 0.5)
+    likelihood(k) = Superpose(Scale(0.5, Normal(2, 1)), Scale(0.5, DiracTerm(k)))
+    kernel = @λ k -> likelihood(k)
+    joint = Joint(prior, kernel)
+    named = Joint(NamedProduct((k = prior,)), @λ(t -> NamedProduct((x = likelihood(symfield(t, :k)),))), :merge)
+    @test S.root_measure(SymBind(prior, kernel)) === nothing
+    @test S._finite_score(tosym(prior), kernel, 2) === nothing
+    for (m, target, point) in ((joint, 2, 2), (named, :x, 2), (named, (:x,), (x = 2,)))
+        q = condition_measure(m, target, point)
+        @test simplify(q) isa Conditioned
+        @test simplify(Disintegrate(m, target)) isa Disintegrate
+        @test_throws ArgumentError materialize(simplify(normalize_measure(q)))
+    end
+
+    # With a common reference, the continuous part contributes zero at
+    # an integer. The atom can only have come from the state k = 2.
+    reference = Superpose(LebesgueTerm(), CountingTerm())
+    raw = condition_measure(joint, 2, 2, reference)
+    @test materialize(simplify(Mass(raw))) ≈ 0.5 * 6 / 16
+    posterior = materialize(simplify(normalize_measure(raw)))
+    @test [exp(logdensityof(posterior, k)) for k in 0:4] ≈ [0., 0., 1., 0., 0.]
+    # At a noninteger observation the same Gaussian component applies to every state.
+    diffuse = condition_measure(joint, 2, 2.5, reference)
+    post = materialize(simplify(normalize_measure(diffuse)))
+    @test [logdensityof(post, k) for k in 0:4] ≈ [logdensityof(prior, k) for k in 0:4]
+
+    varying = Joint(Bernoulli(0.5), @λ k -> IfTerm(k, Normal(), Poisson(2.)))
+    @test simplify(condition_measure(varying, 2, 0)) isa Conditioned
+    sized = Joint(prior, @λ k -> Normal()^k)
+    @test simplify(condition_measure(sized, 2, zeros(2))) isa Conditioned
+    fixed = Joint(prior, @λ k -> Superpose(Scale(0.5, Normal(k, 1)), Scale(0.5, DiracTerm(2))))
+    @test simplify(condition_measure(fixed, 2, 2)) isa LogWeight
+end
+
+@testset "A supplied reference is outside the kernel's scope" begin
+    x = variable(:x)
+    m = Joint(Normal(), Lambda(x, Normal(x^2, 1.)))
+    q = condition_measure(m, 2, 2., Normal(x, 1.))
+    r = simplify(q)
+    @test freevars(r) == freevars(q) == Set([x])
+    observed = materialize(r, Dict(x => -1.))
+    @test logdensityof(observed, 0.5) ≈
+          logdensityof(Normal(), 0.5) + logdensityof(Normal(0.25, 1.), 2.) - logdensityof(Normal(-1., 1.), 2.)
+end
+
 @testset "A finite marginal and an atom use their respective references" begin
     y, p = variable.((:y, :p))
     m = SymBind(Bernoulli(p), @λ(i -> Normal(IfTerm(i, 1., -1.), 1.)))

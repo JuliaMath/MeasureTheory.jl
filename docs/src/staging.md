@@ -301,6 +301,31 @@ Putting `Power` outside the bind would flip a new coin for each observation. The
 
 For a `Superpose`, masses add even when the reference measures differ. Densities can be added directly only for a common reference. For example, a point mass at zero mixed with a continuous normal needs the runtime's treatment of the atom.
 
+This matters for conditioning too. Suppose the atom moves with an integer latent state `k`. At the observation 2, the atom can contribute only when `k = 2`. The continuous component assigns zero probability to that point. Comparing a probability mass for one state with a probability density for another would give the wrong posterior.
+
+```jldoctest staging
+julia> kernel = @λ k -> Superpose(Scale(0.5, Normal(2, 1)), Scale(0.5, DiracTerm(k)));
+
+julia> mixed = Joint(Binomial(4, 0.5), kernel);
+
+julia> simplify(condition_measure(mixed, 2, 2)) isa Conditioned
+true
+
+julia> reference = Superpose(LebesgueTerm(), CountingTerm());
+
+julia> observed = condition_measure(mixed, 2, 2, reference);
+
+julia> materialize(simplify(Mass(observed))) ≈ 0.5 * 6 / 16
+true
+
+julia> posterior = materialize(simplify(normalize_measure(observed)));
+
+julia> exp(logdensityof(posterior, 2)) ≈ 1
+true
+```
+
+The automatic query stays symbolic because a common reference could not be established. Here the sum of Lebesgue measure and counting measure on the integers dominates every conditional law, so we can give it explicitly.
+
 ### Expectations and unnormalized integrals
 
 For the mixture above, a single observation has conditional mean either 1 or −1 and conditional variance 1. Its second moment is 2 in either case.

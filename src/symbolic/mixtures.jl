@@ -57,8 +57,7 @@ end
 function root_measure(m::SymBind)
     k = m.kernel
     _unary(k) && _support(m.base) !== nothing || return nothing
-    root = root_measure(k.body)
-    return root === nothing || only(k.vars) in freevars(root) ? nothing : root
+    return _invariant_root(k.body, only(k.vars))
 end
 
 function _component_score(m, i, weight)
