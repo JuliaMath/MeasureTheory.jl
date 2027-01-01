@@ -481,10 +481,10 @@ end
 # Sums of squares
 
 "A multiple of the sum over `i` of `((response(i) + Σ_b θ_b * column_b(i)) / scale)²`"
-struct LinearResidual
-    factor::Any
-    response::Any
-    scale::Any
+struct LinearResidual{F,Y,S}
+    factor::F
+    response::Y
+    scale::S
     columns::Vector{Part}
 end
 

@@ -148,8 +148,8 @@ function expand_logdensity(m::IndexedProduct, x)
     indexed = _indexed_marginal(m)
     indexed === nothing && return LogDensity(m, x)
     k, sets, marginal = indexed
-    conditions = Any[SymCall(has_size_of, Any[x, _is_real_valued(marginal), sets...])]
-    density = expand_logdensity(marginal, GetIndex(x, Any[k]))
+    conditions = [SymCall(has_size_of, (x, _is_real_valued(marginal), sets...))]
+    density = expand_logdensity(marginal, GetIndex(x, [k]))
     return _guarded(conditions, Sum(k, _positions(first(sets)), density), m, x)
 end
 function _indexed_marginal(m)

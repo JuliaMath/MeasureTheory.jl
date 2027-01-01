@@ -243,7 +243,7 @@ end
 # Core expression nodes: `SymCall`, `GetIndex`, `GetField`, `TupleTerm`, `NamedTupleTerm`, `IfTerm`
 
 """
-    SymCall(f, args::Vector)
+    SymCall(f, args::Union{AbstractVector,Tuple})
 
 The call `f(args...)`. Arithmetic on terms makes these, and so do common functions such as `exp` or
 `dot`. For any other function, write the `SymCall` yourself.

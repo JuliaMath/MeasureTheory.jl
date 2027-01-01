@@ -34,6 +34,16 @@ a log potential. The `:cone_weight` rules combine such potentials and
 preserve the evidence along with the new distribution. These alternatives
 share one measure e-graph.
 
+For repeated counts, the posterior depends on totals but the evidence also
+depends on how those totals split across observations. With a Gamma prior,
+the total of independent Poisson counts has a negative binomial predictive
+law. Given the first `j` observations' total, the last of those counts is
+binomial with probability `1/j`. For a common Binomial success probability
+with a Beta prior, the analogous split is hypergeometric. Scoring the split
+as the data arrive avoids subtracting large log-factorials. The compiler
+can cache the split probability and both counts while the parameters of
+the prior are still unknown.
+
 Lexical substitution and canonical naming implement the binding operations
 used by the rules. The measure optimizer also evaluates queries such as mass
 and conditioning with its existing tree simplifier. Density expansion can
@@ -56,7 +66,11 @@ not. A QR factorization of that matrix can be shared by all evaluations.
 needs one, then the scalar saturation when enabled. Proposal counts include repeat
 applications of the named dynamic rules in later iterations. The candidates are the
 remaining scalar choices after pruning. Inspect the selected candidate and the scheduled
-loops to see what the compiler actually chose. A bound plan records the preparation
+loops to see what the compiler actually chose. Each element of `plan.schedules`
+represents an outer pass and records its inner loops in `nested`. For example,
+a sum of dot products has one pass over the rows and an inner loop over the
+columns. The stage summary in `explain(plan)` lists both loops in that order.
+A bound plan records the preparation
 decision at the time of binding. Inspecting a later evaluation leaves that record intact.
 
 ```@autodocs
