@@ -576,6 +576,27 @@ end
     end
 end
 
+@testset "Relative densities keep the support of a weighted atom" begin
+    w = variable(:w)
+    atom = DiracTerm(0.0)
+    for (a, zero_weight, positive_weight) in (
+        (Scale(w, atom), 0.0, 0.5), (Weight(w, atom), 0.0, 0.5), (LogWeight(w, atom), -Inf, -1000.0),
+    )
+        # Even a log weight of -1000 still gives the atom positive mass.
+        for (μ, ν, at_zero, at_positive) in (
+            (a, Normal(), -Inf, Inf), (Normal(), a, Inf, -Inf), (a, a, NaN, 0.0),
+        )
+            q = LogDensityRel(μ, ν, 0.0)
+            for f in (simplify, densityplan)
+                t = f(q)
+                @test isequal(materialize(t, Dict(w => zero_weight)), at_zero)
+                @test materialize(t, Dict(w => positive_weight)) == at_positive
+                @test isequal(materialize(f(substitute(q, w => zero_weight))), at_zero)
+            end
+        end
+    end
+end
+
 @testset "Densities on the same space" begin
     a, b, x = map(variable, (:a, :b, :x))
     q = LogDensityRel(Normal(a, 1.0), Normal(b, 1.0), x)
