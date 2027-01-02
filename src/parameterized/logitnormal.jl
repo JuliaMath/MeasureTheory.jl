@@ -47,5 +47,5 @@ end
 MeasureBase.preferred_stdmeasure(::Type{<:LogitNormal}) = StdNormal
 support_ends(::LogitNormal) = (0, 1)
 cdfrule(d::LogitNormal) = ImageOf(normalof(d))
-@inline tosource(::LogitNormal, x) = logit(clamp(x, zero(x), one(x)))
+@inline tosource(::LogitNormal, x) = logit(min(max(x, zero(x)), one(x)))
 @inline fromsource(::LogitNormal, z) = logistic(z)
