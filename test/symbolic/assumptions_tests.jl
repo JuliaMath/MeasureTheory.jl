@@ -178,6 +178,19 @@ end
     @test !S.is_redundant_zero_component(ZeroMeasure(), Any[ZeroMeasure(), ZeroMeasure()], 1)
     @test S.is_redundant_zero_component(ZeroMeasure(), Any[ZeroMeasure(), ZeroMeasure()], 2)
 
+    # may_have_zero_weight
+    @test S.may_have_zero_weight(ZeroMeasure())
+    @test S.may_have_zero_weight(Scale(0.0, DiracTerm(0.0)))
+    @test S.may_have_zero_weight(Scale(w, DiracTerm(0.0)))
+    @test S.may_have_zero_weight(Weight(0.0, DiracTerm(0.0)))
+    @test S.may_have_zero_weight(LogWeight(-Inf, DiracTerm(0.0)))
+    @test S.may_have_zero_weight(LogWeight(w, DiracTerm(0.0)))
+    @test !S.may_have_zero_weight(tosym(Normal()))
+    @test !S.may_have_zero_weight(Scale(0.5, DiracTerm(0.0)))
+    @test !S.may_have_zero_weight(LogWeight(-1000.0, DiracTerm(0.0)))
+    @test !S.may_have_zero_weight(Weight(@λ(t -> t^2), Normal()))
+    @test S.may_have_zero_weight(Weight(@λ(t -> t^2), Scale(w, Normal())))
+
     # has_common_root, invariant_root, has_fixed_reference
     @test S.has_common_root(Any[tosym(Normal()), tosym(Exponential())])
     @test !S.has_common_root(Any[DiracTerm(0.0), tosym(Normal())])

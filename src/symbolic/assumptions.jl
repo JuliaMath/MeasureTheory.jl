@@ -212,8 +212,8 @@ const MEASURE_RULE_CONTRACTS = (
     ),
     RuleContract(
         :relative_density, :reference_rel, :rooted_density,
-        (:alpha_or_matching_structure,),
-        "Relative log-densities peel off explicit weights and factor coordinate-wise when both measures share structure.",
+        (:nonzero_scalar_weights, :alpha_or_matching_structure),
+        "Relative log-densities peel off explicit weights and factor coordinate-wise when neither measure may vanish and both share structure.",
     ),
 )
 
@@ -282,6 +282,25 @@ function is_redundant_zero_component(component, parts, index::Int)
     end
     return false
 end
+
+"""
+    may_have_zero_weight(m) -> Bool
+
+Whether `m` has (or may take at runtime) a zero scalar multiplier, which removes the
+support of its base measure. Functional weights materialize as density measures and
+inherit the base's support. Required to be `false` on both measures before simplifying
+`LogDensityRel` by cancelling identical terms or factoring out scalar log-weights.
+"""
+may_have_zero_weight(_) = false
+may_have_zero_weight(::ZeroMeasure) = true
+function may_have_zero_weight(m::Union{Scale,Weight,LogWeight})
+    w = first(TI.arguments(m))
+    if !is_function(w)
+        w isa Real && w > (m isa LogWeight ? -Inf : 0) || return true
+    end
+    return may_have_zero_weight(m.base)
+end
+const _may_have_zero_weight = may_have_zero_weight
 
 ###############################################################################
 # Normalization and sigma-finiteness assumptions
