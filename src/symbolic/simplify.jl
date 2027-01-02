@@ -321,7 +321,22 @@ end
 simplify_node(q::LogDensityRel, theories) =
     _if(:reference_rel, theories, () -> _simplify_relative(q.target, q.base, q.point, theories), q)
 
+# A zero scalar multiplier removes the support of the base. Functional
+# weights materialize as density measures and inherit the base's support.
+_may_have_zero_weight(_) = false
+_may_have_zero_weight(::ZeroMeasure) = true
+function _may_have_zero_weight(m::Union{Scale,Weight,LogWeight})
+    w = first(TI.arguments(m))
+    if !is_function(w)
+        w isa Real && w > (m isa LogWeight ? -Inf : 0) || return true
+    end
+    return _may_have_zero_weight(m.base)
+end
+
 function _simplify_relative(μ, ν, x, theories)
+    # Let MeasureBase check support before cancellation (0/0) or
+    # factoring out the log weight of a singular component (-Inf + Inf).
+    (_may_have_zero_weight(μ) || _may_have_zero_weight(ν)) && return nothing
     alphaequiv(μ, ν) && return 0.0
     for (sign, m) in ((+, μ), (-, ν))
         weight = _logweight_at(m, x)
