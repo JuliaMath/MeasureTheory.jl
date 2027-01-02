@@ -859,6 +859,19 @@ Base.getindex(s::Shifted, i::Int) = (checkindex(Bool, eachindex(s.x), i + 10) ||
         end
     end
 
+    @testset "LogitNormal CDFs at signed zero" begin
+        for d in (LogitNormal(), LogitNormal(μ_logit = -3.0, σ_logit = 0.1)), T in (Float64, Float32)
+            mz, pz, half = -zero(T), zero(T), T(0.5)
+            @test smf(d, mz) == zero(T)
+            @test csmf(d, mz) == one(T)
+            @test logsmf(d, mz) == T(-Inf)
+            @test logcsmf(d, mz) == zero(T)
+            @test smf(d, mz, pz) == zero(T)
+            @test smf(d, pz, mz) == zero(T)
+            @test smf(d, mz, half) == smf(d, pz, half)
+        end
+    end
+
     @testset "Unbound type parameters" begin
         @test isempty(Test.detect_unbound_args(MeasureTheory))
     end
