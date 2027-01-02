@@ -4,10 +4,11 @@
 
 _components(g, cs) = SymbolicCodegen._terms(g, cs)
 function _superpose(parts)
-    live = filter(c -> !(c isa ZeroMeasure), parts)
-    isempty(live) && return ZeroMeasure()
-    length(live) == 1 && return only(live)
-    return length(live) == length(parts) ? nothing : Superpose(live)
+    isempty(parts) && return ZeroMeasure()
+    kept = Any[c for (i, c) in enumerate(parts) if !is_redundant_zero_component(c, parts, i)]
+    isempty(kept) && return first(parts)
+    length(kept) == 1 && return only(kept)
+    return length(kept) == length(parts) ? nothing : Superpose(kept)
 end
 
 function _mixture_density(parts, y)

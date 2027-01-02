@@ -20,11 +20,18 @@ _if(name, theories, value, otherwise) = name in theories ? something(value(), So
 ###############################################################################
 # Weights
 
+function _zero_measure_for(base)
+    preserves_zero_measure_root(base) && return ZeroMeasure()
+    base isa Scale && return _zero_measure_for(base.base)
+    base isa LogWeight && !is_function(base.logpotential) && return _zero_measure_for(base.base)
+    return LogWeight(-Inf, base)
+end
+
 simplify_node(m::Scale, theories) = _if(:cone_weight, theories, () -> _scale(m.factor, m.base), m)
-_scale(c, base) = _is(c, 1) ? base : _is(c, 0) ? ZeroMeasure() : Scale(c, base)
+_scale(c, base) = _is(c, 1) ? base : _is(c, 0) ? _zero_measure_for(base) : Scale(c, base)
 _scale(c, base::ZeroMeasure) = base
 function _scale(c, base::Scale)
-    _is(c, 0) && return ZeroMeasure()
+    _is(c, 0) && return _zero_measure_for(base.base)
     _is(c, 1) && return base
     # Each factor contributes its own logarithm when materialized. Keep
     # symbolic and dual factors separate so their values and derivatives
@@ -36,9 +43,10 @@ function _scale(c, base::Scale)
 end
 
 simplify_node(m::LogWeight, theories) = _if(:cone_weight, theories, () -> _logweight(m.logpotential, m.base), m)
-_logweight(ℓ, base) = _is(ℓ, 0) ? base : _is(ℓ, Inf) ? Scale(Inf, base) : _is(ℓ, -Inf) ? ZeroMeasure() : LogWeight(ℓ, base)
+_logweight(ℓ, base) = _is(ℓ, 0) ? base : _is(ℓ, Inf) ? Scale(Inf, base) : _is(ℓ, -Inf) ? _zero_measure_for(base) : LogWeight(ℓ, base)
 _logweight(ℓ::Lambda, base) = isdisjoint(ℓ.vars, freevars(ℓ.body)) ? _logweight(ℓ.body, base) : LogWeight(ℓ, base)
-_logweight(ℓ::Real, base::LogWeight) = is_function(base.logpotential) ? LogWeight(ℓ, base) :
+_logweight(ℓ::Real, base::LogWeight) = is_function(base.logpotential) ?
+    (_is(ℓ, -Inf) ? _zero_measure_for(base.base) : LogWeight(ℓ, base)) :
     _logweight(_times(Logarithmic(), _float_weight(ℓ), _float_weight(base.logpotential)), base.base)
 
 # A discarded draw contributes its whole mass. Keep explicit scales and unknown

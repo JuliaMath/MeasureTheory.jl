@@ -324,7 +324,7 @@ end
 function can_drop_logweight_in_normalize(ℓ::Union{LogDensity,LogDensityRel})
     d = ℓ isa LogDensity ? ℓ.measure : ℓ.target
     d isa ZeroMeasure && return false
-    if d isa Dist && d.ctor in (BetaBinomial, NegativeBinomial, Bernoulli) && ℓ.point isa Real
+    if d isa Dist && d.ctor in (BetaBinomial, Binomial, NegativeBinomial, Bernoulli) && ℓ.point isa Real
         p = parameters(d)
         # The prior parameters can be unknown even when the data are impossible.
         isinteger(ℓ.point) && ℓ.point >= 0 || return false

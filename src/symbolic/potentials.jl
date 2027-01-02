@@ -89,7 +89,8 @@ function _tilted(f::Lambda, m::Dist)
     end
     f.body isa LogDensity && return _replicates(m, f.body, x)
     p = _potential(m.ctor, f.body, x)
-    return p === nothing ? nothing : _tilted(p, m)
+    p !== nothing && can_tilt_from_lambda(m.ctor, parameters(m), p) || return nothing
+    return _tilted(p, m)
 end
 
 # Integrating a likelihood gives the density of the observation vector. Its

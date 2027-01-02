@@ -155,7 +155,13 @@ _repeat(::Linear, mass, n) = _needs_logs(mass) ? nothing : _representable_produc
 _repeat(::Logarithmic, mass, n) = n * mass
 # A part of mass zero makes the whole zero, even if another part is infinite
 _times(::Linear, a, b) = _is(a, 0) || _is(b, 0) ? 0 : _product(a, b)
-_times(::Logarithmic, a, b) = _is(a, -Inf) || _is(b, -Inf) ? -Inf : _sum(a, b)
+@inline _add_logmass(a::Real, b::Real) = (s = a + b; ifelse((a == -Inf) | (b == -Inf), oftype(s, -Inf), s))
+SymbolicCodegen.never_throws(::typeof(_add_logmass)) = true
+function _times(::Logarithmic, a, b)
+    (_is(a, -Inf) || _is(b, -Inf)) && return -Inf
+    ((_is(a, Inf) && b isa SymTerm) || (_is(b, Inf) && a isa SymTerm)) && return SymCall(_add_logmass, (a, b))
+    return _sum(a, b)
+end
 _product(a::Real, b::Real) = _representable_product(a * b)
 function _product(a, b)
     _is(a, 1) && return b
@@ -165,7 +171,7 @@ function _product(a, b)
     (_needs_logs(a) || _needs_logs(b)) && return nothing
     return _call(*, a, b)
 end
-_needs_logs(x) = x === nothing || x isa IfTerm || x isa SymCall && x.op in (*, ^)
+_needs_logs(x) = x === nothing || _is(x, Inf) || x isa IfTerm || x isa SymCall && x.op in (*, ^)
 _representable_product(x::SymTerm) = x
 function _representable_product(x::Real)
     # A dual can have a nonzero derivative even when its value underflows.
@@ -231,6 +237,7 @@ The product of Lebesgue and counting measures that the log-densities of `μ` ref
 if it isn't known.
 """
 root_measure(_) = nothing
+root_measure(::ZeroMeasure) = LebesgueTerm()
 root_measure(d::Dist) = family_root(d.ctor)
 root_measure(m::LebesgueTerm) = m.domain isa MeasureBase.RealValues ? m : nothing
 root_measure(m::CountingTerm) = m.domain isa MeasureBase.IntegerValues ? m : nothing
