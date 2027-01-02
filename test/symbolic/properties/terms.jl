@@ -100,7 +100,7 @@ end
         SC.saturate!(g, SC.assemble_codegen_theory(STAGES), SC.SaturationParams(timeout = 4, eclasslimit = 500, enodelimit = 2000, timer = false))
         ana = SC.analyze_egraph_stages(g, STAGES)
         stage(c) = maximum(v -> SC.stageof(STAGES, v), setdiff(freevars(c.term), c.open); init = STAGE_COMPILE)
-        all(cs -> all(c -> stage(c) <= c.stage && c.open ⊆ freevars(c.term), cs), values(ana.candidates))
+        all(cs -> all(c -> stage(c) <= c.stage && Set(c.open) == intersect(freevars(c.term), ana.binders), cs), values(ana.candidates))
     end
     check("common subexpressions and loop invariants don't change a value", scalars, environments; examples = 4 * EXAMPLES) do e, env
         same_value(SC.scoped_cse_and_licm(e), e, env)

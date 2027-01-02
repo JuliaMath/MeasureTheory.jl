@@ -305,24 +305,36 @@ function _leaf_candidate(ana, x)
     return Candidate(x, stage, is_loop_variable ? [x] : Variable[], Pair{Vector{Variable},Float64}[], 0.0, 0.0)
 end
 
+function _dependencies(term, args)
+    open = sort!(unique!(mapreduce(a -> a.open, vcat, args; init = Variable[])); by = var_id)
+    term isa Lambda && setdiff!(open, term.vars)
+    costs = mapreduce(a -> a.costs, vcat, args; init = Pair{Vector{Variable},Float64}[])
+    return open, costs
+end
+
+function _dependencies(term::LetTerm, args)
+    # Work backwards from the body. Each name is in scope only in the
+    # suffix, so resolve its uses before adding its own definition. In
+    # `let u = sin(i), i = 1; u end` the outer i still determines the work.
+    open, costs = copy(args[2].open), args[2].costs
+    for i in reverse(eachindex(term.vars))
+        v, rhs = term.vars[i], args[i + 2]
+        filter!(!=(v), open)
+        union!(open, rhs.open)
+        costs = [v in vars ? sort!(union(setdiff(vars, [v]), rhs.open); by = var_id) => w : vars => w
+                 for (vars, w) in costs]
+        append!(costs, rhs.costs)
+    end
+    return sort!(open; by = var_id), costs
+end
+
 function _node_candidate(ana, head, args)
     term = construct_term(head, Any[a.term for a in args])
     len(domain) = trips(domain, ana.senv, ana.workload)
-    open = sort!(unique!(mapreduce(a -> a.open, vcat, args; init = Variable[])); by = var_id)
-    term isa Union{Lambda,LetTerm} && setdiff!(open, term.vars)
+    open, costs = _dependencies(term, args)
     stage = maximum(a -> a.stage, args; init = STAGE_COMPILE)
-    costs = mapreduce(a -> a.costs, vcat, args; init = Pair{Vector{Variable},Float64}[])
     own = work(term, len)
     own > 0 && (costs = vcat(costs, [open => own]))
-    if term isa LetTerm
-        # A let-bound value is used in the loops of its definition. It doesn't
-        # introduce another loop. Resolve later bindings before earlier ones.
-        for i in reverse(eachindex(term.vars))
-            v, deps = term.vars[i], args[i + 2].open
-            costs = [v in vars ? sort!(union(setdiff(vars, [v]), deps); by = var_id) => w : vars => w
-                     for (vars, w) in costs]
-        end
-    end
     for (v, domain) in loops(term)
         n = len(domain)
         costs = [v in vars ? filter(!=(v), vars) => n * w : vars => w for (vars, w) in costs]

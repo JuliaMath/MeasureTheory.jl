@@ -94,6 +94,32 @@ using Random
         g3 = EGraph{SymTerm}(s_term)
         ana3 = analyze_egraph_stages(g3, senv)
         @test first_stage(ana3, g3.root) == STAGE_CONDITION
+
+        # Earlier definitions can use a surrounding loop variable even if
+        # a later definition shadows it. Its work still runs inside the loop.
+        i, u = variable(:i), variable(:u)
+        body = LetTerm([u => sin(i), i => 1], u)
+        g4 = EGraph{SymTerm}(Sum(i, 1:10, body))
+        id4 = addexpr!(g4, body)
+        ana4 = analyze_egraph_stages(g4, senv)
+        local_value = only(SC.candidates(ana4, id4))
+        @test local_value.open == [i]
+        @test local_value.preparation == 0
+        @test only(local_value.costs).first == [i]
+    end
+
+    @testset "Extracting a nested let cannot introduce an input" begin
+        a, b, c, d, w = variable.((:a, :b, :c, :d, :w))
+        # The input came from opening another canonicalized term.
+        x = only(alphacanonicalize(Lambda(a, a)).vars)
+        branch = LetTerm([b => x - a, w => c], IfTerm(symgt(d, 0), d, b))
+        condition = LetTerm([a => LetTerm([d => c], w)], symgt(w, 0))
+        t = LetTerm([c => a - a, w => (@λ z -> a + a)(branch)], (@λ z -> a)(condition))
+        env = Dict(a => 1, x => -4, d => 1)
+        optimized = SC.optimize_scalar(t, StageEnv())
+        @test freevars(optimized) ⊆ freevars(t)
+        @test eval_scalar(optimized, env) == eval_scalar(t, env) == 1
+        @test StagedRunner(compile_staged(t))(env) == 1
     end
 
     @testset "512-chunk `SumLogMonoid` (> 1024 elements, extreme exponents, and ForwardDiff.Dual)" begin
