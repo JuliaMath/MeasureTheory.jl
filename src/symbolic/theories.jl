@@ -157,21 +157,10 @@ function _unnest(m, vs, n, h)
     return _canonical(SymBind(SymBind(m, Lambda(x, n)), h))
 end
 
-# Finite measures and the standard countable and Lebesgue bases are σ-finite.
-# In particular, unknown mass and an infinite scale are not proofs of σ-finiteness.
-function _sigma_finite(m)
-    ℓ = total_mass(Logarithmic(), m)
-    return ℓ isa Real && ℓ < Inf
-end
-_sigma_finite(m::LebesgueTerm) = m.domain isa MeasureBase.RealValues
-_sigma_finite(m::CountingTerm) = m.domain isa MeasureBase.IntegerValues
-
 function _exchange(m, vs, n, h)
-    length(vs) == 1 && _unary(h) || return nothing
+    length(vs) == 1 || return nothing
     x = only(vs)
-    x in freevars(n) && return nothing
-    x in freevars(h) && !_constant(h) || return nothing
-    _sigma_finite(m) && _sigma_finite(n) || return nothing
+    can_exchange_binds(m, x, n, h) || return nothing
     y = variable(:y)
     body = substitute(h.body, only(h.vars) => y)
     return _canonical(SymBind(n, Lambda(y, SymBind(m, Lambda(x, body)))))
@@ -221,13 +210,17 @@ const DEFAULT_THEORY_NAMES = (
     :mixture, :integral,
 )
 
-function assemble_egraph_theory(names = DEFAULT_THEORY_NAMES; preserve_trace = false)
+function assemble_egraph_theory(
+    names = DEFAULT_THEORY_NAMES;
+    equivalence::SemanticEquivalence = EQUIV_ROOTED_DENSITY,
+    preserve_trace::Bool = (equivalence === EQUIV_TRACE),
+)
     rules = RewriteRule[]
     if :algebra in names || :pushforward_product in names || :bind in names || :integral in names
         append!(rules, SymbolicCodegen.BINDER_THEORY)
     end
     :pushforward_product in names && append!(rules, PUSHFORWARD_THEORY)
-    # Generative plans can compose deterministic maps and resolve lexical
+    # Generative plans (`EQUIV_TRACE`) can compose deterministic maps and resolve lexical
     # binders. Even a link can round a draw differently, and a power can
     # use a vectorized sampler that consumes a different random stream.
     preserve_trace && return rules

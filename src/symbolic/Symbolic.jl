@@ -12,6 +12,7 @@
 #   mixtures.jl      finite latent states and sums of measures
 #   integrals.jl     integrals, changes of variables and moments
 #   optimize.jl      choosing the best form of a term
+#   assumptions.jl   semantic equivalence modes, shared preconditions and rule contracts
 #   families.jl      formulas for log-densities of parametric families
 #   bridge.jl        log-densities of measures as sums over data
 #   precompile.jl    what to compile ahead of time
@@ -20,7 +21,8 @@ module Symbolic
 
 using ..MeasureTheory
 using ..SymbolicCodegen
-using ..SymbolicCodegen: _call, _canonical, _is, _offer, fold_float_arithmetic, rebuild, term_graph, wide_term
+using ..SymbolicCodegen: RuleContract, _call, _canonical, _is, _offer, fold_float_arithmetic,
+    is_known_nonnegative_finite, is_known_positive_finite, rebuild, term_graph, wide_term
 using MeasureBase
 using MeasureBase: AbstractMeasure
 import DensityInterface
@@ -42,6 +44,7 @@ include("theories.jl")
 include("mixtures.jl")
 include("integrals.jl")
 include("optimize.jl")
+include("assumptions.jl")
 include("families.jl")
 include("bridge.jl")
 
@@ -58,6 +61,7 @@ export Normalize, NormalizeAndMass, LogDensity, LogDensityRel
 export marginal, condition_measure, normalize_measure
 export materialize
 export RefRelation, REL_EQUIVALENT, REL_DOMINATED, REL_SINGULAR, REL_UNKNOWN
+export SemanticEquivalence, EQUIV_TRACE, EQUIV_ROOTED_DENSITY, EQUIV_MEASURE, objective_equivalence
 export is_probability, reference_relation, is_dominated_by, is_mutually_singular
 export AbstractObjective, SimplicityObjective, CollapsedSamplingObjective, GenerativeTraceObjective, DensityObjective
 export DEFAULT_THEORY_NAMES, optimize, simplify, samplingplan, densityplan

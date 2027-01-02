@@ -73,11 +73,11 @@ function optimize(
     g = term_graph(t)
     # Equal measures need not generate the same trace. A cost preference alone cannot
     # preserve draw order, especially when a bind is equal to its own base.
-    preserve_trace = objective isa GenerativeTraceObjective
-    SymbolicCodegen._saturate!(diagnostics, :measure, g, assemble_egraph_theory(theories; preserve_trace), budget)
+    equivalence = objective_equivalence(objective)
+    SymbolicCodegen._saturate!(diagnostics, :measure, g, assemble_egraph_theory(theories; equivalence), budget)
     best = extract!(g, _cost_function(g, objective))
     # Simplification collapses the steps that this objective is meant to keep
-    return objective isa GenerativeTraceObjective ? best : _simplify_fully(best, theories)
+    return equivalence === EQUIV_TRACE ? best : _simplify_fully(best, theories)
 end
 
 # Simplifying one part can make a rule apply to another

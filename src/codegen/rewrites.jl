@@ -27,7 +27,7 @@ end
 function _projection(values, k)
     k isa Bool && return nothing
     1 <= k <= length(values) || return nothing
-    all(i -> i == k || _discardable(values[i]), eachindex(values)) || return nothing
+    all(i -> i == k || is_discardable(values[i]), eachindex(values)) || return nothing
     return values[k]
 end
 function _fold(t::SymCall)

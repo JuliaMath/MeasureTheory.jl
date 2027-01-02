@@ -719,38 +719,10 @@ function _instantiate(vars, body, args)
 end
 _compound(t) = t isa SymTerm && TI.isexpr(t)
 
-# A call and a let both evaluate arguments eagerly. Dropping an unused argument,
-# or moving it behind a condition, must not swallow e.g. a domain or bounds error.
-_discardable(t) = !_compound(t)
-_discardable(::Lambda) = true
-_discardable(t::TupleTerm) = all(_discardable, t.elems)
-_discardable(t::NamedTupleTerm) = all(_discardable, t.vals)
-function _discardable(t::SymCall)
-    # A variable can be a vector or matrix. Scaling a numeric input by a
-    # literal has no shape constraint. Adding arrays or multiplying two
-    # unknowns can fail even if neither operand throws on its own.
-    t.op === (*) && length(t.args) == 2 || return false
-    a, b = t.args
-    return a isa Real && b isa Variable || b isa Real && a isa Variable
-end
-
-_eager(_, _) = false
-_eager(t::Variable, v) = t == v
-_eager(::Lambda, _) = false
-_eager(t::IfTerm, v) = _eager(t.cond, v)
-_eager(t::SymTerm, v) = TI.isexpr(t) && any(a -> _eager(a, v), TI.arguments(t))
-function _eager(t::LetTerm, v)
-    for (name, rhs) in zip(t.vars, t.rhss)
-        _eager(rhs, v) && return true
-        name == v && return false
-    end
-    return _eager(t.body, v)
-end
-
 function _share(arg, v, uses, body)
     _compound(arg) || return false
     n = get(uses, v, 0)
-    return n > 1 || !(_discardable(arg) || n == 1 && _eager(body, v))
+    return n > 1 || !(is_discardable(arg) || n == 1 && is_eager_in(body, v))
 end
 
 """

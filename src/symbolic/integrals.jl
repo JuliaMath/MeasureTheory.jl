@@ -37,24 +37,13 @@ function _with_log_scale(ℓ::Real, x::Real)
     return v * step * step * step * step
 end
 
-# An infinite factor can multiply a zero integral only if both the
-# positive and negative parts vanish. A signed mean of zero is insufficient.
-function _one_sign(f, m)
-    m isa DiracTerm && return true
-    _unary(f) || return false
-    if _identity(f) && m isa Dist && m.ctor in (Beta, Gamma, Poisson, Bernoulli, Binomial, Exponential)
-        return are_valid(m)
-    end
-    t = f.body
-    return _constant(f) || _square_argument(t) !== nothing || t isa SymCall && t.op in (abs, sqrt, exp)
-end
 function _signed_weight(w)
     w == Inf && throw(ArgumentError("An infinite weight requires an integrand of known sign"))
     return w
 end
 function _integrate_weight(scale, f, w, m)
     if !is_function(w)
-        if !_one_sign(f, m)
+        if !has_one_sign(f, m)
             _is(w, Inf) && return nothing
             w isa Real || (w = SymCall(_signed_weight, (w,)))
         end
@@ -64,41 +53,15 @@ function _integrate_weight(scale, f, w, m)
     return _canonical(Integral(Lambda(i, _weighted_value(scale, w(i), f(i))), m))
 end
 
-_has_scalar_moments(m) = m isa Dist && are_valid(m) &&
-    m.ctor in (Normal, Beta, Gamma, Poisson, Bernoulli, Binomial, Uniform, Exponential)
-
-# Each bound is of the form a + b*abs(x), with a and b independent of x.
-function _linear_growth(t, x)
-    x in freevars(t) || return true
-    t isa SymCall && t.op in (abs, +, -) && return all(u -> _linear_growth(u, x), t.args)
-    return _affine_mean(t, x) !== nothing
-end
-
-# Tonelli applies to one sign. For a signed integrand, conditional
-# cancellation can hide an infinite absolute moment of the joint law.
-function _can_iterate(f, m, k)
-    (m isa DiracTerm || _one_sign(f, k.body)) && return true
-    (_support(m) !== nothing || _constant(k)) && return _is_normalizable(m)
-    d = k.body
-    d isa Dist && are_valid(d) && _unary(f) || return false
-    _linear_growth(f.body, only(f.vars)) || return false
-    d.ctor in (Beta, Bernoulli) && return _is_normalizable(m)
-    # E|μ + σZ| ≤ |μ| + σ for standard Normal Z.
-    d.ctor === Normal && _has_scalar_moments(m) || return false
-    p, x = parameters(d), only(k.vars)
-    σ = _normal_sd(p)
-    return σ !== nothing && _linear_growth(get(p, :μ, 0.), x) && _linear_growth(σ, x)
-end
-
 function _iterated(f, m, k)
-    _unary(k) && _can_iterate(f, m, k) || return nothing
+    _unary(k) && can_iterate_integral(f, m, k) || return nothing
     i = variable(:x)
     conditional = substitute(k.body, only(k.vars) => i)
     return _canonical(Integral(Lambda(i, Integral(f, conditional)), m))
 end
 
 function _integrate_finite(m, f)
-    _support(m) === nothing && return nothing
+    has_finite_support(m) || return nothing
     if !_unary(f)
         i = variable(:x)
         f = Lambda(i, f(i))
@@ -111,7 +74,7 @@ _state_value(m, i, value) = _weighted_value(Logarithmic(), LogDensity(m, i), val
 # valid parameters. In a centered square, center the mean first and
 # scale the standard deviation before squaring it.
 function _scalar_moment(f, m::Dist)
-    _unary(f) && _has_scalar_moments(m) || return nothing
+    _unary(f) && has_scalar_moments(m) || return nothing
     x, body = only(f.vars), f.body
     # Mass expressions convert weights to floating point.
     body isa SymCall && body.op === float && (body = only(body.args))
@@ -139,7 +102,7 @@ end
 function _kernel_mass(scale, m, k)
     _unary(k) || return nothing
     x = only(k.vars)
-    if _support(m) !== nothing
+    if has_finite_support(m)
         ℓ = total_mass(Logarithmic(), k.body)
         (ℓ isa LogMass || !(x in freevars(ℓ))) && return nothing
         z = _finite_logsum(m, Lambda(x, ℓ))
@@ -151,7 +114,7 @@ function _kernel_mass(scale, m, k)
 end
 function _weight_mass(scale, m, f)
     _unary(f) || return nothing
-    if scale isa Logarithmic && _support(m) !== nothing
+    if scale isa Logarithmic && has_finite_support(m)
         return _finite_logsum(m, Lambda(f.vars, SymCall(log, (f.body,))))
     end
     q = Integral(f, m)

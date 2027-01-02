@@ -11,7 +11,7 @@ function _superpose(parts)
 end
 
 function _mixture_density(parts, y)
-    if _common_root(parts) !== nothing
+    if has_common_root(parts)
         return foldl(logaddexp, (LogDensity(m, y) for m in parts))
     end
     # The runtime can join distinct references if each component has a
@@ -56,8 +56,8 @@ end
 
 function root_measure(m::SymBind)
     k = m.kernel
-    _unary(k) && _support(m.base) !== nothing || return nothing
-    return _invariant_root(k.body, only(k.vars))
+    _unary(k) && has_finite_support(m.base) || return nothing
+    return invariant_root(k.body, only(k.vars))
 end
 
 function _component_score(m, i, weight)
@@ -97,15 +97,12 @@ end
 _finite_update(_, _) = nothing
 function _finite_update(m::Dist, f::Lambda)
     _unary(f) && m.ctor in (Bernoulli, Categorical) || return nothing
-    _support(m) === nothing && return nothing
+    has_finite_support(m) || return nothing
     score(i) = _component_score(m, i, substitute(f.body, only(f.vars) => i))
     posterior = m.ctor === Bernoulli ? _dist(Bernoulli; logitp = score(true) - score(false)) :
                                       _dist(Categorical; logp = _finite_loop(Tabulate, m, f))
     return _canonical(LogWeight(_finite_logsum(m, f), posterior))
 end
-
-_can_normalize(ℓ::Reduction) = !(ℓ.monoid isa SymbolicCodegen.LogSumExpMonoid) || _finite_if_known(ℓ)
-_can_normalize(ℓ::LetTerm) = _finite_if_known(ℓ)
 
 function _distribute_kernel(m, vs, parts)
     length(vs) == 1 || return nothing
