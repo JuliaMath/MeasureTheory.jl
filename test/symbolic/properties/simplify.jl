@@ -33,6 +33,18 @@ density(m, x) = outcome(() -> Float64(logdensityof(materialize(m), x)))
     check("keeps the density of a measure on numbers", numbers_measures, point; examples = 4 * EXAMPLES) do m, x
         agree(density(simplify(m), x), density(m, x))
     end
+    mix_weight = Data.SampledFrom((0.0, 0.5, 1.0, 2.0))
+    mix_part = map((μ, σ) -> tosym(Normal(; μ, σ)), small_location, small_scale) |
+        map(β -> tosym(Exponential(; β)), small_scale) |
+        Data.Just(tosym(Poisson(1.0))) |
+        map(DiracTerm, Data.SampledFrom((0.0, 1.0, -1.0)))
+    mix_point = Data.SampledFrom((0.0, 0, 1, 0.5, -1.0, 1.5))
+    check("keeps the density of mixtures including zero weights",
+          mix_weight, mix_part, mix_weight, mix_part, mix_point; examples = 4 * EXAMPLES) do w1, m1, w2, m2, x
+        m = Superpose(Scale(w1, m1), Scale(w2, m2))
+        d = density(m, x)
+        agree(density(simplify(m), x), d) && agree(density(simplify(simplify(m)), x), d)
+    end
     check("keeps the density of a product", factors, vectors(point, 3); examples = 4 * EXAMPLES) do fs, xs
         m, x = Product(fs), Tuple(xs[eachindex(fs)])
         agree(density(simplify(m), x), density(m, x))

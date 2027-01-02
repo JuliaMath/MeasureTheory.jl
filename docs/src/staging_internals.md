@@ -48,6 +48,11 @@ preserve (see [`Symbolic.SemanticEquivalence`](@ref) and
   equality as set functions (which also governs `Mass`, `LogMass`, `Integral`,
   and `LogDensityRel` against an explicit fixed reference).
 
+As in Scherrer and Schauer (2022, arXiv:2110.00602), `rootmeasure` is the fixed
+point of a chosen `basemeasure` chain—a local dominating reference rather than
+an invariant of the abstract measure alone—so `logdensity_rel` depends only on
+`EQUIV_MEASURE` while `logdensityof` requires `EQUIV_ROOTED_DENSITY`.
+
 In both `SymbolicCodegen` and `Symbolic`, rewrite preconditions are centralized
 as named assumption predicates (`assumptions.jl`) paired with `RuleContract`
 tables (`SCALAR_RULE_CONTRACTS` and `MEASURE_RULE_CONTRACTS`). Each predicate
