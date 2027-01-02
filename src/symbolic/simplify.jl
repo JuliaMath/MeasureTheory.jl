@@ -20,11 +20,18 @@ _if(name, theories, value, otherwise) = name in theories ? something(value(), So
 ###############################################################################
 # Weights
 
+function _zero_measure_for(base)
+    preserves_zero_measure_root(base) && return ZeroMeasure()
+    base isa Scale && return _zero_measure_for(base.base)
+    base isa LogWeight && !is_function(base.logpotential) && return _zero_measure_for(base.base)
+    return LogWeight(-Inf, base)
+end
+
 simplify_node(m::Scale, theories) = _if(:cone_weight, theories, () -> _scale(m.factor, m.base), m)
-_scale(c, base) = _is(c, 1) ? base : _is(c, 0) ? ZeroMeasure() : Scale(c, base)
+_scale(c, base) = _is(c, 1) ? base : _is(c, 0) ? _zero_measure_for(base) : Scale(c, base)
 _scale(c, base::ZeroMeasure) = base
 function _scale(c, base::Scale)
-    _is(c, 0) && return ZeroMeasure()
+    _is(c, 0) && return _zero_measure_for(base.base)
     _is(c, 1) && return base
     # Each factor contributes its own logarithm when materialized. Keep
     # symbolic and dual factors separate so their values and derivatives
@@ -36,9 +43,10 @@ function _scale(c, base::Scale)
 end
 
 simplify_node(m::LogWeight, theories) = _if(:cone_weight, theories, () -> _logweight(m.logpotential, m.base), m)
-_logweight(ℓ, base) = _is(ℓ, 0) ? base : _is(ℓ, Inf) ? Scale(Inf, base) : _is(ℓ, -Inf) ? ZeroMeasure() : LogWeight(ℓ, base)
+_logweight(ℓ, base) = _is(ℓ, 0) ? base : _is(ℓ, Inf) ? Scale(Inf, base) : _is(ℓ, -Inf) ? _zero_measure_for(base) : LogWeight(ℓ, base)
 _logweight(ℓ::Lambda, base) = isdisjoint(ℓ.vars, freevars(ℓ.body)) ? _logweight(ℓ.body, base) : LogWeight(ℓ, base)
-_logweight(ℓ::Real, base::LogWeight) = is_function(base.logpotential) ? LogWeight(ℓ, base) :
+_logweight(ℓ::Real, base::LogWeight) = is_function(base.logpotential) ?
+    (_is(ℓ, -Inf) ? _zero_measure_for(base.base) : LogWeight(ℓ, base)) :
     _logweight(_times(Logarithmic(), _float_weight(ℓ), _float_weight(base.logpotential)), base.base)
 
 # A discarded draw contributes its whole mass. Keep explicit scales and unknown
@@ -51,50 +59,7 @@ _with_masses(base, factors) = foldl(_with_mass, factors; init = base)
 simplify_node(m::Normalize, theories) = _normalized(m.measure, m)
 _normalized(m, t) = is_probability(m) === true ? m : t
 _normalized(m::Normalize, _) = m
-_normalized(m::LogWeight, t) = _can_normalize(m.logpotential) ? _normalized(m.base, Normalize(m.base)) : t
-_can_normalize(ℓ) = !is_function(ℓ)
-_can_normalize(ℓ::Real) = isfinite(ℓ)
-function _can_normalize(ℓ::GetField)
-    t = ℓ.obj
-    ℓ.field === :evidence && t isa SymCall || return true
-    if t.op === _normal_batch
-        stats = last(t.args)
-        isempty(freevars(stats)) && !_finite_if_known(symfield(stats, :rms)) && return false
-    end
-    return _finite_if_known(ℓ)
-end
-function _can_normalize(ℓ::SymCall)
-    if ℓ.op in (_binomial_evidence, _poisson_evidence)
-        return _finite_if_known(symfield(last(ℓ.args), :c)) && _finite_if_known(ℓ)
-    end
-    ℓ.op in (_beta_evidence, _gamma_evidence) || return true
-    # The data alone can establish impossibility even for an unknown prior.
-    c = last(ℓ.args)
-    return _finite_if_known(c) && _finite_if_known(ℓ)
-end
-# If evidence is known, discarding a zero likelihood would turn an impossible
-# observation into a proper posterior. A symbolic observation is assumed valid.
-function _can_normalize(ℓ::Union{LogDensity,LogDensityRel})
-    d = ℓ isa LogDensity ? ℓ.measure : ℓ.target
-    d isa ZeroMeasure && return false
-    if d isa Dist && d.ctor in (BetaBinomial, NegativeBinomial, Bernoulli) && ℓ.point isa Real
-        p = parameters(d)
-        # The prior parameters can be unknown even when the data are impossible.
-        isinteger(ℓ.point) && ℓ.point >= 0 || return false
-        n = d.ctor === Bernoulli ? 1 : get(p, :n, nothing)
-        n isa Real && ℓ.point > n && return false
-    elseif d isa Dist && d.ctor === DirichletMultinomial && ℓ.point isa AbstractVector
-        p = parameters(d)
-        categories = get(p, :α, get(p, :logα, get(p, :μ, nothing)))
-        categories isa AbstractVector && length(categories) != length(ℓ.point) && return false
-        if p.n isa Real
-            MeasureTheory._counts_add_up(p.n, ℓ.point) || return false
-        else
-            all(MeasureTheory._isnonneg_int, ℓ.point) || return false
-        end
-    end
-    return _finite_if_known(ℓ)
-end
+_normalized(m::LogWeight, t) = can_drop_logweight_in_normalize(m.logpotential) ? _normalized(m.base, Normalize(m.base)) : t
 function _finite_if_known(ℓ)
     isempty(freevars(ℓ)) || return true
     # An unknown density or a point of the wrong shape cannot establish
@@ -108,7 +73,7 @@ function _finite_if_known(ℓ)
 end
 _normalized(m::Union{Scale,Weight}, t) = _normalized_scale(m isa Scale ? m.factor : m.potential, m.base, t)
 _normalized_scale(c, base, t) = is_function(c) || c isa Real && !(0 < c < Inf) ? t : _normalized(base, Normalize(base))
-_normalized(m::Product, t) = _is_normalizable(m) ? Product(Any[_normalized(f, Normalize(f)) for f in m.factors]) : t
+_normalized(m::Product, t) = is_normalizable(m) ? Product(Any[_normalized(f, Normalize(f)) for f in m.factors]) : t
 
 simplify_node(m::NormalizeAndMass, theories) =
     TupleTerm(Any[simplify_node(Normalize(m.measure), theories), _linear_mass(m.measure)])
@@ -338,7 +303,7 @@ function _weighted_by(likelihood, name, m, reference)
     _unary(m.kernel) || return nothing
     x = only(m.kernel.vars)
     if reference === :auto
-        _fixed_reference(likelihood, x) || return nothing
+        has_fixed_reference(likelihood, x) || return nothing
     elseif x in freevars(reference)
         # The supplied reference belongs to the caller's scope.
         fresh = variable(:state)

@@ -31,11 +31,34 @@ even when the function ignores one. A conditional evaluates only the selected
 branch. Moving a possible bounds or domain error across that boundary can
 change the result.
 
-For measures, the query determines which observations must agree. A density
-calculation needs a common reference across latent states before it can add
-their scores or compare likelihoods. A plan requested with `collapse = false`
-also preserves the sequence of draws. Tests compare that plan with direct
-sampling, including the next value from the same random number generator.
+For measures, the query determines which equivalence relation the e-graph must
+preserve (see [`Symbolic.SemanticEquivalence`](@ref) and
+[`Symbolic.objective_equivalence`](@ref)):
+
+- `EQUIV_TRACE` ([`Symbolic.GenerativeTraceObjective`](@ref), `collapse = false`)
+  preserves the sequence of random draws and the state of the random number
+  generator, admitting only binder and deterministic pushforward rules.
+- `EQUIV_ROOTED_DENSITY` ([`Symbolic.SimplicityObjective`](@ref),
+  [`Symbolic.DensityObjective`](@ref)) preserves the measure, its variate space,
+  and its implicit `rootmeasure`, so `logdensityof` agrees pointwise up to
+  rounding. In particular, zero weights retain non-Lebesgue roots and variate
+  spaces instead of collapsing to `ZeroMeasure()`, and `Superpose` drops a
+  zero-mass component only when a surviving component already covers its root.
+- `EQUIV_MEASURE` ([`Symbolic.CollapsedSamplingObjective`](@ref)) requires
+  equality as set functions (which also governs `Mass`, `LogMass`, `Integral`,
+  and `LogDensityRel` against an explicit fixed reference).
+
+As in Scherrer and Schauer (2022, arXiv:2110.00602), `rootmeasure` is the fixed
+point of a chosen `basemeasure` chain—a local dominating reference rather than
+an invariant of the abstract measure alone—so `logdensity_rel` depends only on
+`EQUIV_MEASURE` while `logdensityof` requires `EQUIV_ROOTED_DENSITY`.
+
+In both `SymbolicCodegen` and `Symbolic`, rewrite preconditions are centralized
+as named assumption predicates (`assumptions.jl`) paired with `RuleContract`
+tables (`SCALAR_RULE_CONTRACTS` and `MEASURE_RULE_CONTRACTS`). Each predicate
+returns `true` only when the compiler has established its precondition; invalid
+equivalences are tested directly on the saturated e-graph (`!in_same_class`)
+before extraction so a cost heuristic cannot mask an unsound merge.
 
 ## Which steps use the e-graph?
 

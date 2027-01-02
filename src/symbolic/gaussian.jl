@@ -10,7 +10,7 @@ function conjugate(::Type{MvNormal}, F::Union{Type{MvNormal},Type{Normal}}, prio
     H, shift = line
     noise = scalar ? (σ = _normal_sd(like),) : _scatter(like)
     scatter = _scatter(prior)
-    (x in freevars(tosym(noise)) || !_full_scatter(noise) || !_full_scatter(scatter)) && return nothing
+    has_full_rank_gaussian_factors(scatter, noise, x) || return nothing
     μ = get(prior, :μ, nothing)
     dim = _factor_size(scatter, μ)
     dim === nothing && return nothing

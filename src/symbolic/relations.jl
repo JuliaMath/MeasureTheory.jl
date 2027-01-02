@@ -155,7 +155,13 @@ _repeat(::Linear, mass, n) = _needs_logs(mass) ? nothing : _representable_produc
 _repeat(::Logarithmic, mass, n) = n * mass
 # A part of mass zero makes the whole zero, even if another part is infinite
 _times(::Linear, a, b) = _is(a, 0) || _is(b, 0) ? 0 : _product(a, b)
-_times(::Logarithmic, a, b) = _is(a, -Inf) || _is(b, -Inf) ? -Inf : _sum(a, b)
+@inline _add_logmass(a::Real, b::Real) = (s = a + b; ifelse((a == -Inf) | (b == -Inf), oftype(s, -Inf), s))
+SymbolicCodegen.never_throws(::typeof(_add_logmass)) = true
+function _times(::Logarithmic, a, b)
+    (_is(a, -Inf) || _is(b, -Inf)) && return -Inf
+    ((_is(a, Inf) && b isa SymTerm) || (_is(b, Inf) && a isa SymTerm)) && return SymCall(_add_logmass, (a, b))
+    return _sum(a, b)
+end
 _product(a::Real, b::Real) = _representable_product(a * b)
 function _product(a, b)
     _is(a, 1) && return b
@@ -165,7 +171,7 @@ function _product(a, b)
     (_needs_logs(a) || _needs_logs(b)) && return nothing
     return _call(*, a, b)
 end
-_needs_logs(x) = x === nothing || x isa IfTerm || x isa SymCall && x.op in (*, ^)
+_needs_logs(x) = x === nothing || _is(x, Inf) || x isa IfTerm || x isa SymCall && x.op in (*, ^)
 _representable_product(x::SymTerm) = x
 function _representable_product(x::Real)
     # A dual can have a nonzero derivative even when its value underflows.
@@ -190,7 +196,27 @@ _linear_mass(m) = _apply_mass(identity, exp, m)
 
 # A finite log mass certifies that the mass is finite and strictly positive
 # even when its exponential is outside the range of the floating point type.
-_is_normalizable(m) = (ℓ = total_mass(Logarithmic(), m); ℓ isa Real && isfinite(ℓ))
+# See `is_normalizable` in `assumptions.jl`.
+
+"""
+    SemanticEquivalence
+
+What two symbolic measure terms must agree on for a rewrite to equate them:
+
+- `EQUIV_TRACE`: same measure, same reference measure, and the same sequence of random draws
+  from a seeded generator ([`GenerativeTraceObjective`](@ref)).
+- `EQUIV_ROOTED_DENSITY`: same measure on the same variate space and the same implicit
+  reference measure (`rootmeasure`), so `logdensityof` agrees pointwise up to floating-point
+  rounding ([`SimplicityObjective`](@ref), [`DensityObjective`](@ref)).
+- `EQUIV_MEASURE`: same measure as a set function (`massof`, [`Integral`](@ref), collapsed
+  sampling, and [`LogDensityRel`](@ref) against an explicit fixed reference), even where
+  `rootmeasure` differs ([`CollapsedSamplingObjective`](@ref)).
+"""
+@enum SemanticEquivalence begin
+    EQUIV_TRACE
+    EQUIV_ROOTED_DENSITY
+    EQUIV_MEASURE
+end
 
 """
     is_probability(μ) -> Union{Bool,Nothing}
@@ -211,6 +237,7 @@ The product of Lebesgue and counting measures that the log-densities of `μ` ref
 if it isn't known.
 """
 root_measure(_) = nothing
+root_measure(::ZeroMeasure) = LebesgueTerm()
 root_measure(d::Dist) = family_root(d.ctor)
 root_measure(m::LebesgueTerm) = m.domain isa MeasureBase.RealValues ? m : nothing
 root_measure(m::CountingTerm) = m.domain isa MeasureBase.IntegerValues ? m : nothing
@@ -243,23 +270,6 @@ function _root(combine, parts)
     roots = Any[root_measure(p) for p in parts]
     return nothing in roots ? nothing : combine(roots)
 end
-
-# The same condition applies when summing out a latent state and when
-# reweighting it by its likelihood. No state can choose the density's units.
-function _invariant_root(m, x)
-    r = root_measure(m)
-    return r === nothing || x in freevars(r) ? nothing : r
-end
-
-# Bayes' rule compares densities at the same observation for different
-# values of x. The reference can be unknown if it is independent of x.
-# In particular a mixture can have a fixed atom and a continuous part,
-# even though their joint reference isn't a product of standard roots.
-_fixed_reference(m, x) = !(x in freevars(m)) || _invariant_root(m, x) !== nothing
-_fixed_reference(m::Union{HalfTerm,Scale,Weight,LogWeight,RestrictTerm}, x) = _fixed_reference(m.base, x)
-_fixed_reference(m::Normalize, x) = _fixed_reference(m.measure, x)
-_fixed_reference(m::Superpose, x) = all(p -> _fixed_reference(p, x), m.components)
-_fixed_reference(m::Union{Product,NamedProduct}, x) = all(p -> _fixed_reference(p, x), m.factors)
 
 "Whether `μ` has the same null sets as `root_measure(μ)`. `false` means that this isn't known."
 is_equivalent_to_root(_) = false

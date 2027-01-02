@@ -3,6 +3,7 @@
 #
 #   core.jl          terms, and the traversals that respect bound variables
 #   numeric.jl       arithmetic for rewritten code, and the rule that makes rewriting sound
+#   assumptions.jl   shared scalar preconditions and rule contracts
 #   monoids.jl       the loop that all reductions run
 #   summaries.jl     summaries of data: moments, groups, least squares
 #   reductions.jl    reductions as terms, and an interpreter for terms
@@ -22,6 +23,7 @@ RuntimeGeneratedFunctions.init(@__MODULE__)
 
 include("core.jl")
 include("numeric.jl")
+include("assumptions.jl")
 include("monoids.jl")
 include("summaries.jl")
 include("reductions.jl")

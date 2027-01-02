@@ -103,7 +103,7 @@ function _shrink_let(vars, body, rhss)
 end
 function _let_binding(v, rhs, body)
     _share(rhs, v, _uses(body), body) || return substitute(body, v => rhs)
-    if rhs isa Union{TupleTerm,NamedTupleTerm} && _only_projections(body, v, rhs)
+    if rhs isa Union{TupleTerm,NamedTupleTerm} && only_valid_projections(body, v, rhs)
         # Give computed fields their own bindings. Projecting a record at
         # several sites then copies only references, even to a shared field.
         bindings = Pair{Variable,Any}[]
@@ -117,19 +117,6 @@ function _let_binding(v, rhs, body)
         return isempty(bindings) ? result : _prepend(bindings, result)
     end
     return _prepend(Pair{Variable,Any}[v => rhs], body)
-end
-
-# Keep whole-record uses shared, since repeated pairing would otherwise
-# double the size at every step.
-function _only_projections(t, v, rhs)
-    t isa Variable && return t != v
-    if t isa GetField && t.obj == v
-        return rhs isa NamedTupleTerm && t.field in rhs.names
-    elseif t isa GetIndex && t.arr == v && length(t.indices) == 1
-        k = only(t.indices)
-        return rhs isa TupleTerm && k isa Int && checkbounds(Bool, rhs.elems, k)
-    end
-    return !_compound(t) || all(a -> _only_projections(a, v, rhs), TI.arguments(t))
 end
 
 _prepend(bindings, body) = LetTerm(bindings, body)
@@ -169,17 +156,12 @@ function _index_projection(t::Tabulate, k)
     D, f = only(t.domains), t.map
     D isa Union{UnitRange{Int},Base.OneTo{Int}} && k isa Int && checkbounds(Bool, D, k) || return nothing
     body, i = f.body, only(f.vars)
-    _uniform_arithmetic(body) && return f(D[k])
+    is_uniform_table_body(body) && return f(D[k])
     if body isa GetIndex && body.arr isa Variable && body.arr != i && body.indices == [i]
         return SymCall(_table_element, Any[body.arr, D, k])
     end
     return nothing
 end
-
-# For this arithmetic the integer index can change a value but never the
-# operand shapes. A shape error will still be raised at the selected index.
-_uniform_arithmetic(t) = !_compound(t)
-_uniform_arithmetic(t::SymCall) = t.op in (+, -, *, abs, abs2) && all(_uniform_arithmetic, t.args)
 
 # An in-bounds k doesn't imply all the reads in the original table were
 # valid. Dense bits arrays have no unassigned elements or custom indexing.
@@ -198,7 +180,7 @@ function _narrow_let(vars, body, rhss)
     uses = findall(a -> !isdisjoint(vars, freevars(a)), body.args)
     length(uses) == 1 || return nothing
     k = only(uses)
-    all(_discardable, @view body.args[1:k-1]) || return nothing
+    all(is_discardable, @view body.args[1:k-1]) || return nothing
     args = copy(body.args)
     args[k] = LetTerm(Variable[vars...], rhss, args[k])
     return _canonical(SymCall(body.op, args))
@@ -282,12 +264,7 @@ function _protect_sums(t::SymCall)
     if f in (/, checked_div) && length(args) == 2
         return SymCall(f, Any[_protect_sums(args[1]), _order_sums(args[2])])
     end
-    positive_power = f in (^, checked_pow) && length(args) == 2 && args[2] isa Integer && args[2] > 0
-    # log1pexp is smooth at zero, so a logistic predictor can use a guarded
-    # dot. Keep explicit sums ordered because log1pexp(-Inf) is finite.
-    smooth = f === log1pexp && !_contains_sum(t)
-    safe = positive_power || smooth || f in (+, -, *, dot, abs2, float, wide, inexact, checked_mul)
-    return safe ? rebuild(_protect_sums, t) : _order_sums(t)
+    return is_regroup_safe_call(f, args, _contains_sum(t)) ? rebuild(_protect_sums, t) : _order_sums(t)
 end
 
 """

@@ -109,9 +109,16 @@ _float_weight(w::Union{LogDensity,LogDensityRel,LogMass}) = w
 
 @inline _scaled(c, μ) = c >= 0 || isnan(c) ? _weighted(c, μ) :
     throw(ArgumentError("The factor of a measure can't be negative, got $c"))
-@inline _weighted(w::Number, μ) = MeasureBase.weightedmeasure(log(_float_weight(w)), μ)
+@inline _weighted(w::Number, μ) = _logweighted(log(_float_weight(w)), μ)
 @inline _weighted(w, μ) = MeasureBase.mintegrate(w, μ)
-@inline _logweighted(ℓ::Number, μ) = MeasureBase.weightedmeasure(_float_weight(ℓ), μ)
+@inline function _logweighted(ℓ::Number, μ)
+    lw = _float_weight(ℓ)
+    if lw == -Inf && μ isa MeasureBase.WeightedMeasure
+        T = typeof(float(lw + MeasureBase.asnonstatic(μ.logweight)))
+        return MeasureBase.weightedmeasure(T(-Inf), μ.base)
+    end
+    return MeasureBase.weightedmeasure(lw, μ)
+end
 @inline _logweighted(ℓ, μ) = MeasureBase.mintegrate_exp(ℓ, μ)
 
 _logmass(μ) = _log_or_unknown(MeasureBase.massof(μ))
