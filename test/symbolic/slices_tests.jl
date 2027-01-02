@@ -131,11 +131,12 @@ using Random
 
         # 2. Disintegration / unnormalized posterior given `k`
         unnorm_post = simplify(condition_measure(joint, 2, k))
-        @test unnorm_post == LogWeight(LogDensity(BetaBinomial(n, a, b), k), Beta(a + k, b + n - k))
+        expected = Beta(SymCall(float, (a,)) + k, SymCall(float, (b,)) + (n - k))
+        @test unnorm_post == LogWeight(LogDensity(BetaBinomial(n, a, b), k), expected)
 
         # 3. Normalized posterior
         norm_post = simplify(normalize_measure(unnorm_post))
-        @test norm_post == tosym(Beta(a + k, b + n - k))
+        @test norm_post == tosym(expected)
 
         # 4. Marginal likelihood (evidence)
         log_ev = simplify(LogMass(unnorm_post))
@@ -158,9 +159,9 @@ using Random
         joint_g = Joint(Normal(m, s), @λ x -> Normal(x, t))
         ret_y = marginal(joint_g, 2)
 
-        # Extraction 1: Collapsed return-value sampler eliminates `x` -> `Normal(μ = m, σ = sqrt(s^2 + t^2))`
+        # The collapsed scale uses a norm, without squaring either input.
         plan_collapsed = samplingplan(ret_y; collapse = true)
-        @test plan_collapsed == Dist(Normal, KwArg[kw(:μ, m), kw(:σ, sqrt(s^2 + t^2))], Any[])
+        @test plan_collapsed == tosym(Normal(m, SymCall(hypot, (SymCall(float, (s,)), t))))
         @test freevars(plan_collapsed) == Set([m, s, t])
 
         # Extraction 2: Generative trace-preserving sampler keeps the `SymBind` over `x` and `y`

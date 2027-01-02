@@ -8,6 +8,47 @@ using MeasureTheory.SpecialFunctions: logbeta
 using MeasureTheory.Symbolic
 import TermInterface as TI
 
+# Independent of substitution and the optimizer's choice of canonical names.
+# A bound occurrence points back to its binder by distance (a de Bruijn index).
+lexical_key(x, _) = x
+function lexical_key(v::Variable, scope)
+    i = findlast(isequal(v), scope)
+    return isnothing(i) ? (:free, var_id(v)) : (:bound, length(scope) - i)
+end
+lexical_key(l::Lambda, scope) =
+    (:lambda, length(l.vars), lexical_key(l.body, [scope; l.vars]))
+function lexical_key(t::LetTerm, scope)
+    inner = copy(scope)
+    rhss = map(t.vars, t.rhss) do v, rhs
+        key = lexical_key(rhs, inner)
+        push!(inner, v)
+        key
+    end
+    return (:let, rhss, lexical_key(t.body, inner))
+end
+lexical_key(t::SymTerm, scope) =
+    (TI.operation(t), map(a -> lexical_key(a, scope), TI.arguments(t)))
+
+@testset "Identifiers and lexical addresses" begin
+    x, y = variable(:x), variable(:x)
+    @test_throws ArgumentError Lambda([x, x], x)
+    @test_throws ArgumentError Lambda((x, Variable(var_id(x), :different)), x)
+    @test eval_scalar(Lambda((x, y), x - y)(5, 2)) == 3
+
+    # Even a canonical name taken from another term may be free or rebound.
+    reserved = only(alphacanonicalize(Lambda(x, x)).vars)
+    names = (x, y, reserved)
+    classes = Dict{Tuple,Lambda}()
+    for args in ((x, y), (y, x), (reserved, y)), u in names, f in names, v in names
+        t = Lambda(args, LetTerm([u => v, f => Lambda(u, u + v)], (f, v)))
+        key = lexical_key(t, Variable[])
+        canonical = alphacanonicalize(t)
+        @test lexical_key(canonical, Variable[]) == key
+        @test canonical == get!(classes, key, canonical)
+    end
+    @test length(unique(values(classes))) == length(classes)
+end
+
 @testset "Sequential bindings and scope" begin
     # The function closes over the first binding. Its argument is the free input.
     expression(x, u, f) = LetTerm([u => x + 1, f => (@λ t -> u * t)], Apply(f, x))

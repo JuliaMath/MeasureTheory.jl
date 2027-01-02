@@ -40,7 +40,16 @@ function MeasureBase.batched_logdensityof_impl(d::CountVectorMeasure, X::Abstrac
     return ifelse.(_counts_add_up(_trials(d), X), ℓ, oftype.(ℓ, -Inf))
 end
 
-_counts_add_up(n, x::AbstractVector) = all(_isnonneg_int, x) && sum(x) == n
+function _counts_add_up(n, x::AbstractVector)
+    _isnonneg_int(n) || return false
+    if n > typemax(Int)
+        return all(_isnonneg_int, x) && sum(v -> BigInt(_primal_val(v)), x; init = big(0)) == n
+    end
+    # A wrapped sum can put an impossible observation in the support.
+    ni = trunc(Int, _primal_val(n))
+    count(v) = _isnonneg_int(v) && v <= ni ? UInt(_primal_val(v)) : typemax(UInt)
+    return mapreduce(count, _saturating_add, x; init = UInt(0)) == ni
+end
 
 # Without branches, because it can run on a device. The sum saturates, so that it can't overflow to `n`.
 function _counts_add_up(n, X::AbstractArray)

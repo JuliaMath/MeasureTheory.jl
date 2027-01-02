@@ -28,4 +28,10 @@ using JLArrays: JLArrays, JLArray
         @test logdensityof(on_device, JLArray(x)) ≈ logdensityof(d, x)
         @test Array(logdensities(on_device, eachcol(JLArray(X)))) ≈ logdensities(d, eachcol(X))
     end
+
+    # The same device kernel must compile the direct and large-count paths.
+    for d in (Poisson(10_000.), Poisson(logλ = log(10_000.)))
+        counts = [1, 9_999, 10_000, 10_001]
+        @test Array(logdensities(d, JLArray(counts))) ≈ logdensityof.(Ref(d), counts)
+    end
 end

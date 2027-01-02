@@ -20,11 +20,18 @@ _if(name, theories, value, otherwise) = name in theories ? something(value(), So
 ###############################################################################
 # Weights
 
+function _zero_measure_for(base)
+    preserves_zero_measure_root(base) && return ZeroMeasure()
+    base isa Scale && return _zero_measure_for(base.base)
+    base isa LogWeight && !is_function(base.logpotential) && return _zero_measure_for(base.base)
+    return LogWeight(-Inf, base)
+end
+
 simplify_node(m::Scale, theories) = _if(:cone_weight, theories, () -> _scale(m.factor, m.base), m)
-_scale(c, base) = _is(c, 1) ? base : _is(c, 0) ? ZeroMeasure() : Scale(c, base)
+_scale(c, base) = _is(c, 1) ? base : _is(c, 0) ? _zero_measure_for(base) : Scale(c, base)
 _scale(c, base::ZeroMeasure) = base
 function _scale(c, base::Scale)
-    _is(c, 0) && return ZeroMeasure()
+    _is(c, 0) && return _zero_measure_for(base.base)
     _is(c, 1) && return base
     # Each factor contributes its own logarithm when materialized. Keep
     # symbolic and dual factors separate so their values and derivatives
@@ -36,9 +43,10 @@ function _scale(c, base::Scale)
 end
 
 simplify_node(m::LogWeight, theories) = _if(:cone_weight, theories, () -> _logweight(m.logpotential, m.base), m)
-_logweight(ℓ, base) = _is(ℓ, 0) ? base : _is(ℓ, Inf) ? Scale(Inf, base) : _is(ℓ, -Inf) ? ZeroMeasure() : LogWeight(ℓ, base)
+_logweight(ℓ, base) = _is(ℓ, 0) ? base : _is(ℓ, Inf) ? Scale(Inf, base) : _is(ℓ, -Inf) ? _zero_measure_for(base) : LogWeight(ℓ, base)
 _logweight(ℓ::Lambda, base) = isdisjoint(ℓ.vars, freevars(ℓ.body)) ? _logweight(ℓ.body, base) : LogWeight(ℓ, base)
-_logweight(ℓ::Real, base::LogWeight) = is_function(base.logpotential) ? LogWeight(ℓ, base) :
+_logweight(ℓ::Real, base::LogWeight) = is_function(base.logpotential) ?
+    (_is(ℓ, -Inf) ? _zero_measure_for(base.base) : LogWeight(ℓ, base)) :
     _logweight(_times(Logarithmic(), _float_weight(ℓ), _float_weight(base.logpotential)), base.base)
 
 # A discarded draw contributes its whole mass. Keep explicit scales and unknown
@@ -51,21 +59,8 @@ _with_masses(base, factors) = foldl(_with_mass, factors; init = base)
 simplify_node(m::Normalize, theories) = _normalized(m.measure, m)
 _normalized(m, t) = is_probability(m) === true ? m : t
 _normalized(m::Normalize, _) = m
-_normalized(m::LogWeight, t) = _can_normalize(m.logpotential) ? _normalized(m.base, Normalize(m.base)) : t
-_can_normalize(ℓ) = !is_function(ℓ)
-_can_normalize(ℓ::Real) = isfinite(ℓ)
-# If evidence is known, discarding a zero likelihood would turn an impossible
-# observation into a proper posterior. A symbolic observation is assumed valid.
-function _can_normalize(ℓ::Union{LogDensity,LogDensityRel})
-    d = ℓ isa LogDensity ? ℓ.measure : ℓ.target
-    d isa ZeroMeasure && return false
-    if d isa Dist && d.ctor === BetaBinomial && ℓ.point isa Real
-        p = parameters(d)
-        # The prior parameters can be unknown even when the data are impossible.
-        isinteger(ℓ.point) && ℓ.point >= 0 || return false
-        n = get(p, :n, nothing)
-        n isa Real && ℓ.point > n && return false
-    end
+_normalized(m::LogWeight, t) = can_drop_logweight_in_normalize(m.logpotential) ? _normalized(m.base, Normalize(m.base)) : t
+function _finite_if_known(ℓ)
     isempty(freevars(ℓ)) || return true
     # An unknown density or a point of the wrong shape cannot establish
     # that the weight is finite. Keep the normalization in either case.
@@ -78,7 +73,7 @@ function _can_normalize(ℓ::Union{LogDensity,LogDensityRel})
 end
 _normalized(m::Union{Scale,Weight}, t) = _normalized_scale(m isa Scale ? m.factor : m.potential, m.base, t)
 _normalized_scale(c, base, t) = is_function(c) || c isa Real && !(0 < c < Inf) ? t : _normalized(base, Normalize(base))
-_normalized(m::Product, t) = _is_normalizable(m) ? Product(Any[_normalized(f, Normalize(f)) for f in m.factors]) : t
+_normalized(m::Product, t) = is_normalizable(m) ? Product(Any[_normalized(f, Normalize(f)) for f in m.factors]) : t
 
 simplify_node(m::NormalizeAndMass, theories) =
     TupleTerm(Any[simplify_node(Normalize(m.measure), theories), _linear_mass(m.measure)])
@@ -179,10 +174,10 @@ function _marginal_of(m::NamedProduct, names::Tuple{Vararg{Symbol}}, theories)
 end
 
 function _marginal_of(m::IndexedProduct, coords, theories)
-    sets = _index_sets(m)
-    m.kernel isa Lambda && length(m.kernel.vars) == length(sets) && allunique(coords) || return nothing
-    dims = _product_dims(m.index_set)
+    dims = _product_dims(m.index_set, m.kernel)
     dims === nothing && return nothing
+    allunique(coords) || return nothing
+    sets = _index_sets(m)
     if all(d -> d isa AbstractArray, sets)
         omitted = (_factor(m, k) for k in 1:length(first(sets)) if !(k in coords))
         return _with_masses(_selected(m, coords), omitted)
@@ -200,7 +195,7 @@ function _selected(m, ks::AbstractVector)
 end
 
 function _marginal_of(m::Joint, coordinate, theories)
-    m.kernel isa Lambda || return nothing
+    _unary(m.kernel) || return nothing
     return _marginal_of_joint(Val(m.combinator), m, coordinate, theories)
 end
 _marginal_of_joint(::Val, _, _, _) = nothing
@@ -305,9 +300,19 @@ _bayes_named(body::NamedProduct, m, target::Symbol, reference) = body.names === 
 _bayes_named(body::NamedProduct, m, target::Tuple{Vararg{Symbol}}, reference) = body.names === target ?
     _weighted_by(body, :obs, m, reference) : nothing
 function _weighted_by(likelihood, name, m, reference)
+    _unary(m.kernel) || return nothing
+    x = only(m.kernel.vars)
+    if reference === :auto
+        has_fixed_reference(likelihood, x) || return nothing
+    elseif x in freevars(reference)
+        # The supplied reference belongs to the caller's scope.
+        fresh = variable(:state)
+        likelihood = substitute(likelihood, x => fresh)
+        x = fresh
+    end
     y = variable(name)
     ℓ = _observed_density(likelihood, y, reference)
-    return Lambda(y, LogWeight(Lambda(m.kernel.vars, ℓ), m.base))
+    return Lambda(y, LogWeight(Lambda(x, ℓ), m.base))
 end
 
 ###############################################################################
@@ -316,22 +321,10 @@ end
 simplify_node(q::LogDensityRel, theories) =
     _if(:reference_rel, theories, () -> _simplify_relative(q.target, q.base, q.point, theories), q)
 
-# A zero scalar multiplier removes the support of the base. Functional
-# weights materialize as density measures and inherit the base's support.
-_may_have_zero_weight(_) = false
-_may_have_zero_weight(::ZeroMeasure) = true
-function _may_have_zero_weight(m::Union{Scale,Weight,LogWeight})
-    w = first(TI.arguments(m))
-    if !is_function(w)
-        w isa Real && w > (m isa LogWeight ? -Inf : 0) || return true
-    end
-    return _may_have_zero_weight(m.base)
-end
-
 function _simplify_relative(μ, ν, x, theories)
     # Let MeasureBase check support before cancellation (0/0) or
     # factoring out the log weight of a singular component (-Inf + Inf).
-    (_may_have_zero_weight(μ) || _may_have_zero_weight(ν)) && return nothing
+    (may_have_zero_weight(μ) || may_have_zero_weight(ν)) && return nothing
     alphaequiv(μ, ν) && return 0.0
     for (sign, m) in ((+, μ), (-, ν))
         weight = _logweight_at(m, x)

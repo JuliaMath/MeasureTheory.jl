@@ -106,6 +106,10 @@ end
 @inline _finite_count(y::Real) = isfinite(y) ? y : zero(y)
 @inline _finite_count(y) = y
 
+# Beyond this scale, avoid subtracting a large log-factorial from the
+# other terms of a log probability. The staged formulas use the same limit.
+const _COUNT_DIRECT_LIMIT = 4096
+
 # log(n! / (k! (n - k)!)), without the cancellation between factorials
 @inline function _logchoose(n, k)
     # Subtract before converting, but add 1 in floating point: n can be typemax(Int).

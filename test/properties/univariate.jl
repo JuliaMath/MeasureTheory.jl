@@ -213,6 +213,29 @@ const FAMILIES = families(shape)
 
 applies(fam::Family, law::Symbol) = !(law in fam.skip)
 
+function hazard_agrees(d, logF, invlogF, sign, l)
+    x = invlogF(d, l)
+    insupportof(d, x) && 1e-150 < abs(x) < 1e150 || return true
+    # A quantile can round to a closed endpoint. The two-sided derivative
+    # need not exist there. Test it at the nearest interior point instead.
+    if x == invsmf(d, 0.0)
+        x = nextfloat(x)
+    elseif x == invsmf(d, 1.0)
+        x = prevfloat(x)
+    end
+    # If the derivative of the tail or of `1 / x` underflows, it's no use for that of the log
+    l < -709 || logdensityof(d, x) > -690 || return true
+    hazard = logdensityof(d, x) - logF(d, x)
+    slope = sign * ForwardDiff.derivative(t -> logF(d, t), x)
+    return !isfinite(hazard) || approx(slope, exp(hazard); rtol = 1e-6, atol = 0.0)
+end
+
+@testset "A Pareto quantile can round to the endpoint" begin
+    d, l = Pareto(1e4, 1.), -1e-12
+    @test Float64(exp(-BigFloat(l) / 10_000)) == MB.invlogcsmf(d, l) == 1.
+    @test hazard_agrees(d, MB.logcsmf, MB.invlogcsmf, -1, l)
+end
+
 """
 Laws for both tails, for log-probabilities `l` from close to 0 to far below that of the smallest number. The tolerances
 are relative, so a tail can't be lost to rounding.
@@ -230,14 +253,7 @@ function tail_laws(fam::Family, label = "")
         end
         # So `logF` is right if it's right at one point
         check("$(label)the derivative of the $tail tail's log is the hazard rate", fam.params, loglevel) do p, l
-            all(fam.variants(p)) do d
-                x = invlogF(d, l)
-                # If the derivative of the tail or of `1 / x` underflows, it's no use for that of the log
-                insupportof(d, x) && 1e-150 < abs(x) < 1e150 && (l < -709 || logdensityof(d, x) > -690) || return true
-                hazard = logdensityof(d, x) - logF(d, x)
-                slope = sign * ForwardDiff.derivative(t -> logF(d, t), x)
-                !isfinite(hazard) || approx(slope, exp(hazard); rtol = 1e-6, atol = 0.0)
-            end
+            all(d -> hazard_agrees(d, logF, invlogF, sign, l), fam.variants(p))
         end
         check("$(label)the $tail tail's probability and log agree", fam.params, loglevel) do p, l
             all(fam.variants(p)) do d

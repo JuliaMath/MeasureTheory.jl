@@ -89,7 +89,7 @@ julia> θ
  0.18615850635319875
 ```
 
-## When the data can't be summarized
+## Summaries by group
 
 The seedlings didn't start at the same height. Let each have its own `a`:
 
@@ -105,11 +105,17 @@ StagedPlan(1 loop per evaluation)
 
 julia> ℓ = bind_stages!(StagedRunner(plan); data...);
 
-julia> ℓ(a = [2.0, 1.2, 3.8], b = 2.0, σ = 0.4)
--6.4697972319324135
+julia> round(ℓ(a = [2.0, 1.2, 3.8], b = 2.0, σ = 0.4); digits = 8)
+-6.46979723
 ```
 
-This time the plan goes through the data once per evaluation, and does as little as possible for each datum. The size and type of the data are only checked when it's bound, and everything that's the same for all data is moved out of the loop.
+The loop now visits the three plants. Each has a triangular summary built from all its weeks and heights, so adding more observations per plant leaves the number of iterations unchanged. For a model with many predictors or few evaluations, the cost and memory estimates can favor a direct loop.
+
+## Conditional observations
+
+A data-dependent condition can leave just part of a sum to compute at each evaluation. For example, in `Sum(i, eachindex(y), IfTerm(missing_flag[i], 0., -0.5 * abs2(y[i] - μ)))`, the plan can summarize the observed values at binding. Replace the zero with a log tail probability for a censored observation and only those tail probabilities require individual evaluations. If the condition depends on `μ`, it must be evaluated again when `μ` changes.
+
+## When the original order matters
 
 Rounding can also make a loop necessary. Take `x = [1.0, -1.0]` and `c = -1.0`. Adding the two products `c * x[i]` gives `+0.0`. Computing `c * sum(x)` gives `-0.0`. The zeros compare equal, but their reciprocals have opposite signs. A plan can therefore keep a sum inside a reciprocal or a comparison in its original order. If your model calls for `c * sum(x)`, writing it that way lets the plan compute the sum once.
 
@@ -161,6 +167,24 @@ true
 
 Each bound function keeps a reference to its input arrays. After mutating an array, bind again and use the new bound function. This also applies to arrays captured by the model. Pass changing data as variables so the plan can track which summaries depend on them. Tasks can evaluate the same bound function concurrently while the data remain unchanged. A runner serializes calls to `bind_stages!`, so give each task its own runner if they bind different data frequently. They can use the same plan.
 
+### What did the compiler choose?
+
+[`explain`](@ref SymbolicCodegen.explain) shows the e-graphs used to compile the plan, how saturation stopped and which loops remain. Each candidate has an estimate of preparation work, work per evaluation and storage. The compiler ranks the candidates for the expected number of evaluations, subject to the memory budget. The work units are for comparison and do not measure elapsed time.
+
+On a bound plan you can see which stages ran again. To check whether a particular call used the generated formula or fell back to its definition, supply the parameters as a named tuple. This evaluates the model once.
+
+```jldoctest staging
+julia> report = explain(revised);
+
+julia> (report.stages[1].status, report.stages[2].status)
+(:reused, :computed)
+
+julia> call = explain(revised, (a = 3., b = 2., σ = 1.5));
+
+julia> (call.path, call.value == revised(a = 3., b = 2., σ = 1.5))
+(:optimized, true)
+```
+
 ## Writing a model with variables
 
 The compiler understands products, powers, `For`, joint distributions, weights and Markov chains. It has formulas for common parameterizations of `Normal`, `Cauchy`, `Uniform`, `Gamma`, `Exponential`, `Beta`, `Bernoulli`, `Binomial` and `Poisson`. A family without a formula can still use `logdensityof` when the symbolic code can represent its parameters. The speedup depends on how much work can be done at binding time.
@@ -194,7 +218,7 @@ julia> simplify(marginal(joint, 2))
 BetaBinomial(n = n#1, α = 2.0, β = 2.0)
 
 julia> posterior = simplify(normalize_measure(condition_measure(joint, 2, k)))
-Beta(α = +(2.0, k#9), β = -(+(2.0, n#1), k#9))
+Beta(α = +(2.0, k#9), β = +(2.0, -(n#1, k#9)))
 ```
 
 The first is the distribution of `k`, and the second is that of `p` once we know `k`. (Numbers like `#1` tell variables with the same name apart.) With values for its variables, a symbolic measure becomes an ordinary one:
@@ -209,6 +233,133 @@ Check that the data are possible before using a simplified symbolic posterior. H
 The optional fourth argument of `condition_measure` specifies the reference measure for the observation. For example, the density of a standard normal observation relative to `Normal()` is one. Its density relative to Lebesgue measure varies with the observed value. The reference changes the mass of the unnormalized posterior.
 
 Simplification of relative densities holds almost everywhere. For example, `simplify(LogDensityRel(d, d, x))` gives zero even at a point outside the support of `d`, where a direct calculation might give `NaN`. Evaluate the original term if the behavior at such a point matters.
+
+### When the posterior doesn't tell the whole story
+
+Suppose two trays each hold five seeds. Seeing three sprouts in the first tray and one in the second gives the same posterior as seeing two in each. The second outcome is twice as probable, because there are twice as many ways to choose the four sprouts. Keep the unnormalized measure to ask both questions.
+
+```jldoctest staging
+julia> trays = Joint(Beta(2., 3.), @λ p -> Binomial(5, p)^2);
+
+julia> updated(counts) = condition_measure(trays, 2, counts);
+
+julia> materialize(simplify(normalize_measure(updated([3, 1]))))
+Beta(α = 6.0, β = 9.0)
+
+julia> evidence(counts) = materialize(simplify(LogMass(updated(counts))));
+
+julia> evidence([2, 2]) - evidence([3, 1]) ≈ log(2)
+true
+```
+
+The shared `p` is drawn once. To compile the joint density of the counts with `p` integrated out, use `compile_measure_logdensity(SymBind(trays.base, trays.kernel), y, env)`. When `y` is conditioned data, the plan can reuse the counts and the sum of log binomial coefficients across evaluations of the prior parameters.
+
+The e-graph also recognizes repeated Bernoulli, Poisson and Gaussian observations, and individual Multinomial observations with a Dirichlet prior. You can supply a log likelihood directly with `LogWeight` and `LogMonomialPotential(a, b, c)` for probabilities, `LogLinearPotential(a, b, c)` for rates, or `QuadraticPotential(J, h, c)` for a scalar Gaussian. Each includes the additive constant `c` in the log evidence. Use a nonnegative rate increment or precision and ensure that the updated shapes are positive.
+
+### Gaussian vectors
+
+A linear measurement of a Gaussian vector is Gaussian. For example, suppose the two coordinates of `x` are independent standard normals. The observation `x[1] - x[2]` with independent noise of standard deviation `0.5` has variance `2.25`.
+
+```jldoctest staging
+julia> using LinearAlgebra: dot
+
+julia> prior = MvNormal(zeros(2), 1.);
+
+julia> sensor = @λ x -> Normal(dot([1., -1.], x), 0.5);
+
+julia> predicted = materialize(densityplan(SymBind(prior, sensor)));
+
+julia> logdensityof(predicted, 0.2) ≈ logdensityof(Normal(0., 1.5), 0.2)
+true
+
+julia> measured = condition_measure(Joint(prior, sensor), 2, 0.2);
+
+julia> materialize(simplify(normalize_measure(measured))).μ ≈ [0.2, -0.2] / 2.25
+true
+```
+
+For a vector of observations the kernel can be `@λ x -> MvNormal(A*x + b, R)`. The second argument is a square factor of the noise covariance. Use `MvNormal(; μ = A*x + b, Σ = V)` for the covariance itself. The rule requires full-dimensional Gaussian laws and noise independent of `x`. A known rectangular factor stays symbolic because its density can use a subspace as its reference.
+
+### Finite mixtures
+
+A finite latent variable gives a loop over its possible values. Here both observations share one coin flip. The two observations are independent conditional on the flip.
+
+```jldoctest staging
+julia> coin = Bernoulli(0.3);
+
+julia> pair = SymBind(coin, @λ b -> Power(Normal(IfTerm(b, 1., -1.), 1.), 2));
+
+julia> point = variable(:point);
+
+julia> score = densityplan(LogDensity(pair, point));
+
+julia> materialize(score; point = [-1., 1.]) ≈ 2logdensityof(Normal(), 0.) - 2
+true
+```
+
+Putting `Power` outside the bind would flip a new coin for each observation. The e-graph can sum over a Bernoulli, Binomial or Categorical prior when every state uses the same reference measure for the observations. It combines scores in log space and skips the likelihood for states of zero probability. A Categorical law shares the computation of its normalizing constant across states.
+
+For a `Superpose`, masses add even when the reference measures differ. Densities can be added directly only for a common reference. For example, a point mass at zero mixed with a continuous normal needs the runtime's treatment of the atom.
+
+This matters for conditioning too. Suppose the atom moves with an integer latent state `k`. At the observation 2, the atom can contribute only when `k = 2`. The continuous component assigns zero probability to that point. Comparing a probability mass for one state with a probability density for another would give the wrong posterior.
+
+```jldoctest staging
+julia> kernel = @λ k -> Superpose(Scale(0.5, Normal(2, 1)), Scale(0.5, DiracTerm(k)));
+
+julia> mixed = Joint(Binomial(4, 0.5), kernel);
+
+julia> simplify(condition_measure(mixed, 2, 2)) isa Conditioned
+true
+
+julia> reference = Superpose(LebesgueTerm(), CountingTerm());
+
+julia> observed = condition_measure(mixed, 2, 2, reference);
+
+julia> materialize(simplify(Mass(observed))) ≈ 0.5 * 6 / 16
+true
+
+julia> posterior = materialize(simplify(normalize_measure(observed)));
+
+julia> exp(logdensityof(posterior, 2)) ≈ 1
+true
+```
+
+The automatic query stays symbolic because a common reference could not be established. Here the sum of Lebesgue measure and counting measure on the integers dominates every conditional law, so we can give it explicitly.
+
+### Expectations and unnormalized integrals
+
+For the mixture above, a single observation has conditional mean either 1 or −1 and conditional variance 1. Its second moment is 2 in either case.
+
+```jldoctest staging
+julia> observation = SymBind(coin, @λ b -> Normal(IfTerm(b, 1., -1.), 1.));
+
+julia> materialize(Integral(identity, observation)) ≈ -0.4
+true
+
+julia> materialize(Integral(abs2, observation)) ≈ 2
+true
+
+julia> materialize(Integral(@λ(x -> (x - 2)^2), Scale(3., Normal(2., 1.))))
+3.0
+```
+
+[`Integral`](@ref Symbolic.Integral) keeps the mass of its measure. It can change variables under a pushforward, integrate the two draws of a bind in order, and sum over a finite support or the parts of a superposition. Affine functions and their squares have formulas for several common scalar families. Use `@λ` to make the structure of a function visible. When no formula is available, `simplify` leaves an integral and `materialize` raises an error.
+
+For a signed integrand, check that the integral of its absolute value is finite.
+For example, a centered Normal with scale `1 + abs(x)` has conditional mean
+zero for every `x`. If `x` is Cauchy, the expected absolute value is infinite.
+The two tails cannot cancel to give a mean. The rule for iterated integration
+leaves that query symbolic. A Normal outer draw gives a finite absolute moment.
+
+```jldoctest staging
+julia> channel = @λ x -> Normal(0., 1. + abs(x));
+
+julia> simplify(Integral(identity, SymBind(Cauchy(), channel))) isa Integral
+true
+
+julia> materialize(Integral(identity, SymBind(Normal(), channel)))
+0.0
+```
 
 ## Adding a family
 

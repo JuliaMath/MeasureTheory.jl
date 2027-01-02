@@ -200,10 +200,11 @@ _index_sets(D::Tuple) = D
 _index_sets(D::TupleTerm) = Tuple(D.elems)
 _index_sets(m::IndexedProduct) = _index_sets(m.index_set)
 
-# A power needs the full shape, not just the number of factors. An unknown
-# array may be a matrix, and different arrays must agree in size.
-function _product_dims(D)
+# Replacing a product by a power also removes the call to the kernel.
+# Check its arity and the full shape of every index array first.
+function _product_dims(D, kernel)
     sets = _index_sets(D)
+    kernel isa Lambda && length(kernel.vars) == length(sets) || return nothing
     isempty(sets) && return nothing
     length(sets) == 1 && return _domain_dims(first(sets))
     all(d -> d isa AbstractArray, sets) || return nothing
@@ -300,6 +301,25 @@ The logarithm of the total mass of `measure`.
 @term LogMass(measure)
 
 """
+    Integral(integrand, measure)
+
+The integral of a real-valued function with respect to a measure. Write the
+function as a symbolic lambda to expose its structure to [`simplify`](@ref).
+For example, `Integral(@λ(x -> x^2), Normal())` is the second moment. The
+measure need not be normalized. For a signed integrand the caller must ensure
+absolute integrability. In particular a conditional mean alone cannot establish
+that a marginal mean exists. When the rule for iterated integration cannot
+justify the step, it leaves the query available to the other rules.
+"""
+@term Integral(integrand, measure)
+Integral(f::Function, m) = Integral(lift_function(f, :x), m)
+function Integral(f::Union{typeof(identity),typeof(abs2)}, m)
+    v = variable(:x)
+    return Integral(Lambda(v, f(v)), m)
+end
+SymbolicCodegen.sortof(::Integral) = SORT_QUERY
+
+"""
     NormalizeAndMass(measure)
 
 Both [`Normalize`](@ref)`(measure)` and [`Mass`](@ref)`(measure)`, as a tuple. This is what
@@ -366,6 +386,9 @@ The measure of the other coordinates when coordinate `target` is `obs`, as a
 [`Conditioned`](@ref). For a joint distribution of parameters and data, `obs` is the data, and
 the result is the posterior, before it is normalized. Its mass is the density of the observation
 relative to `reference`, or the usual density of the observation for `:auto`.
+Automatic likelihood weighting requires a reference that stays fixed as the
+latent value varies. When this cannot be established, the query remains
+symbolic. You can supply a single measure dominating all the likelihoods.
 """
 condition_measure(μ, target, obs, reference = :auto) = Conditioned(μ, target, obs, reference)
 

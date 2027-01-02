@@ -112,13 +112,17 @@ end
 """
     Lambda(vars::Vector{Variable}, body)
 
-A transparent mathematical binder `vars ↦ body`.
+A transparent mathematical binder `vars ↦ body`. Parameters bind simultaneously
+and must have distinct identities. They can share a display name.
 """
 struct Lambda <: SymTerm
     vars::Vector{Variable}
     body::Any
 
-    Lambda(vars::Vector{Variable}, body) = new(vars, tosym(body))
+    function Lambda(vars::Vector{Variable}, body)
+        allunique(vars) || throw(ArgumentError("Lambda parameters must have distinct identities"))
+        return new(vars, tosym(body))
+    end
 end
 
 Lambda(v::Variable, body) = Lambda(Variable[v], body)
@@ -243,7 +247,7 @@ end
 # Core expression nodes: `SymCall`, `GetIndex`, `GetField`, `TupleTerm`, `NamedTupleTerm`, `IfTerm`
 
 """
-    SymCall(f, args::Vector)
+    SymCall(f, args::Union{AbstractVector,Tuple})
 
 The call `f(args...)`. Arithmetic on terms makes these, and so do common functions such as `exp` or
 `dot`. For any other function, write the `SymCall` yourself.
@@ -252,7 +256,7 @@ struct SymCall <: SymTerm
     op::Any
     args::Vector{Any}
 
-    SymCall(op, args::AbstractVector) = new(op, Any[tosym(a) for a in args])
+    SymCall(op, args::Union{AbstractVector,Tuple}) = new(op, Any[tosym(a) for a in args])
 end
 
 sortof(::SymCall) = SORT_POINT
@@ -437,6 +441,14 @@ for op in (:+, :-, :*, :/)
         Base.$op(a::Number, b::SymTerm) = SymCall(Base.$op, Any[a, b])
     end
 end
+
+for op in (:+, :-)
+    @eval begin
+        Base.$op(a::SymTerm, b::AbstractVector{<:Real}) = SymCall(Base.$op, (a, b))
+        Base.$op(a::AbstractVector{<:Real}, b::SymTerm) = SymCall(Base.$op, (a, b))
+    end
+end
+Base.:*(A::AbstractMatrix{<:Real}, x::SymTerm) = SymCall(*, (A, x))
 
 Base.:\(a::SymTerm, b::Union{SymTerm,Number}) = b / a
 Base.:\(a::Number, b::SymTerm) = b / a
@@ -707,38 +719,10 @@ function _instantiate(vars, body, args)
 end
 _compound(t) = t isa SymTerm && TI.isexpr(t)
 
-# A call and a let both evaluate arguments eagerly. Dropping an unused argument,
-# or moving it behind a condition, must not swallow e.g. a domain or bounds error.
-_discardable(t) = !_compound(t)
-_discardable(::Lambda) = true
-_discardable(t::TupleTerm) = all(_discardable, t.elems)
-_discardable(t::NamedTupleTerm) = all(_discardable, t.vals)
-function _discardable(t::SymCall)
-    # A variable can be a vector or matrix. Scaling a numeric input by a
-    # literal has no shape constraint. Adding arrays or multiplying two
-    # unknowns can fail even if neither operand throws on its own.
-    t.op === (*) && length(t.args) == 2 || return false
-    a, b = t.args
-    return a isa Real && b isa Variable || b isa Real && a isa Variable
-end
-
-_eager(_, _) = false
-_eager(t::Variable, v) = t == v
-_eager(::Lambda, _) = false
-_eager(t::IfTerm, v) = _eager(t.cond, v)
-_eager(t::SymTerm, v) = TI.isexpr(t) && any(a -> _eager(a, v), TI.arguments(t))
-function _eager(t::LetTerm, v)
-    for (name, rhs) in zip(t.vars, t.rhss)
-        _eager(rhs, v) && return true
-        name == v && return false
-    end
-    return _eager(t.body, v)
-end
-
 function _share(arg, v, uses, body)
     _compound(arg) || return false
     n = get(uses, v, 0)
-    return n > 1 || !(_discardable(arg) || n == 1 && _eager(body, v))
+    return n > 1 || !(is_discardable(arg) || n == 1 && is_eager_in(body, v))
 end
 
 """
@@ -748,14 +732,16 @@ end
 become equal. That holds for subterms as well: a binder is numbered by how many binders are nested
 in it, not by its place in the whole term. Names that are free in `term` are skipped.
 """
-function alphacanonicalize(term)
+alphacanonicalize(term) = _canonicalize(term, ())
+function _canonicalize(term, reserved)
     taken = freevars(term)
     names = Variable[]
     k = UInt64(0)
-    while length(names) < _binder_depth(term)
+    depth = _binder_depth(term)
+    while length(names) < depth
         k += 1
         v = Variable(_CANON_TAG | k, Symbol(:_b, k))
-        v in taken || push!(names, v)
+        v in taken || v in reserved || push!(names, v)
     end
     return _canonicalize(term, Dict{Variable,Variable}(), names)
 end

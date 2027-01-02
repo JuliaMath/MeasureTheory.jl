@@ -42,7 +42,7 @@ SymbolicCodegen.runtime(t::Scale) = (_scaled, Any[t.factor, t.base])
 SymbolicCodegen.runtime(t::Weight) = (_weighted, Any[t.potential, t.base])
 SymbolicCodegen.runtime(t::LogWeight) = (_logweighted, Any[t.logpotential, t.base])
 SymbolicCodegen.runtime(t::RestrictTerm) = (MeasureBase.restrict, Any[t.predicate, t.base])
-SymbolicCodegen.runtime(t::Superpose) = (MeasureBase.superpose, t.components)
+SymbolicCodegen.runtime(t::Superpose) = isempty(t.components) ? (_zero_measure, ()) : (MeasureBase.superpose, t.components)
 SymbolicCodegen.runtime(t::Product) = (MeasureBase.productmeasure, Any[TupleTerm(t.factors)])
 SymbolicCodegen.runtime(t::NamedProduct) = (MeasureBase.productmeasure, Any[NamedTupleTerm(t.names, t.factors)])
 SymbolicCodegen.runtime(t::Power) = (MeasureBase.powermeasure, Any[t.base, t.dims])
@@ -54,10 +54,44 @@ SymbolicCodegen.runtime(t::SymPushforward) = (_pushforward, Any[t.map, t.base])
 SymbolicCodegen.runtime(t::SymBind) = (MeasureBase.mbind, Any[t.kernel, t.base])
 SymbolicCodegen.runtime(t::Joint) = (MeasureBase.mbind, Any[t.kernel, t.base, t.combinator === :merge ? merge : tuple])
 SymbolicCodegen.runtime(t::Scan) = _runtime_chain(t.kernel, t)
-SymbolicCodegen.runtime(t::Normalize) = (LinearAlgebra.normalize, Any[t.measure])
-SymbolicCodegen.runtime(t::Mass) = (MeasureBase.massof, Any[t.measure])
-SymbolicCodegen.runtime(t::LogMass) = (_logmass, Any[t.measure])
-SymbolicCodegen.runtime(t::NormalizeAndMass) = (MeasureTheory.normalize_and_mass, Any[t.measure])
+function SymbolicCodegen.runtime(t::Normalize)
+    m = t.measure
+    # Once a likelihood becomes an ordinary closure, the runtime cannot
+    # recover its integral. Ask the same e-graph used by simplify while
+    # the likelihood is still visible, even inside a product.
+    if _has_likelihood(m)
+        m = optimize(m; theories = (:cone_weight, :mixture))
+        # The evidence may be known even without a posterior family.
+        ℓ = _known_mass(LogMass(m))
+        ℓ === nothing || return (_normalize_finite, (m, ℓ))
+    end
+    return (LinearAlgebra.normalize, (m,))
+end
+function _normalize_finite(m, ℓ)
+    isfinite(ℓ) || throw(ArgumentError("Can't normalize a measure of zero or infinite mass"))
+    return MeasureBase.NormalizedMeasure(m, ℓ)
+end
+_has_likelihood(_) = false
+_has_likelihood(m::LogWeight) = is_function(m.logpotential) || _has_likelihood(m.base)
+_has_likelihood(m::Weight) = is_function(m.potential) || _has_likelihood(m.base)
+_has_likelihood(m::Scale) = _has_likelihood(m.base)
+function _known_mass(q)
+    _has_likelihood(q.measure) || return nothing
+    t = optimize(q; theories = (:mass_marginal, :cone_weight, :mixture, :integral))
+    return _pending_mass(t) ? nothing : t
+end
+_pending_mass(::Union{Mass,LogMass,Integral}) = true
+_pending_mass(t) = t isa SymTerm && TI.isexpr(t) && any(_pending_mass, TI.arguments(t))
+function SymbolicCodegen.runtime(t::Union{Mass,LogMass})
+    value = _known_mass(t)
+    value === nothing || return (identity, (value,))
+    return (t isa Mass ? MeasureBase.massof : _logmass, (t.measure,))
+end
+function SymbolicCodegen.runtime(t::NormalizeAndMass)
+    m = t.measure
+    _has_likelihood(m) && return (tuple, (Normalize(m), Mass(m)))
+    return (MeasureTheory.normalize_and_mass, (m,))
+end
 SymbolicCodegen.runtime(t::LogDensity) = (DensityInterface.logdensityof, Any[t.measure, t.point])
 SymbolicCodegen.runtime(t::LogDensityRel) = (MeasureBase.logdensity_rel, Any[t.target, t.base, t.point])
 SymbolicCodegen.runtime(t::Union{Marginal,Disintegrate,Conditioned}) =
@@ -75,9 +109,16 @@ _float_weight(w::Union{LogDensity,LogDensityRel,LogMass}) = w
 
 @inline _scaled(c, μ) = c >= 0 || isnan(c) ? _weighted(c, μ) :
     throw(ArgumentError("The factor of a measure can't be negative, got $c"))
-@inline _weighted(w::Number, μ) = MeasureBase.weightedmeasure(log(_float_weight(w)), μ)
+@inline _weighted(w::Number, μ) = _logweighted(log(_float_weight(w)), μ)
 @inline _weighted(w, μ) = MeasureBase.mintegrate(w, μ)
-@inline _logweighted(ℓ::Number, μ) = MeasureBase.weightedmeasure(_float_weight(ℓ), μ)
+@inline function _logweighted(ℓ::Number, μ)
+    lw = _float_weight(ℓ)
+    if lw == -Inf && μ isa MeasureBase.WeightedMeasure
+        T = typeof(float(lw + MeasureBase.asnonstatic(μ.logweight)))
+        return MeasureBase.weightedmeasure(T(-Inf), μ.base)
+    end
+    return MeasureBase.weightedmeasure(lw, μ)
+end
 @inline _logweighted(ℓ, μ) = MeasureBase.mintegrate_exp(ℓ, μ)
 
 _logmass(μ) = _log_or_unknown(MeasureBase.massof(μ))

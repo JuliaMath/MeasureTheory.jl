@@ -145,22 +145,29 @@ end
 function expand_logdensity(m::IndexedProduct, x)
     power = _as_power(m.index_set, m.kernel)
     power === nothing || return expand_logdensity(power, x)
+    indexed = _indexed_marginal(m)
+    indexed === nothing && return LogDensity(m, x)
+    k, sets, marginal = indexed
+    conditions = [SymCall(has_size_of, (x, _is_real_valued(marginal), sets...))]
+    density = expand_logdensity(marginal, GetIndex(x, [k]))
+    return _guarded(conditions, Sum(k, _positions(first(sets)), density), m, x)
+end
+function _indexed_marginal(m)
     sets = _index_sets(m)
+    isempty(sets) && return nothing
     # For also accepts iterators, which may have neither axes nor getindex.
-    all(d -> d isa Union{AbstractArray,SymTerm} && !(d isa TupleTerm), sets) || return LogDensity(m, x)
+    all(d -> d isa Union{AbstractArray,SymTerm} && !(d isa TupleTerm), sets) || return nothing
     # For(f, n) accepts a count or an array. Several symbolic inputs can
     # instead be dimensions of a rectangular grid, which For handles itself.
     if length(sets) == 1 && first(sets) isa Variable
         sets = (SymCall(_index_set, Any[first(sets)]),)
     elseif length(sets) > 1 && any(d -> d isa Variable, sets)
-        return LogDensity(m, x)
+        return nothing
     end
     k = variable(:i)
     marginal = _marginal(m.kernel, sets, k)
-    (marginal === nothing || any(D -> is_finite_domain(D) === false, sets)) && return LogDensity(m, x)
-    conditions = Any[SymCall(has_size_of, Any[x, _is_real_valued(marginal), sets...])]
-    density = expand_logdensity(marginal, GetIndex(x, Any[k]))
-    return _guarded(conditions, Sum(k, _positions(first(sets)), density), m, x)
+    (marginal === nothing || any(D -> is_finite_domain(D) === false, sets)) && return nothing
+    return k, sets, marginal
 end
 _index_set(n::Integer) = Base.OneTo(n)
 _index_set(d) = d
@@ -241,6 +248,112 @@ end
 
 ###############################################################################
 
+# A bind returns only the second draw. Its density needs an integral over
+# the first draw, so the joint's density is not a fallback. Resolve such
+# marginals for both paths, without reparametrizing ordinary distributions.
+_needs_elimination(t) = t isa SymTerm && TI.isexpr(t) && any(_needs_elimination, TI.arguments(t))
+_needs_elimination(::Union{SymBind,Marginal,Conditioned,Disintegrate,Superpose}) = true
+
+# Make subqueries visible to the same saturation that solves a marginal.
+# A raw bind cannot serve as the fallback density for an entire product,
+# so keep explicit shape checks in the resolved definition.
+_nested_score(_, _) = nothing
+function _nested_score(m::LetTerm, x)
+    _needs_elimination(m.body) || return nothing
+    bindings, measure = SymbolicCodegen._open_let(m)
+    return _canonical(LetTerm(bindings, LogDensity(measure, x)))
+end
+function _nested_score(m::Union{Scale,Weight,LogWeight}, x)
+    _needs_elimination(m.base) || return nothing
+    ℓ = m isa Scale ? SymCall(log, (m.factor,)) :
+        m isa Weight ? SymCall(log, (_at(m.potential, x),)) : _at(m.logpotential, x)
+    return ℓ + LogDensity(m.base, x)
+end
+function _nested_score(m::RestrictTerm, x)
+    _needs_elimination(m.base) || return nothing
+    return IfTerm(_at(m.predicate, x), LogDensity(m.base, x), -Inf)
+end
+function _nested_score(m::IfTerm, x)
+    _needs_elimination(m) || return nothing
+    return IfTerm(m.cond, LogDensity(m.then_branch, x), LogDensity(m.else_branch, x))
+end
+
+function _nested_score(m::Union{Product,NamedProduct}, x)
+    _needs_elimination(m) || return nothing
+    if m isa Product
+        point = SymCall(_check_tuple, (x, length(m.factors)))
+        return _total([LogDensity(f, _element(point, i)) for (i, f) in enumerate(m.factors)])
+    end
+    point = SymCall(_check_record, (x, m.names))
+    return _total([LogDensity(f, _field(point, name)) for (name, f) in zip(m.names, m.factors)])
+end
+
+function _nested_score(m::Power, x)
+    _has_finite_size(m) && _needs_elimination(m.base) || return nothing
+    i = variable(:i)
+    domain = SymCall(_checked_indices, (x, _dims(m.dims)...))
+    return _canonical(Sum(i, domain, LogDensity(m.base, GetIndex(x, [i]))))
+end
+function _nested_score(m::Joint, x)
+    _unary(m.kernel) && _needs_elimination(m) || return nothing
+    if m.combinator === :tuple
+        point = SymCall(_check_tuple, (x, 2))
+        a, b = _element(point, 1), _element(point, 2)
+    elseif m.combinator === :merge && _names(m) !== nothing
+        a, b = _merged_points(m, SymCall(_check_record, (x, _names(m))))
+    else
+        return nothing
+    end
+    second = SymbolicCodegen.reduce_binders(m.kernel(a))
+    return _canonical(LogDensity(m.base, a) + LogDensity(second, b))
+end
+function _nested_score(m::IndexedProduct, x)
+    _needs_elimination(m) || return nothing
+    indexed = _indexed_marginal(m)
+    indexed === nothing && return nothing
+    i, sets, marginal = indexed
+    domain = SymCall(_checked_positions, (x, sets...))
+    return _canonical(Sum(i, domain, LogDensity(marginal, GetIndex(x, [i]))))
+end
+function _nested_score(m::Scan, x)
+    _needs_elimination(m) && is_finite_domain(m.index_set) !== false || return nothing
+    i, D = variable(:i), m.index_set
+    point = SymCall(_check_path, (x, D))
+    step = _step(m.kernel, GetIndex(D, [i]), GetIndex(point, [i]))
+    step === nothing && return nothing
+    start = LogDensity(m.init, GetIndex(point, [1]))
+    steps = Sum(i, SymCall(eachindex, (D,)), LogDensity(step, GetIndex(point, [i + 1])))
+    return _canonical(start + steps)
+end
+
+function _check_tuple(x, n)
+    is_tuple_of(x, n) || throw(DimensionMismatch("Expected a tuple of length $n"))
+    return x
+end
+function _check_record(x, names)
+    has_names(x, names) || throw(DimensionMismatch("Expected a named tuple with fields $names"))
+    return x
+end
+function _checked_indices(x, dims...)
+    has_size(x, false, dims...) || throw(DimensionMismatch("Expected an array of size $dims"))
+    return eachindex(x)
+end
+function _checked_positions(x, sets...)
+    has_size_of(x, false, sets...) || throw(DimensionMismatch("Expected an array matching the index sets"))
+    return eachindex(first(sets))
+end
+function _check_path(x, D)
+    has_size(x, false, length(D) + 1) || throw(DimensionMismatch("Expected one initial point and one per transition"))
+    return x
+end
+
+const DENSITY_THEORIES = (:bind, :conjugacy, :pushforward_product, :mass_marginal, :indexed_product, :cone_weight, :mixture)
+function _density_definition(m, x, diagnostics)
+    q = LogDensity(m, x)
+    _needs_elimination(m) || return q
+    return optimize(q; theories = DENSITY_THEORIES, objective = DensityObjective(), diagnostics)
+end
+
 """
     compile_measure_logdensity(measure, point, senv::StageEnv = StageEnv();
                                workload = Workload(), optimize = true, group_covariates = false) -> StagedPlan
@@ -251,11 +364,15 @@ A plan for `logdensityof(measure, point)`, where the measure and the point conta
 The result is the same up to rounding: `-Inf` outside the support, and an error for a point of
 the wrong shape or type. The error comes from [`bind_stages!`](@ref) already, if it doesn't depend
 on parameters.
+
+For a marginal with a known closed form, both the definition and the optimized code
+use that density. This includes the definition used when `optimize = false`.
 """
 function compile_measure_logdensity(
     measure, point, senv::StageEnv = StageEnv();
     workload::Workload = Workload(), optimize::Bool = true, group_covariates::Bool = false,
 )
-    definition = LogDensity(measure, point)
-    return compile_staged(expand_logdensity(definition), senv; definition, workload, optimize, group_covariates)
+    diagnostics = SymbolicCodegen.PlanDiagnostics(workload)
+    definition = _density_definition(tosym(measure), point, diagnostics)
+    return compile_staged(expand_logdensity(definition), senv; definition, workload, optimize, group_covariates, diagnostics)
 end

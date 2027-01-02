@@ -10,6 +10,30 @@ using ForwardDiff
 using MeasureTheory.SpecialFunctions: erfc, loggamma
 
 @testset "Numerical tails" begin
+    @testset "Pareto quantiles near the lower endpoint and beyond exp's range" begin
+        # exp(-l/k) rounds to one. The correctly rounded quantile is one
+        # representable number above the lower endpoint in both cases.
+        for (k, a, l) in ((9016.019142720255, nextfloat(0.05), -1.000000000000001e-12),
+                         (1f4, nextfloat(0.05f0), -5f-4))
+            d = Pareto(k, a)
+            x = invlogcsmf(d, l)
+            ref = typeof(a)(BigFloat(a) * exp(-BigFloat(l) / BigFloat(k)))
+            @test x === ref === nextfloat(a)
+            @test -ForwardDiff.derivative(y -> logcsmf(d, y), x) ≈ k / x
+            @test -ForwardDiff.derivative(q -> invlogcsmf(d, q), l) ≈ x / k
+            @test invlogcsmf(d, zero(l)) === a
+        end
+        # With a small enough scale the final product still fits.
+        for (a, l) in ((1e-300, -720.), (nextfloat(0.), -1440.), (1f-30, -95f0))
+            d = Pareto(one(a), a)
+            x = invlogcsmf(d, l)
+            ref = typeof(a)(BigFloat(a) * exp(-BigFloat(l)))
+            @test x isa typeof(a)
+            @test x ≈ ref rtol = 8eps(typeof(a))
+            @test logcsmf(d, x) ≈ l
+        end
+    end
+
     @testset "Integer locations and observations" begin
         # All of these have the same standard coordinates, including the
         # variance and precision forms that don't go through an affine map.

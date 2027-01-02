@@ -78,7 +78,15 @@ cdfrule(::Pareto) = ImageOf(StdExponential())
 end
 @inline function fromsource(d::Pareto, z)
     (k, a) = _pareto_ka(d)
-    return a * exp(z / k)
+    t = z / k
+    # exp(t) can round to 1 even when the quantile rounds above a.
+    _is_flat(t) && return muladd(a, expm1(t), a)
+    factor = exp(t)
+    isfinite(_primal_val(factor)) && return a * factor
+    # A subnormal a can keep the product finite even when exp(t/2)
+    # overflows. Apply the scale before multiplying the factors.
+    step = exp(t / 4)
+    return a * step * step * step * step
 end
 
 ###############################################################################

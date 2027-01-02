@@ -1,5 +1,11 @@
 # Running a plan: bind data, then evaluate for many parameters.
 
+struct BindingInfo
+    reason::Symbol
+    failed_stage::Union{Nothing,Stage}
+    recomputed_from::Int
+end
+
 """
     BoundStagedCallable
 
@@ -17,6 +23,7 @@ struct BoundStagedCallable{T,Names,Accepted,IsDensity,F,V<:NamedTuple,D<:Tuple,G
     frozen_env::V
     data::D
     fallback::G
+    binding::BindingInfo
 end
 
 Base.show(io::IO, ::BoundStagedCallable{T,Names}) where {T,Names} =
@@ -69,16 +76,24 @@ end
 is_logdensity(_) = false
 
 @inline function _evaluate(
-    b::BoundStagedCallable{T,Names,Accepted,IsDensity}, parameters::Tuple,
+    b::BoundStagedCallable{T,Names,Accepted,IsDensity}, parameters::Tuple, report = Val(false),
 ) where {T,Names,Accepted,IsDensity}
     P = result_type(T, parameters...)
-    if b.fast !== nothing && fits_double(P)
+    if b.fast === nothing
+        reason = b.binding.reason
+    elseif !fits_double(P)
+        reason = :precision
+    else
         value = b.fast(values(b.frozen_env), parameters)
         x = IsDensity ? _as(P, value) : value
-        usable(x) && return x
+        usable(x) && return _evaluated(report, x, :optimized)
+        reason = :unusable_result
     end
-    return IsDensity ? _evaluate_definition(P, b, parameters) : b.fallback(b.data, parameters)
+    result = IsDensity ? _evaluate_definition(P, b, parameters) : b.fallback(b.data, parameters)
+    return _evaluated(report, result, reason)
 end
+@inline _evaluated(::Val{false}, x, _) = x
+_evaluated(::Val{true}, value, reason) = (; value, path = reason === :optimized ? :optimized : :definition, reason)
 
 _as(::Type{T}, x) where {T} = convert(T, x)::T
 _as(::Type{Any}, x) = x
@@ -96,7 +111,7 @@ end
 struct CachedStage
     fingerprint::Union{UInt,Nothing}
     env::Dict{Variable,Any}
-    ok::Bool
+    reason::Symbol
 end
 
 """
@@ -179,7 +194,7 @@ shape or type for which the log-density is an error is an error here already.
 """
 function bind_stages!(runner::StagedRunner, env::AbstractDict{Variable,<:Any} = Dict{Variable,Any}(); kwargs...)
     plan, given = runner.plan, _by_variable(runner.variables, env, kwargs)
-    known = @lock runner.lock _prepare!(runner, given)
+    known, binding = @lock runner.lock _prepare!(runner, given)
     inputs, parameters = plan.define.arguments
     data = Tuple(_lookup(given, v) for v in inputs)
     names = Tuple(map(var_name, parameters))
@@ -195,7 +210,7 @@ function bind_stages!(runner::StagedRunner, env::AbstractDict{Variable,<:Any} = 
     # behind an inference barrier would box even a successful scalar result.
     fallback = density ? nothing : compiled(plan.define)
     return BoundStagedCallable{T,names,accepted,density,typeof(fast),typeof(frozen_env),typeof(data),typeof(fallback)}(
-        plan, runner.variables, fast, frozen_env, data, fallback,
+        plan, runner.variables, fast, frozen_env, data, fallback, binding,
     )
 end
 
@@ -222,12 +237,15 @@ function _by_variable(variables, env, kwargs)
 end
 
 """
-The values known before the evaluation, or `nothing` if there are no summaries for this data.
+The values known before the evaluation (or `nothing`) and the decision made for this binding.
 A stage is computed again if its input or an earlier stage has changed.
 """
 function _prepare!(runner::StagedRunner, given)
     (; plan, stages) = runner
-    env, ok = Dict{Variable,Any}(), is_optimized(plan)
+    env = Dict{Variable,Any}()
+    reason = is_optimized(plan) ? :ready : :disabled
+    failed = nothing
+    recomputed_from = length(plan.preparation) + 1
     for (k, s) in enumerate(plan.preparation)
         input = filter(((v, _),) -> _input_stage(plan, v) == k, given)
         seen = fingerprint(input)
@@ -237,16 +255,19 @@ function _prepare!(runner::StagedRunner, given)
         if k > length(stages) || seen === nothing || seen != stages[k].fingerprint
             # First, so that nothing is left of these stages if there is an error
             resize!(stages, k - 1)
+            recomputed_from = min(recomputed_from, k)
             env = merge(env, input)
-            ok = ok && _run_stage!(env, s)
-            push!(stages, CachedStage(seen, env, ok))
+            reason === :ready && (reason = _run_stage!(env, s))
+            push!(stages, CachedStage(seen, env, reason))
             runner.computations[k] += 1
         end
-        (; env, ok) = stages[k]
+        (; env, reason) = stages[k]
+        reason !== :ready && failed === nothing && (failed = s.stage)
     end
-    ok && return env
+    info = BindingInfo(reason, failed, recomputed_from)
+    reason === :ready && return env, info
     _throw_data_error(plan, env)
-    return nothing
+    return nothing, info
 end
 
 # The number of the first stage at which `v` is known, or `nothing` for a parameter
@@ -261,18 +282,21 @@ function fingerprint(env::Dict{Variable,Any})
     return h
 end
 
-# Add the values of a stage to `env`. Returns whether the summaries can be used. They can't if
+# Add the values of a stage to `env`. Record why summaries cannot be used. They can't if
 # computing them throws: the definition decides whether that is an error for the parameters at
 # hand, since it may never use the value.
 function _run_stage!(env, s::StagePlan)
     input = Any[_lookup(env, v) for v in s.compute.arguments]
     try
-        all(check -> _eval(check, env), s.checks) || return false
+        for check in s.checks
+            _eval(check, env) && continue
+            return check isa SymCall && check.op === is_nonempty ? :empty_domain : :check_failed
+        end
         foreach(((v, _), x) -> env[v] = x, s.bindings, compiled(s.compute)(input...))
-        return all(v -> env[v], s.flags)
+        return all(v -> env[v], s.flags) ? :ready : :summary_rejected
     catch e
         e isa Union{InterruptException,OutOfMemoryError,StackOverflowError} && rethrow()
-        return false
+        return :preparation_error
     end
 end
 

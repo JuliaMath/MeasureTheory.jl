@@ -26,6 +26,24 @@ end
 allocated(run, x) = @allocated run(; x)
 allocated(run, u, v) = @allocated run(; u, v)
 
+@testset "A shared observation keeps its scope in a posterior or evidence query" begin
+    y, z = variable.((:y, :z))
+    t = LetTerm([y => 2z + 1], LogWeight(-y^2, Normal(y, 1.)))
+    @test equivalent(graph(Normalize(t)), Normal(2z + 1, 1.))
+    @test simplify(Normalize(t)) == tosym(Normal(2z + 1, 1.))
+    logevidence = SymCall(float, (-(2z + 1)^2,))
+    @test equivalent(graph(LogMass(t)), logevidence)
+    @test equivalent(graph(Mass(t)), exp(logevidence))
+    for (Q, expected) in ((Mass, exp(-9.)), (LogMass, -9.))
+        score = simplify(Q(t))
+        @test occurrences(score, Q) == 0
+        @test materialize(score; z = 1.) ≈ expected
+    end
+    invalid = LetTerm([y => SymCall(identity, (4,))], LogWeight(LogDensity(Binomial(3, z), y), Normal(y, 1.)))
+    @test occurrences(simplify(Normalize(invalid)), Normalize) == 1
+    @test !equivalent(graph(Normalize(invalid)), Normal(SymCall(identity, (4,)), 1.))
+end
+
 @testset "Capture-free composition of maps" begin
     x, y = variable.((:x, :y))
     # x is free in the second map, even when the first map happens to bind it.
@@ -235,6 +253,49 @@ end
     @test a == b
 end
 
+@testset "A generative plan consumes exactly the original draws" begin
+    prior = Normal()
+    shared = SymPushforward(@λ(x -> (x, x)), prior)
+    separate = Product(prior, prior)
+    chain = SymBind(prior, @λ x -> Normal(2x, 0.5))
+    for seed in (1, 42, 730)
+        for (model, draw) in (
+            (shared, rng -> (x = rand(rng, prior); (x, x))),
+            (separate, rng -> (rand(rng, prior), rand(rng, prior))),
+            (chain, rng -> rand(rng, Normal(2rand(rng, prior), 0.5))),
+        )
+            planned = materialize(samplingplan(model; collapse = false))
+            actual, expected = Xoshiro(seed), Xoshiro(seed)
+            @test rand(actual, planned) == draw(expected)
+            @test rand(actual, UInt64) == rand(expected, UInt64)
+        end
+    end
+    # An array sampler may draw in batches. Even if all distributions are
+    # identical, drawing one value per index can consume a different stream.
+    for d in (Normal(), Exponential())
+        model = IndexedProduct(1:32, @λ i -> d)
+        trace = samplingplan(model; collapse = false)
+        @test trace isa IndexedProduct
+        @test samplingplan(model) isa Power
+        actual, expected = Xoshiro(42), Xoshiro(42)
+        @test rand(actual, materialize(trace)) == [rand(expected, d) for _ in 1:32]
+        @test rand(actual, UInt64) == rand(expected, UInt64)
+    end
+    # A sampler can round differently after a change of parameters. The
+    # next step may use that last bit to choose a branch.
+    s = variable(:s)
+    for d in (Normal(0., inv(sqrt(s))), Exponential(λ = exp(s)), Normal(1 / (1 + exp(-s)), 1.))
+        model = tosym(d)
+        trace = samplingplan(model; collapse = false)
+        @test alphaequiv(trace, model)
+        @test !alphaequiv(densityplan(model), model)
+        for x in (0.11, 0.5, 3.4, 8.5)
+            draw(t, seed) = rand(Xoshiro(seed), materialize(t, Dict(s => x)))
+            @test all(seed -> draw(trace, seed) == draw(model, seed), 1:20)
+        end
+    end
+end
+
 @testset "Gaussian marginalization through deterministic intermediates" begin
     k = @λ y -> Normal(y, 1)
     fields = @λ x -> (a = x + 1, b = 1)
@@ -355,6 +416,22 @@ end
     pairs = [v => TupleTerm([p, p]) for (v, p) in zip(names, [x; names[1:end-1]])]
     packed = LetTerm(pairs, last(names))
     @test occurrences(simplify(packed), TupleTerm) == depth
+end
+
+@testset "A closure captures a value before a later binding shadows it" begin
+    x, u, f, z = variable.((:x, :u, :f, :z))
+    for later in (u, variable(:u))
+        term = LetTerm([u => x + 1, f => Lambda(z, u * z), later => u + 2], Apply(f, later))
+        for t in (term, beta_reduce(term), scoped_cse_and_licm(term), simplify(term))
+            @test freevars(t) == Set([x])
+            @test eval_scalar(t; x = 2) == 15
+        end
+        for optimize in (true, false)
+            run = bind_stages!(StagedRunner(compile_staged(term; optimize)))
+            @test run(; x = 2) == 15
+            @test ForwardDiff.derivative(a -> run(; x = a), 2.0) == 8
+        end
+    end
 end
 
 @testset "Shared data and coefficients inside sums" begin

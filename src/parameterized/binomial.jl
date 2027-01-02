@@ -46,6 +46,14 @@ valid_params(d::Binomial) = _isnonneg_int(_trials(d)) && valid_prob(probof(d))
 @inline function MeasureBase.logdensity_def(d::Binomial, y)
     n, s = _trials(d), probof(d)
     _y = _clamp_count(y, n)
+    if n > _COUNT_DIRECT_LIMIT
+        # Near the mode the logarithm of the binomial coefficient and
+        # the log likelihood can cancel to nearly machine precision.
+        p, q = prob(s), coprob(s)
+        if _primal_val(p) > 0 && _primal_val(q) > 0
+            return convert(_numtype(d, y), _log_binomial_counts(float(_y), float(n - _y), p, q))
+        end
+    end
     ℓ = _logchoose(n, _y) + _mul_logp(_y, logprob(s)) + _mul_logp(n - _y, logcoprob(s))
     return convert(_numtype(d, y), ℓ)
 end

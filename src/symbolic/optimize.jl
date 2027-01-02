@@ -27,9 +27,34 @@ _own_cost(::Union{typeof(inv),typeof(/)}) = 4.0
 _own_cost(::typeof(sqrt)) = 3.0
 _own_cost(::Type{Power}) = 2.0
 _own_cost(::Type{IndexedProduct}) = 15.0
-_own_cost(::Union{Type{SymBind},Type{Joint},Type{Marginal},Type{Disintegrate},Type{Conditioned}}) = 40.0
+# Eliminating a latent draw or an integral can involve several factors
+# shared by the mean, covariance and evidence. Extraction sees a tree,
+# so it counts those factors several times before staging shares them.
+const INTEGRAL_COST = 256.0
+_own_cost(::Type{Integral}) = INTEGRAL_COST
+_own_cost(::Union{Type{SymBind},Type{Joint},Type{Marginal},Type{Disintegrate},Type{Conditioned}}) = 2INTEGRAL_COST
 
-_cost_function(objective) = (n, op, costs) -> v_isexpr(n) ? term_cost(objective, op, sum(costs; init = 0.0)) : 1.0
+function _cost_function(g, objective)
+    return function (n, op, costs)
+        v_isexpr(n) || return 1.0
+        cost = term_cost(objective, op, sum(costs; init = 0.0))
+        # A functional weight still has an integral to do. Prefer a known
+        # normalizer and posterior even when their formulas are longer.
+        # Keep this below the cost of a joint. A weighted projection may
+        # already have a usable density even if the mass is unknown.
+        if op === LogWeight && is_function(g[first(v_children(n))].data.term)
+            cost += INTEGRAL_COST
+        elseif op in (Mass, LogMass) && g[first(v_children(n))].data.term isa Union{Weight,LetTerm}
+            # A shared observation can hide the work of a mass query.
+            # Prefer the formula even if it contains an exponential.
+            cost += INTEGRAL_COST / 2
+        elseif op === LogDensity && g[first(v_children(n))].data.term isa Superpose
+            # Prefer a sum of component scores once a common reference is known.
+            cost += INTEGRAL_COST
+        end
+        return cost
+    end
+end
 
 """
     optimize(term; theories = DEFAULT_THEORY_NAMES, objective = SimplicityObjective(), budget)
@@ -40,18 +65,19 @@ is the same measure. Its density may differ on a set of measure zero, and in rou
 function optimize(
     term; theories = DEFAULT_THEORY_NAMES, objective::AbstractObjective = SimplicityObjective(),
     budget::SaturationParams = SaturationParams(timeout = 8, eclasslimit = 1500, enodelimit = 6000, timer = false),
+    diagnostics = nothing,
 )
-    is_tracing() && return untraced(() -> optimize(term; theories, objective, budget))
+    is_tracing() && return untraced(() -> optimize(term; theories, objective, budget, diagnostics))
     t = _simplify_fully(tosym(term), theories)
     t isa SymTerm && TI.isexpr(t) || return t
     g = term_graph(t)
     # Equal measures need not generate the same trace. A cost preference alone cannot
     # preserve draw order, especially when a bind is equal to its own base.
-    preserve_trace = objective isa GenerativeTraceObjective
-    saturate!(g, assemble_egraph_theory(theories; preserve_trace), budget)
-    best = extract!(g, _cost_function(objective))
+    equivalence = objective_equivalence(objective)
+    SymbolicCodegen._saturate!(diagnostics, :measure, g, assemble_egraph_theory(theories; equivalence), budget)
+    best = extract!(g, _cost_function(g, objective))
     # Simplification collapses the steps that this objective is meant to keep
-    return objective isa GenerativeTraceObjective ? best : _simplify_fully(best, theories)
+    return equivalence === EQUIV_TRACE ? best : _simplify_fully(best, theories)
 end
 
 # Simplifying one part can make a rule apply to another

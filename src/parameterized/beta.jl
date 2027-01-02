@@ -114,16 +114,23 @@ function MeasureBase.rand_impl(ctx::GenContext, d::Beta)
     return _rand_beta_open(get_rng(ctx), T, _beta_ab(d)...)
 end
 
-function Statistics.mean(d::Beta)
-    (α, β) = _beta_ab(d)
-    return α / (α + β)
+# The proportions and 1/(α + β + 1), even when α + β overflows.
+@inline function _beta_shares(α, β)
+    a, b = promote(float(α), float(β))
+    s = a + b
+    unit = one(s)
+    if isinf(s) && isfinite(a) && isfinite(b)
+        a, b, unit = a / 2, b / 2, unit / 2
+        s = a + b
+    end
+    return a / s, b / s, unit / (s + unit)
 end
+Statistics.mean(d::Beta) = first(_beta_shares(_beta_ab(d)...))
 Statistics.mean(d::Beta{(:μ, :ν)}) = float(d.μ)
 Statistics.mean(d::Beta{(:logitμ, :ν)}) = logistic(d.logitμ)
 function Statistics.var(d::Beta)
-    (α, β) = map(float, _beta_ab(d))
-    s = α + β
-    return (α / s) * (β / s) / (s + 1)
+    p, q, fraction = _beta_shares(_beta_ab(d)...)
+    return p * q * fraction
 end
 Statistics.std(d::Beta) = sqrt(var(d))
 

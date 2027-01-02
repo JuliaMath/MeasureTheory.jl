@@ -50,7 +50,7 @@ _log_beta_upper(α, β, x, y) = _log_beta_lower(β, α, y, x)
 # `log(x^k * exp(-x) / Γ(k + 1))`. For a large `k`, Stirling's formula is taken out, because its terms are much larger than
 # the result, and would cancel.
 function _log_gamma_term(k, x)
-    k < 10 && return _poisson_logprob(k, x, log(x))
+    k < 10 && return _poisson_direct(k, x, log(x))
     return -k * _log_excess(x / k, (x - k) / k) - (log(k) + log2π) / 2 - _stirling_series(k)
 end
 
@@ -75,11 +75,14 @@ end
 
 # A binomial probability with no subtraction of large logarithms when
 # k is near n*p. For 0 < k < n, C(n,k) = n / (k * (n-k) * B(k,n-k)).
-function _log_binomial_term(n, k, p, q)
-    m = n - k
+_log_binomial_term(n, k, p, q) = _log_binomial_counts(k, n - k, p, q)
+
+# Keep both counts. A small failure count can disappear if we first
+# round the trial and success counts to floating point and subtract.
+function _log_binomial_counts(k, m, p, q)
     iszero(k) && return m * _log_of_part(q, p)
     iszero(m) && return k * _log_of_part(p, q)
-    return _log_beta_term(k, m, p, q) + log(n / k / m)
+    return _log_beta_term(k, m, p, q) + log((k + m) / k / m)
 end
 
 # `α - (α + β) * x`, without cancellation for a huge `α` or `β`
