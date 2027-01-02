@@ -1,7 +1,7 @@
 name = "MeasureTheory"
 uuid = "eadaa1a4-d27c-401d-8699-e962e1bbc33b"
 authors = ["Chad Scherrer <chad.scherrer@gmail.com> and contributors"]
-version = "0.20.0"
+version = "0.21.0"
 
 [deps]
 ChangesOfVariables = "9e997f8a-9a97-42d5-a9f1-ce6bfc15e2c0"
@@ -16,14 +16,18 @@ LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
 MappedArrays = "dbb5928d-eab1-5f90-85c2-b9b0edb7c900"
 MeasureBase = "fa1605e6-acd5-459c-a1e6-7e635759db14"
+Metatheory = "e9d8d322-4543-424a-9be4-0cc815abe26c"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 PrettyPrinting = "54e16d92-306c-5ea0-a30b-337be88ac337"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Reexport = "189a3867-3050-52da-a836-e630ba90ab69"
+RuntimeGeneratedFunctions = "7e49a35a-f44a-4d26-94aa-eba1b4ca6b47"
 SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
 Static = "aedffcd0-7271-4cad-89d0-dc628f76c6d3"
 StaticArraysCore = "1e83bf80-4336-4d27-bf5d-d5a4f845583c"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 StatsFuns = "4c63d2b9-4356-54db-8cca-17b64c39e42c"
+TermInterface = "8ea1fca8-c5ef-4a55-8b96-4e9afe9c9a3c"
 
 [weakdeps]
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
@@ -38,6 +42,10 @@ MeasureTheoryDistributionsTransformVariablesExt = ["Distributions", "TransformVa
 MeasureTheoryForwardDiffExt = "ForwardDiff"
 MeasureTheoryInfiniteArraysExt = "InfiniteArrays"
 MeasureTheoryTransformVariablesExt = "TransformVariables"
+
+[sources]
+# The head of the `ale/3.0` branch on 2026-12-30. Use the registered release once there is one.
+Metatheory = {url = "https://github.com/JuliaSymbolics/Metatheory.jl", rev = "5b88e016a22332b535021cde4b6f4d0b035e4454"}
 
 [compat]
 ChangesOfVariables = "0.1"
@@ -55,13 +63,17 @@ LinearAlgebra = "1"
 LogExpFunctions = "0.3.3"
 MappedArrays = "0.4"
 MeasureBase = "0.15"
+Metatheory = "3"
+PrecompileTools = "1"
 PrettyPrinting = "0.3, 0.4"
 Random = "1"
 Reexport = "1"
+RuntimeGeneratedFunctions = "0.5.27"
 SpecialFunctions = "1, 2"
 Static = "1"
 StaticArraysCore = "1"
 Statistics = "1"
 StatsFuns = "0.9, 1"
+TermInterface = "2"
 TransformVariables = "0.8"
-julia = "1.10"
+julia = "1.13"

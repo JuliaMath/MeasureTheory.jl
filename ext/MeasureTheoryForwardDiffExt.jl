@@ -2,12 +2,18 @@ module MeasureTheoryForwardDiffExt
 
 using ForwardDiff: ForwardDiff, Dual
 using MeasureBase: MeasureBase, smf, densityof
-using MeasureTheory: MeasureTheory, Normal
+using MeasureTheory: MeasureTheory, Normal, SymbolicCodegen
 
 const _Dual = ForwardDiff.Dual
 
 @inline MeasureTheory._is_ad_dual(::Dual) = true
 @inline MeasureTheory._is_ad_dual_type(::Type{<:Dual}) = true
+# The derivatives of a staged log-density have to be right too
+@inline SymbolicCodegen.usable(x::Dual) =
+    SymbolicCodegen.usable(ForwardDiff.value(x)) && all(SymbolicCodegen.usable, ForwardDiff.partials(x).values)
+@inline SymbolicCodegen.fits_double(::Type{<:Dual{T,V}}) where {T,V} = SymbolicCodegen.fits_double(V)
+@inline SymbolicCodegen.has_zero_value(x::Dual) = MeasureTheory._primal_iszero(x)
+
 @inline MeasureTheory._primal_iszero(d::Dual) = MeasureTheory._primal_iszero(ForwardDiff.value(d))
 @inline MeasureTheory._primal_val(d::Dual) = MeasureTheory._primal_val(ForwardDiff.value(d))
 
