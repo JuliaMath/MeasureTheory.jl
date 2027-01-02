@@ -1,6 +1,9 @@
 # Laws of the measure algebra: simplified measures have the mass and the density they had before,
 # posteriors satisfy Bayes' rule, and what is said about a measure without numbers is true.
 
+import Distributions as Dists
+using MeasureTheory: Dirichlet, Multinomial, MvNormal
+
 const weight = Data.SampledFrom((0.5, 1.0, 2.0, 1, 3))
 const small_location = between(-2.0, 2.0)
 const small_scale = positive(0.3, 3.0)
@@ -93,6 +96,57 @@ const JOINTS = [
     check("independent coordinates of a record", numbers_measures, numbers_measures, point, point) do a, b, x, y
         joint = NamedProduct((; a, b))
         agree(density(simplify(condition_measure(joint, :b, y)), (; a = x)), density(joint, (a = x, b = y)))
+    end
+end
+
+# For families we claim to eliminate, require an actual posterior and finite
+# evidence. Compute the joint separately so that a shared mistake in the
+# density and the simplifier cannot make both sides agree.
+function recovers_joint(joint, x, y, expected)
+    q = condition_measure(joint, 2, y)
+    posterior = simplify(normalize_measure(q))
+    posterior isa Dist || return false
+    evidence = materialize(simplify(LogMass(q)))
+    return isfinite(evidence) && agree(evidence + logdensityof(materialize(posterior), x), expected)
+end
+
+@testset "Elimination agrees with joint densities from Distributions.jl" begin
+    counts = Data.Integers(0, 7)
+    check("Binomial batches", shape, shape, probability, vectors(counts, 0, 8)) do a, b, p, y
+        joint = Joint(Beta(a, b), @λ x -> Binomial(7, x)^length(y))
+        expected = Dists.logpdf(Dists.Beta(a, b), p) + sum(v -> Dists.logpdf(Dists.Binomial(7, p), v), y; init = 0.)
+        recovers_joint(joint, p, y, expected)
+    end
+    check("Poisson batches", shape, small_scale, small_scale, vectors(counts, 0, 8)) do k, rate, x, y
+        joint = Joint(Gamma(; k, λ = rate), @λ u -> Poisson(u)^length(y))
+        expected = Dists.logpdf(Dists.Gamma(k, inv(rate)), x) + sum(v -> Dists.logpdf(Dists.Poisson(x), v), y; init = 0.)
+        recovers_joint(joint, x, y, expected)
+    end
+    check("Multinomial counts", vectors(shape, 3), vectors(small_scale, 3), vectors(counts, 3)) do a, w, y
+        p = w / sum(w)
+        joint = Joint(Dirichlet(a), @λ x -> Multinomial(sum(y), x))
+        expected = Dists.logpdf(Dists.Dirichlet(a), p) + Dists.logpdf(Dists.Multinomial(sum(y), p), y)
+        recovers_joint(joint, p, y, expected)
+    end
+    check("Finite mixtures", vectors(shape, 3), Data.Integers(1, 3), small_scale, location) do w, i, s, y
+        p = w / sum(w)
+        joint = Joint(Categorical(p), @λ j -> Normal(j, s))
+        expected = Dists.logpdf(Dists.Categorical(p), i) + Dists.logpdf(Dists.Normal(i, s), y)
+        recovers_joint(joint, i, y, expected)
+    end
+    check("Gaussian batches", location, small_scale, location, small_scale, location, vectors(location, 0, 8)) do m, s, a, t, x, y
+        joint = Joint(Normal(m, s), @λ u -> Normal(a*u + 1, t)^length(y))
+        expected = Dists.logpdf(Dists.Normal(m, s), x) + sum(v -> Dists.logpdf(Dists.Normal(a*x + 1, t), v), y; init = 0.)
+        recovers_joint(joint, x, y, expected)
+    end
+    check("Affine multivariate Gaussians", seed, Data.Integers(1, 5), Data.Integers(1, 4)) do s, n, k
+        rng = Xoshiro(s)
+        A, B, H = randn(rng, n, n), randn(rng, k, k), randn(rng, k, n)
+        P, R = A*A' + I, B*B' + I
+        m, b, x, y = randn(rng, n), randn(rng, k), randn(rng, n), randn(rng, k)
+        joint = Joint(MvNormal(m, cholesky(P).L), @λ u -> MvNormal(H*u + b, cholesky(R).L))
+        expected = Dists.logpdf(Dists.MvNormal(m, P), x) + Dists.logpdf(Dists.MvNormal(H*x + b, R), y)
+        recovers_joint(joint, x, y, expected)
     end
 end
 
