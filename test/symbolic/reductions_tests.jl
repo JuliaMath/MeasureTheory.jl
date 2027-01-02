@@ -108,6 +108,24 @@ using Random
         @test only(local_value.costs).first == [i]
     end
 
+    @testset "Every rule respects the input names of its graph" begin
+        i = variable(:i)
+        x = only(alphacanonicalize(Lambda(i, i)).vars)
+        env = StageEnv(eval_vars = [x])
+        rules = SC.assemble_codegen_theory(env)
+        budget = SC.SaturationParams(timeout = 12, timer = false)
+        # Renaming this lambda in isolation would reuse the name of x.
+        for diagnostics in (nothing, SC.PlanDiagnostics(Workload()))
+            g = SC.term_graph(sin(x) + Sum(i, 1:5, sin(i)))
+            SC._saturate!(diagnostics, :scalar, g, rules, budget)
+            ana = analyze_egraph_stages(g, env)
+            @test x ∉ ana.binders
+            @test all(c -> isempty(c.open) && c.stage == STAGE_EVAL, SC.candidates(ana, g.root))
+        end
+        # A different graph is free to use that binder again.
+        @test SC._canonical(Lambda(i, i)) == Lambda(x, x)
+    end
+
     @testset "Extracting a nested let cannot introduce an input" begin
         a, b, c, d, w = variable.((:a, :b, :c, :d, :w))
         # The input came from opening another canonicalized term.

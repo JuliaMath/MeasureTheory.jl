@@ -7,6 +7,10 @@ using Metatheory: @theory, EGraphs, RewriteRule, SaturationParams, saturate!
 # actual proposals, including rediscoveries in later iterations. Scope
 # the counters to the saturation so concurrent compilations stay separate.
 const _OFFERS = ScopedValue{Union{Nothing,Dict{Symbol,Int}}}(nothing)
+# An input can come from opening a canonicalized lambda. A rewrite of a
+# sibling never sees that input, but must still avoid binding its name
+# because stage analysis classifies identifiers across the whole graph.
+const _GRAPH_INPUTS = ScopedValue(Set{Variable}())
 function _offer(name, term)
     counts = _OFFERS[]
     if counts !== nothing && term !== nothing
@@ -16,11 +20,12 @@ function _offer(name, term)
 end
 
 function _saturate!(d, phase, g, rules, budget)
-    d === nothing && return saturate!(g, rules, budget)
-    counts = Dict{Symbol,Int}()
-    report = with(_OFFERS => counts) do
+    inputs = freevars(g[g.root].data.term)
+    counts = d === nothing ? nothing : Dict{Symbol,Int}()
+    report = with(_GRAPH_INPUTS => inputs, _OFFERS => counts) do
         saturate!(g, rules, budget)
     end
+    d === nothing && return report
     push!(d.saturation, SaturationInfo(phase, report.reason, report.iterations, length(g.classes),
                                       length(g.memo), sort!(collect(counts); by = first)))
     return report
@@ -78,7 +83,7 @@ representative(g::EGraph{SymTerm,SmallestTerm}, class) = g[class.id].data.term
 
 # Equal up to the names of bound variables must mean equal in the e-graph
 _canonical(::Nothing) = nothing
-_canonical(t) = alphacanonicalize(t)
+_canonical(t) = _canonicalize(t, _GRAPH_INPUTS[])
 
 _terms(g, classes) = Any[representative(g, c) for c in classes]
 
@@ -150,7 +155,7 @@ end
 # the larger graph that chooses summaries can be built.
 function reduce_binders(t::SymTerm)
     g = term_graph(t)
-    saturate!(g, BINDER_THEORY, SaturationParams(timeout = 12, timer = false))
+    _saturate!(nothing, :scalar, g, BINDER_THEORY, SaturationParams(timeout = 12, timer = false))
     return EGraphs.extract!(g, EGraphs.astsize)
 end
 

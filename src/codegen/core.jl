@@ -760,14 +760,16 @@ end
 become equal. That holds for subterms as well: a binder is numbered by how many binders are nested
 in it, not by its place in the whole term. Names that are free in `term` are skipped.
 """
-function alphacanonicalize(term)
+alphacanonicalize(term) = _canonicalize(term, ())
+function _canonicalize(term, reserved)
     taken = freevars(term)
     names = Variable[]
     k = UInt64(0)
-    while length(names) < _binder_depth(term)
+    depth = _binder_depth(term)
+    while length(names) < depth
         k += 1
         v = Variable(_CANON_TAG | k, Symbol(:_b, k))
-        v in taken || push!(names, v)
+        v in taken || v in reserved || push!(names, v)
     end
     return _canonicalize(term, Dict{Variable,Variable}(), names)
 end

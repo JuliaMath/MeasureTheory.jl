@@ -20,6 +20,9 @@ one definition keeps its meaning if a later definition reuses a name.
 Before graph insertion and common subexpression elimination, the compiler
 chooses canonical identifiers for bound variables by the height of the
 binders below them. Sibling copies of the same function then compare equal.
+Every rewrite reserves the free variables of the whole input, including
+names used only in another branch. When pricing a `let`, each definition
+sees the earlier bindings and any outer variable its own name will shadow.
 The tests check these names against a separate representation that counts
 the distance back to the binder at each occurrence (de Bruijn indices).
 

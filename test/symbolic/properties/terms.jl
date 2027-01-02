@@ -52,6 +52,12 @@ end
 
 const scalars = Scalars(3)
 const with_loops = map((a, b, c) -> a + b * Sum(LOOP_VARIABLES[1], 1:N, c), Scalars(1), Scalars(2), Scalars(2, LOOP_VARIABLES[1:1]))
+const with_bindings = map(Scalars(1), Scalars(1), Scalars(1)) do arg, rhs, body
+    # An input from a previously opened function can have a canonical name.
+    # The let reuses both parameters, one at a time.
+    input = only(alphacanonicalize(Lambda(A, A)).vars)
+    input + Lambda((A, B), LetTerm([B => rhs, A => body], A + B))(arg, rhs)
+end
 
 # `m <= n`, and arrays of length `n` or a bit longer
 const halves = Data.SampledFrom((0.0, 0.5, 1.0, 1.5, -0.5, -1.0, 2.0, 3.0))
@@ -93,14 +99,22 @@ end
         staged = outcome(() -> StagedRunner(compile_staged(e, STAGES))(env))
         same_plan_value(staged, outcome(() -> eval_scalar(e, env)))
     end
-    check("terms chosen for a stage can be computed at that stage", scalars; examples = FEW) do e
+    check("terms chosen for a stage can be computed at that stage", scalars | with_bindings; examples = EXAMPLES) do e
         t = SC.fold_scalar_constants(e)
         t isa SC.SymTerm || return true
         g = SC.term_graph(t)
-        SC.saturate!(g, SC.assemble_codegen_theory(STAGES), SC.SaturationParams(timeout = 4, eclasslimit = 500, enodelimit = 2000, timer = false))
+        budget = SC.SaturationParams(timeout = 4, eclasslimit = 500, enodelimit = 2000, timer = false)
+        SC._saturate!(nothing, :scalar, g, SC.assemble_codegen_theory(STAGES), budget)
         ana = SC.analyze_egraph_stages(g, STAGES)
-        stage(c) = maximum(v -> SC.stageof(STAGES, v), setdiff(freevars(c.term), c.open); init = STAGE_COMPILE)
-        all(cs -> all(c -> stage(c) <= c.stage && Set(c.open) == intersect(freevars(c.term), ana.binders), cs), values(ana.candidates))
+        function valid(c)
+            deps = freevars(c.term)
+            stage = maximum(v -> SC.stageof(STAGES, v), setdiff(deps, c.open); init = STAGE_COMPILE)
+            stage <= c.stage && Set(c.open) == intersect(deps, ana.binders)
+        end
+        inputs = freevars(t)
+        isdisjoint(inputs, ana.binders) &&
+            all(cs -> all(valid, cs), values(ana.candidates)) &&
+            all(c -> issubset(freevars(c.term), inputs), SC.candidates(ana, g.root))
     end
     check("common subexpressions and loop invariants don't change a value", scalars, environments; examples = 4 * EXAMPLES) do e, env
         same_value(SC.scoped_cse_and_licm(e), e, env)
