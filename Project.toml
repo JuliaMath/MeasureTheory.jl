@@ -1,7 +1,7 @@
 name = "MeasureTheory"
 uuid = "eadaa1a4-d27c-401d-8699-e962e1bbc33b"
-authors = ["Chad Scherrer <chad.scherrer@gmail.com> and contributors"]
 version = "0.20.0"
+authors = ["Chad Scherrer <chad.scherrer@gmail.com> and contributors"]
 
 [deps]
 ChangesOfVariables = "9e997f8a-9a97-42d5-a9f1-ce6bfc15e2c0"
@@ -62,6 +62,6 @@ SpecialFunctions = "1, 2"
 Static = "1"
 StaticArraysCore = "1"
 Statistics = "1"
-StatsFuns = "0.9, 1"
+StatsFuns = "0.9, 1, 2"
 TransformVariables = "0.8"
 julia = "1.10"
