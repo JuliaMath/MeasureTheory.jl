@@ -35,6 +35,53 @@ import MeasureTheory.SymbolicCodegen as SC
     @test simplify(Integral(f, DiracTerm(2.)); theories = (:algebra,)) isa Integral
 end
 
+@testset "A conditional mean can hide two infinite tails" begin
+    # Both positive and negative parts have expectation proportional to
+    # E[1 + |x|]. Centering each Normal first would erase this requirement.
+    k = @λ x -> Normal(0., 1. + abs(x))
+    heavy = SymBind(Cauchy(), k)
+    light = SymBind(Normal(), k)
+    # Even a Gaussian outer draw can induce a nonintegrable scale.
+    divergent = SymBind(Normal(), @λ(x -> Normal(0., exp(x^2))))
+    @test_throws ArgumentError materialize(Integral(identity, divergent))
+    for f in (identity, @λ(y -> y + 1))
+        q = Integral(f, heavy)
+        @test_throws ArgumentError materialize(q)
+        for rules in ((:integral,), S.DEFAULT_THEORY_NAMES)
+            @test simplify(q; theories = rules) isa Integral
+        end
+    end
+    for rules in ((:integral,), S.DEFAULT_THEORY_NAMES)
+        @test materialize(simplify(Integral(identity, light); theories = rules)) == 0
+        @test materialize(simplify(Integral(@λ(y -> y + 1), light); theories = rules)) == 1
+    end
+    # Check the e-class too. A high cost for zero cannot make an unsound
+    # equality safe in a larger calculation.
+    g = SC.term_graph(Integral(identity, heavy))
+    SC._saturate!(nothing, :measure, g, S.assemble_egraph_theory(), SaturationParams(timer = false))
+    @test !in_same_class(g, g.root, addexpr!(g, 0.))
+    @test materialize(Integral(identity, SymBind(Cauchy(), @λ(x -> Normal(2., 1.))))) == 2
+    @test materialize(Integral(identity, Scale(Inf, Exponential()))) == Inf
+    for m in (Scale(Inf, Normal()), LogWeight(Inf, Normal()), SymBind(LebesgueTerm(), @λ(x -> Normal())))
+        @test_throws ArgumentError materialize(Integral(identity, m))
+        @test materialize(Integral(abs2, m)) == Inf
+        @test materialize(Integral(@λ(x -> 0.), m)) == 0
+    end
+    w = variable(:w)
+    for weight in (Scale, LogWeight)
+        q = simplify(Integral(identity, weight(w, Normal())))
+        @test materialize(q; w = 2.) == 0
+        @test_throws ArgumentError materialize(q; w = Inf)
+    end
+    # Finitely many states need not have finite weights. Check this
+    # before the inner zero can make the weight look unused.
+    b = SymBind(Scale(w, Bernoulli(0.5)), @λ(t -> Normal(0., IfTerm(t, 1., 2.))))
+    q = simplify(Integral(identity, b))
+    @test freevars(q) == Set([w])
+    @test materialize(q; w = 2.) == 0
+    @test_throws ArgumentError materialize(q; w = Inf)
+end
+
 @testset "Mass queries use moments and keep varying conditional weights" begin
     m = Weight(@λ(x -> x^2), Normal(2., 1.))
     @test materialize(simplify(Mass(m))) ≈ 5

@@ -306,8 +306,10 @@ The logarithm of the total mass of `measure`.
 The integral of a real-valued function with respect to a measure. Write the
 function as a symbolic lambda to expose its structure to [`simplify`](@ref).
 For example, `Integral(@λ(x -> x^2), Normal())` is the second moment. The
-measure need not be normalized. As usual, a signed integrand must be integrable.
-Queries without a known formula stay symbolic.
+measure need not be normalized. For a signed integrand the caller must ensure
+absolute integrability. In particular a conditional mean alone cannot establish
+that a marginal mean exists. When the rule for iterated integration cannot
+justify the step, it leaves the query available to the other rules.
 """
 @term Integral(integrand, measure)
 Integral(f::Function, m) = Integral(lift_function(f, :x), m)

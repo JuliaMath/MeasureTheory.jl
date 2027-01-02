@@ -345,6 +345,22 @@ julia> materialize(Integral(@λ(x -> (x - 2)^2), Scale(3., Normal(2., 1.))))
 
 [`Integral`](@ref Symbolic.Integral) keeps the mass of its measure. It can change variables under a pushforward, integrate the two draws of a bind in order, and sum over a finite support or the parts of a superposition. Affine functions and their squares have formulas for several common scalar families. Use `@λ` to make the structure of a function visible. When no formula is available, `simplify` leaves an integral and `materialize` raises an error.
 
+For a signed integrand, check that the integral of its absolute value is finite.
+For example, a centered Normal with scale `1 + abs(x)` has conditional mean
+zero for every `x`. If `x` is Cauchy, the expected absolute value is infinite.
+The two tails cannot cancel to give a mean. The rule for iterated integration
+leaves that query symbolic. A Normal outer draw gives a finite absolute moment.
+
+```jldoctest staging
+julia> channel = @λ x -> Normal(0., 1. + abs(x));
+
+julia> simplify(Integral(identity, SymBind(Cauchy(), channel))) isa Integral
+true
+
+julia> materialize(Integral(identity, SymBind(Normal(), channel)))
+0.0
+```
+
 ## Adding a family
 
 To let plans see into another family of measures, add a method of [`density_formula`](@ref Symbolic.density_formula). It gives conditions for a point to be in the support, and the log-density if they hold. The arguments are variables, so write the formula with ordinary functions:
